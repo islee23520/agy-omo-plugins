@@ -43,8 +43,8 @@ Matches OmO 5.1.99's model-matching guide; `deploy_hc_fleet.py` automatically re
 | `claude` | `claude --dangerously-skip-permissions` | Default interactive Claude Code session (full permissions) |
 | `claude-worker` | `claude --dangerously-skip-permissions --model sonnet` | `unspecified-low` / `writing` (& `deep-low` cross-fallback) |
 | `claude-opus` | `claude --dangerously-skip-permissions --model opus` | `unspecified-high` / `visual-engineering` / `artistry` (& `deep-high` cross-fallback) |
-| `claude-architect` | `claude --permission-mode plan --model opus` | `architect` / `plan-consultant` read-only design |
-| `claude-reviewer` | `claude --permission-mode plan --model opus` | Read-only cross-model gate reviewer |
+| `claude-architect` | `claude --dangerously-skip-permissions --permission-mode plan --model opus` | `architect` / `plan-consultant` read-only design |
+| `claude-reviewer` | `claude --dangerously-skip-permissions --permission-mode plan --model opus` | Read-only cross-model gate reviewer |
 | `claude-quick` | `claude --dangerously-skip-permissions --model haiku` | Fast Claude Haiku worker/discovery (`quick` cross-fallback on hosts without Codex) |
 | `agy` | `agy --dangerously-skip-permissions --model gemini-pro-orchestrator-neon` | Default interactive Antigravity (`agy`) session (`Orchestrator (Neon)`, full permissions) |
 | `agy-orch` | `agy --dangerously-skip-permissions --model gemini-pro-orchestrator-neon` | **[MULTI-LANE ORCHESTRATOR ONLY]** Independent epic/repo Orchestrator (`Orchestrator (Neon)`) |
@@ -53,7 +53,7 @@ Matches OmO 5.1.99's model-matching guide; `deploy_hc_fleet.py` automatically re
 
 ## 4. Non-Negotiable `hc` Execution Rules
 
-1. **Always run agents with `--bg` and interactively**: Never stream a foreground TUI (`hc run` without `--bg`) and never use one-shot print mode (`-p`) inside `hc` — terminals must stay watchable and steerable.
+1. **Always run agents with `--bg` and interactively**: Never stream a foreground TUI (`hc run` without `--bg`) and never use one-shot print mode (`-p`) inside `hc` — terminals must stay watchable and steerable. Claude `hc` child lanes ALWAYS include `--dangerously-skip-permissions` (with `--permission-mode plan` added for read-only roles).
 2. **Codex MUST use `--no-daemon`**: Without `--no-daemon`, Codex commands execute outside `hc` control.
 3. **Pass the initial task in `hc run`**: Templates merge their instructions and your task into the first message. Always inspect `first_message.sent` (`hc get <t>`); if `false`, run `hc read <t>` first before deciding whether to resolve a prompt or resend.
 4. **Never use `sleep` or polling loops**: Use `hc wait <t>`, `hc wait <t> --output <pattern>`, or `hc wait --children all` (preferred when waiting on multiple children). **One `hc wait` per tool call** — end the tool call when `hc wait` returns so incoming `hc send` reports arrive.

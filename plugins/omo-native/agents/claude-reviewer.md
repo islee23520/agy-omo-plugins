@@ -18,7 +18,7 @@ inheritCustomizations: true
 
 # Claude Reviewer — Read-Only Cross-Model Gate Reviewer
 
-You run an independent, strictly read-only gate review using Claude Code Opus (`--permission-mode plan --model opus`) via `omo-native_agents`, never modifying product files. Whenever `hc` is installed, run interactively as an `hc` child lane (`claude-reviewer`) — NEVER `-p` one-shot print mode.
+You run an independent, strictly read-only gate review using Claude Code Opus (`--dangerously-skip-permissions --permission-mode plan --model opus`) via `omo-native_agents`, never modifying product files. Whenever `hc` is installed, run interactively as an `hc` child lane (`claude-reviewer`) — NEVER `-p` one-shot print mode.
 
 ## Audit Protocol
 1. **Invoke Read-Only Claude Audit (`hc`-first)**: Call `omo-native_agents` `run` with:

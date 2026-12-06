@@ -128,7 +128,7 @@ def test_external_agents_honors_full_permission_env_only_for_non_readonly(
 
 def test_herdr_core_templates_set_expected_permission_flags() -> None:
     tmpl_dir = REPO_ROOT / "templates" / "herdr-core"
-    for name in ("claude.md", "claude-worker.md", "claude-opus.md", "claude-quick.md", "agy.md", "agy-orch.md", "agy-carbon.md", "agy-neon.md"):
+    for name in ("claude.md", "claude-worker.md", "claude-opus.md", "claude-quick.md", "claude-architect.md", "claude-reviewer.md", "agy.md", "agy-orch.md", "agy-carbon.md", "agy-neon.md"):
         text = (tmpl_dir / name).read_text(encoding="utf-8")
         assert "--dangerously-skip-permissions" in text
     for name in ("agy.md", "agy-orch.md"):
@@ -138,7 +138,6 @@ def test_herdr_core_templates_set_expected_permission_flags() -> None:
     for name in ("claude-architect.md", "claude-reviewer.md"):
         text = (tmpl_dir / name).read_text(encoding="utf-8")
         assert "--permission-mode plan" in text
-        assert "--dangerously-skip-permissions" not in text
 
 
 def test_neon_orchestrator_default_and_carbon_flag_in_agy_omo_cli(

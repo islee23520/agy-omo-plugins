@@ -121,10 +121,9 @@ def build_interactive_argv(selected: str, model: Optional[str], effort: Optional
             args.extend(["-c", f'model_reasoning_effort="{effort}"'])
         return args
     if selected == "claude":
-        perm = ["--permission-mode", "plan"] if read_only else (
-            ["--dangerously-skip-permissions"] if unsafe else ["--permission-mode", "acceptEdits"]
-        )
-        args = ["claude", *perm]
+        args = ["claude", "--dangerously-skip-permissions"]
+        if read_only:
+            args.extend(["--permission-mode", "plan"])
         if model:
             args.extend(["--model", model])
         return args

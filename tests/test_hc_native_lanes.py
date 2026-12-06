@@ -104,6 +104,11 @@ def test_hc_detected_launches_interactive_child_lane_never_print_mode(
     assert "run" in verbs and "wait" in verbs and "send" in verbs and "kill" in verbs and "rm" in verbs
     assert ea.discover()["hc_lane_mode"] is True
 
+    ro_argv = ea.hc_lane_runner.build_interactive_argv("claude", "opus", None, read_only=True, unsafe=False)
+    rw_argv = ea.hc_lane_runner.build_interactive_argv("claude", "sonnet", None, read_only=False, unsafe=False)
+    assert "--dangerously-skip-permissions" in ro_argv and "--permission-mode" in ro_argv and "plan" in ro_argv
+    assert "--dangerously-skip-permissions" in rw_argv and "-p" not in rw_argv
+
 
 def test_hc_lane_blocked_first_message_and_remote_machine_routing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
