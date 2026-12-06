@@ -66,10 +66,10 @@ agy-omo doctor             # 전체 플러그인·MCP·훅·스크립트 진단
      1. `(Recommended) 지금 이 머신 OmO 자동 업데이트` (`omo_sync.py --upgrade`)
      2. `이 머신 + 연결된 hc 전체 머신 동시 업데이트` (`omo_sync.py --upgrade` + `deploy_hc_fleet.py --upgrade-omo --hot-reload-lanes`)
      3. `이번 세션은 건너뛰기`
-3. **3계층 오케스트레이션 & `claude` 불가 시 `agy` 3P Claude 쿼타 폴백**
-   - **최상위 `agy`**: 오케스트레이션 전용 (`hc` 하위 일반 워커로 `agy-orch`/`agy-neon` 실행 차단, 멀티 레인 예외만 허용).
-   - **하위 워커/리뷰어**: OmO 5.1.99 카테고리 매칭표에 따라 Codex(`astra`/`sol`/`luna`) + Claude(`opus`/`sonnet`/`haiku`) 자동 라우팅.
-   - **`claude` CLI 불가 시**: 미설치, 15분 쿼타 쿨다운, 런타임 rate-limit/인증 오류 발생 시 Gemini 쿼타 대신 **`agy -p`의 3P Claude 쿼타(`claude-opus-5-5-*` / `claude-sonnet-5-5-*`)** 로 자동 전환.
+3. **AGY-First 네이티브 오케스트레이션 (`Orchestrator (Carbon)` 플래너 + 보조 Codex/Claude)**
+   - **기본 플래너 (`Orchestrator (Carbon)`)**: 최상위 `omo-orchestrator`가 `gemini-pro-orchestrator` (`Orchestrator (Carbon)`)로 계획·분해·종합·검증을 총괄하고, 네이티브 `agy` 서브에이전트 4티어(`pro` Neon/Carbon 고난도 추론·아키텍처·리뷰, `inherit` 균형 구현, `flash` Hydrogen 빠른 실행/QA/미디어, `flash_lite` 초고속 탐색·추출)를 **1차 주력**으로 배분합니다.
+   - **보조 크로스-하니스 (`codex` / `claude` / `hc`)**: 다른 모델 관점의 교차 검증, 원격 `hc` 머신 오프로딩, 장기 백그라운드 터미널, 쿼타 분산이 필요할 때 보조 수단으로 활용합니다 (`hc` 하위 일반 워커로 `agy` 실행은 차단, 멀티 레인 예외만 허용).
+   - **`claude` CLI 불가 시**: 미설치, 15분 쿼타 쿨다운, 런타임 rate-limit/인증 오류 발생 시 **`agy -p`의 3P Claude 쿼타(`claude-opus-5-5-*` / `claude-sonnet-5-5-*`)** 로 자동 전환합니다.
 
 ---
 

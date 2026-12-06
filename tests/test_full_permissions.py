@@ -130,7 +130,35 @@ def test_herdr_core_templates_set_expected_permission_flags() -> None:
     for name in ("claude.md", "claude-worker.md", "claude-opus.md", "claude-quick.md", "agy.md", "agy-orch.md", "agy-neon.md"):
         text = (tmpl_dir / name).read_text(encoding="utf-8")
         assert "--dangerously-skip-permissions" in text
+    for name in ("agy.md", "agy-orch.md"):
+        text = (tmpl_dir / name).read_text(encoding="utf-8")
+        assert "--model gemini-pro-orchestrator" in text
+        assert "gemini-pro-orchestrator-neon" not in text
     for name in ("claude-architect.md", "claude-reviewer.md"):
         text = (tmpl_dir / name).read_text(encoding="utf-8")
         assert "--permission-mode plan" in text
         assert "--dangerously-skip-permissions" not in text
+
+
+def test_carbon_orchestrator_default_in_settings_and_agy_omo_cli(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    merged = fp.merge_agy_full_permissions_settings({})
+    assert merged["model"] == "Orchestrator (Carbon)"
+
+    fake_agy = tmp_path / ("agy.cmd" if os.name == "nt" else "agy")
+    fake_agy.write_text("", encoding="utf-8")
+    calls: list[list[str]] = []
+    monkeypatch.setattr(agy_omo, "IS_WIN", True)
+    monkeypatch.setattr(agy_omo.ea, "probe_harnesses", lambda live_check=False: {"omo": {"usable": True, "version": "5.1.99"}, "agy": {"usable": True, "path": str(fake_agy)}, "codex": {}, "claude": {}, "hc": {}})
+    monkeypatch.setattr(agy_omo.subprocess, "call", lambda cmd: calls.append(list(cmd)) or 0)
+
+    monkeypatch.setattr(sys, "argv", ["agy-omo", "--omo-orchestrator", "--no-update-check"])
+    agy_omo.main()
+    monkeypatch.setattr(sys, "argv", ["agy-omo", "--omo-orchestrator", "--no-update-check", "--model", "gemini-4-neon-high"])
+    agy_omo.main()
+
+    assert "--agent" in calls[0] and "omo-orchestrator" in calls[0]
+    assert "--model" in calls[0] and "gemini-pro-orchestrator" in calls[0]
+    assert calls[1].count("--model") == 1
+    assert "gemini-4-neon-high" in calls[1]

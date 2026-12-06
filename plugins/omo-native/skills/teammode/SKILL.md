@@ -14,12 +14,14 @@ Coordinate parallel specialists cleanly under `omo-orchestrator` (`agy`) without
 - **Staged/diamond dependency graph**: Use `run_workflow` + `dag_store.py` (`agy-dag`).
 - **Native `/swarm` board**: Use `swarm` **only** when the user explicitly invoked `/swarm`.
 
-## Role Assignment (OmO 5.1.99 Native Agents)
+## Role Assignment (AGY-First Native Primary, Codex/Claude Auxiliary)
+- **Planner / Orchestrator**: `omo-orchestrator` on **`Orchestrator (Carbon)`** (`gemini-pro-orchestrator`)
 - **Codebase & Docs**: `explore` (`flash_lite`), `librarian` (`flash`)
-- **Design & Planning**: `architect` (`pro`), `plan-consultant` (`pro`), `plan-reviewer` (`pro`)
-- **Media Context Firewall**: `multimodal-looker` (`flash`) for screenshots/PDFs/video
-- **Implementation**: `deep-low`, `deep-high`, `ultrabrain`, `visual-engineering`, `writing`, `codex-worker`, `claude-worker`
-- **Verification**: `omo-native-qa-executor` / `qa-executor`, then ONE independent `omo-native-gate-reviewer` / `gate-reviewer` (never a panel).
+- **Design & Planning**: `architect` (`pro` / Carbon High), `plan-consultant` (`pro` / Carbon High), `plan-reviewer` (`pro` / Neon High)
+- **Media Context Firewall**: `multimodal-looker` (`flash` / Carbon Medium) for screenshots/PDFs/video
+- **Primary Native Implementation**: `deep-low` / `unspecified-low` / `deep-worker` (`inherit` Carbon), `deep-high` / `ultrabrain` (`pro` Neon), `visual-engineering` / `artistry` (`pro` Carbon), `writing` / `quick` (`flash` Hydrogen)
+- **Verification**: `omo-native-qa-executor` / `qa-executor` (`flash`), then ONE independent `omo-native-gate-reviewer` / `gate-reviewer` (`pro` Neon)
+- **Auxiliary Cross-Model / Remote `hc` Specialists**: optional `codex-worker`, `claude-worker`, `codex-reviewer`, `claude-reviewer` for orthogonal blind-spot checks or remote execution (never a panel).
 
 ## Rules
 - Never launch `agy-orch`/`agy-neon` under `hc` as routine workers.

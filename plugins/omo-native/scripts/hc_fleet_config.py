@@ -126,7 +126,6 @@ def deploy_full_permissions_env(name: str, os_kind: str) -> None:
 def merge_agy_configs(name: str, status_line_cfg: Optional[StatusLineCfg]) -> None:
     """Merge standard Antigravity CLI permissions and plugin enablement on `name`."""
     def update_settings(obj: JsonMap) -> JsonMap:
-        obj["model"] = "Orchestrator (Neon)"
         fp.merge_agy_full_permissions_settings(obj)
         if status_line_cfg is not None:
             fp.merge_agy_statusline(obj, status_line_cfg)

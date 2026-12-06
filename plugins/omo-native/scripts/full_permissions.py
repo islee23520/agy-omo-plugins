@@ -9,6 +9,8 @@ from collections.abc import Callable
 from typing import Dict, Final, List, Mapping, Optional, Tuple, Union
 
 IS_WIN_DEFAULT: Final[bool] = os.name == "nt"
+DEFAULT_ORCHESTRATOR_MODEL: Final[str] = "Orchestrator (Carbon)"
+DEFAULT_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator"
 FULL_PERM_ENV_KEYS: Final[Tuple[str, ...]] = ("AGY_OMO_FULL_PERMISSIONS", "AGY_DANGEROUSLY_SKIP_PERMISSIONS", "CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS")
 POSIX_BLOCK_START: Final[str] = "# >>> agy-omo full-permissions >>>"
 POSIX_BLOCK_END: Final[str] = "# <<< agy-omo full-permissions <<<"
@@ -144,6 +146,7 @@ def merge_agy_statusline(obj: JsonMap, statusline_cfg: StatusLineCfg) -> JsonMap
 def merge_agy_full_permissions_settings(obj: JsonMap) -> JsonMap:
     """Merge non-blocking full-permission keys into Antigravity CLI `settings.json`."""
     obj.update({
+        "model": DEFAULT_ORCHESTRATOR_MODEL,
         "agentMode": "accept-edits",
         "toolPermission": "always-proceed",
         "artifactReviewPolicy": "always-proceed",

@@ -163,3 +163,12 @@ def test_agent_routing_covers_all_categories_curated_personas_and_multimodal(mon
     assert alias_res["ok"] is True
     assert alias_res["category"] == "omo-native-gate-reviewer"
     assert alias_res["role"] == "reviewer"
+
+    table = agent_routing.routing_table()
+    for cat, entry in table.items():
+        assert entry["nativeAgyTier"] in {"pro", "inherit", "flash", "flash_lite"}, f"missing native tier for {cat}"
+        assert str(entry["nativeAgyModel"]).startswith("gemini-4-"), f"missing native model for {cat}"
+    assert (table["ultrabrain"]["nativeAgyTier"], table["ultrabrain"]["nativeAgyModel"]) == ("pro", "gemini-4-neon-xhigh")
+    assert (table["architect"]["nativeAgyTier"], table["architect"]["nativeAgyModel"]) == ("pro", "gemini-4-carbon-high")
+    assert (table["deep-low"]["nativeAgyTier"], table["deep-low"]["nativeAgyModel"]) == ("inherit", "gemini-4-carbon-medium")
+    assert (table["explore"]["nativeAgyTier"], table["explore"]["nativeAgyModel"]) == ("flash_lite", "gemini-4-hydrogen-low")

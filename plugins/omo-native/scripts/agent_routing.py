@@ -11,6 +11,7 @@ else:  # pragma: no cover
     from typing_extensions import TypedDict
 
 from harness_probe import find_binary, probe_harnesses, resolve_codex_model
+from omo_agent_specs import native_agy_route_for
 from omo_harness_catalog import normalize_agent_alias
 
 
@@ -32,6 +33,8 @@ class RouteResult(TypedDict, total=False):
     resolvedEffort: Optional[str]
     agyClaudeFallbackModel: Optional[str]
     recommendedTemplate: Optional[str]
+    nativeAgyTier: Optional[str]
+    nativeAgyModel: Optional[str]
     fallbackUsed: bool
     fallbackReason: Optional[str]
     fallbackPolicy: str
@@ -252,6 +255,7 @@ def resolve_route(
     if selected == "codex" and sel_model:
         sel_model = resolve_codex_model(sel_model)
 
+    nat_tier, nat_model = native_agy_route_for(norm_category)
     return {
         "ok": bool(bin_path),
         "category": norm_category,
@@ -263,6 +267,8 @@ def resolve_route(
         "resolvedEffort": sel_effort,
         "agyClaudeFallbackModel": agy_claude_model,
         "recommendedTemplate": sel_tmpl,
+        "nativeAgyTier": nat_tier,
+        "nativeAgyModel": nat_model,
         "fallbackUsed": fallback_used,
         "fallbackReason": fallback_reason,
         "fallbackPolicy": fallback,

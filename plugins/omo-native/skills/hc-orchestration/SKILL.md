@@ -45,8 +45,8 @@ Matches OmO 5.1.99's model-matching guide; `deploy_hc_fleet.py` automatically re
 | `claude-architect` | `claude --permission-mode plan --model opus` | `architect` / `plan-consultant` read-only design |
 | `claude-reviewer` | `claude --permission-mode plan --model opus` | Read-only cross-model gate reviewer |
 | `claude-quick` | `claude --dangerously-skip-permissions --model haiku` | Fast Claude Haiku worker/discovery (`quick` cross-fallback on hosts without Codex) |
-| `agy` | `agy --dangerously-skip-permissions` | Default interactive Antigravity (`agy`) session (full permissions) |
-| `agy-orch` | `agy --dangerously-skip-permissions --model gemini-pro-orchestrator-neon` | **[MULTI-LANE ORCHESTRATOR ONLY]** Independent epic/repo Orchestrator |
+| `agy` | `agy --dangerously-skip-permissions --model gemini-pro-orchestrator` | Default interactive Antigravity (`agy`) session (`Orchestrator (Carbon)`, full permissions) |
+| `agy-orch` | `agy --dangerously-skip-permissions --model gemini-pro-orchestrator` | **[MULTI-LANE ORCHESTRATOR ONLY]** Independent epic/repo Orchestrator (`Orchestrator (Carbon)`) |
 | `agy-neon` | `agy --dangerously-skip-permissions --model gemini-4-neon-high` | **[MULTI-LANE ORCHESTRATOR ONLY]** Independent deep Neon Orchestrator |
 
 ## 4. Non-Negotiable `hc` Execution Rules

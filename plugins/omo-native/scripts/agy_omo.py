@@ -190,8 +190,12 @@ def main() -> int:
     args, rest = parser.parse_known_args(argv)
     if args.cmd in (None, "start"):
         extra = list(rest)
-        if getattr(args, "omo_orchestrator", False) and "--agent" not in extra:
-            extra = ["--agent", "omo-orchestrator", *extra]
+        if getattr(args, "omo_orchestrator", False):
+            has_model = "--model" in extra or any(str(a).startswith("--model=") for a in extra)
+            if not has_model:
+                extra = ["--model", fp.DEFAULT_ORCHESTRATOR_MODEL_ID, *extra]
+            if "--agent" not in extra:
+                extra = ["--agent", "omo-orchestrator", *extra]
         start_kw = {
             "no_update_check": getattr(args, "no_update_check", False),
             "auto_update": getattr(args, "auto_update", False),

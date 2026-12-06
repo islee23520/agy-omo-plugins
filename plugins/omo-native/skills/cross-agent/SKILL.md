@@ -1,15 +1,15 @@
 ---
 name: cross-agent
-description: "Orchestrate Codex, Claude Code, and remote/local `hc` agents as first-class subagents inside `omo-native` (`ulw`, `agy-dag`, `ulw-execute`, `review-work`). Enforces OmO 5.1.99 category model-matching (`codex <-> claude` cross-fallback) and keeps `agy` strictly as top-level Orchestrator."
+description: "Auxiliary Codex, Claude Code, and remote/local `hc` orchestration inside `omo-native` (`ulw`, `agy-dag`, `ulw-execute`, `review-work`). Keeps `Orchestrator (Carbon)` and native `agy` subagents primary, while routing auxiliary cross-model/remote tasks via OmO 5.1.99 category matching."
 ---
 
-# cross-agent — OmO 5.1.99 Multi-Harness Orchestration (`codex` / `claude` / `hc`)
+# cross-agent — Auxiliary Multi-Harness Orchestration (`codex` / `claude` / `hc`)
 
-`omo-native` routes OmO subagent categories to your installed **Codex** (`codex exec`) and **Claude Code** (`claude -p`) CLIs while keeping **Antigravity (`agy`)** as the top-level Orchestrator.
+`omo-native` uses **Antigravity (`agy` — `Orchestrator (Carbon)` + native subagents)** as the **primary** environment, and provides `codex` (`codex exec`), `claude` (`claude -p`), and `hc` as **auxiliary specialists** for orthogonal cross-model gate reviews, remote machine execution, long-lived background terminals, and quota offloading.
 
-## 1. Orchestration Guardrail (`agy` = Orchestrator Only)
+## 1. AGY-First Guardrail (`agy` Primary & Orchestrator, Codex/Claude Auxiliary)
 
-- **Subagents & `hc` workers**: Use **Codex** and **Claude Code** (`codex-worker`, `codex-reviewer`, `claude-worker`, `claude-architect`, `claude-reviewer`, or `omo-native_agents` `run`/`hc_launch`).
+- **Auxiliary Subagents & `hc` workers**: When delegating outside native `agy` subagents or launching persistent `hc` terminals, use **Codex** and **Claude Code** (`codex-worker`, `codex-reviewer`, `claude-worker`, `claude-architect`, `claude-reviewer`, or `omo-native_agents` `run`/`hc_launch`).
 - **Cross-fallback (`fallback="cross"`, default)**: When `codex` is absent on a host (e.g. a Claude-only host), `external_agents.py` falls back across harnesses (`codex -> claude`). When **`claude` CLI is unavailable** (missing binary OR runtime rate-limit/quota/auth/service failure), `external_agents.py` automatically falls back to **`agy -p` on Antigravity's 3P Claude quota** (`claude-opus-5-5-*` / `claude-sonnet-5-5-*`) — never silently falling back to Gemini quota.
 - **`agy` under `hc` gated**: `hc_launch` blocks `agy-orch` / `agy-neon` unless `allowAgyOrchestrator=true` and a concrete `orchestratorReason` are supplied for an independent multi-lane Orchestrator (separate epic/repo/worktree).
 
