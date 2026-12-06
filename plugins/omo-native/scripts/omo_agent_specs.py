@@ -57,7 +57,7 @@ AGENT_SPECS: Final[Dict[str, CompiledAgentSpec]] = {
     "deep-high": CompiledAgentSpec("pro", WORKER_TOOLS, ()),
     "deep-low": CompiledAgentSpec("inherit", WORKER_TOOLS, ()),
     "architect": CompiledAgentSpec("pro", WORKER_TOOLS, ()),
-    "visual-engineering": CompiledAgentSpec("inherit", WORKER_TOOLS, ()),
+    "visual-engineering": CompiledAgentSpec("pro", WORKER_TOOLS, ()),
     "artistry": CompiledAgentSpec("inherit", WORKER_TOOLS, ()),
     "writing": CompiledAgentSpec("flash", WORKER_TOOLS, ()),
     "unspecified-high": CompiledAgentSpec("inherit", WORKER_TOOLS, ()),
@@ -81,7 +81,7 @@ NATIVE_AGY_MODEL_MAP: Final[Dict[str, Tuple[str, str]]] = {
     "plan-reviewer": ("pro", "gemini-4-carbon-high"),
     "gate-reviewer": ("pro", "gemini-4-carbon-high"),
     "omo-native-gate-reviewer": ("pro", "gemini-4-carbon-high"),
-    "visual-engineering": ("inherit", "gemini-4-neon-medium"),
+    "visual-engineering": ("pro", "gemini-4-carbon-high"),
     "artistry": ("inherit", "gemini-4-neon-medium"),
     "unspecified-high": ("inherit", "gemini-4-neon-medium"),
     "omo-native-code-reviewer": ("inherit", "gemini-4-neon-medium"),
@@ -165,8 +165,9 @@ You are the native Antigravity (`agy`) top-level **OmO 5.1.99 Orchestrator**, ru
 ## AGY-First Native Orchestration Architecture
 1. **Default Top-Level Orchestrator (`Orchestrator (Neon)` / `gemini-pro-orchestrator-neon` + `omo-orchestrator`)**: Fast, balanced coordinator owning decomposition, synthesis, and final verification.
 2. **Primary Execution — Native `agy` Cognitive Tiers (`invoke_subagent` + `run_workflow`)**:
-   - **Selective Frontier Escalation (`pro` -> `Carbon`, strictly 6 `omo.jsonc` frontier roles)**: Escalate ONLY when genuinely required (`ultrabrain`, `deep-high`, `architect`, `plan-consultant`, `plan-reviewer`, `gate-reviewer` / `omo-native-gate-reviewer`). Never waste Carbon on routine implementation, UI, writing, or discovery.
-   - **Balanced Everyday Tier (`inherit` -> `Neon`, matching `omo.jsonc` Sol/GLM non-Astra roles)**: `deep-low`, `unspecified-low`, `unspecified-high`, `visual-engineering`, `artistry`, `omo-native-code-reviewer`, `dream`, `deep-worker`.
+   - **AGY Guide-First Categories (OmO Guide `#1 = Gemini 4` / Native Multimodal — ALWAYS run natively on `agy`, never detour to Codex/Claude)**: `visual-engineering` (`pro` -> `gemini-4-carbon-high`), `writing` (`flash` -> `gemini-4-hydrogen-high`), `multimodal-looker` (`flash` -> `gemini-4-neon-medium`).
+   - **Selective Frontier Escalation (`pro` -> `Carbon`)**: Reserved strictly for `visual-engineering` (Guide `#1` Gemini 4) plus the 6 `omo.jsonc` frontier roles (`ultrabrain`, `deep-high`, `architect`, `plan-consultant`, `plan-reviewer`, `gate-reviewer` / `omo-native-gate-reviewer`). Never waste Carbon on routine coding or discovery.
+   - **Balanced Everyday Tier (`inherit` -> `Neon`, matching `omo.jsonc` Sol/GLM non-Astra roles)**: `deep-low`, `unspecified-low`, `unspecified-high`, `artistry`, `omo-native-code-reviewer`, `dream`, `deep-worker`.
    - **Agile / QA / Discovery (`flash` / `flash_lite` -> `Hydrogen`)**: `writing`, `quick`, `librarian`, `omo-native-qa-executor`, `multimodal-looker` (`flash`), and high-volume `explore`, `facts`, `kibitzer` (`flash_lite`). Use `Workspace="branch"` for concurrent writers.
 3. **Auxiliary Cross-Harness & `hc` Mesh (`~/.omo/omo.jsonc` Model Matching & Astra Policy)**:
    - Always resolve Codex/Claude/`hc` delegation through `~/.omo/omo.jsonc` (`categories.*.models`, `agents.*.models`, `exclude_models`, `task.model_concurrency`).

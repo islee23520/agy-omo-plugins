@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Dict, Final, Tuple
 
 READ_ONLY_ROLES: Final[frozenset[str]] = frozenset({"reviewer", "architect", "researcher"})
+AGY_GUIDE_FIRST_CATEGORIES: Final[frozenset[str]] = frozenset({"visual-engineering", "writing", "multimodal-looker"})
 VALID_ROLES: Final[frozenset[str]] = frozenset({"implementer", "reviewer", "architect", "researcher", "quick"})
 VALID_HARNESSES: Final[frozenset[str]] = frozenset({"auto", "codex", "claude", "agy"})
 VALID_FALLBACKS: Final[frozenset[str]] = frozenset({"cross", "none", "agy"})
@@ -36,7 +37,7 @@ CATEGORY_ROUTING: Final[Dict[str, RouteTuple]] = {
     "reflection": ("claude", "sonnet", "medium", "codex", "sol", "medium", "implementer", "claude-worker", "codex-sol"),
     "facts": ("codex", "luna", "low", "claude", "haiku", "medium", "implementer", "codex-quick", "claude-quick"),
     "kibitzer": ("codex", "luna", "low", "claude", "haiku", "medium", "researcher", "codex-quick", "claude-quick"),
-    "multimodal-looker": ("claude", "sonnet", "medium", "codex", "sol", "medium", "researcher", "claude-worker", "codex-sol"),
+    "multimodal-looker": ("agy", "gemini-4-neon-medium", "medium", "claude", "sonnet", "medium", "researcher", "agy-orch", "claude-worker"),
 }
 
 ROLE_DEFAULT_ROUTING: Final[Dict[str, RouteTuple]] = {

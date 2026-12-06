@@ -99,11 +99,33 @@ def test_omo_jsonc_restrained_mode_allows_only_declared_astra_targets(
     assert ultra["modelSource"] == "omo.jsonc"
     assert ultra["astraAllowed"] is True
 
-    # Non-Astra categories follow omo.jsonc (Sol/Claude), never Astra
+    # OmO Guide #1 Gemini categories stay AGY-first even when omo.jsonc has non-Gemini workarounds
     vis = agent_routing.resolve_route(category="visual-engineering", probe=probe)
-    assert vis["harness"] == "codex"
-    assert "sol" in str(vis["resolvedModel"])
+    assert vis["harness"] == "agy"
+    assert vis["resolvedModel"] == "gemini-4-carbon-high"
+    assert vis["modelSource"] == "agy-guide-first"
     assert vis["astraAllowed"] is False
+
+    wr = agent_routing.resolve_route(category="writing", probe=probe)
+    assert wr["harness"] == "agy"
+    assert wr["resolvedModel"] == "gemini-4-hydrogen-high"
+    assert wr["modelSource"] == "agy-guide-first"
+
+    mm = agent_routing.resolve_route(category="multimodal-looker", probe=probe)
+    assert mm["harness"] == "agy"
+    assert mm["resolvedModel"] == "gemini-4-neon-medium"
+    assert mm["modelSource"] == "agy-guide-first"
+
+    # Explicit harness override on visual-engineering still obeys caller + omo.jsonc (never Astra)
+    vis_codex = agent_routing.resolve_route(category="visual-engineering", harness="codex", probe=probe)
+    assert vis_codex["harness"] == "codex"
+    assert "sol" in str(vis_codex["resolvedModel"])
+
+    # Non-Gemini non-Astra categories follow omo.jsonc (Sol/Claude), never Astra
+    art = agent_routing.resolve_route(category="artistry", probe=probe)
+    assert art["harness"] == "codex"
+    assert "sol" in str(art["resolvedModel"])
+    assert art["astraAllowed"] is False
 
     # Unmapped external models skip cleanly to the next local runnable candidate (Sol)
     ulow = agent_routing.resolve_route(category="unspecified-low", probe=probe)

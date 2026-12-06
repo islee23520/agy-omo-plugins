@@ -12,6 +12,7 @@ else:  # pragma: no cover
 
 import omo_model_policy as mp
 from agent_routing_data import (  # noqa: F401
+    AGY_GUIDE_FIRST_CATEGORIES,
     CATEGORY_ROUTING,
     CLAUDE_UNAVAILABLE_PATTERNS,
     READ_ONLY_ROLES,
@@ -143,12 +144,12 @@ def _apply_jsonc_override(
     if model:
         return harness, model, effort, None, "explicit"
     cand = mp.resolve_jsonc_candidate(norm_category, eff_role)
-    if not cand:
-        return harness, model, effort, None, "default"
-    if harness == "auto":
+    if harness == "auto" and norm_category in AGY_GUIDE_FIRST_CATEGORIES:
+        if cand and cand["harness"] == "agy":
+            return "agy", cand["model"], effort or cand["effort"], cand["template"], "omo.jsonc"
+        return "auto", None, effort, None, "agy-guide-first"
+    if cand and harness in ("auto", cand["harness"]):
         return cand["harness"], cand["model"], effort or cand["effort"], cand["template"], "omo.jsonc"
-    if harness == cand["harness"]:
-        return harness, cand["model"], effort or cand["effort"], cand["template"], "omo.jsonc"
     return harness, model, effort, None, "default"
 
 

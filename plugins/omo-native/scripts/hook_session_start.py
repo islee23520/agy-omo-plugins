@@ -89,6 +89,7 @@ def _build_agent_matrix_message() -> str:
             f"\n[omo-native model-policy] `~/.omo/omo.jsonc` Astra mode={pol['mode']} "
             f"(profile={pol['modelProfile'] or 'default'}, max_concurrency={pol['astraMaxConcurrency']}, "
             f"exclude_models={pol['excludeModels'] or 'none'}).\n"
+            "- AGY-first (OmO Guide #1 = Gemini 4 / Multimodal): `visual-engineering` (`pro`/Carbon), `writing` (`flash`/Hydrogen-High), `multimodal-looker` (`flash`/Neon) run directly on native `agy` (`invoke_subagent`) without routing out to Codex/Claude.\n"
             f"- Astra allowed targets: {allowed_txt}.\n"
             "- Follow `~/.omo/omo.jsonc` model matching strictly; never delegate non-Astra categories or ad-hoc tasks to Astra. "
             "Toggle anytime via `agy-omo config astra off|restrained [--fleet]` or `omo-native_agents` `model_policy`."
