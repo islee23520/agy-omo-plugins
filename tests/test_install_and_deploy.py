@@ -1,0 +1,216 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = REPO_ROOT / "plugins" / "omo-native" / "scripts"
+UNPUB_SCRIPTS = REPO_ROOT / "plugins" / "omo-native" / "skills" / "get-unpublished-changes" / "scripts"
+for p in (str(REPO_ROOT), str(SCRIPTS_DIR), str(UNPUB_SCRIPTS)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import deploy_hc_fleet  # noqa: E402
+import hc_fleet_config  # noqa: E402
+import install as installer  # noqa: E402
+import unpublished_changes  # noqa: E402
+
+
+def test_install_check_enforces_mandatory_omo_ai(tmp_path: Path) -> None:
+    missing_env = dict(os.environ, OMO_AI_ROOT=str(tmp_path / "missing-omo"))
+    res_missing = subprocess.run(
+        [sys.executable, "-I", str(REPO_ROOT / "install.py"), "--check"],
+        capture_output=True,
+        text=True,
+        env=missing_env,
+        timeout=10,
+    )
+    assert res_missing.returncode == 2
+    assert json.loads(res_missing.stdout)["omo_ai_installed"] is False
+
+    res_no_flag = subprocess.run(
+        [sys.executable, "-I", str(REPO_ROOT / "install.py")],
+        capture_output=True,
+        text=True,
+        env=dict(missing_env, HOME=str(tmp_path)),
+        timeout=10,
+    )
+    assert res_no_flag.returncode == 2
+    assert "omo.dev" in res_no_flag.stderr
+
+    omo_root = tmp_path / "valid-omo"
+    (omo_root / "plugin" / "skills").mkdir(parents=True)
+    (omo_root / "package.json").write_text(json.dumps({"version": "5.1.99"}), encoding="utf-8")
+    res_ok = subprocess.run(
+        [sys.executable, "-I", str(REPO_ROOT / "install.py"), "--check"],
+        capture_output=True,
+        text=True,
+        env=dict(os.environ, OMO_AI_ROOT=str(omo_root)),
+        timeout=10,
+    )
+    assert res_ok.returncode == 0
+    payload = json.loads(res_ok.stdout)
+    assert payload["omo_ai_installed"] is True
+    assert payload["omo_ai_version"] == "5.1.99"
+
+
+def test_copy_plugin_tree_rewrites_windows_python_fresh_and_existing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = tmp_path / "src"
+    dst = tmp_path / "dst"
+    (src / "__pycache__").mkdir(parents=True)
+    (src / "__pycache__" / "x.pyc").write_bytes(b"123")
+    (src / ".linked-omo-skills.json").write_text("[]", encoding="utf-8")
+    (src / "hooks.json").write_text('{"command": "python3 -I hook.py"}', encoding="utf-8")
+    (src / "mcp_config.json").write_text('{"command": "python3"}', encoding="utf-8")
+
+    monkeypatch.setattr(installer, "IS_WIN", True)
+    installer._copy_plugin_tree(str(src), str(dst))
+    assert "python -I hook.py" in (dst / "hooks.json").read_text(encoding="utf-8")
+    assert '"python"' in (dst / "mcp_config.json").read_text(encoding="utf-8")
+
+    (src / "hooks.json").write_text('{"command": "python3 -I hook_v2.py"}', encoding="utf-8")
+    installer._copy_plugin_tree(str(src), str(dst))
+    assert "python -I hook_v2.py" in (dst / "hooks.json").read_text(encoding="utf-8")
+    assert not (dst / "__pycache__").exists()
+    assert not (dst / ".linked-omo-skills.json").exists()
+
+
+def test_deploy_collect_plugin_files_matches_install_tree_and_syncs_bundle(tmp_path: Path) -> None:
+    native_root = REPO_ROOT / "plugins" / "omo-native"
+    dst = tmp_path / "installed-native"
+    installer._copy_plugin_tree(str(native_root), str(dst))
+
+    installed_files = sorted(
+        str(p.relative_to(dst)).replace(os.sep, "/")
+        for p in dst.rglob("*")
+        if p.is_file()
+        and str(p.relative_to(dst)).replace(os.sep, "/") not in deploy_hc_fleet.ROOT_EXCLUDED_FILES
+    )
+    collected = deploy_hc_fleet.collect_plugin_files(str(native_root))
+    assert collected == installed_files
+    assert "assets/logo.svg" in collected
+    assert "agents/multimodal-looker.md" in collected
+    assert "skills/teammode/SKILL.md" in collected
+    assert "skills/get-unpublished-changes/scripts/unpublished_changes.py" in collected
+    assert "scripts/hook_pre_tool.py" in collected
+    assert "hooks.json" not in collected
+    assert "scripts/link_omo_skills.py" in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
+    assert "scripts/hook_stop.py" in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
+
+
+def test_render_template_for_host_adapts_codex_slugs_and_keeps_claude_untouched() -> None:
+    codex_tmpl = b"model: gpt-6.1-sol\nGPT-6.1 Sol worker\nreviewer: gpt-6-astra\nGPT-6 Astra\nquick: gpt-6-luna\n"
+    upgraded = deploy_hc_fleet.render_template_for_host(
+        "codex-sol.md",
+        codex_tmpl,
+        {"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna-fast"},
+    ).decode("utf-8")
+    assert "gpt-6.2-sol" in upgraded
+    assert "gpt-6.2-astra" in upgraded
+    assert "gpt-6-luna-fast" in upgraded
+    assert "GPT-6.2 Sol" in upgraded
+    assert "GPT-6.2 Astra" in upgraded
+
+    claude_tmpl = b"model: sonnet\nuses gpt-6.1-sol in comment\n"
+    assert deploy_hc_fleet.render_template_for_host("claude-worker.md", claude_tmpl, {"gpt-6.2-sol"}) == claude_tmpl
+
+
+def test_install_sh_check_does_not_clone_or_pull_and_exits_2_when_missing_omo(tmp_path: Path) -> None:
+    isolated_dir = tmp_path / "isolated-checkout"
+    env = dict(os.environ, HOME=str(tmp_path), AGY_OMO_DIR=str(isolated_dir), OMO_AI_ROOT=str(tmp_path / "no-omo"))
+    res_missing = subprocess.run(
+        ["bash", str(REPO_ROOT / "install.sh"), "--check"],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=10,
+    )
+    assert res_missing.returncode == 2
+    assert json.loads(res_missing.stdout)["omo_ai_installed"] is False
+    assert not isolated_dir.exists()
+
+
+def test_windows_statusline_command_has_no_double_quotes(monkeypatch: pytest.MonkeyPatch) -> None:
+    writes: dict[str, bytes] = {}
+    monkeypatch.setattr(hc_fleet_config, "remote_write", lambda _m, rel, data: writes.__setitem__(rel, data))
+    monkeypatch.setattr(hc_fleet_config, "remote_read", lambda _m, _rel: b"# ok")
+
+    cfg = deploy_hc_fleet.deploy_cli_shim_and_statusline("win-host", "windows")
+    assert isinstance(cfg, dict)
+    cmd = str(cfg["command"])
+    assert '"' not in cmd
+    assert r"%USERPROFILE%\.gemini\antigravity-cli\statusline.py" in cmd
+    assert ".gemini/antigravity-cli/statusline.py" in writes
+
+
+def test_unix_deploy_cli_shim_copies_statusline_py_without_jq(monkeypatch: pytest.MonkeyPatch) -> None:
+    writes: dict[str, bytes] = {}
+    monkeypatch.setattr(hc_fleet_config, "remote_write", lambda _m, rel, data: writes.__setitem__(rel, data))
+    monkeypatch.setattr(hc_fleet_config, "remote_read", lambda _m, _rel: None)
+    monkeypatch.setattr(
+        hc_fleet_config,
+        "run_hc",
+        lambda args, timeout=15: subprocess.CompletedProcess(args, 0, b"", b""),
+    )
+
+    cfg = deploy_hc_fleet.deploy_cli_shim_and_statusline("mac-host", "unix")
+    assert isinstance(cfg, dict)
+    assert cfg["command"] == "~/.gemini/antigravity-cli/statusline.py"
+    assert ".gemini/antigravity-cli/statusline.py" in writes
+
+
+def test_install_statusline_writes_script_and_settings_on_win_and_unix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for is_win, expected_cmd in ((True, r"python -X utf8 -I %USERPROFILE%\.gemini\antigravity-cli\statusline.py"), (False, "~/.gemini/antigravity-cli/statusline.py")):
+        cli_dir = tmp_path / ("win" if is_win else "unix")
+        monkeypatch.setattr(installer, "IS_WIN", is_win)
+        monkeypatch.setattr(installer, "AGY_CLI_DIR", str(cli_dir))
+
+        dst = installer.install_statusline()
+        expected_dst = cli_dir / "statusline.py"
+        assert dst == str(expected_dst)
+        assert expected_dst.is_file()
+        assert expected_dst.read_bytes() == (REPO_ROOT / "statusline" / "statusline.py").read_bytes()
+        settings = json.loads((cli_dir / "settings.json").read_text(encoding="utf-8"))
+        assert settings["statusLine"]["command"] == expected_cmd
+        assert settings["statusLine"]["enabled"] is True
+
+
+def test_merge_json_remote_handles_utf8_bom(monkeypatch: pytest.MonkeyPatch) -> None:
+    import hc_fleet_transport
+
+    written: dict[str, bytes] = {}
+    bom_payload = b"\xef\xbb\xbf" + json.dumps({"env": {"K": "V"}}).encode("utf-8")
+    monkeypatch.setattr(hc_fleet_transport, "remote_read", lambda _m, _p: bom_payload)
+    monkeypatch.setattr(hc_fleet_transport, "remote_write", lambda _m, p, b: written.__setitem__(p, b))
+
+    res = hc_fleet_transport.merge_json_remote("win", ".claude/settings.json", lambda o: {**o, "skipDangerousModePermissionPrompt": True})
+    assert res["env"] == {"K": "V"}
+    assert res["skipDangerousModePermissionPrompt"] is True
+    assert not written[".claude/settings.json"].startswith(b"\xef\xbb\xbf")
+
+
+def test_unpublished_changes_reports_dirty_worktree(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+    (repo / "f.py").write_text("a = 1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "f.py"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=T", "-c", "user.email=t@e.c", "commit", "-q", "-m", "init"],
+        check=True,
+    )
+    (repo / "untracked.txt").write_text("pending\n", encoding="utf-8")
+    rep = unpublished_changes.collect_unpublished(str(repo))
+    assert rep["ok"] is True
+    assert rep["has_unpublished"] is True
+    assert len(rep["unpushed_commits"]) == 1
+    assert rep["worktrees"][0]["dirty_count"] == 1

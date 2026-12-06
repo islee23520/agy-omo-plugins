@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Static classification tables and agent taxonomies for OmO 5.1.99 -> `agy`."""
+from __future__ import annotations
+
+import sys
+from typing import Dict, Final, Tuple
+
+if sys.version_info >= (3, 8):
+    from typing import TypedDict
+else:  # pragma: no cover
+    from typing_extensions import TypedDict
+
+
+class CatalogEntry(TypedDict):
+    tier: str
+    nativeEquivalent: str
+    notes: str
+
+
+class PolicyOverride(TypedDict):
+    name: str
+    policy: str
+    reason: str
+
+
+def _e(tier: str, native_eq: str, notes: str) -> CatalogEntry:
+    return {"tier": tier, "nativeEquivalent": native_eq, "notes": notes}
+
+
+EXTENSION_CLASSIFICATION: Final[Dict[str, CatalogEntry]] = {
+    "omo.js": _e("native_direct", "omo-native + omo-bundle hooks/MCPs", "Core OmO harness mapped to agy plugins, hooks, and MCP servers"),
+    "omo-task.js": _e("native_direct", "invoke_subagent + run_workflow + omo_agents_sync.py", "Curated agents, categories, DAG/team orchestration"),
+    "omo-computer-use.js": _e("native_direct", "omo-native_computer MCP (computer_use_mcp.py)", "Senpi desktop engine MCP"),
+    "omo-computer-run-worker.mjs": _e("native_direct", "omo-native_computer MCP", "Desktop engine worker runtime"),
+    "omo-memory-memfs.js": _e("native_direct", "omo-bundle_omo-memory MCP (omo_memory_mcp.py)", "Git-backed persistent memfs"),
+    "omo-memory-commands.js": _e("native_direct", "omo-bundle_omo-memory + hook_pre_invoke.py", "Memory slash-command routing"),
+    "omo-memory-palace.js": _e("native_direct", "omo-bundle_omo-memory + palace_diff_render.py", "Memory block inspection & local HTML palace"),
+    "omo-memory-doctor.js": _e("native_direct", "omo_memory_status + doctor.py", "Memory repository diagnostics"),
+    "omo-recall-store.js": _e("native_direct", "omo-bundle_omo-memory", "Session recall & cross-session store"),
+    "omo-claim-receipt.js": _e("native_direct", "claim_receipt.py + ulw_loop.py record-evidence", "Verified check receipts & Stop gate"),
+    "omo-init-deep-advisor.js": _e("native_direct", "init_deep_advisor.py + init-deep skill", "Hierarchical AGENTS.md startup advisor"),
+    "omo-session-history.js": _e("native_direct", "omo-native_sessions MCP (sessions_mcp.py)", "Multi-harness transcript reader"),
+    "memory-run-supervisor.mjs": _e("native_direct", "dream / reflection / facts / kibitzer agents", "Background memory-lane supervision"),
+    "gateway-store-worker.mjs": _e("native_direct", "agy native model & MCP configuration", "Local gateway store worker"),
+    "dream-persona.md": _e("native_direct", "agents/dream.md", "Compiled directly to native agy subagent"),
+    "reflection-persona.md": _e("native_direct", "agents/reflection.md", "Compiled directly to native agy subagent"),
+    "facts-persona.md": _e("native_direct", "agents/facts.md", "Compiled directly to native agy subagent"),
+    "kibitzer-persona.md": _e("native_direct", "agents/kibitzer.md", "Compiled directly to native agy read-only subagent"),
+    "assets.generated.json": _e("native_direct", "omo-ai static asset table", "Internal OmO extension asset manifest"),
+    "CaseFolding.txt": _e("native_direct", "omo-ai Unicode case-folding table", "Internal OmO extension data"),
+    "loro_wasm_bg.wasm": _e("native_direct", "omo-ai CRDT WASM asset", "Internal OmO extension binary"),
+    "quickjs.wasm": _e("native_direct", "bun / python3 / omowright_run.mjs", "Internal JS sandbox binary"),
+    "omo-thread-client.js": _e("service_reimplemented", "omo-native_relay MCP (relay_core.py / relay_mcp.py)", "Re-implemented over hc / doriface-host mesh"),
+    "omo-member.js": _e("service_reimplemented", "omo-native_relay MCP + invoke_subagent / send_message", "Cross-thread member messaging mapped to hc & agy subagents"),
+    "omo-desktop-toolkit.js": _e("service_reimplemented", "omo-native_visualize MCP (visualize_mcp.py)", "Self-contained HTML lint + preview + browser capture"),
+    "omo-side-panel.js": _e("service_reimplemented", "palace_diff_render.py + omo-native_visualize MCP", "Diff & inline HTML review surfaces"),
+    "omo-device-account.js": _e("cloud_only_classified", "agy + official codex/claude CLIs + hc mesh", "OmO cloud account auth; intentionally not proxied"),
+    "omo-device-service.js": _e("cloud_only_classified", "doriface-host (hc) mesh daemon", "OmO proprietary device daemon replaced by hc"),
+    "omo-memory-sync.js": _e("cloud_only_classified", "omo-bundle_omo-memory git auto-commit", "OmO cloud memory sync replaced by local git memory"),
+    "omo-memory-sync-rpc.js": _e("cloud_only_classified", "omo-bundle_omo-memory MCP", "OmO cloud memory RPC replaced by local git memory"),
+    "omo-telemetry-otlp.js": _e("cloud_only_classified", "disabled (telemetry.enabled: false)", "OmO OTLP telemetry excluded"),
+    "omo-telemetry-posthog.js": _e("cloud_only_classified", "disabled (telemetry.enabled: false)", "OmO PostHog telemetry excluded"),
+    "omo-telemetry-recovery.js": _e("cloud_only_classified", "disabled (telemetry.enabled: false)", "OmO telemetry recovery excluded"),
+    "omo-feedback.js": _e("cloud_only_classified", "agy-omo doctor", "OmO cloud feedback endpoint excluded"),
+    "omo-wake.js": _e("cloud_only_classified", "hc run --bg persistent lanes", "OmO cloud wake replaced by hc persistent terminals"),
+    "omo-onboarding-scan.js": _e("cloud_only_classified", "agy-omo status / probe / doctor", "Local harness readiness probing replaces cloud onboarding scan"),
+}
+
+RUNTIME_CLASSIFICATION: Final[Dict[str, CatalogEntry]] = {
+    "agent-toolkit-sdk": _e("native_direct", "ulw_loop.py + omo_ledger.py", "Durable goal loop and revision ledger"),
+    "ast-grep-mcp": _e("native_direct", "omo-bundle_ast-grep MCP (ast_grep_mcp.py)", "Backed by omo-ai runtime ast-grep-mcp/cli.js"),
+    "category-coverage": _e("native_direct", "agent_routing.py + external_agents.py route", "Host-resolved OmO category/model routing"),
+    "dag": _e("native_direct", "run_workflow + dag_store.py (agy-dag)", "Dependency-ordered DAG orchestration"),
+    "lsp-daemon": _e("native_direct", "omo-native_lsp MCP (lsp_mcp.py)", "Backed by omo-ai runtime lsp-daemon"),
+    "task-config": _e("native_direct", "agent_routing.py + ~/.omo/omo.jsonc", "Category/concurrency routing configuration"),
+    "bunshin-ts": _e("service_reimplemented", "omo-native_relay MCP (relay_core.py / relay_mcp.py)", "Fleet machine execution & file ops via hc mesh"),
+    "thread-sdk": _e("service_reimplemented", "omo-native_relay MCP (relay_thread_* tools)", "Persistent cross-machine terminal lanes via hc"),
+    "omo-sdk": _e("cloud_only_classified", "agy CLI + codex + claude + hc", "OmO cloud custody/sign-in SDK; not proxied"),
+}
+
+SKILL_CLASSIFICATION: Final[Dict[str, CatalogEntry]] = {
+    "omo-relay": _e("service_reimplemented", "omo-native_relay MCP + omo-relay-native skill", "Re-implemented natively over hc mesh"),
+    "visualize": _e("service_reimplemented", "omo-native_visualize MCP (visualize_lint / render / open)", "Re-implemented locally with draft-guard & no-network check"),
+    "onboarding": _e("cloud_only_classified", "agy-omo status / doctor", "OmO TUI onboarding"),
+    "give-me-tips": _e("cloud_only_classified", "agy-omo doctor / harness", "OmO TUI tips"),
+    "x-search": _e("cloud_only_classified", "search_web", "Conditional xAI X/Twitter search"),
+    "ultimate-browsing": _e("policy_restricted", "omo-bundle_bsk (focused: false) + bsk_assist", "WAF/CAPTCHA bypass disabled by ToS & safety policy"),
+}
+
+CURATED_AGENT_NAMES: Final[Tuple[str, ...]] = (
+    "explore",
+    "librarian",
+    "plan-consultant",
+    "plan-reviewer",
+    "omo-native-code-reviewer",
+    "omo-native-gate-reviewer",
+    "omo-native-qa-executor",
+)
+
+CATEGORY_AGENT_NAMES: Final[Tuple[str, ...]] = (
+    "ultrabrain",
+    "deep-high",
+    "deep-low",
+    "architect",
+    "visual-engineering",
+    "artistry",
+    "writing",
+    "unspecified-high",
+    "unspecified-low",
+    "quick",
+)
+
+MEMORY_PERSONA_NAMES: Final[Tuple[str, ...]] = ("dream", "reflection", "facts", "kibitzer")
+CROSS_HARNESS_AGENT_NAMES: Final[Tuple[str, ...]] = (
+    "codex-worker",
+    "codex-reviewer",
+    "claude-worker",
+    "claude-architect",
+    "claude-reviewer",
+)
+ALIAS_AGENT_NAMES: Final[Tuple[str, ...]] = ("gate-reviewer", "qa-executor", "deep-worker", "quick-worker")
+UTILITY_AGENT_NAMES: Final[Tuple[str, ...]] = ("multimodal-looker",)
+ORCHESTRATOR_AGENT_NAMES: Final[Tuple[str, ...]] = ("omo-orchestrator",)
+
+AGENT_ALIASES: Final[Dict[str, str]] = {
+    "omo-senpi-code-reviewer": "omo-native-code-reviewer",
+    "omo-senpi-gate-reviewer": "omo-native-gate-reviewer",
+    "omo-senpi-qa-executor": "omo-native-qa-executor",
+}
+
+POLICY_OVERRIDES: Final[Tuple[PolicyOverride, ...]] = (
+    {
+        "name": "ultimate-browsing",
+        "policy": "policy_restricted",
+        "reason": "WAF/anti-bot/CAPTCHA bypass and cloak profiles are prohibited; use omo-bundle_bsk (focused: false) + bsk_assist human handoff.",
+    },
+    {
+        "name": "no-subordinate-agy-under-hc",
+        "policy": "policy_restricted",
+        "reason": "agy stays top-level Orchestrator only; subordinate workers/reviewers run on codex/claude unless allowAgyOrchestrator=true with orchestratorReason.",
+    },
+)

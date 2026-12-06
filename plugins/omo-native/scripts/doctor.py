@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Cross-platform health check for omo-native, omo-bundle, Antigravity settings, and hc templates."""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from typing import Dict, Final, List, Optional, Tuple, Union
+
+if sys.version_info >= (3, 8):
+    from typing import TypedDict
+else:  # pragma: no cover
+    from typing_extensions import TypedDict
+
+HOME: Final[str] = os.path.expanduser("~")
+IS_WIN: Final[bool] = os.name == "nt"
+PLUGIN_ROOT: Final[str] = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OMO_BUNDLE_ROOT: Final[str] = os.path.join(HOME, ".gemini", "config", "plugins", "omo-bundle")
+
+REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
+    "dag_store",
+    "ulw_loop",
+    "omo_ledger",
+    "omo_state_resume",
+    "agent_cache",
+    "harness_probe",
+    "agent_routing",
+    "hc_lanes",
+    "external_agents",
+    "external_agents_mcp",
+    "agy_omo",
+    "omo_sync_audit",
+    "omo_sync",
+    "engine_installer",
+    "computer_use_mcp",
+    "omo_catalog_data",
+    "omo_harness_catalog",
+    "omo_js_extract",
+    "agent_frontmatter",
+    "omo_agent_specs",
+    "omo_agents_sync",
+    "relay_core",
+    "relay_mcp",
+    "visualize_mcp",
+    "palace_diff_render",
+    "hook_state",
+    "shell_safety",
+    "surface_guards",
+    "claim_receipt",
+    "init_deep_advisor",
+    "prompt_router",
+    "skill_resolver",
+    "hook_session_start",
+    "hook_pre_tool",
+    "hook_post_tool",
+    "hook_pre_invoke",
+    "hook_stop",
+    "hot_reload_lanes",
+    "hc_fleet_transport",
+    "hc_fleet_config",
+    "deploy_hc_fleet",
+)
+
+
+class JsonObj(TypedDict, total=False):
+    name: str
+    version: str
+    model: str
+    mcpServers: Dict[str, Dict[str, str]]
+    plugins: Dict[str, Dict[str, bool]]
+
+
+def read_json(path: str) -> Optional[JsonObj]:
+    """Read a JSON object file, returning `None` on missing or invalid JSON."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            loaded = json.load(f)
+        return loaded if isinstance(loaded, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def find_bin(name: str) -> Optional[str]:
+    """Locate a CLI executable across standard user/system directories."""
+    candidates = [name + ".exe", name + ".cmd", name] if IS_WIN else [name]
+    extra_dirs = (
+        [os.path.join(HOME, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"]
+        if not IS_WIN
+        else [os.path.join(HOME, ".local", "bin"), os.path.join(HOME, "AppData", "Local", "Microsoft", "WinGet", "Links")]
+    )
+    for c in candidates:
+        found = shutil.which(c)
+        if found:
+            return found
+        for d in extra_dirs:
+            p = os.path.join(d, c)
+            if os.path.isfile(p):
+                return p
+    return None
+
+
+def _probe_omo_modules(scripts_dir: str, agents_dir: str) -> Dict[str, Union[Optional[str], bool, List[str], Dict[str, str]]]:
+    sys.path.insert(0, scripts_dir)
+    desktop_engine: Optional[str] = None
+    desktop_ver: Optional[str] = None
+    adapter_status: Optional[str] = None
+    omo_ai_ver: Optional[str] = None
+    engine_matches = False
+    audit_ok = False
+    fm_errors: List[str] = []
+
+    try:
+        import computer_use_mcp
+
+        desktop_engine = computer_use_mcp.find_engine()
+        desktop_ver = computer_use_mcp.installed_engine_version()
+    except (ImportError, OSError):
+        desktop_engine = None
+    try:
+        import omo_sync
+
+        aa = omo_sync.audit_adapters()
+        adapter_status = str(aa.get("status") or "")
+        omo_ai_ver = aa.get("installed_version")
+        engine_matches = bool(aa.get("engine_matches_omo"))
+    except (ImportError, OSError, json.JSONDecodeError):
+        adapter_status = None
+    try:
+        import omo_agents_sync
+
+        ag = omo_agents_sync.audit_agents(agents_dir=agents_dir)
+        audit_ok = bool(ag.get("ok"))
+        fm_errors = list(ag.get("frontmatter_errors") or [])
+    except (ImportError, OSError, json.JSONDecodeError):
+        audit_ok = False
+
+    return {
+        "desktop_engine": desktop_engine,
+        "desktop_engine_version": desktop_ver,
+        "adapter_status": adapter_status,
+        "omo_ai_version": omo_ai_ver,
+        "engine_matches_omo": engine_matches,
+        "agents_audit_ok": audit_ok,
+        "agents_invalid_tools": fm_errors,
+    }
+
+
+def main() -> int:
+    """Emit JSON diagnostics covering plugins, MCP servers, adapters, and CLI binaries."""
+    plugin = read_json(os.path.join(PLUGIN_ROOT, "plugin.json")) or {}
+    mcp = read_json(os.path.join(PLUGIN_ROOT, "mcp_config.json")) or {}
+    bundle_mcp = read_json(os.path.join(OMO_BUNDLE_ROOT, "mcp_config.json")) or {}
+    hooks = read_json(os.path.join(PLUGIN_ROOT, "hooks.json")) or {}
+
+    agents_dir = os.path.join(PLUGIN_ROOT, "agents")
+    agents = sorted(os.path.splitext(f)[0] for f in (os.listdir(agents_dir) if os.path.isdir(agents_dir) else []) if f.endswith(".md"))
+    skills_dir = os.path.join(PLUGIN_ROOT, "skills")
+    skills = sorted(d for d in (os.listdir(skills_dir) if os.path.isdir(skills_dir) else []) if os.path.isfile(os.path.join(skills_dir, d, "SKILL.md")))
+    scripts_dir = os.path.join(PLUGIN_ROOT, "scripts")
+    scripts_status = {name: os.path.isfile(os.path.join(scripts_dir, f"{name}.py")) for name in REQUIRED_SCRIPTS}
+
+    own_mcps_raw = mcp.get("mcpServers")
+    own_mcps = sorted(own_mcps_raw.keys()) if isinstance(own_mcps_raw, dict) else []
+    bundle_mcps_raw = bundle_mcp.get("mcpServers")
+    bundle_mcps = sorted(bundle_mcps_raw.keys()) if isinstance(bundle_mcps_raw, dict) else []
+
+    settings = read_json(os.path.join(HOME, ".gemini", "antigravity-cli", "settings.json")) or {}
+    cfg = read_json(os.path.join(HOME, ".gemini", "config", "config.json")) or {}
+    tmpl_dir = (
+        os.path.join(os.environ.get("APPDATA") or os.path.join(HOME, "AppData", "Roaming"), "herdr-core", "templates")
+        if IS_WIN
+        else os.path.join(HOME, ".config", "herdr-core", "templates")
+    )
+    hc_templates = sorted(os.path.splitext(f)[0] for f in (os.listdir(tmpl_dir) if os.path.isdir(tmpl_dir) else []) if f.endswith(".md"))
+    omo_root = os.path.join(HOME, ".bun", "install", "global", "node_modules", "omo-ai", "plugin")
+
+    probed = _probe_omo_modules(scripts_dir, agents_dir)
+    ext_harnesses: Optional[str] = None
+    try:
+        import external_agents
+
+        ext_harnesses = str(len((external_agents.discover(include_remote=False).get("local") or {}).keys()))
+    except (ImportError, OSError, subprocess.SubprocessError):
+        ext_harnesses = None
+
+    plugins_cfg = cfg.get("plugins")
+    swarm_cfg = plugins_cfg.get("swarm") if isinstance(plugins_cfg, dict) else None
+    report = {
+        "host": platform.node(),
+        "os": platform.system(),
+        "plugin_name": plugin.get("name"),
+        "plugin_version": plugin.get("version"),
+        "logo_present": os.path.isfile(os.path.join(PLUGIN_ROOT, "assets", "logo.svg")),
+        "agents_count": len(agents),
+        "agents": agents,
+        "main_agents": [a for a in agents if a == "omo-orchestrator"],
+        "subagents_count": len([a for a in agents if a != "omo-orchestrator"]),
+        "skills": skills,
+        "skills_count": len(skills),
+        "agents_audit_ok": probed["agents_audit_ok"],
+        "agents_invalid_tools": probed["agents_invalid_tools"],
+        "mcp_servers": own_mcps,
+        "omo_bundle_mcp_servers": bundle_mcps,
+        "combined_mcp_servers": sorted(set(own_mcps) | set(bundle_mcps)),
+        "hooks_count": len(hooks),
+        "scripts": scripts_status,
+        "missing_scripts": [k for k, ok in scripts_status.items() if not ok],
+        "external_harnesses_count": ext_harnesses,
+        "settings_model": settings.get("model"),
+        "swarm_enabled": isinstance(swarm_cfg, dict) and swarm_cfg.get("enabled") is True,
+        "hc_templates_dir": tmpl_dir,
+        "hc_templates": hc_templates,
+        "omo_builtins": {
+            "omo_ai_version": probed["omo_ai_version"],
+            "senpi_desktop_engine": probed["desktop_engine"],
+            "senpi_desktop_engine_version": probed["desktop_engine_version"],
+            "engine_matches_omo": probed["engine_matches_omo"],
+            "adapter_status": probed["adapter_status"],
+            "ast_grep_cli": os.path.isfile(os.path.join(omo_root, "runtime", "ast-grep-mcp", "cli.js")),
+            "lsp_daemon_cli": os.path.isfile(os.path.join(omo_root, "runtime", "lsp-daemon", "dist", "cli.js")),
+            "sessions_cli": os.path.isfile(os.path.join(omo_root, "skills", "coding-agent-sessions", "scripts", "cli.ts")),
+            "omowright_mjs": os.path.isfile(os.path.join(omo_root, "skills", "browser", "scripts", "omowright.mjs")),
+        },
+        "cli_tools": {
+            "agy": find_bin("agy"),
+            "codex": find_bin("codex"),
+            "hc": find_bin("hc"),
+            "bsk": find_bin("bsk"),
+            "omo_skills_dir": os.path.isdir(os.path.join(omo_root, "skills")),
+        },
+    }
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 0 if not report["missing_scripts"] and not probed["agents_invalid_tools"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

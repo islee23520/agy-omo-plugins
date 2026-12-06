@@ -1,0 +1,68 @@
+# OmO Native Rules for Antigravity (`agy`)
+
+## OmO / Senpi → Antigravity (`agy`) Native Tool Mapping
+Bundled OmO skills (from `omo-bundle`) reference OmO/Senpi tools or SDKs that do not exist in `agy`. Always translate them to native `agy` tools and `omo-native` equivalents:
+
+| OmO / Senpi reference | `agy` native tool / `omo-native` equivalent |
+|---|---|
+| `omo-orchestrator` (top-level OmO session) | Native `mainAgent: true` `omo-orchestrator` (`agy --agent omo-orchestrator` or `agy-omo --omo-orchestrator`) |
+| `task(subagent_type="explore" \| "librarian" \| "plan-consultant" \| "plan-reviewer")` | `invoke_subagent(TypeName="explore" \| "librarian" \| "plan-consultant" \| "plan-reviewer")` or `omo-native_agents` `run(category=...)` |
+| `task(subagent_type="omo-native-code-reviewer" \| "omo-native-gate-reviewer" \| "omo-native-qa-executor")` *(or legacy `omo-senpi-*`)* | `invoke_subagent(TypeName="omo-native-code-reviewer" \| "omo-native-gate-reviewer" \| "omo-native-qa-executor")` *(aliases: `gate-reviewer`, `qa-executor`)* or `codex-reviewer` / `claude-reviewer` |
+| `task(category="<any of the 10 OmO categories>")` | Native `agy` category subagents (`ultrabrain`, `deep-high`, `deep-low`, `architect`, `visual-engineering`, `artistry`, `writing`, `unspecified-high`, `unspecified-low`, `quick`) OR `omo-native_agents` `run(category=...)` |
+| Memory personas (`dream`, `reflection`, `facts`, `kibitzer`) & Media Distiller | Native `agy` subagents (`dream`, `reflection`, `facts`, `kibitzer`, `multimodal-looker` — read-only context-firewall media distiller) |
+| `task_send` / `task_cancel` | `send_message` / `manage_subagents` |
+| `workflow` / `OMO_DAG_SDK_ROOT` / `mass-ulw` | `run_workflow` + `~/.gemini/config/plugins/omo-native/scripts/dag_store.py` (`agy-dag` skill) |
+| `agentToolkit` / `OMO_AGENT_TOOLKIT_SDK_ROOT` / `ulw-loop` | `~/.gemini/config/plugins/omo-native/scripts/ulw_loop.py` + `update_steps` (`agy-goal-loop` skill) |
+| `.omo/boulder.json` / `.omo/ulw-execute/ledger.jsonl` | `~/.gemini/config/plugins/omo-native/scripts/omo_ledger.py` (`omo-ledger` skill) |
+| `todo` (Senpi) | `update_steps` |
+| `ask_user_question` / `request_user_input` | `ask_question` |
+| `team_create` | Parallel `invoke_subagent(..., Workspace="branch")` (or `swarm` ONLY when user explicitly invoked `/swarm`) |
+| `tool.monitor` / background waits | Background `run_command` notifications or `schedule` (never `sleep`/poll) |
+| `eval` JS cell | `run_command` (`bun -e` / `python3 -c` / `omowright_run.mjs eval`) or parallel tool calls; `run_workflow` for agent orchestration |
+| `lsp_*` / `sessions_*` / `desktop_*` | `omo-native_lsp` / `omo-native_sessions` / `omo-native_computer` MCPs |
+| `context7` / `grep_app` | `omo-native_context7` / `omo-native_grep_app` MCPs |
+| `codex` / `claude` / cross-model subagent | `invoke_subagent(TypeName="codex-worker" \| "codex-reviewer" \| "claude-worker" \| "claude-architect" \| "claude-reviewer")` or `omo-native_agents` MCP (`cross-agent` skill) |
+| `bsk_*` / `ast-grep` | `omo-bundle_bsk` / `omo-bundle_ast-grep` MCPs |
+| `omo-relay` (`bunshin-ts` / `thread-sdk`) | `omo-native_relay` MCP (`relay_list_machines`, `relay_shell`, `relay_fanout`, `relay_read_file`, `relay_write_file`, `relay_edit_file`, `relay_grep`, `relay_thread_*`) over `hc` (`omo-relay-native` skill) |
+| `visualize` (`show_html_page` / `desktop_html_preview`) | `omo-native_visualize` MCP (`visualize_lint`, `visualize_render`, `visualize_open`) & `palace_diff_render.py` (`/palace`, `/side-panel-diff`) |
+
+## OmO 5.1.99 Service Classification Policy (`omo_harness_catalog.py`)
+Every `omo-ai` extension, runtime, skill, and agent is audited (`agy-omo harness` / `harness_catalog` MCP tool) into 4 tiers:
+1. **`native_direct`**: 32 native `agy` agents (`omo-orchestrator` + 7 curated + 10 category + 4 memory personas + 5 cross-harness + 4 aliases + `multimodal-looker`), 14 native skills, `omo-native_lsp`, `omo-native_computer`, `omo-native_sessions`, `omo-bundle_ast-grep`, `omo-bundle_omo-memory`, `ulw_loop.py`, `dag_store.py`, `omo_ledger.py`, `claim_receipt.py`, `init_deep_advisor.py`, `surface_guards.py`, `prompt_router.py`, `skill_resolver.py`.
+2. **`service_reimplemented`**: `omo-relay` (`bunshin-ts` / `thread-sdk` / `omo-thread-client.js` / `omo-member.js`) -> `omo-native_relay` MCP over `hc`; `visualize` (`omo-desktop-toolkit.js` / `omo-side-panel.js`) -> `omo-native_visualize` MCP + `palace_diff_render.py` locally.
+3. **`cloud_only_classified`**: `omo-device-account.js`, `omo-device-service.js`, `omo-sdk`, `omo-memory-sync*.js`, `omo-telemetry-*.js`, `omo-feedback.js`, `omo-wake.js`, `omo-onboarding-scan.js` -> replaced by local `agy`/`codex`/`claude`/`hc`/local git memory; never proxied.
+4. **`policy_restricted`**: `ultimate-browsing` (WAF/CAPTCHA bypass prohibited; redirected to `browser`).
+
+## Core Operational Discipline (Anti-Duplication, Refusal is Final, 4-Phase Verification)
+- **Anti-Duplication**: Search existing helpers, base classes, and `omo_catalog_data`/`surface_guards` before writing new abstractions; share helpers cleanly.
+- **Refusal is Final**: If a provider refusal or hard access/ToS boundary blocks an operation, stop cleanly and report the exact block — never retry circumvention.
+- **4-Phase Verification Protocol & `claim-receipt`**:
+  1. Read before writing (`WriteExistingFileGuard`: read target files with `read_file` before `write_file` overwrites; isolate heavy media inspection in `multimodal-looker`).
+  2. Never run destructive `rm -rf`/`mkfs`/force-push-to-main (`DestructiveCommandGuard`); verify failed edits via `read_file` before retrying (`EditErrorRecoveryGuard`).
+  3. Inspect modified files on disk and verify real runtime behavior (`hook_post_tool.py` + `SubagentVerificationGuard`).
+  4. Never claim tests/lint/typecheck/build passed without an observed passing run after your latest edit (`claim_receipt.py` audits `NO_TOOL_CALL` stops and injects `<claim-receipt>` once if unsupported).
+
+## `ulw` / `ultrawork` Multi-Turn Goal Loop & Auto-Resume Directive
+- When the user invokes `ulw`, `ultrawork`, or `ulw-loop`, register the session's Goal immediately with `~/.gemini/config/plugins/omo-native/scripts/ulw_loop.py create-goals --session "<conversationId>"` (using the `conversationId` injected by `omo-native`'s PreInvocation hook).
+- `omo-native`'s `Stop` hook automatically drives multi-turn Goal execution without needing `/goal`, continuing as long as goals make progress and stopping cleanly once checkpointed complete (`checkpoint --status complete`) or paused (`stop --status paused`), and runs `claim_receipt` checks on final `NO_TOOL_CALL` stops.
+- `omo-native`'s `SessionStart` and `PreInvocation` hooks automatically mount `/<skill>`/`$<skill>` invocations, route all `omo.dev` slash commands (`/memory`, `/palace`, `/side-panel-diff`, `/tasks`, `/remote`, etc.), check `.omo/` resume state, and suggest `/init-deep` once per non-trivial git repository lacking `AGENTS.md`.
+
+## Cross-Harness Subagent & `hc` Orchestration Policy (`agy` = Orchestrator Only)
+- **3-Tier Architecture**:
+  1. **Top-Level Orchestrator (`agy` / Antigravity)**: The primary interactive `agy` session plans, coordinates, verifies on disk, and owns user communication.
+  2. **Subordinate Workers, Reviewers & Specialists (`codex` + `claude` ONLY)**: Delegate sub-tasks to **Codex** (`codex exec`) or **Claude Code** (`claude -p`) via `omo-native_agents` (`route` / `run` / `hc_launch`) or `codex-worker`, `codex-reviewer`, `claude-worker`, `claude-architect`, `claude-reviewer`. Lightweight read-only `explore`/`librarian`/`multimodal-looker` and MCP-bound `qa-executor` may run natively in-process when faster.
+  3. **No Subordinate `agy` under `hc` (Multi-Lane Exception Only)**: Do **NOT** launch `agy-orch` or `agy-neon` under `hc` for routine worker, review, or research tasks (`hc_launch` blocks it by default). Multi-lane `agy` under `hc` is permitted **ONLY** when an independent epic, repository, or worktree genuinely requires its own persistent multi-turn Orchestrator (`allowAgyOrchestrator=true` + explicit `orchestratorReason`).
+- **OmO 5.1.99 Category → Codex / Claude Routing (`fallback="cross"`, never silent `agy`)**:
+  - **Codex Primary** (host-resolved from `~/.codex/models_cache.json`): `ultrabrain` (`astra/max`), `deep-high` (`astra/high`), `deep-low` (`sol/medium`), `gate-reviewer` (`astra/high`), `plan-reviewer` (`astra/xhigh`), `quick` (`luna/low`), `explore`/`librarian` (`luna/low`).
+  - **Claude Primary**: `architect` & `plan-consultant` (`opus/high`), `unspecified-high` (`opus/medium`), `visual-engineering` & `artistry` (`opus/high`), `unspecified-low` (`sonnet/medium`), `writing` (`sonnet/low`), `multimodal-looker` (`sonnet/medium`).
+  - **Cross-Fallback (`codex ↔ claude` + `agy` 3P Claude Quota)**: On hosts without `codex`, `fallback="cross"` automatically routes to `claude`; when `claude` CLI is unavailable, `fallback="cross"` automatically falls back to **`agy -p` using Antigravity's 3P Claude quota** (`claude-opus-5-5-*` / `claude-sonnet-5-5-*`).
+- **Startup Agent Matrix & Interactive OmO Update Hook**:
+  - `SessionStart` injects `[omo-native agent-matrix]` with detected usability (`codex`, `claude`, `agy` 3P Claude, `hc`, `omo.dev`).
+  - Whenever `SessionStart` injects `[omo-native omo-update-prompt]` or `[omo-native omo-required]` in an interactive session, ask the user via `ask_question` before proceeding whether to auto-update `omo-ai` (local / fleet / skip).
+- **Safety**: Invoke only unmodified official CLIs (`codex exec`, `claude -p`, `hc run --bg`); never extract/inject OAuth tokens or proxy consumer credentials.
+
+## ToS & Safety Overrides
+- **Never use `ultimate-browsing`**, `connectCloakProfile()`, `extract_cookies.py`, or any WAF/anti-bot/CAPTCHA bypass. For sites requiring the user's login, use `omo-bundle_bsk` (`focused: false`) and `bsk_assist` human handoff for login/OTP/CAPTCHA.
+- **Never extract passwords, cookies, or tokens** from a page, and never clear the user's browser profile data. Always stop browser sessions when done.
+- **Use native `omo-native_relay` & `omo-native_visualize` instead of OmO-cloud/desktop RPCs**: Never require `OMO_BUNSHIN_TS_SDK_ROOT`, OmO cloud device-account sync, or OmO Desktop-only `show_html_page` / `desktop_html_preview` RPCs; use `omo-native_relay` over `hc` and `omo-native_visualize` locally.
+- Do not add `Co-Authored-By` trailers to git commits unless explicitly requested. Base all completion claims strictly on observed tool/command outputs.

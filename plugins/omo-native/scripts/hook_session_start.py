@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""SessionStart hook for `omo-native`:
+1. Automatic `.omo/` resume (`ulw-loop` & `boulder.json`).
+2. Startup external-agent usability detection (`[omo-native agent-matrix]`).
+3. Live `omo-ai` version & adapter check with interactive `ask_question` upgrade directive.
+4. One-time per-repo `/init-deep` advisor (`[omo-native init-deep-advisor]`).
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from typing import Final, List, Optional
+
+SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
+PLUGIN_ROOT: Final[str] = os.path.dirname(SCRIPT_DIR)
+IS_WIN: Final[bool] = os.name == "nt"
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+import hook_state  # noqa: E402
+import init_deep_advisor  # noqa: E402
+import omo_state_resume as resume  # noqa: E402
+
+
+def _script_cmd(script_name: str, args: str = "") -> str:
+    suffix = f" {args}" if args else ""
+    if IS_WIN:
+        return f'python -I "%USERPROFILE%\\.gemini\\config\\plugins\\omo-native\\scripts\\{script_name}"{suffix}'
+    return f"python3 -I ~/.gemini/config/plugins/omo-native/scripts/{script_name}{suffix}"
+
+
+def _read_cached_latest(cache_path: str) -> Optional[str]:
+    try:
+        with open(cache_path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return None
+    if isinstance(data, dict):
+        ver = data.get("latest_version")
+        return ver.strip() if isinstance(ver, str) and ver.strip() else None
+    return None
+
+
+def _build_agent_matrix_message() -> str:
+    try:
+        import external_agents as ea
+
+        harnesses = ea.probe_harnesses(live_check=False)
+    except (ImportError, OSError, subprocess.SubprocessError) as exc:
+        sys.stderr.write(f"[omo-native] agent-matrix probe skipped: {exc}\n")
+        return ""
+
+    omo = harnesses.get("omo") or {}
+    codex = harnesses.get("codex") or {}
+    claude = harnesses.get("claude") or {}
+    agy = harnesses.get("agy") or {}
+    hc = harnesses.get("hc") or {}
+
+    codex_models = codex.get("models")
+    m = codex_models if isinstance(codex_models, dict) else {}
+    codex_desc = (
+        f"usable ({m.get('astra', '?')}, {m.get('sol', '?')}, {m.get('luna', '?')})"
+        if codex.get("usable")
+        else f"unavailable ({codex.get('reason') or 'missing'})"
+    )
+    claude_desc = "usable (opus/sonnet/haiku)" if claude.get("usable") else f"unavailable ({claude.get('reason') or 'missing'})"
+    agy_desc = "usable (3P Claude quota: claude-opus-5-5-*, claude-sonnet-5-5-*)" if agy.get("usable") else f"unavailable ({agy.get('reason') or 'missing'})"
+    templates = hc.get("templates")
+    hc_desc = f"usable ({len(templates) if isinstance(templates, list) else 0} templates)" if hc.get("usable") else "unavailable"
+    omo_desc = f"installed ({omo.get('version')})" if omo.get("usable") else "MISSING (omo.dev required)"
+
+    return (
+        "[omo-native agent-matrix] Detected external agent readiness on this machine:\n"
+        f"- omo.dev (`omo-ai`): {omo_desc}\n"
+        f"- `codex`: {codex_desc}\n"
+        f"- `claude`: {claude_desc}\n"
+        f"- `agy` 3P Claude fallback: {agy_desc}\n"
+        f"- `hc`: {hc_desc}\n"
+        "Use `omo-native_agents` (`route` / `run` / `hc_launch`) or `invoke_subagent` (`codex-worker`, `codex-reviewer`, `claude-worker`, `claude-architect`, `claude-reviewer`) to delegate sub-tasks automatically using the usable tools above."
+    )
+
+
+def _run_omo_startup_check() -> str:
+    try:
+        import omo_sync
+
+        latest_ver = omo_sync.fetch_latest_npm_version(timeout=2.0) or _read_cached_latest(omo_sync.CACHE_PATH)
+        audit = omo_sync.audit_adapters(latest_version=latest_ver)
+    except (ImportError, OSError, subprocess.SubprocessError, ValueError) as exc:
+        sys.stderr.write(f"[omo-native] omo startup audit skipped: {exc}\n")
+        return ""
+
+    try:
+        omo_sync.write_cache(audit, latest_ver)
+    except OSError as exc:
+        sys.stderr.write(f"[omo-native] warning: failed to update omo-sync cache: {exc}\n")
+
+    installed_ver = audit.get("installed_version")
+    upgrade_cmd = _script_cmd("omo_sync.py", "--upgrade")
+    sync_cmd = _script_cmd("omo_sync.py", "--sync")
+    fleet_cmd = _script_cmd("deploy_hc_fleet.py", "--upgrade-omo --hot-reload-lanes")
+    check_cmd = _script_cmd("omo_sync.py", "--check")
+
+    if not installed_ver:
+        return (
+            "[omo-native omo-required] `omo.dev` (`omo-ai`) is NOT installed on this machine, and this plugin suite depends on `omo-ai`.\n"
+            f"- In an interactive session, inform the user and use `ask_question` to ask whether to install `omo.dev` (`bun add -g omo-ai`) and run `{sync_cmd}` right now."
+        )
+
+    alerts: List[str] = []
+    needs_upgrade = bool(latest_ver and installed_ver != latest_ver)
+    if needs_upgrade:
+        alerts.append(f"`omo-ai` update available ({installed_ver} -> {latest_ver})")
+    if not audit.get("engine_matches_omo"):
+        eng_ver = audit.get("engine_version") or "missing"
+        alerts.append(f"`senpi-desktop-engine` ({eng_ver}) trails `omo-ai` ({installed_ver})")
+
+    drift_details: List[str] = []
+    for key in ("broken_adapters", "new_runtimes", "removed_runtimes", "unlinked_skills"):
+        items = audit.get(key)
+        if isinstance(items, list) and items:
+            drift_details.append(f"{key}=" + ",".join(str(x) for x in items))
+    if drift_details:
+        alerts.append("adapter drift (" + "; ".join(drift_details) + ")")
+    if not alerts:
+        return ""
+
+    summary = "; ".join(alerts)
+    if needs_upgrade:
+        return (
+            f"[omo-native omo-update-prompt] Startup check detected: {summary}.\n"
+            "ACTION REQUIRED (interactive sessions — skip only if running headless `-p` without user interaction): "
+            "Before or alongside starting the user's request on this first turn, call `ask_question` to ask whether to auto-update OmO now with these options:\n"
+            f"1. `(Recommended) 지금 이 머신 OmO 자동 업데이트` -> run `{upgrade_cmd}`\n"
+            f"2. `이 머신 + 연결된 hc 전체 머신 동시 업데이트` -> run `{upgrade_cmd}` then `{fleet_cmd}`\n"
+            "3. `이번 세션은 건너뛰기` -> proceed without updating.\n"
+            "If the user approves, run the selected command via `run_command` and report the resulting version."
+        )
+    return (
+        f"[omo-native omo-update-prompt] Startup check detected: {summary}.\n"
+        f"In an interactive session, use `ask_question` to offer running `{sync_cmd}` (or `{check_cmd}`) to align adapters/desktop-engine now."
+    )
+
+
+def main() -> None:
+    """Read SessionStart JSON payload from stdin and emit merged system instructions."""
+    hook_state.configure_stdio()
+    try:
+        payload = json.load(sys.stdin)
+    except (OSError, json.JSONDecodeError):
+        print("{}")
+        return
+
+    conv_id = str(payload.get("conversationId") or "default").strip() or "default"
+    sp = resume.hook_state_path(conv_id)
+    state = resume.load_hook_state(sp)
+    state["sessionStartInjected"] = True
+    state["lastBundleDigest"] = resume.compute_bundle_digest(PLUGIN_ROOT)
+    try:
+        resume.save_hook_state(sp, state)
+    except OSError as exc:
+        sys.stderr.write(f"[omo-native] warning: failed to save hook state: {exc}\n")
+
+    messages: List[str] = []
+    roots = resume.candidate_roots(payload)
+    if roots:
+        snapshot = resume.collect_resume_snapshot(roots, conv_id)
+        resume_msg = resume.render_session_start_message(snapshot, conv_id)
+        if resume_msg:
+            messages.append(resume_msg)
+        advisor_msg = init_deep_advisor.should_advise(roots)
+        if advisor_msg:
+            messages.append(advisor_msg)
+
+    for builder in (_build_agent_matrix_message, _run_omo_startup_check):
+        msg = builder()
+        if msg:
+            messages.append(msg)
+
+    if not messages:
+        print("{}")
+        return
+
+    print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": "\n\n".join(messages)}}]}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

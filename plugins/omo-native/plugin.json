@@ -1,0 +1,12 @@
+{
+  "name": "omo-native",
+  "displayName": "OmO Native",
+  "description": "Full OmO 5.1.99 native harness for Antigravity (agy): top-level omo-orchestrator, 31 specialized subagents (including multimodal-looker), 14 native skills, 8 MCP servers, surface guardrails, claim-receipt Stop gate, Goal Loop, DAGs, and live /reload.",
+  "version": "2.4.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "/ulw-plan then /ulw-execute: plan and implement a verified multi-file feature",
+    "/ulw-research + visualize: investigate architecture decisions and render an HTML brief",
+    "/teammode: orchestrate parallel Codex & Claude specialists with independent gate review"
+  ]
+}

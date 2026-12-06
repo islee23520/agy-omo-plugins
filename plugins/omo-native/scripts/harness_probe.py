@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Binary discovery, auth checks, and live readiness probing for external coding harnesses."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Final
+
+from agent_cache import (
+    CLAUDE_COOLDOWN_SECONDS,
+    CODEX_TIER_CANDIDATES,
+    HOME,
+    READINESS_CACHE_PATH,
+    clear_cooldown,
+    get_active_cooldown,
+    load_codex_cached_models,
+    load_readiness_cache,
+    record_harness_cooldown,
+    resolve_codex_model,
+    save_readiness_cache,
+)
+
+IS_WIN: Final[bool] = os.name == "nt"
+DEFAULT_AGY_CLAUDE_3P_MODELS: Final[list[str]] = [
+    "claude-opus-5-5-high", "claude-opus-5-5-medium", "claude-opus-5-5-low",
+    "claude-sonnet-5-5-high", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-low",
+]
+
+__all__ = [
+    "CLAUDE_COOLDOWN_SECONDS", "CODEX_TIER_CANDIDATES", "HOME", "IS_WIN", "READINESS_CACHE_PATH",
+    "_extended_env", "_probe_version", "clear_cooldown", "find_binary", "get_active_cooldown",
+    "list_hc_templates", "load_codex_cached_models", "probe_harnesses", "record_harness_cooldown",
+    "resolve_codex_model",
+]
+
+
+def _extra_bin_dirs() -> list[str]:
+    if IS_WIN:
+        appdata = os.environ.get("APPDATA") or os.path.join(HOME, "AppData", "Roaming")
+        localapp = os.environ.get("LOCALAPPDATA") or os.path.join(HOME, "AppData", "Local")
+        return [
+            os.path.join(HOME, ".local", "bin"), os.path.join(appdata, "npm"), r"C:\nvm4w\nodejs",
+            os.path.join(localapp, "Programs", "herdr-core"), os.path.join(localapp, "Microsoft", "WinGet", "Links"),
+        ]
+    return [os.path.join(HOME, ".local", "bin"), os.path.join(HOME, ".bun", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+
+
+def _extended_env() -> dict[str, str]:
+    dirs = [d for d in _extra_bin_dirs() if os.path.isdir(d)]
+    cur_path = os.environ.get("PATH", "")
+    return dict(os.environ, PATH=os.pathsep.join(dirs + ([cur_path] if cur_path else [])))
+
+
+def find_binary(name: str) -> str | None:
+    """Locate an executable on the extended PATH or standard OS locations."""
+    exts = [".exe", ".cmd", ".bat", ""] if IS_WIN else [""]
+    env = _extended_env()
+    for ext in exts:
+        found = shutil.which(name + ext, path=env["PATH"])
+        if found:
+            return found
+    for d in _extra_bin_dirs():
+        for ext in exts:
+            cand = os.path.join(d, name + ext)
+            if os.path.isfile(cand) and (IS_WIN or os.access(cand, os.X_OK)):
+                return cand
+    if IS_WIN and name == "agy":
+        winget_pkg = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(HOME, "AppData", "Local"), "Microsoft", "WinGet", "Packages")
+        if os.path.isdir(winget_pkg):
+            for entry in os.listdir(winget_pkg):
+                if "AntigravityCLI" in entry:
+                    cand = os.path.join(winget_pkg, entry, "agy.exe")
+                    if os.path.isfile(cand):
+                        return cand
+    return None
+
+
+def list_hc_templates() -> list[str]:
+    """List installed herdr-core template names."""
+    tdir = (
+        os.path.join(os.environ.get("APPDATA") or os.path.join(HOME, "AppData", "Roaming"), "herdr-core", "templates")
+        if IS_WIN
+        else os.path.join(HOME, ".config", "herdr-core", "templates")
+    )
+    return sorted(os.path.splitext(f)[0] for f in os.listdir(tdir) if f.endswith(".md")) if os.path.isdir(tdir) else []
+
+
+def _codex_auth_ready() -> bool:
+    return bool(os.path.isfile(os.path.join(HOME, ".codex", "auth.json")) or os.environ.get("OPENAI_API_KEY") or os.environ.get("CODEX_API_KEY") or load_codex_cached_models())
+
+
+def _claude_auth_ready() -> bool:
+    if os.path.isfile(os.path.join(HOME, ".claude", ".credentials.json")) or os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        return True
+    claude_json = os.path.join(HOME, ".claude.json")
+    if os.path.isfile(claude_json):
+        try:
+            with open(claude_json, encoding="utf-8", errors="replace") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and data.get("oauthAccount"):
+                return True
+        except (OSError, json.JSONDecodeError):
+            return False
+    if sys.platform == "darwin":
+        try:
+            return subprocess.run(["security", "find-generic-password", "-s", "Claude Code-credentials"], capture_output=True, timeout=2).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+    return False
+
+
+def _agy_auth_ready() -> bool:
+    cli_dir = Path(HOME) / ".gemini" / "antigravity-cli"
+    return (cli_dir / "installation_id").is_file() or (cli_dir / "settings.json").is_file()
+
+
+def _probe_version(bin_path: str) -> str | None:
+    try:
+        res = subprocess.run([bin_path, "--version"], capture_output=True, text=True, timeout=3, env=_extended_env())
+        out = (res.stdout or res.stderr or "").strip().splitlines()
+        return out[0][:120] if out else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _probe_agy_claude3p_models(agy_bin: str) -> list[str]:
+    try:
+        res = subprocess.run([agy_bin, "models"], capture_output=True, text=True, timeout=10, env=_extended_env())
+    except (OSError, subprocess.SubprocessError):
+        return []
+    models = []
+    for line in (res.stdout or "").splitlines():
+        tok = re.sub(r"\x1b\[[0-9;]*[A-Za-z]|\r", "", line).strip().split()[:1]
+        if tok and tok[0].startswith(("claude-opus-", "claude-sonnet-")):
+            models.append(tok[0])
+    return sorted(set(models))
+
+
+def probe_harnesses(live_check: bool = False) -> dict[str, dict[str, object]]:  # noqa: OBJECT_OK
+    """Probe usability of `omo`, `codex`, `claude`, `agy`, and `hc` on this machine."""
+    omo_root = os.environ.get("OMO_AI_ROOT", "").strip() or os.path.join(HOME, ".bun", "install", "global", "node_modules", "omo-ai")
+    omo_ver = None
+    try:
+        with open(os.path.join(omo_root, "package.json"), encoding="utf-8") as f:
+            ver = json.load(f).get("version")
+            omo_ver = ver.strip() if isinstance(ver, str) and ver.strip() else None
+    except (OSError, json.JSONDecodeError):
+        omo_ver = None
+    omo_ok = bool(omo_ver and os.path.isdir(os.path.join(omo_root, "plugin", "skills")))
+
+    codex_bin, claude_bin, agy_bin, hc_bin = (find_binary(n) for n in ("codex", "claude", "agy", "hc"))
+    codex_auth = _codex_auth_ready() if codex_bin else False
+    claude_auth = _claude_auth_ready() if claude_bin else False
+    claude_cd = get_active_cooldown("claude")
+    agy_auth = _agy_auth_ready() if agy_bin else False
+    agy_models = _probe_agy_claude3p_models(agy_bin) if (live_check and agy_bin) else list(DEFAULT_AGY_CLAUDE_3P_MODELS)
+
+    harnesses: dict[str, dict[str, object]] = {  # noqa: OBJECT_OK
+        "omo": {"installed": omo_ok, "usable": omo_ok, "version": omo_ver, "path": find_binary("omo"), "reason": "ready" if omo_ok else "omo-ai missing (install via omo.dev)"},
+        "codex": {"installed": bool(codex_bin), "usable": bool(codex_bin and codex_auth), "path": codex_bin, "authReady": codex_auth, "models": {t: resolve_codex_model(t) for t in ("astra", "sol", "luna")} if codex_bin else {}, "reason": "ready" if (codex_bin and codex_auth) else ("not installed" if not codex_bin else "auth marker missing")},
+        "claude": {"installed": bool(claude_bin), "usable": bool(claude_bin and claude_auth and not claude_cd), "path": claude_bin, "authReady": claude_auth, "cooldown": claude_cd, "reason": f"cooldown ({claude_cd['remainingSeconds']}s left)" if claude_cd else ("ready" if (claude_bin and claude_auth) else ("not installed" if not claude_bin else "auth marker missing"))},
+        "agy": {"installed": bool(agy_bin), "usable": bool(agy_bin and agy_auth and agy_models), "path": agy_bin, "authReady": agy_auth, "claude3pModels": agy_models if (agy_bin and agy_auth) else [], "reason": "ready (3P Claude quota)" if (agy_bin and agy_auth and agy_models) else ("not installed" if not agy_bin else "auth marker missing")},
+        "hc": {"installed": bool(hc_bin), "usable": bool(hc_bin), "path": hc_bin, "templates": list_hc_templates(), "reason": "ready" if hc_bin else "not installed"},
+    }
+    if live_check:
+        for k in ("codex", "claude", "agy", "hc"):
+            p = harnesses[k].get("path")
+            if isinstance(p, str):
+                harnesses[k]["version"] = _probe_version(p)
+        cache_data = load_readiness_cache()
+        cache_data["checkedAt"] = int(time.time())
+        cache_data["harnesses"] = harnesses
+        save_readiness_cache(cache_data)
+    return harnesses

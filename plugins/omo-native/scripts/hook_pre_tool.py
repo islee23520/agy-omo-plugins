@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Antigravity PreToolUse hook entrypoint for OmO Native surface guardrails."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from typing import Final
+
+SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+import hook_state  # noqa: E402
+import surface_guards  # noqa: E402
+
+
+def evaluate_pre_tool(raw_stdin: str) -> surface_guards.GuardDecision:
+    """Evaluate PreToolUse JSON stdin payload and return allow/deny/force_ask verdict."""
+    if not raw_stdin.strip():
+        return {"decision": "allow"}
+    payload = json.loads(raw_stdin)
+    if not isinstance(payload, dict):
+        return {"decision": "allow"}
+    inp = surface_guards.payload_to_tool_input(payload)
+    if inp.tool_name == "run_command":
+        cmd = inp.args.get("CommandLine") or inp.args.get("command") or ""
+        verdict = surface_guards.check_destructive_command(cmd)
+        if verdict:
+            return verdict
+    elif inp.tool_name in ("write_file", "write_to_file"):
+        verdict = surface_guards.check_write_existing_file(inp)
+        if verdict:
+            return verdict
+    return {"decision": "allow"}
+
+
+def main() -> None:
+    hook_state.configure_stdio()
+    try:
+        out = evaluate_pre_tool(sys.stdin.read())
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+    except Exception as exc:  # noqa: BROAD_EXCEPT_OK
+        sys.stderr.write(f"omo-native hook_pre_tool warning: {exc}\n")
+        sys.stdout.write(json.dumps({"decision": "allow"}))
+
+
+if __name__ == "__main__":
+    main()

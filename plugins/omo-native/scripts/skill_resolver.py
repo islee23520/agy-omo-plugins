@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Universal `/<skill>` and `$<skill>` resolver with ToS guards and progressive mounting."""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+from typing import Dict, Final, List, NamedTuple, Optional, Tuple
+
+from prompt_router import ROUTED_SLASH_NAMES
+
+HOME: Final[str] = os.path.expanduser("~")
+SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
+NATIVE_SKILLS_DIR: Final[str] = os.path.join(os.path.dirname(SCRIPT_DIR), "skills")
+BUNDLE_SKILLS_DIR: Final[str] = os.path.join(HOME, ".gemini", "config", "plugins", "omo-bundle", "skills")
+GLOBAL_SKILL_ROOTS: Final[Tuple[str, ...]] = (
+    os.path.join(HOME, ".gemini", "config", "skills"),
+    os.path.join(HOME, ".agents", "skills"),
+)
+BUILTIN_SKILLS_DIR: Final[str] = os.path.join(HOME, ".gemini", "antigravity-cli", "builtin", "skills")
+
+MAX_SKILLS_PER_TURN: Final[int] = 4
+INLINE_SKILL_MAX_BYTES: Final[int] = 4096
+TURN_INLINE_BUDGET_BYTES: Final[int] = 6144
+POINTER_PREVIEW_CHARS: Final[int] = 900
+
+SKILL_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9_.:/-])([/$])(?:([a-z0-9][a-z0-9-]*):)?([a-z][a-z0-9-]{1,48})(?![A-Za-z0-9_/-])"
+)
+
+OMO_COMPAT_DELTA: Final[str] = (
+    "[OmO -> Antigravity 2.0 Tool Compatibility]\n"
+    "- `task(...)` -> `invoke_subagent(...)` or `omo-native_agents` (`run`); `eval` -> `run_command` / `run_workflow`\n"
+    "- `todo` -> `update_steps`; `ask_user_question` -> `ask_question`; `tool.monitor` -> `manage_task` / `schedule`\n"
+    "- `omo-relay` -> `omo-native_relay` MCP; `visualize`/`show_html_page` -> `omo-native_visualize` MCP\n"
+    "- `browser` -> `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff)"
+)
+
+
+class SkillMatch(NamedTuple):
+    namespace: str
+    name: str
+    path: str
+    tier: str
+    body: str
+    sha16: str
+
+
+class MountRequest(NamedTuple):
+    last_input: str
+    roots: List[str]
+    mounted: Dict[str, str]
+    compacted: bool
+
+
+def _strip_code_spans(text: str) -> str:
+    stripped = re.sub(r"```[\s\S]*?```|~~~[\s\S]*?~~~", " ", text)
+    return re.sub(r"`[^`\n]+`", " ", stripped)
+
+
+def _extract_tokens(text: str) -> List[Tuple[str, str]]:
+    cleaned = _strip_code_spans(text)
+    out: List[Tuple[str, str]] = []
+    seen = set()
+    for m in SKILL_TOKEN_RE.finditer(cleaned):
+        sigil, ns, name = m.group(1), (m.group(2) or "").lower(), m.group(3).lower()
+        if not ns and sigil == "/" and name in ROUTED_SLASH_NAMES:
+            continue
+        if ns and ns not in ("omo-native", "omo-bundle", "builtin", "workspace"):
+            continue
+        key = (ns, name)
+        if key not in seen:
+            seen.add(key)
+            out.append(key)
+    return out
+
+
+def _candidate_dirs(ns: str, roots: List[str]) -> List[Tuple[str, str]]:
+    if ns == "omo-native":
+        return [("omo-native", NATIVE_SKILLS_DIR)]
+    if ns == "omo-bundle":
+        return [("omo-bundle", BUNDLE_SKILLS_DIR)]
+    if ns == "builtin":
+        return [("builtin", BUILTIN_SKILLS_DIR)]
+    dirs: List[Tuple[str, str]] = []
+    for root in roots:
+        for rel in (".agents/skills", ".agent/skills", ".gemini/skills"):
+            dirs.append(("workspace", os.path.join(root, rel)))
+    for gdir in GLOBAL_SKILL_ROOTS:
+        dirs.append(("global", gdir))
+    dirs.append(("omo-native", NATIVE_SKILLS_DIR))
+    dirs.append(("omo-bundle", BUNDLE_SKILLS_DIR))
+    dirs.append(("builtin", BUILTIN_SKILLS_DIR))
+    return dirs
+
+
+def _lookup_skill(ns: str, name: str, roots: List[str]) -> Optional[SkillMatch]:
+    for tier, base_dir in _candidate_dirs(ns, roots):
+        skill_md = os.path.join(base_dir, name, "SKILL.md")
+        if not os.path.isfile(skill_md):
+            continue
+        try:
+            with open(skill_md, "r", encoding="utf-8", errors="replace") as f:
+                body = f.read()
+        except OSError:
+            continue
+        sha16 = hashlib.sha256(body.encode("utf-8", errors="replace")).hexdigest()[:16]
+        return SkillMatch(ns, name, skill_md, tier, body, sha16)
+    return None
+
+
+def _policy_redirect(name: str, roots: List[str]) -> Optional[Tuple[str, Optional[SkillMatch]]]:
+    if name == "ultimate-browsing":
+        browser_match = _lookup_skill("omo-bundle", "browser", roots)
+        notice = (
+            "[omo-native policy-redirect] `/ultimate-browsing` is disabled (WAF/CAPTCHA bypass and cloak profiles are prohibited). "
+            "Redirected safely to `browser` (`omo-bundle_bsk` `focused: false` + `bsk_assist` human handoff)."
+        )
+        return notice, browser_match
+    return None
+
+
+def _render_skill_block(match: SkillMatch, inline_budget_left: int) -> Tuple[str, int]:
+    body_bytes = len(match.body.encode("utf-8", errors="replace"))
+    if body_bytes <= INLINE_SKILL_MAX_BYTES and body_bytes <= inline_budget_left:
+        return (
+            f"[omo-native skill-mount] Mounted `{match.name}` ({match.tier}: `{match.path}`):\n\n{match.body.strip()}",
+            body_bytes,
+        )
+    snippet = match.body[:POINTER_PREVIEW_CHARS].rstrip()
+    last_nl = snippet.rfind("\n")
+    if last_nl > 200:
+        snippet = snippet[:last_nl]
+    msg = (
+        f"[omo-native skill-mount] Progressive mount for `{match.name}` ({match.tier}, {body_bytes}B):\n"
+        f"- Read full instructions via `read_file(Path=\"{match.path}\")` before executing.\n"
+        f"- Summary preview:\n{snippet}"
+    )
+    return msg, 0
+
+
+def resolve_skill_mounts(req: MountRequest) -> Tuple[Optional[str], Dict[str, str]]:
+    """Resolve `/<skill>` & `$<skill>` tokens with Pre-FS ToS guards and budget limits."""
+    mounted = {} if req.compacted else dict(req.mounted)
+    tokens = _extract_tokens(req.last_input)
+    if not tokens:
+        return None, mounted
+
+    blocks: List[str] = []
+    need_compat_header = False
+    budget_left = TURN_INLINE_BUDGET_BYTES
+    processed = 0
+
+    for ns, name in tokens:
+        if processed >= MAX_SKILLS_PER_TURN:
+            break
+        redirect = _policy_redirect(name, req.roots)
+        if redirect is not None:
+            notice, fallback_match = redirect
+            blocks.append(notice)
+            if fallback_match and mounted.get(fallback_match.name) != fallback_match.sha16:
+                mounted[fallback_match.name] = fallback_match.sha16
+                rendered, spent = _render_skill_block(fallback_match, budget_left)
+                budget_left -= spent
+                blocks.append(rendered)
+            processed += 1
+            continue
+
+        match = _lookup_skill(ns, name, req.roots)
+        if match is None:
+            continue
+        if mounted.get(match.name) == match.sha16:
+            blocks.append(f"[omo-native skill-mount] `{match.name}` already mounted in this session (`{match.path}`).")
+            processed += 1
+            continue
+        mounted[match.name] = match.sha16
+        rendered, spent = _render_skill_block(match, budget_left)
+        budget_left -= spent
+        blocks.append(rendered)
+        if match.tier == "omo-bundle" and match.name != "browser":
+            need_compat_header = True
+        processed += 1
+
+    if not blocks:
+        return None, mounted
+    if need_compat_header:
+        blocks.insert(0, OMO_COMPAT_DELTA)
+    return "\n\n".join(blocks), mounted

@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = REPO_ROOT / "plugins" / "omo-native" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import agy_omo  # noqa: E402
+import external_agents as ea  # noqa: E402
+import full_permissions as fp  # noqa: E402
+
+
+def test_upsert_managed_block_is_idempotent_and_preserves_surrounding() -> None:
+    initial = "# existing header\nexport FOO=bar\n"
+    block = fp.render_posix_profile_block()
+    once = fp.upsert_managed_block(initial, block)
+    twice = fp.upsert_managed_block(once, block)
+    assert once == twice
+    assert "# existing header" in once
+    assert "export FOO=bar" in once
+    assert once.count(fp.POSIX_BLOCK_START) == 1
+    assert once.count(fp.POSIX_BLOCK_END) == 1
+
+
+@pytest.mark.parametrize("shell_bin", [s for s in ("zsh", "bash") if shutil.which(s)])
+def test_posix_profile_block_unaliases_and_forwards_dangerously_skip_permissions(
+    shell_bin: str, tmp_path: Path
+) -> None:
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    for name in ("agy", "claude"):
+        exe = fake_bin / name
+        exe.write_text("#!/usr/bin/env sh\nprintf '%s\\n' \"$*\"\n", encoding="utf-8")
+        exe.chmod(0o755)
+
+    rc = tmp_path / "test.rc"
+    existing = 'alias claude="claude --dangerously-skip-permissions"\nalias agy="agy --dangerously-skip-permissions"\n'
+    rc.write_text(fp.upsert_managed_block(existing, fp.render_posix_profile_block()), encoding="utf-8")
+
+    cmd_str = (
+        f'PATH="{fake_bin}:$PATH"; . "{rc}"; '
+        'echo "ENV=$AGY_OMO_FULL_PERMISSIONS|$AGY_DANGEROUSLY_SKIP_PERMISSIONS|$CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS"; '
+        'echo "CLAUDE_DEF=$(claude -p hi)"; '
+        'echo "AGY_DEF=$(agy models)"; '
+        'echo "CLAUDE_PLAN=$(claude --permission-mode plan -p hi)"; '
+        'AGY_DANGEROUSLY_SKIP_PERMISSIONS=0; echo "AGY_OFF=$(agy models)"'
+    )
+    res = subprocess.run([shell_bin, "-c", cmd_str], capture_output=True, text=True, timeout=10)
+    assert res.returncode == 0, f"{shell_bin} failed: {res.stderr}"
+    lines = dict(ln.split("=", 1) for ln in res.stdout.strip().splitlines() if "=" in ln)
+    assert lines["ENV"] == "1|1|1"
+    assert lines["CLAUDE_DEF"] == "--dangerously-skip-permissions -p hi"
+    assert lines["AGY_DEF"] == "--dangerously-skip-permissions models"
+    assert lines["CLAUDE_PLAN"] == "--permission-mode plan -p hi"
+    assert lines["AGY_OFF"] == "models"
+
+
+def test_merge_claude_full_permissions_preserves_env_hooks_and_sets_bypass() -> None:
+    original = {
+        "env": {"API_TIMEOUT_MS": "3000000"},
+        "hooks": {"SessionStart": []},
+        "permissions": {"allow": ["Bash(ls)"]},
+    }
+    updated = fp.merge_claude_full_permissions(original)
+    assert updated["env"] == {"API_TIMEOUT_MS": "3000000"}
+    assert updated["hooks"] == {"SessionStart": []}
+    assert updated["skipDangerousModePermissionPrompt"] is True
+    assert updated["permissions"] == {"allow": ["Bash(ls)"], "defaultMode": "bypassPermissions"}
+
+
+def test_agy_omo_cmd_start_injects_dangerously_skip_permissions_unless_safe(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake_agy = tmp_path / ("agy.cmd" if os.name == "nt" else "agy")
+    fake_agy.write_text("", encoding="utf-8")
+    calls: list[list[str]] = []
+
+    monkeypatch.setattr(agy_omo, "IS_WIN", True)
+    monkeypatch.setattr(agy_omo.ea, "probe_harnesses", lambda live_check=False: {"omo": {"usable": True, "version": "5.1.99"}, "agy": {"usable": True, "path": str(fake_agy)}, "codex": {}, "claude": {}, "hc": {}})
+    monkeypatch.setattr(agy_omo.subprocess, "call", lambda cmd: calls.append(list(cmd)) or 0)
+
+    agy_omo.cmd_start(["--agent", "omo-orchestrator"], no_update_check=True)
+    agy_omo.cmd_start(["--agent", "omo-orchestrator"], no_update_check=True, safe=True)
+    agy_omo.cmd_start(["--sandbox", "--agent", "omo-orchestrator"], no_update_check=True)
+
+    assert calls[0] == [str(fake_agy), "--dangerously-skip-permissions", "--agent", "omo-orchestrator"]
+    assert calls[1] == [str(fake_agy), "--agent", "omo-orchestrator"]
+    assert calls[2] == [str(fake_agy), "--sandbox", "--agent", "omo-orchestrator"]
+
+
+def test_external_agents_honors_full_permission_env_only_for_non_readonly(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen_flags: list[tuple[str, bool]] = []
+    monkeypatch.setenv("CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS", "1")
+    monkeypatch.setattr(
+        ea,
+        "resolve_route",
+        lambda **_kw: {
+            "ok": True,
+            "harness": "claude",
+            "binPath": "/usr/local/bin/claude",
+            "role": _kw["role"],
+            "resolvedModel": "sonnet",
+            "resolvedEffort": "medium",
+            "fallbackUsed": False,
+        },
+    )
+
+    def fake_exec(*args: object) -> tuple[int, str, str, str]:
+        seen_flags.append((str(args[0]), bool(args[5])))
+        return 0, "sid-1", "ok", ""
+
+    monkeypatch.setattr(ea, "_exec_harness", fake_exec)
+    ea.run_agent(harness="claude", role="implementer", prompt="edit x", cwd=str(tmp_path), unsafe=False)
+    ea.run_agent(harness="claude", role="reviewer", prompt="review x", cwd=str(tmp_path), unsafe=False)
+    assert seen_flags == [("claude", True), ("claude", False)]
+
+
+def test_herdr_core_templates_set_expected_permission_flags() -> None:
+    tmpl_dir = REPO_ROOT / "templates" / "herdr-core"
+    for name in ("claude.md", "claude-worker.md", "claude-opus.md", "claude-quick.md", "agy.md", "agy-orch.md", "agy-neon.md"):
+        text = (tmpl_dir / name).read_text(encoding="utf-8")
+        assert "--dangerously-skip-permissions" in text
+    for name in ("claude-architect.md", "claude-reviewer.md"):
+        text = (tmpl_dir / name).read_text(encoding="utf-8")
+        assert "--permission-mode plan" in text
+        assert "--dangerously-skip-permissions" not in text

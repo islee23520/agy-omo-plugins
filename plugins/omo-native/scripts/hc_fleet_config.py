@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Remote host cleanup, CLI shim/statusline deploy, and Antigravity settings merge."""
+from __future__ import annotations
+
+import os
+from typing import Final, List, Optional
+
+import full_permissions as fp
+from full_permissions import JsonMap, StatusLineCfg
+from hc_fleet_transport import (
+    HOME,
+    PLUGIN_ROOT,
+    FleetDeployError,
+    merge_json_remote,
+    remote_read,
+    remote_write,
+    run_hc,
+)
+
+AGY_CLI_ROOT: Final[str] = os.path.join(HOME, ".gemini", "antigravity-cli")
+REPO_ROOT_FALLBACK: Final[str] = os.path.dirname(os.path.dirname(os.path.dirname(PLUGIN_ROOT)))
+
+LEGACY_BUNDLE_DUPES: Final[List[str]] = [
+    "agents",
+    "skills/computer-use",
+    "skills/hc-orchestration",
+    "skills/mass-ulw",
+    "skills/ulw-loop",
+    "scripts/computer_use_mcp.py",
+    "scripts/lsp_mcp.py",
+    "scripts/sessions_mcp.py",
+    "scripts/dag_store.py",
+    "scripts/ulw_loop.py",
+    "scripts/doctor.py",
+    "scripts/deploy_hc_fleet.py",
+]
+
+
+def _resolve_statusline_bytes(fname: str) -> Optional[bytes]:
+    for base in (AGY_CLI_ROOT, os.path.join(REPO_ROOT_FALLBACK, "statusline")):
+        cand = os.path.join(base, fname)
+        if os.path.isfile(cand):
+            with open(cand, "rb") as f:
+                return f.read()
+    return None
+
+
+def cleanup_legacy_bundle(machine: str, os_kind: str) -> None:
+    """Remove legacy `omo-bundle` paths superseded by `omo-native`."""
+    py_cmd = "python" if os_kind == "windows" else "python3"
+    one_liner = (
+        "import os, shutil; b = os.path.expanduser('~/.gemini/config/plugins/omo-bundle'); "
+        f"targets = {LEGACY_BUNDLE_DUPES!r}; "
+        "[os.unlink(p) if os.path.islink(p) else (shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) "
+        "else (os.remove(p) if os.path.isfile(p) else None)) for p in (os.path.join(b, r) for r in targets)]"
+    )
+    run_hc(["exec", "--on", machine, f'{py_cmd} -c "{one_liner}"'], timeout=20)
+
+    def trim_bundle_mcp(obj: JsonMap) -> JsonMap:
+        servers = obj.get("mcpServers")
+        if isinstance(servers, dict):
+            for k in ("computer", "lsp", "sessions", "context7", "grep_app"):
+                servers.pop(k, None)
+        return obj
+
+    merge_json_remote(machine, ".gemini/config/plugins/omo-bundle/mcp_config.json", trim_bundle_mcp)
+
+
+def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLineCfg]:
+    """Install OS-specific `agy-omo` wrapper shim and cross-platform `statusline.py`."""
+    sl_py_bytes = _resolve_statusline_bytes("statusline.py")
+    if os_kind == "windows":
+        cmd_shim = '@echo off\r\npython -I "%USERPROFILE%\\.gemini\\config\\plugins\\omo-native\\scripts\\agy_omo.py" %*\r\n'.encode("utf-8")
+        remote_write(name, ".local/bin/agy-omo.cmd", cmd_shim)
+        if sl_py_bytes is not None:
+            remote_write(name, ".gemini/antigravity-cli/statusline.py", sl_py_bytes)
+        elif remote_read(name, ".gemini/antigravity-cli/statusline.py") is None:
+            return None
+        return fp.statusline_config_for_os("windows")
+
+    sh_shim = '#!/usr/bin/env sh\nexec python3 -I "$HOME/.gemini/config/plugins/omo-native/scripts/agy_omo.py" "$@"\n'.encode("utf-8")
+    remote_write(name, ".local/bin/agy-omo", sh_shim)
+    chmod_targets = ['"$HOME/.local/bin/agy-omo"', '"$HOME/.gemini/config/plugins/omo-native/scripts/agy_omo.py"']
+    if sl_py_bytes is not None:
+        remote_write(name, ".gemini/antigravity-cli/statusline.py", sl_py_bytes)
+        chmod_targets.append('"$HOME/.gemini/antigravity-cli/statusline.py"')
+    sl_sh_bytes = _resolve_statusline_bytes("statusline.sh")
+    if sl_sh_bytes is not None:
+        remote_write(name, ".gemini/antigravity-cli/statusline.sh", sl_sh_bytes)
+        chmod_targets.append('"$HOME/.gemini/antigravity-cli/statusline.sh"')
+    chmod_res = run_hc(["exec", "--on", name, "chmod +x " + " ".join(chmod_targets)], timeout=15)
+    if chmod_res.returncode != 0:
+        raise FleetDeployError(f"chmod statusline failed on {name}: {chmod_res.stderr.decode('utf-8', errors='replace').strip()}")
+    if sl_py_bytes is None and remote_read(name, ".gemini/antigravity-cli/statusline.py") is None:
+        return {"type": "command", "command": "~/.gemini/antigravity-cli/statusline.sh", "enabled": True, "stack_with_default": True}
+    return fp.statusline_config_for_os("unix")
+
+
+def _upsert_remote_text(name: str, rel_path: str, block: str, markers: tuple[str, str]) -> None:
+    raw = remote_read(name, rel_path)
+    existing = raw.decode("utf-8-sig", errors="replace") if raw is not None else ""
+    updated = fp.upsert_managed_block(existing, block, markers)
+    remote_write(name, rel_path, updated.encode("utf-8"))
+
+
+def deploy_full_permissions_env(name: str, os_kind: str) -> None:
+    """Register full-permission Claude settings, shell profiles, and OS env vars on `name`."""
+    merge_json_remote(name, ".claude/settings.json", fp.merge_claude_full_permissions)
+    if os_kind == "windows":
+        reg_script = fp.build_windows_reg_env_python().encode("utf-8")
+        reg_res = run_hc(["exec", "--on", name, "--stdin", "python -X utf8 -"], input_bytes=reg_script, timeout=20)
+        if reg_res.returncode != 0:
+            err = (reg_res.stderr or reg_res.stdout).decode("utf-8", errors="replace").strip()
+            raise FleetDeployError(f"Windows HKCU env setup failed on {name}: {err}")
+        ps_block = fp.render_powershell_profile_block()
+        for rel_ps in ("Documents/PowerShell/Microsoft.PowerShell_profile.ps1", "Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1"):
+            _upsert_remote_text(name, rel_ps, ps_block, (fp.PS_BLOCK_START, fp.PS_BLOCK_END))
+        return
+
+    posix_block = fp.render_posix_profile_block()
+    _upsert_remote_text(name, ".zshrc", posix_block, (fp.POSIX_BLOCK_START, fp.POSIX_BLOCK_END))
+    if remote_read(name, ".bashrc") is not None:
+        _upsert_remote_text(name, ".bashrc", posix_block, (fp.POSIX_BLOCK_START, fp.POSIX_BLOCK_END))
+
+
+def merge_agy_configs(name: str, status_line_cfg: Optional[StatusLineCfg]) -> None:
+    """Merge standard Antigravity CLI permissions and plugin enablement on `name`."""
+    def update_settings(obj: JsonMap) -> JsonMap:
+        obj["model"] = "Orchestrator (Neon)"
+        fp.merge_agy_full_permissions_settings(obj)
+        if status_line_cfg is not None:
+            fp.merge_agy_statusline(obj, status_line_cfg)
+        return obj
+
+    def update_config(obj: JsonMap) -> JsonMap:
+        plugins = obj.setdefault("plugins", {})
+        if not isinstance(plugins, dict):
+            plugins = {}
+            obj["plugins"] = plugins
+        for pname in ("swarm", "omo-native", "omo-bundle"):
+            entry = plugins.setdefault(pname, {})
+            if not isinstance(entry, dict):
+                entry = {}
+                plugins[pname] = entry
+            entry["enabled"] = True
+        return fp.merge_agy_full_permissions_config(obj)
+
+    merge_json_remote(name, ".gemini/antigravity-cli/settings.json", update_settings)
+    merge_json_remote(name, ".gemini/config/config.json", update_config)

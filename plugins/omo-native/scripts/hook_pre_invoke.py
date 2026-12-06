@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""PreInvocation hook for `omo-native`:
+1. Explicit `/reload` & automatic bundle digest hot-reload.
+2. Compaction & `agy -r` session-resume detection for `.omo/` state.
+3. Advisory queue drain from lock-free PostToolUse state.
+4. `omo.dev` slash-command / keyword router (`prompt_router.py`) + `/<skill>`/`$<skill>` mount (`skill_resolver.py`).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sys
+from typing import Dict, Final, List, Optional, Tuple, Union
+
+SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
+PLUGIN_ROOT: Final[str] = os.path.dirname(SCRIPT_DIR)
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+import hook_state  # noqa: E402
+import omo_state_resume as resume  # noqa: E402
+import prompt_router  # noqa: E402
+import skill_resolver  # noqa: E402
+
+RELOAD_RE: Final[re.Pattern[str]] = re.compile(r"^\s*/reload(?:\s+(.*))?$", re.IGNORECASE)
+RawVal = Union[str, int, bool, List[str], Dict[str, str]]
+
+
+def _read_rules() -> str:
+    try:
+        with open(os.path.join(PLUGIN_ROOT, "rules", "AGENTS.md"), "r", encoding="utf-8", errors="ignore") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def _read_json(path: str) -> Dict[str, RawVal]:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _bundle_inventory() -> Tuple[str, List[str], List[str], List[str]]:
+    plugin = _read_json(os.path.join(PLUGIN_ROOT, "plugin.json"))
+    mcp = _read_json(os.path.join(PLUGIN_ROOT, "mcp_config.json"))
+    skills_dir = os.path.join(PLUGIN_ROOT, "skills")
+    skills = sorted(
+        d
+        for d in (os.listdir(skills_dir) if os.path.isdir(skills_dir) else [])
+        if os.path.isfile(os.path.join(skills_dir, d, "SKILL.md"))
+    )
+    agents_dir = os.path.join(PLUGIN_ROOT, "agents")
+    agents = sorted(
+        os.path.splitext(f)[0]
+        for f in (os.listdir(agents_dir) if os.path.isdir(agents_dir) else [])
+        if f.endswith(".md")
+    )
+    servers = mcp.get("mcpServers")
+    mcps = sorted(servers.keys()) if isinstance(servers, dict) else []
+    return str(plugin.get("version") or "unknown"), skills, agents, mcps
+
+
+def _reload_mode(arg_text: Optional[str]) -> str:
+    arg = (arg_text or "").strip().lower()
+    if "fleet" in arg:
+        return "fleet"
+    if "lane" in arg or "all" in arg:
+        return "lanes"
+    return "default"
+
+
+def _detect_compaction(transcript_path: str, state: Dict[str, RawVal]) -> bool:
+    if not transcript_path or not os.path.isfile(transcript_path):
+        return False
+    try:
+        size = os.path.getsize(transcript_path)
+        if size <= 0 or size == state.get("lastCompactMarkerSize"):
+            return False
+        start = max(0, size - 8192)
+        with open(transcript_path, "rb") as f:
+            f.seek(start)
+            tail = f.read().decode("utf-8", errors="ignore")
+        state["lastCompactMarkerSize"] = size
+        idx = max(tail.rfind("Context compacted"), tail.rfind("COMPACTION"))
+        if idx < 0:
+            return False
+        abs_pos = start + idx
+        if abs_pos > int(state.get("lastCompactPos") or -1):
+            state["lastCompactPos"] = abs_pos
+            return True
+    except OSError:
+        return False
+    return False
+
+
+def _handle_reload(
+    payload: Dict[str, RawVal], state: Dict[str, RawVal], info: Tuple[str, str, str]
+) -> Tuple[bool, bool, Optional[str]]:
+    last_input, prompt_hash, cur_digest = info
+    m = RELOAD_RE.match(last_input) if last_input.strip() else None
+    if not m:
+        return False, False, None
+    inv_num = payload.get("invocationNum")
+    turn_key = f"reload:{payload.get('initialNumSteps', '')}:{prompt_hash}"
+    same_turn = (
+        (isinstance(inv_num, int) and inv_num > 1 and state.get("lastReloadHash") == prompt_hash)
+        or (inv_num is None and state.get("lastReloadKey") == turn_key)
+    )
+    if same_turn:
+        return True, False, None
+    state["lastReloadKey"] = turn_key
+    state["lastReloadHash"] = prompt_hash
+    state["lastBundleDigest"] = cur_digest
+    version, skills, agents, mcps = _bundle_inventory()
+    rules_text = _read_rules()
+    header = (
+        f"[omo-native /reload] Reloaded bundle v{version} (digest {cur_digest}, mode: {_reload_mode(m.group(1))}).\n"
+        f"- Skills ({len(skills)}): {', '.join(skills)}\n"
+        f"- Agents ({len(agents)}): {', '.join(agents)}\n"
+        f"- MCP servers ({len(mcps)}): {', '.join(mcps)}\n"
+        "- Follow `reload` skill (`~/.gemini/config/plugins/omo-native/skills/reload/SKILL.md`) for this mode."
+    )
+    if rules_text:
+        header += f"\n\n{rules_text}"
+    return True, True, header
+
+
+def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[Dict[str, Dict[str, str]]]]:
+    """Build injected system messages for a PreInvocation hook payload."""
+    conv_id = str(payload.get("conversationId") or "default")
+    last_input = str(payload.get("lastUserInput") or "")
+    sp = resume.hook_state_path(conv_id)
+    state = resume.load_hook_state(sp)
+    messages: List[str] = []
+
+    advisories = hook_state.drain_advisories(conv_id)
+    if advisories:
+        messages.extend(advisories)
+
+    cur_digest = resume.compute_bundle_digest(PLUGIN_ROOT)
+    prev_digest = state.get("lastBundleDigest")
+    prompt_hash = hashlib.sha256(last_input.encode("utf-8")).hexdigest()[:16] if last_input.strip() else ""
+    raw_steps = payload.get("initialNumSteps")
+    initial_steps = int(raw_steps) if isinstance(raw_steps, int) else None
+    prev_steps = state.get("lastInitialNumSteps")
+
+    handled_reload, fired_reload, reload_msg = _handle_reload(payload, state, (last_input, prompt_hash, cur_digest))
+    if reload_msg:
+        messages.append(reload_msg)
+    elif not handled_reload:
+        if not prev_digest:
+            state["lastBundleDigest"] = cur_digest
+        elif prev_digest != cur_digest:
+            state["lastBundleDigest"] = cur_digest
+            rules_text = _read_rules()
+            hot = f"[omo-native hot-reload] Plugin bundle updated on disk ({prev_digest} -> {cur_digest})."
+            messages.append(f"{hot}\n\n{rules_text}" if rules_text else hot)
+
+    compacted = (
+        (isinstance(prev_steps, int) and initial_steps is not None and initial_steps < prev_steps)
+        or _detect_compaction(str(payload.get("transcriptPath") or ""), state)
+    )
+    resumed = (not state.get("sessionStartInjected")) and initial_steps is not None and initial_steps > 0 and not state.get("resumedOnce")
+    resume_reason = "compaction" if compacted else ("session-resume" if resumed else ("reload" if fired_reload else ""))
+    if resumed:
+        state["resumedOnce"] = True
+
+    roots = resume.candidate_roots(payload)
+    if resume_reason and roots:
+        snapshot = resume.collect_resume_snapshot(roots, conv_id)
+        state_msg = resume.render_compaction_resume_message(snapshot, conv_id, resume_reason)
+        if state_msg:
+            messages.append(state_msg)
+    if initial_steps is not None and initial_steps != prev_steps:
+        state["lastInitialNumSteps"] = initial_steps
+
+    if last_input.strip() and not handled_reload and state.get("lastPromptHash") != prompt_hash:
+        state["lastPromptHash"] = prompt_hash
+        routed = prompt_router.route_prompt(last_input, conv_id)
+        if routed:
+            messages.append(routed)
+        prev_mounted = state.get("mountedSkills")
+        mounted_map = dict(prev_mounted) if isinstance(prev_mounted, dict) else {}
+        mount_msg, updated_mounted = skill_resolver.resolve_skill_mounts(
+            skill_resolver.MountRequest(last_input, roots, mounted_map, compacted)
+        )
+        state["mountedSkills"] = updated_mounted
+        if mount_msg:
+            messages.append(mount_msg)
+    elif compacted and isinstance(state.get("mountedSkills"), dict):
+        state["mountedSkills"] = {}
+
+    try:
+        resume.save_hook_state(sp, state)
+    except OSError as exc:
+        sys.stderr.write(f"omo-native hook_pre_invoke state warning: {exc}\n")
+
+    if not messages:
+        return {}
+    return {"injectSteps": [{"systemMessage": {"systemMessage": "\n\n".join(messages)}}]}
+
+
+def main() -> None:
+    hook_state.configure_stdio()
+    try:
+        payload = json.load(sys.stdin)
+        out = process_pre_invoke(payload) if isinstance(payload, dict) else {}
+        print(json.dumps(out, ensure_ascii=False))
+    except Exception as exc:  # noqa: BROAD_EXCEPT_OK
+        sys.stderr.write(f"omo-native hook_pre_invoke warning: {exc}\n")
+        print("{}")
+
+
+if __name__ == "__main__":
+    main()

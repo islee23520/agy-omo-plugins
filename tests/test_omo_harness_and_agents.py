@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Dict
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = REPO_ROOT / "plugins" / "omo-native" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import agent_frontmatter  # noqa: E402
+import agent_routing  # noqa: E402
+import omo_agents_sync  # noqa: E402
+import omo_harness_catalog  # noqa: E402
+
+
+def _create_synthetic_omo_root(tmp_path: Path) -> Path:
+    root = tmp_path / "synthetic-omo-ai"
+    ext = root / "plugin" / "extensions"
+    rt = root / "plugin" / "runtime"
+    skills = root / "plugin" / "skills"
+    ext.mkdir(parents=True)
+    rt.mkdir(parents=True)
+    skills.mkdir(parents=True)
+    (root / "package.json").write_text(json.dumps({"version": "5.1.99"}), encoding="utf-8")
+
+    for filename in omo_harness_catalog.EXTENSION_CLASSIFICATION:
+        fpath = ext / filename
+        if filename.endswith("-persona.md"):
+            persona = filename[: -len("-persona.md")]
+            fpath.write_text(
+                f"---\nname: {persona}\ndescription: \"Synthetic {persona} persona\"\n---\n\n# {persona}\nPersona body.\n",
+                encoding="utf-8",
+            )
+        elif filename != "omo-task.js":
+            fpath.write_text("// stub\n", encoding="utf-8")
+
+    task_parts = [
+        'var ck=`<Category_Context name="ultrabrain">Ultra</Category_Context>`;',
+        'var pk=`<Category_Context name="deep-high">DeepH</Category_Context>`;',
+        'var fk=`<Category_Context name="deep-low">DeepL</Category_Context>`;',
+        'var mk=`<Category_Context name="unspecified-high">UnsH</Category_Context>`;',
+    ]
+    for name in omo_harness_catalog.CURATED_AGENT_NAMES:
+        task_parts.append(f'{{name:"{name}",description:"Curated {name} specialist",prompt:"Execute {name}."}}')
+    var_map = {"ultrabrain": "ck", "deep-high": "pk", "deep-low": "fk", "unspecified-high": "mk"}
+    for cat in omo_harness_catalog.CATEGORY_AGENT_NAMES:
+        ref = var_map.get(cat, f'`<Category_Context name="{cat}">Cat {cat}</Category_Context>`')
+        task_parts.append(
+            f'{{name:"{cat}",config:{{}},description:"Category {cat} agent",callerGuidance:"Use for {cat}.",promptAppend:{ref}}}'
+        )
+    (ext / "omo-task.js").write_text("\n".join(task_parts), encoding="utf-8")
+
+    for rname in omo_harness_catalog.RUNTIME_CLASSIFICATION:
+        (rt / rname).mkdir(parents=True, exist_ok=True)
+    for sk in ("git", "github"):
+        sdir = skills / sk
+        sdir.mkdir(parents=True, exist_ok=True)
+        (sdir / "SKILL.md").write_text(f"---\nname: {sk}\ndescription: test\n---\n# {sk}\n", encoding="utf-8")
+    return root
+
+
+def _active_omo_root(tmp_path: Path) -> str:
+    live = Path(omo_harness_catalog.omo_ai_root())
+    if (live / "plugin" / "extensions" / "omo-task.js").is_file():
+        return str(live)
+    return str(_create_synthetic_omo_root(tmp_path))
+
+
+def test_harness_catalog_classifies_omo_ai_without_gaps(tmp_path: Path) -> None:
+    root = _active_omo_root(tmp_path)
+    catalog = omo_harness_catalog.build_catalog(root)
+    assert catalog["ok"] is True
+    assert catalog["extensions"]["unclassified"] == []
+    assert catalog["runtimes"]["unclassified"] == []
+    assert catalog["agents"]["expected_total"] == 32
+    assert "multimodal-looker" in catalog["agents"]["all"]
+
+
+def test_sync_and_audit_all_32_agents_and_reject_invalid_tools(tmp_path: Path) -> None:
+    root = _active_omo_root(tmp_path)
+    agents_dir = tmp_path / "agents"
+    agents_dir.mkdir(parents=True, exist_ok=True)
+    real_agents_dir = REPO_ROOT / "plugins" / "omo-native" / "agents"
+    hand_names = (
+        omo_harness_catalog.CROSS_HARNESS_AGENT_NAMES
+        + omo_harness_catalog.ALIAS_AGENT_NAMES
+        + omo_harness_catalog.UTILITY_AGENT_NAMES
+    )
+    for hand in hand_names:
+        (agents_dir / f"{hand}.md").write_text((real_agents_dir / f"{hand}.md").read_text(encoding="utf-8"), encoding="utf-8")
+
+    res = omo_agents_sync.sync_agents(agents_dir=str(agents_dir), omo_root=root)
+    assert res["ok"] is True
+    assert res["agents_synced"] == 22
+    assert res["total_agents"] == 32
+    assert (tmp_path / omo_agents_sync.MANIFEST_FILENAME).is_file()
+
+    audit = omo_agents_sync.audit_agents(agents_dir=str(agents_dir), omo_root=root)
+    assert audit["ok"] is True
+    assert audit["missing_agents"] == []
+    assert audit["drifted_agents"] == []
+    assert audit["frontmatter_errors"] == []
+
+    # Pin exact tools and verify all 32 agents avoid rejected MCP bridge / legacy IDE names
+    for name in omo_harness_catalog.all_expected_native_agents():
+        txt = (agents_dir / f"{name}.md").read_text(encoding="utf-8")
+        fm, _body = agent_frontmatter.parse_agent_markdown(txt)
+        tools = fm["tools"]
+        assert isinstance(tools, list)
+        assert set(tools) <= agent_frontmatter.VALID_AGY_TOOLS
+        assert set(tools).isdisjoint(agent_frontmatter.FORBIDDEN_MCP_BRIDGE_TOOLS)
+        assert set(tools).isdisjoint(agent_frontmatter.LEGACY_IDE_TOOLS)
+        assert fm["inheritMcp"] is True
+        assert fm["inheritCustomizations"] is True
+        if name in ("facts", "kibitzer", "multimodal-looker"):
+            assert tools == ["read_file", "send_message"]
+
+    # Negative test: inject forbidden `call_mcp_tool` into one agent and confirm audit rejects it
+    (agents_dir / "multimodal-looker.md").write_text(
+        "---\nname: multimodal-looker\ndescription: \"Media distiller\"\nmodel: flash\n"
+        "mainAgent: false\nsubagent: true\ntools:\n  - read_file\n  - call_mcp_tool\n"
+        "inheritMcp: true\ninheritCustomizations: true\n---\n\n# Body\n",
+        encoding="utf-8",
+    )
+    bad_audit = omo_agents_sync.audit_agents(agents_dir=str(agents_dir), omo_root=root)
+    assert bad_audit["ok"] is False
+    assert bad_audit["status"] == "frontmatter_error"
+    assert any("call_mcp_tool" in err for err in bad_audit["frontmatter_errors"])
+
+    # Drift detection: mutate compiled file and delete another
+    (agents_dir / "explore.md").write_text("---\nname: explore\n---\n", encoding="utf-8")
+    os.unlink(agents_dir / "dream.md")
+    drifted = omo_agents_sync.audit_agents(agents_dir=str(agents_dir), omo_root=root)
+    assert drifted["ok"] is False
+    assert "dream" in drifted["missing_agents"]
+    assert "explore" in drifted["drifted_agents"]
+
+
+def test_agent_routing_covers_all_categories_curated_personas_and_multimodal(monkeypatch: pytest.MonkeyPatch) -> None:
+    probe: Dict[str, agent_routing.ProbeEntry] = {
+        "codex": {"installed": True, "usable": True, "reason": "ready"},
+        "claude": {"installed": True, "usable": True, "reason": "ready"},
+        "agy": {"installed": True, "usable": True, "reason": "ready"},
+    }
+    monkeypatch.setattr(agent_routing, "find_binary", lambda n: f"/usr/bin/{n}")
+
+    for target in (
+        list(omo_harness_catalog.CATEGORY_AGENT_NAMES)
+        + list(omo_harness_catalog.CURATED_AGENT_NAMES)
+        + list(omo_harness_catalog.MEMORY_PERSONA_NAMES)
+        + list(omo_harness_catalog.UTILITY_AGENT_NAMES)
+    ):
+        res = agent_routing.resolve_route(category=target, fallback="cross", probe=probe)
+        assert res["ok"] is True, f"Failed routing for {target}: {res}"
+
+    alias_res = agent_routing.resolve_route(category="omo-senpi-gate-reviewer", fallback="cross", probe=probe)
+    assert alias_res["ok"] is True
+    assert alias_res["category"] == "omo-native-gate-reviewer"
+    assert alias_res["role"] == "reviewer"

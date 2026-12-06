@@ -1,0 +1,52 @@
+{
+  "mcpServers": {
+    "agents": {
+      "command": "python3",
+      "args": [
+        "-I",
+        "${PLUGIN_ROOT}/scripts/external_agents_mcp.py"
+      ]
+    },
+    "computer": {
+      "command": "python3",
+      "args": [
+        "-I",
+        "${PLUGIN_ROOT}/scripts/computer_use_mcp.py"
+      ]
+    },
+    "lsp": {
+      "command": "python3",
+      "args": [
+        "-I",
+        "${PLUGIN_ROOT}/scripts/lsp_mcp.py"
+      ]
+    },
+    "sessions": {
+      "command": "python3",
+      "args": [
+        "-I",
+        "${PLUGIN_ROOT}/scripts/sessions_mcp.py"
+      ]
+    },
+    "relay": {
+      "command": "python3",
+      "args": [
+        "-I",
+        "${PLUGIN_ROOT}/scripts/relay_mcp.py"
+      ]
+    },
+    "visualize": {
+      "command": "python3",
+      "args": [
+        "-I",
+        "${PLUGIN_ROOT}/scripts/visualize_mcp.py"
+      ]
+    },
+    "context7": {
+      "url": "https://mcp.context7.com/mcp"
+    },
+    "grep_app": {
+      "url": "https://mcp.grep.app"
+    }
+  }
+}

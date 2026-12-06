@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Idempotent fleet deployment for `omo-native`, `omo-bundle` sync, settings, and `hc` templates."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from typing import Dict, Final, List, Optional, Tuple, Union
+
+if sys.version_info >= (3, 8):
+    from typing import TypedDict
+else:  # pragma: no cover
+    from typing_extensions import TypedDict
+
+SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+from hc_fleet_config import (  # noqa: E402, F401
+    LEGACY_BUNDLE_DUPES,
+    cleanup_legacy_bundle,
+    deploy_cli_shim_and_statusline,
+    deploy_full_permissions_env,
+    merge_agy_configs,
+)
+from hc_fleet_transport import (  # noqa: E402
+    HOME,
+    PLUGIN_ROOT,
+    FleetDeployError,
+    detect_os,
+    list_machines,
+    pick_codex_slug,
+    probe_remote_codex_models,
+    remote_write,
+    render_for_os,
+    render_template_for_host,
+    run_hc,
+)
+
+__all__ = [
+    "LEGACY_BUNDLE_DUPES",
+    "OMO_BUNDLE_SYNC_FILES",
+    "TEMPLATE_NAMES",
+    "collect_plugin_files",
+    "deploy_machine",
+    "main",
+    "pick_codex_slug",
+    "render_template_for_host",
+]
+
+TEMPLATES_ROOT: Final[str] = os.path.join(HOME, ".config", "herdr-core", "templates")
+OMO_BUNDLE_ROOT: Final[str] = os.path.join(HOME, ".gemini", "config", "plugins", "omo-bundle")
+
+ROOT_EXCLUDED_FILES: Final[frozenset[str]] = frozenset({
+    "hooks.json",
+    "mcp_config.json",
+    ".synced-omo-agents.json",
+    ".linked-omo-skills.json",
+    ".DS_Store",
+})
+SKIP_WALK_DIRS: Final[frozenset[str]] = frozenset({"__pycache__", ".git", ".pytest_cache"})
+
+OMO_BUNDLE_SYNC_FILES: Final[Tuple[str, ...]] = (
+    "scripts/hook_session.py",
+    "scripts/hook_pre_invoke.py",
+    "scripts/hook_stop.py",
+    "scripts/link_omo_skills.py",
+    "rules/AGENTS.md",
+)
+
+TEMPLATE_NAMES: Final[List[str]] = [
+    "agy.md",
+    "agy-orch.md",
+    "agy-neon.md",
+    "codex-sol.md",
+    "codex-astra.md",
+    "codex-reviewer.md",
+    "codex-quick.md",
+    "claude.md",
+    "claude-worker.md",
+    "claude-opus.md",
+    "claude-architect.md",
+    "claude-reviewer.md",
+    "claude-quick.md",
+]
+
+
+class MachineDeployResult(TypedDict, total=False):
+    machine: str
+    status: str
+    reason: str
+    os: str
+    plugin_files_count: int
+    templates_deployed: List[str]
+    engine_busy: bool
+    engine_restart_required: bool
+    omo_sync: Dict[str, Union[str, bool, int, List[str], Dict[str, str]]]
+    doctor: Optional[Dict[str, Union[str, bool, int, List[str], Dict[str, str]]]]
+    error: str
+
+
+class DeployOutput(TypedDict, total=False):
+    results: List[MachineDeployResult]
+    hot_reload_lanes: Dict[str, Union[bool, List[str], List[Dict[str, Union[str, bool, int]]]]]
+
+
+def collect_plugin_files(plugin_root: str = PLUGIN_ROOT) -> List[str]:
+    """Dynamically walk `plugin_root` returning relative paths (excluding OS-rendered/cache files)."""
+    files: List[str] = []
+    for cur_dir, dirnames, filenames in os.walk(plugin_root):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_WALK_DIRS)
+        for fname in sorted(filenames):
+            if fname.endswith((".pyc", ".pyo")) or fname == ".DS_Store":
+                continue
+            rel = os.path.relpath(os.path.join(cur_dir, fname), plugin_root).replace(os.sep, "/")
+            if rel in ROOT_EXCLUDED_FILES:
+                continue
+            files.append(rel)
+    return sorted(files)
+
+
+def _run_remote_checks(
+    name: str, os_kind: str, upgrade_omo: bool
+) -> Tuple[
+    Dict[str, Union[str, bool, int, List[str], Dict[str, str]]],
+    Optional[Dict[str, Union[str, bool, int, List[str], Dict[str, str]]]],
+]:
+    sync_flag = "--upgrade" if upgrade_omo else "--sync"
+    if os_kind == "windows":
+        doc_cmd = r'python -X utf8 -I "%USERPROFILE%\.gemini\config\plugins\omo-native\scripts\doctor.py"'
+        sync_cmd = rf'python -X utf8 -I "%USERPROFILE%\.gemini\config\plugins\omo-native\scripts\omo_sync.py" {sync_flag}'
+    else:
+        path_prefix = 'export PATH="$HOME/.bun/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; '
+        doc_cmd = path_prefix + 'python3 -I "$HOME/.gemini/config/plugins/omo-native/scripts/doctor.py"'
+        sync_cmd = path_prefix + f'python3 -I "$HOME/.gemini/config/plugins/omo-native/scripts/omo_sync.py" {sync_flag}'
+
+    sync_res = run_hc(["exec", "--on", name, sync_cmd], timeout=240)
+    if sync_res.returncode != 0:
+        err_text = (sync_res.stderr.decode("utf-8", errors="replace") or sync_res.stdout.decode("utf-8", errors="replace")).strip()
+        raise FleetDeployError(f"omo_sync.py {sync_flag} failed on {name}: {err_text}")
+    sync_out = sync_res.stdout.decode("utf-8", errors="replace").strip()
+    try:
+        omo_sync_res = json.loads(sync_out) if sync_out.startswith("{") else {"raw": sync_out}
+    except json.JSONDecodeError:
+        omo_sync_res = {"raw": sync_out}
+
+    doc_json = None
+    doc_res = run_hc(["exec", "--on", name, doc_cmd], timeout=20)
+    if doc_res.returncode == 0:
+        try:
+            loaded_doc = json.loads(doc_res.stdout.decode("utf-8", errors="replace"))
+            if isinstance(loaded_doc, dict):
+                doc_json = loaded_doc
+        except json.JSONDecodeError:
+            doc_json = None
+    return omo_sync_res, doc_json
+
+
+def deploy_machine(machine_info: Dict[str, Union[str, int, bool]], upgrade_omo: bool = False) -> MachineDeployResult:
+    """Deploy `omo-native`, `omo-bundle` sync files, settings, `hc` templates, and `omo_sync`."""
+    name = str(machine_info["name"])
+    if machine_info.get("state") != "connected":
+        probe = run_hc(["exec", "--on", name, "echo ok"], timeout=15)
+        if probe.returncode != 0:
+            return {"machine": name, "status": "unreachable", "reason": str(machine_info.get("why") or probe.stderr.decode("utf-8", errors="replace").strip())}
+
+    os_kind = detect_os(name)
+    files_synced: List[str] = []
+    for rel in collect_plugin_files():
+        with open(os.path.join(PLUGIN_ROOT, rel), "rb") as f:
+            remote_write(name, f".gemini/config/plugins/omo-native/{rel}", f.read())
+        files_synced.append(rel)
+    for rel in ("hooks.json", "mcp_config.json"):
+        remote_write(name, f".gemini/config/plugins/omo-native/{rel}", render_for_os(rel, os_kind))
+        files_synced.append(rel)
+
+    cleanup_legacy_bundle(name, os_kind)
+    for bundle_rel in OMO_BUNDLE_SYNC_FILES:
+        bundle_src = os.path.join(OMO_BUNDLE_ROOT, bundle_rel)
+        if os.path.isfile(bundle_src):
+            with open(bundle_src, "rb") as f:
+                remote_write(name, f".gemini/config/plugins/omo-bundle/{bundle_rel}", f.read())
+
+    merge_agy_configs(name, deploy_cli_shim_and_statusline(name, os_kind))
+    deploy_full_permissions_env(name, os_kind)
+    tmpl_prefix = "AppData/Roaming/herdr-core/templates" if os_kind == "windows" else ".config/herdr-core/templates"
+    remote_codex = probe_remote_codex_models(name)
+    for tmpl in TEMPLATE_NAMES:
+        with open(os.path.join(TEMPLATES_ROOT, tmpl), "rb") as f:
+            remote_write(name, f"{tmpl_prefix}/{tmpl}", render_template_for_host(tmpl, f.read(), remote_codex))
+
+    omo_sync_res, doc_json = _run_remote_checks(name, os_kind, upgrade_omo)
+    return {
+        "machine": name,
+        "status": "deployed",
+        "os": os_kind,
+        "plugin_files_count": len(files_synced),
+        "templates_deployed": list(TEMPLATE_NAMES),
+        "engine_busy": bool(omo_sync_res.get("engine_busy")),
+        "engine_restart_required": bool(omo_sync_res.get("engine_restart_required")),
+        "omo_sync": omo_sync_res,
+        "doctor": doc_json,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Deploy omo-native, settings, and hc templates to hc machines.")
+    parser.add_argument("--only", nargs="+", help="Restrict deployment to specific machine name(s).")
+    parser.add_argument("--upgrade-omo", action="store_true", help="Upgrade global `omo-ai` via bun if outdated and sync adapters.")
+    parser.add_argument("--hot-reload-lanes", action="store_true", help="Send non-disruptive hot-reload notice to live sibling agy lanes.")
+    args = parser.parse_args()
+
+    machines = list_machines()
+    if args.only:
+        wanted = set(args.only)
+        machines = [m for m in machines if m.get("name") in wanted]
+
+    results: List[MachineDeployResult] = []
+    for m in machines:
+        try:
+            results.append(deploy_machine(m, upgrade_omo=args.upgrade_omo))
+        except (FleetDeployError, OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+            results.append({"machine": str(m.get("name") or "unknown"), "status": "error", "error": str(exc)})
+
+    output: DeployOutput = {"results": results}
+    if args.hot_reload_lanes:
+        import hot_reload_lanes
+
+        output["hot_reload_lanes"] = hot_reload_lanes.hot_reload_lanes()
+    print(json.dumps(output, indent=2, ensure_ascii=False))
+    return 1 if any(r.get("status") == "error" for r in results) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

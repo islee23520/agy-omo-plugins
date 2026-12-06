@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Remote `hc` file/exec transport and host-specific template/config rendering."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from collections.abc import Callable
+from typing import Final
+
+from harness_probe import CODEX_TIER_CANDIDATES
+
+HOME: Final[str] = os.path.expanduser("~")
+PLUGIN_ROOT: Final[str] = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+class FleetDeployError(Exception):
+    """Raised when fleet discovery, file transfer, or remote execution fails."""
+
+
+def run_hc(args: list[str], input_bytes: bytes | None = None, timeout: int = 30) -> subprocess.CompletedProcess[bytes]:
+    """Run an `hc` CLI command and return raw byte output."""
+    return subprocess.run(["hc", *args], input=input_bytes, capture_output=True, timeout=timeout)
+
+
+def list_machines() -> list[dict[str, object]]:  # noqa: OBJECT_OK
+    """List connected and known machines reported by `hc machine ls --json`."""
+    res = run_hc(["machine", "ls", "--json"], timeout=15)
+    if res.returncode != 0:
+        raise FleetDeployError(res.stderr.decode("utf-8", errors="replace").strip())
+    data = json.loads(res.stdout.decode("utf-8"))
+    machines = data.get("machines") or []
+    return list(machines) if isinstance(machines, list) else []
+
+
+def remote_read(machine: str, rel_path: str) -> bytes | None:
+    """Read a file from a remote `hc` machine relative to its home directory."""
+    res = run_hc(["file", "read", "--on", machine, rel_path], timeout=20)
+    return res.stdout if res.returncode == 0 else None
+
+
+def remote_write(machine: str, rel_path: str, data_bytes: bytes) -> None:
+    """Write bytes to a file on a remote `hc` machine."""
+    res = run_hc(["file", "write", "--on", machine, rel_path], input_bytes=data_bytes, timeout=20)
+    if res.returncode != 0:
+        err = res.stderr.decode("utf-8", errors="replace").strip()
+        raise FleetDeployError(f"hc file write failed for {machine}:{rel_path}: {err}")
+
+
+def merge_json_remote(
+    machine: str,
+    rel_path: str,
+    updater: Callable[[dict[str, object]], dict[str, object]],  # noqa: OBJECT_OK
+) -> dict[str, object]:  # noqa: OBJECT_OK
+    """Read, transform, and atomically write a remote JSON object file."""
+    raw = remote_read(machine, rel_path)
+    obj: dict[str, object] = {}  # noqa: OBJECT_OK
+    if raw is not None:
+        text = raw.decode("utf-8-sig", errors="replace").strip()
+        if text:
+            loaded = json.loads(text)
+            if not isinstance(loaded, dict):
+                raise FleetDeployError(f"Expected JSON object in {machine}:{rel_path}")
+            obj = loaded
+    updated = updater(obj)
+    payload = (json.dumps(updated, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    remote_write(machine, rel_path, payload)
+    return updated
+
+
+def detect_os(machine: str) -> str:
+    """Detect remote host OS family (`unix` or `windows`)."""
+    res = run_hc(["exec", "--on", machine, "uname -s"], timeout=15)
+    if res.returncode == 0:
+        out = res.stdout.decode("utf-8", errors="replace").strip().lower()
+        if "darwin" in out or "linux" in out:
+            return "unix"
+    res_win = run_hc(["exec", "--on", machine, "cmd /c echo %OS%"], timeout=15)
+    if res_win.returncode == 0 and "windows_nt" in res_win.stdout.decode("utf-8", errors="replace").lower():
+        return "windows"
+    raise FleetDeployError(f"Could not detect OS on {machine}: {res.stderr.decode('utf-8', errors='replace').strip()}")
+
+
+def probe_remote_codex_models(machine: str) -> set[str]:
+    """Read cached Codex model slugs from a remote `hc` host."""
+    raw = remote_read(machine, ".codex/models_cache.json")
+    if not raw:
+        return set()
+    try:
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return set()
+    models = data.get("models") if isinstance(data, dict) else data
+    if not isinstance(models, list):
+        return set()
+    return {str(m.get("slug")) for m in models if isinstance(m, dict) and m.get("slug")}
+
+
+def pick_codex_slug(tier: str, cached_slugs: set[str]) -> str:
+    """Choose the highest matching Codex model slug for a logical tier."""
+    cands = CODEX_TIER_CANDIDATES[tier]
+    if cached_slugs:
+        for slug in cands:
+            if slug in cached_slugs:
+                return slug
+    return cands[0]
+
+
+def _format_codex_label(slug: str, tier_title: str) -> str:
+    trimmed = slug[4:] if slug.startswith("gpt-") else slug
+    version = trimmed.split("-", 1)[0]
+    return f"GPT-{version} {tier_title}"
+
+
+def render_template_for_host(tmpl_name: str, raw_bytes: bytes, cached_slugs: set[str]) -> bytes:
+    """Adapt Codex `hc` template model slugs and labels for the target host catalog."""
+    if not tmpl_name.startswith("codex-"):
+        return raw_bytes
+    text = raw_bytes.decode("utf-8", errors="replace")
+    sol_slug = pick_codex_slug("sol", cached_slugs)
+    astra_slug = pick_codex_slug("astra", cached_slugs)
+    luna_slug = pick_codex_slug("luna", cached_slugs)
+    text = re.sub(r"gpt-6(?:\.\d+)?-sol", sol_slug, text)
+    text = re.sub(r"gpt-6(?:\.\d+)?-astra", astra_slug, text)
+    text = re.sub(r"gpt-6(?:\.\d+)?-luna(?:-fast)?", luna_slug, text)
+    text = re.sub(r"GPT-6(?:\.\d+)? Sol", _format_codex_label(sol_slug, "Sol"), text)
+    text = re.sub(r"GPT-6(?:\.\d+)? Astra", _format_codex_label(astra_slug, "Astra"), text)
+    return text.encode("utf-8")
+
+
+def render_for_os(rel_path: str, os_kind: str) -> bytes:
+    """Render `hooks.json` or `mcp_config.json` with Windows `python` command translation."""
+    with open(os.path.join(PLUGIN_ROOT, rel_path), encoding="utf-8") as f:
+        text = f.read()
+    if os_kind == "windows":
+        text = text.replace('"python3"', '"python"').replace("python3 -I ", "python -I ")
+    return text.encode("utf-8")
