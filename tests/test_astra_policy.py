@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = REPO_ROOT / "plugins" / "omo-native" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import agent_routing  # noqa: E402
+import external_agents as ea  # noqa: E402
+import hc_fleet_config  # noqa: E402
+import omo_config  # noqa: E402
+import omo_model_policy as mp  # noqa: E402
+
+SAMPLE_OMO_JSONC = """{
+  "model_profile": "daily-normal",
+  "task": {
+    "model_concurrency": {
+      // Scarce frontier model: one at a time.
+      "proxy/gpt-6.2-astra": 1,
+      "proxy/gpt-6.2-sol": 2
+    }
+  },
+  "categories": {
+    "quick": { "models": [{ "model": "proxy/gpt-6-luna-fast", "reasoning": "low" }] },
+    "visual-engineering": { "models": [{ "model": "proxy/gpt-6.2-sol", "reasoning": "medium" }] },
+    "artistry": { "models": [{ "model": "proxy/gpt-6.2-sol", "reasoning": "medium" }] },
+    "unspecified-low": {
+      "models": [
+        { "model": "proxy/external-fast", "reasoning": "high" },
+        { "model": "proxy/gpt-6.2-sol", "reasoning": "medium" }
+      ]
+    },
+    "unspecified-high": { "models": [{ "model": "proxy/external-max", "reasoning": "max" }] },
+    "deep-low": { "models": [{ "model": "proxy/gpt-6.2-sol", "reasoning": "medium" }] },
+    "deep-high": { "models": [{ "model": "proxy/gpt-6.2-astra", "reasoning": "high" }] },
+    "ultrabrain": { "models": [{ "model": "proxy/gpt-6.2-astra", "reasoning": "max" }] },
+    "architect": { "models": [{ "model": "proxy/gpt-6.2-astra", "reasoning": "high" }] }
+  },
+  "agents": {
+    "omo-native-gate-reviewer": { "models": [{ "model": "proxy/gpt-6.2-astra", "reasoning": "high" }] },
+    "plan-consultant": { "models": [{ "model": "proxy/gpt-6.2-astra", "reasoning": "high" }] },
+    "plan-reviewer": { "models": [{ "model": "proxy/gpt-6.2-astra", "reasoning": "xhigh" }] },
+    "explore": { "models": [{ "model": "proxy/gpt-6-luna-fast", "reasoning": "low" }] }
+  }
+}
+"""
+
+
+def _all_usable_probe() -> dict[str, agent_routing.ProbeEntry]:
+    return {
+        "codex": {"installed": True, "usable": True, "reason": "ready"},
+        "claude": {"installed": True, "usable": True, "reason": "ready"},
+        "agy": {"installed": True, "usable": True, "reason": "ready"},
+    }
+
+
+def _patch_all_bins(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(agent_routing, "find_binary", lambda n: f"/usr/bin/{n}")
+    monkeypatch.setattr(ea, "find_binary", lambda n: f"/usr/bin/{n}")
+    monkeypatch.setattr(ea.harness_probe, "find_binary", lambda n: f"/usr/bin/{n}")
+
+
+def test_omo_jsonc_restrained_mode_allows_only_declared_astra_targets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_file = tmp_path / "omo.jsonc"
+    cfg_file.write_text(SAMPLE_OMO_JSONC, encoding="utf-8")
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(cfg_file))
+    monkeypatch.delenv("OMO_DISABLE_ASTRA", raising=False)
+    monkeypatch.delenv("OMO_EXCLUDE_MODELS", raising=False)
+    _patch_all_bins(monkeypatch)
+    probe = _all_usable_probe()
+
+    policy = mp.get_astra_policy()
+    assert policy["mode"] == "restrained"
+    assert policy["astraMaxConcurrency"] == 1
+    assert set(policy["astraAllowedTargets"]) == {
+        "architect",
+        "deep-high",
+        "omo-native-gate-reviewer",
+        "plan-consultant",
+        "plan-reviewer",
+        "ultrabrain",
+    }
+
+    # Astra-designated role resolves to Codex Astra via omo.jsonc
+    ultra = agent_routing.resolve_route(category="ultrabrain", probe=probe)
+    assert ultra["ok"] is True
+    assert ultra["harness"] == "codex"
+    assert "astra" in str(ultra["resolvedModel"])
+    assert ultra["modelSource"] == "omo.jsonc"
+    assert ultra["astraAllowed"] is True
+
+    # Non-Astra categories follow omo.jsonc (Sol/Claude), never Astra
+    vis = agent_routing.resolve_route(category="visual-engineering", probe=probe)
+    assert vis["harness"] == "codex"
+    assert "sol" in str(vis["resolvedModel"])
+    assert vis["astraAllowed"] is False
+
+    # Unmapped external models skip cleanly to the next local runnable candidate (Sol)
+    ulow = agent_routing.resolve_route(category="unspecified-low", probe=probe)
+    assert ulow["harness"] == "codex"
+    assert "sol" in str(ulow["resolvedModel"])
+    assert ulow["modelSource"] == "omo.jsonc"
+
+    # Forcing Astra explicitly on a non-Astra category is blocked/rerouted in restrained mode
+    forced = agent_routing.resolve_route(category="deep-low", model="gpt-6.2-astra", probe=probe)
+    assert forced["ok"] is True
+    assert "astra" not in str(forced["resolvedModel"])
+    assert forced["astraBlockedReason"] is not None
+
+
+def test_set_astra_off_and_restrained_roundtrip_preserves_comments_and_blocks_all_astra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_file = tmp_path / "omo.jsonc"
+    cfg_file.write_text(SAMPLE_OMO_JSONC, encoding="utf-8")
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(cfg_file))
+    monkeypatch.delenv("OMO_DISABLE_ASTRA", raising=False)
+    monkeypatch.delenv("OMO_EXCLUDE_MODELS", raising=False)
+    _patch_all_bins(monkeypatch)
+    probe = _all_usable_probe()
+
+    off_policy = mp.set_astra_mode("off")
+    assert off_policy["mode"] == "off"
+    assert "*astra*" in off_policy["excludeModels"]
+    assert "// Scarce frontier model: one at a time." in cfg_file.read_text(encoding="utf-8")
+
+    # Every formerly Astra-designated category reroutes away from Astra
+    for cat in ("ultrabrain", "deep-high", "architect", "gate-reviewer", "plan-consultant", "plan-reviewer"):
+        route = agent_routing.resolve_route(category=cat, probe=probe)
+        assert route["ok"] is True
+        assert route["astraPolicy"] == "off"
+        assert route["astraAllowed"] is False
+        assert "astra" not in str(route["resolvedModel"] or "")
+        assert route["recommendedTemplate"] != "codex-astra"
+
+    # Even explicit codex harness avoids Astra (uses Sol instead)
+    codex_only = agent_routing.resolve_route(category="ultrabrain", harness="codex", probe=probe)
+    assert codex_only["harness"] == "codex"
+    assert "sol" in str(codex_only["resolvedModel"])
+
+    # Restoring restrained mode removes *astra* while preserving comments & config
+    restored = mp.set_astra_mode("restrained")
+    assert restored["mode"] == "restrained"
+    assert restored["excludeModels"] == []
+    assert "// Scarce frontier model: one at a time." in cfg_file.read_text(encoding="utf-8")
+    cfg_data, err = omo_config.load_omo_config(str(cfg_file))
+    assert err is None
+    assert cfg_data["model_profile"] == "daily-normal"
+
+
+def test_hc_launch_enforces_astra_off_category_restraint_and_concurrency_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_file = tmp_path / "omo.jsonc"
+    cfg_file.write_text(SAMPLE_OMO_JSONC, encoding="utf-8")
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(cfg_file))
+    monkeypatch.delenv("OMO_DISABLE_ASTRA", raising=False)
+
+    fake_hc = tmp_path / "hc"
+    fake_hc.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "sub = sys.argv[1] if len(sys.argv) > 1 else ''\n"
+        "if sub == 'ls':\n"
+        "    live = [{'id': 't1', 'state': 'live', 'template': 'codex-astra'}] if os.environ.get('BUSY_ASTRA') == '1' else []\n"
+        "    print(json.dumps({'terminals': live, 'machines': []}))\n"
+        "elif sub == 'templates':\n"
+        "    print(json.dumps({'templates': [{'name': 'codex-reviewer', 'command': 'codex -m gpt-6.2-astra'}]}))\n"
+        "else:\n"
+        "    print(json.dumps({'ok': True, 'id': 't42'}))\n",
+        encoding="utf-8",
+    )
+    fake_hc.chmod(0o755)
+    monkeypatch.setattr(ea.hc_lanes, "find_binary", lambda n: str(fake_hc) if n == "hc" else None)
+
+    # Restrained + non-Astra category -> blocked
+    bad_cat = ea.hc_launch("codex-astra", "write docs", category="writing")
+    assert bad_cat["ok"] is False and bad_cat["policy"] == "astra-restrained-category"
+
+    # Restrained + Astra category + active Astra lane at concurrency limit (1) -> blocked
+    monkeypatch.setenv("BUSY_ASTRA", "1")
+    at_cap = ea.hc_launch("codex-astra", "hard debug", category="ultrabrain")
+    assert at_cap["ok"] is False and at_cap["policy"] == "astra-concurrency-limit"
+
+    # Restrained + Astra category + idle -> allowed
+    monkeypatch.delenv("BUSY_ASTRA", raising=False)
+    ok_launch = ea.hc_launch("codex-astra", "hard debug", category="ultrabrain")
+    assert ok_launch["ok"] is True and ok_launch["id"] == "t42"
+
+    # Off mode -> blocks both codex-astra and codex-reviewer
+    mp.set_astra_mode("off")
+    blocked_off = ea.hc_launch("codex-reviewer", "audit diff", category="gate-reviewer")
+    assert blocked_off["ok"] is False and blocked_off["policy"] == "astra-disabled-by-config"
+
+
+def test_mcp_model_policy_and_fleet_omo_jsonc_sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg_file = tmp_path / ".omo" / "omo.jsonc"
+    cfg_file.parent.mkdir(parents=True)
+    cfg_file.write_text(SAMPLE_OMO_JSONC, encoding="utf-8")
+
+    # Test MCP `model_policy` tool end-to-end over stdio
+    iso_env = dict(os.environ, HOME=str(tmp_path), OMO_CONFIG_PATH=str(cfg_file))
+    mcp_script = str(SCRIPTS_DIR / "external_agents_mcp.py")
+    reqs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "model_policy", "arguments": {"action": "set_astra", "mode": "off"}}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "model_policy", "arguments": {"action": "set_astra", "mode": "restrained"}}},
+    ]
+    proc = subprocess.run(
+        [sys.executable, "-I", mcp_script],
+        input="\n".join(json.dumps(r) for r in reqs) + "\n",
+        env=iso_env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert proc.returncode == 0
+    replies = [json.loads(ln) for ln in proc.stdout.strip().splitlines() if ln.strip()]
+    off_payload = json.loads(replies[1]["result"]["content"][0]["text"])
+    res_payload = json.loads(replies[2]["result"]["content"][0]["text"])
+    assert off_payload["policy"]["mode"] == "off"
+    assert res_payload["policy"]["mode"] == "restrained"
+
+    # Test fleet omo.jsonc sync backs up previous remote file and writes updated bytes
+    written: dict[str, bytes] = {}
+    monkeypatch.setattr(hc_fleet_config, "remote_read", lambda m, rel: b'{"old": true}\n')
+    monkeypatch.setattr(hc_fleet_config, "remote_write", lambda m, rel, data: written.__setitem__(f"{m}:{rel}", data))
+    assert hc_fleet_config.sync_omo_jsonc_remote("pangyo", local_path=str(cfg_file)) is True
+    assert written["pangyo:.omo/omo.jsonc.bak-agy-sync"] == b'{"old": true}\n'
+    assert written["pangyo:.omo/omo.jsonc"] == cfg_file.read_bytes()

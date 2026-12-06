@@ -81,6 +81,7 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
                     "cwd": {"type": "string"},
                     "name": {"type": "string"},
                     "machine": {"type": "string"},
+                    "category": {"type": "string", "enum": categories},
                     "allowAgyOrchestrator": {"type": "boolean"},
                     "orchestratorReason": {"type": "string"},
                 },
@@ -138,7 +139,23 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
         },
         {
             "name": "harness_catalog",
-            "description": "Inspect full OmO 5.1.99 subsystem classification and native agy agent sync status.",
+            "description": "Inspect full OmO 5.1.100 subsystem classification and native agy agent sync status.",
             "inputSchema": {"type": "object", "properties": {}},
+        },
+        {
+            "name": "model_policy",
+            "description": (
+                "Inspect or configure the `~/.omo/omo.jsonc` Astra delegation policy (`status`, or `set_astra` "
+                "with mode `off` to block Astra via `exclude_models: ['*astra*']` or `restrained` to allow Astra "
+                "strictly for omo.jsonc-designated frontier targets). Set `syncFleet=true` to sync `~/.omo/omo.jsonc` across hc machines."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["status", "set_astra"]},
+                    "mode": {"type": "string", "enum": ["off", "restrained"]},
+                    "syncFleet": {"type": "boolean"},
+                },
+            },
         },
     ]

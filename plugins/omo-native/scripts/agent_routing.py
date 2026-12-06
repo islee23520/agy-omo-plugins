@@ -10,7 +10,7 @@ if sys.version_info >= (3, 8):
 else:  # pragma: no cover
     from typing_extensions import TypedDict
 
-import omo_config
+import omo_model_policy as mp
 from agent_routing_data import (  # noqa: F401
     CATEGORY_ROUTING,
     CLAUDE_UNAVAILABLE_PATTERNS,
@@ -49,6 +49,10 @@ class RouteResult(TypedDict, total=False):
     fallbackUsed: bool
     fallbackReason: Optional[str]
     fallbackPolicy: str
+    astraPolicy: str
+    astraAllowed: bool
+    modelSource: str
+    astraBlockedReason: Optional[str]
 
 
 def resolve_agy_claude_model(claude_model: Optional[str], effort: Optional[str] = None) -> Optional[str]:
@@ -133,22 +137,43 @@ def _select_fallback(
     return selected, None, None, None, None, False, None
 
 
-def _apply_jsonc_override(harness: str, norm_category: Optional[str], model: Optional[str]) -> Tuple[str, Optional[str]]:
-    if model or not norm_category:
-        return harness, model
-    ov = omo_config.get_category_model_override(norm_category)
-    if not ov:
-        return harness, model
-    slug = ov.split("/", 1)[1] if "/" in ov else ov
-    low = ov.lower()
+def _apply_jsonc_override(
+    harness: str, norm_category: Optional[str], eff_role: str, model: Optional[str], effort: Optional[str]
+) -> Tuple[str, Optional[str], Optional[str], Optional[str], str]:
+    if model:
+        return harness, model, effort, None, "explicit"
+    cand = mp.resolve_jsonc_candidate(norm_category, eff_role)
+    if not cand:
+        return harness, model, effort, None, "default"
     if harness == "auto":
-        if low.startswith(("anthropic/", "claude")):
-            return "claude", slug
-        if low.startswith(("openai/", "chatgpt", "gpt-")):
-            return "codex", slug
-        if low.startswith(("google/", "gemini")):
-            return "agy", slug
-    return harness, slug
+        return cand["harness"], cand["model"], effort or cand["effort"], cand["template"], "omo.jsonc"
+    if harness == cand["harness"]:
+        return harness, cand["model"], effort or cand["effort"], cand["template"], "omo.jsonc"
+    return harness, model, effort, None, "default"
+
+
+def _reroute_blocked_astra(
+    req_harness: str,
+    f_spec: Tuple[Optional[str], Optional[str], Optional[str], Optional[str]],
+    agy_claude: Optional[str],
+    fallback: str,
+    probe: Dict[str, ProbeEntry],
+    reason: str,
+) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str], Optional[str], bool, str]:
+    f_h, f_m, f_e, f_t = f_spec
+    if req_harness != "codex" and fallback in ("cross", "agy"):
+        if f_h and f_h != "codex" and not mp.is_astra_model(f_m) and _is_harness_usable(f_h, probe):
+            fb_bin = find_binary(f_h)
+            if fb_bin:
+                return f_h, f_m, f_e, f_t, fb_bin, True, f"astra-policy ({reason}) -> {f_h}/{f_m}"
+        if _is_harness_usable("claude", probe) and find_binary("claude"):
+            return "claude", "opus", f_e or "high", f_t or "claude-opus", find_binary("claude"), True, f"astra-policy ({reason}) -> claude/opus"
+        if _is_harness_usable("agy", probe) and find_binary("agy") and agy_claude:
+            return "agy", agy_claude, None, None, find_binary("agy"), True, f"astra-policy ({reason}) -> agy/{agy_claude}"
+    codex_bin = find_binary("codex") if _is_harness_usable("codex", probe) else None
+    if codex_bin:
+        return "codex", "sol", "high", "codex-sol", codex_bin, True, f"astra-policy ({reason}) -> codex/sol"
+    return "codex", None, None, None, None, True, f"astra-policy ({reason})"
 
 
 def resolve_route(
@@ -160,7 +185,7 @@ def resolve_route(
     fallback: str = "cross",
     probe: Optional[Dict[str, ProbeEntry]] = None,
 ) -> RouteResult:
-    """Resolve active harness, model, effort, and fallback reason for a category/role."""
+    """Resolve active harness, model, effort, and fallback reason honoring `~/.omo/omo.jsonc`."""
     norm_category = normalize_agent_alias(category) if category else None
     if norm_category and norm_category not in CATEGORY_ROUTING:
         return {"ok": False, "error": f"Unknown category '{category}'. Choose from: {sorted(CATEGORY_ROUTING)}"}
@@ -171,42 +196,54 @@ def resolve_route(
     if fallback not in VALID_FALLBACKS:
         return {"ok": False, "error": f"Unsupported fallback '{fallback}'. Choose one of: {sorted(VALID_FALLBACKS)}"}
 
-    eff_req_harness, eff_req_model = _apply_jsonc_override(harness, norm_category, model)
     base = CATEGORY_ROUTING[norm_category] if norm_category else ROLE_DEFAULT_ROUTING[role]
     eff_role = base[6] if norm_category else role
-    p_h, p_m, p_e, p_t, f_h, f_m, f_e, f_t = _resolve_requested_pair(eff_req_harness, base, eff_req_model, effort)
+    eff_req_harness, eff_req_model, eff_req_effort, jsonc_tmpl, src = _apply_jsonc_override(harness, norm_category, eff_role, model, effort)
+    p_h, p_m, p_e, p_t, f_h, f_m, f_e, f_t = _resolve_requested_pair(eff_req_harness, base, eff_req_model, eff_req_effort)
 
     if p_h == "claude":
-        agy_claude_model = resolve_agy_claude_model(eff_req_model or p_m, effort or p_e)
+        agy_claude_model = resolve_agy_claude_model(eff_req_model or p_m, eff_req_effort or p_e)
     elif f_h == "claude":
         agy_claude_model = resolve_agy_claude_model(f_m, f_e)
     elif eff_req_model and str(eff_req_model).strip().lower().startswith("claude-"):
-        agy_claude_model = resolve_agy_claude_model(eff_req_model, effort)
+        agy_claude_model = resolve_agy_claude_model(eff_req_model, eff_req_effort)
     else:
-        agy_claude_model = resolve_agy_claude_model("sonnet", effort or "medium")
+        agy_claude_model = resolve_agy_claude_model("sonnet", eff_req_effort or "medium")
 
     if probe is None:
         probe = probe_harnesses(live_check=False)
 
+    policy = mp.get_astra_policy()
+    astra_allowed, astra_reason = mp.is_astra_permitted(norm_category, eff_role)
     selected: Optional[str] = p_h
     sel_model: Optional[str] = eff_req_model or p_m
-    sel_effort: Optional[str] = effort or p_e
-    sel_tmpl: Optional[str] = p_t
+    sel_effort: Optional[str] = eff_req_effort or p_e
+    sel_tmpl: Optional[str] = jsonc_tmpl or p_t
     fallback_used = False
     fallback_reason: Optional[str] = None
+    astra_blocked: Optional[str] = None
     bin_path = find_binary(selected) if (selected and _is_harness_usable(selected, probe)) else None
 
     if not bin_path and selected:
         selected, fb_m, fb_e, fb_t, bin_path, fallback_used, fallback_reason = _select_fallback(
-            selected, p_h, f_h, (f_m, f_e, f_t), (eff_req_model, effort, agy_claude_model), fallback, probe
+            selected, p_h, f_h, (f_m, f_e, f_t), (eff_req_model, eff_req_effort, agy_claude_model), fallback, probe
         )
         if bin_path:
             sel_model, sel_effort, sel_tmpl = fb_m, fb_e, fb_t
 
+    if not astra_allowed and ((selected == "codex" and mp.is_astra_model(sel_model)) or mp.is_astra_model(sel_tmpl)):
+        astra_blocked = astra_reason
+        if fallback == "none":
+            bin_path, fallback_used, fallback_reason = None, False, f"astra-policy blocked ({astra_reason})"
+        else:
+            selected, sel_model, sel_effort, sel_tmpl, bin_path, fallback_used, fallback_reason = _reroute_blocked_astra(
+                harness, (f_h, f_m, f_e, f_t), agy_claude_model, fallback, probe, astra_reason
+            )
+
     nat_tier, nat_model = native_agy_route_for(norm_category, eff_role)
     if selected == "agy" and not fallback_used:
         sel_model = eff_req_model or p_m or nat_model
-        sel_effort = effort if eff_req_model else None
+        sel_effort = eff_req_effort if eff_req_model else None
         sel_tmpl = "agy-carbon" if (sel_model and "carbon" in sel_model) else "agy-orch"
     elif selected == "codex" and sel_model:
         sel_model = resolve_codex_model(sel_model)
@@ -227,6 +264,10 @@ def resolve_route(
         "fallbackUsed": fallback_used,
         "fallbackReason": fallback_reason,
         "fallbackPolicy": fallback,
+        "astraPolicy": policy["mode"],
+        "astraAllowed": astra_allowed,
+        "modelSource": src,
+        "astraBlockedReason": astra_blocked,
     }
 
 

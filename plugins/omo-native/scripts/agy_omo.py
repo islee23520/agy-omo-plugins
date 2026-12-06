@@ -22,6 +22,7 @@ import external_agents as ea  # noqa: E402
 import full_permissions as fp  # noqa: E402
 import omo_agents_sync  # noqa: E402
 import omo_harness_catalog  # noqa: E402
+import omo_model_policy as mp  # noqa: E402
 import omo_sync  # noqa: E402
 
 IS_WIN: Final[bool] = os.name == "nt"
@@ -121,9 +122,33 @@ def cmd_start(extra_args: list[str], no_update_check: bool = False, auto_update:
     return subprocess.call(cmd)
 
 
+def cmd_config(target: str = "status", value: str | None = None, fleet: bool = False) -> int:
+    """Inspect or configure `~/.omo/omo.jsonc` Astra delegation policy (`off` | `restrained`)."""
+    t = (target or "status").strip().lower()
+    if t == "astra" and value and value.strip().lower() in mp.VALID_ASTRA_MODES:
+        policy = mp.set_astra_mode(value)
+        out: dict[str, object] = {"ok": True, "policy": policy, "routing": ea.routing_table()}  # noqa: OBJECT_OK
+        if fleet:
+            import hc_fleet_config
+            import hc_fleet_transport
+            import hot_reload_lanes
+
+            synced = [
+                {"machine": str(m["name"]), "synced": hc_fleet_config.sync_omo_jsonc_remote(str(m["name"]))}
+                for m in hc_fleet_transport.list_machines()
+                if m.get("name") and m.get("state") == "connected"
+            ]
+            out["fleet_config_sync"] = synced
+            out["hot_reload_lanes"] = hot_reload_lanes.hot_reload_lanes()
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return 0
+    print(json.dumps({"ok": True, "policy": mp.get_astra_policy(), "routing": ea.routing_table()}, indent=2, ensure_ascii=False))
+    return 0
+
+
 def cmd_status() -> int:
-    """Print `omo-ai` sync state, local agent readiness, and OmO routing."""
-    out = {"omo_sync": omo_sync.run_check(offline=False), "harnesses": ea.probe_harnesses(live_check=False), "routing": ea.routing_table()}
+    """Print `omo-ai` sync state, local agent readiness, model policy, and OmO routing."""
+    out = {"omo_sync": omo_sync.run_check(offline=False), "harnesses": ea.probe_harnesses(live_check=False), "model_policy": mp.get_astra_policy(), "routing": ea.routing_table()}
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return 0
 
@@ -182,7 +207,7 @@ def cmd_update(fleet: bool = False, pull_repo: bool = False) -> int:
 
 def main() -> int:
     argv = sys.argv[1:]
-    known = {"start", "status", "doctor", "probe", "route", "harness", "sync-agents", "update", "-h", "--help"}
+    known = {"start", "status", "doctor", "probe", "route", "config", "harness", "sync-agents", "update", "-h", "--help"}
     start_flags = ("--no-update-check", "--auto-update", "--omo-orchestrator", "--carbon", "--safe")
     if not argv or (argv[0] not in known and argv[0] not in start_flags):
         return cmd_start(argv)
@@ -202,8 +227,12 @@ def main() -> int:
     p_probe = sub.add_parser("probe", help="Probe usable harnesses (codex, claude, agy 3P Claude, hc, omo.dev).")
     p_probe.add_argument("--live", action="store_true")
     p_probe.add_argument("--clear-cooldown", action="store_true")
-    p_route = sub.add_parser("route", help="Show host-resolved OmO 5.1.99 category routing.")
+    p_route = sub.add_parser("route", help="Show host-resolved OmO category routing.")
     p_route.add_argument("--category", default=None)
+    p_cfg = sub.add_parser("config", help="Inspect or toggle `~/.omo/omo.jsonc` Astra policy (`astra off|restrained|status`).")
+    p_cfg.add_argument("target", nargs="?", default="status", choices=["status", "astra"])
+    p_cfg.add_argument("value", nargs="?", default="status", choices=["status", "off", "restrained"])
+    p_cfg.add_argument("--fleet", action="store_true", help="Sync updated `~/.omo/omo.jsonc` across connected hc machines.")
     sub.add_parser("harness", help="Show full OmO 5.1.99 subsystem classification & native agent parity audit.")
     sub.add_parser("sync-agents", help="Recompile native agy agents from installed omo-ai.")
     p_upd = sub.add_parser("update", help="Upgrade omo-ai and sync plugins (optionally fleet & repo).")
@@ -237,6 +266,8 @@ def main() -> int:
         return cmd_probe(live=args.live, clear_cd=args.clear_cooldown)
     if args.cmd == "route":
         return cmd_route(category=args.category)
+    if args.cmd == "config":
+        return cmd_config(target=args.target, value=args.value, fleet=args.fleet)
     if args.cmd == "harness":
         return cmd_harness()
     if args.cmd == "sync-agents":

@@ -27,6 +27,7 @@ from hc_fleet_config import (  # noqa: E402, F401
     merge_agy_configs,
     prune_remote_orphans,
     render_bundle_os_file,
+    sync_omo_jsonc_remote,
 )
 from hc_fleet_transport import (  # noqa: E402
     HOME,
@@ -115,6 +116,7 @@ class MachineDeployResult(TypedDict, total=False):
     templates_deployed: List[str]
     engine_busy: bool
     engine_restart_required: bool
+    omo_config_synced: bool
     omo_sync: Dict[str, Union[str, bool, int, List[str], Dict[str, str]]]
     doctor: Optional[Dict[str, Union[str, bool, int, List[str], Dict[str, str]]]]
     error: str
@@ -177,7 +179,9 @@ def _run_remote_checks(
     return omo_sync_res, doc_json
 
 
-def deploy_machine(machine_info: Dict[str, Union[str, int, bool]], upgrade_omo: bool = False) -> MachineDeployResult:
+def deploy_machine(
+    machine_info: Dict[str, Union[str, int, bool]], upgrade_omo: bool = False, sync_omo_config: bool = False
+) -> MachineDeployResult:
     """Deploy `omo-native`, `omo-bundle` sync files, settings, `hc` templates, and `omo_sync`."""
     name = str(machine_info["name"])
     if machine_info.get("state") != "connected":
@@ -211,6 +215,7 @@ def deploy_machine(machine_info: Dict[str, Union[str, int, bool]], upgrade_omo: 
 
     merge_agy_configs(name, deploy_cli_shim_and_statusline(name, os_kind))
     deploy_full_permissions_env(name, os_kind)
+    omo_cfg_synced = sync_omo_jsonc_remote(name) if sync_omo_config else False
     tmpl_prefix = "AppData/Roaming/herdr-core/templates" if os_kind == "windows" else ".config/herdr-core/templates"
     remote_codex = probe_remote_codex_models(name)
     for tmpl in TEMPLATE_NAMES:
@@ -229,6 +234,7 @@ def deploy_machine(machine_info: Dict[str, Union[str, int, bool]], upgrade_omo: 
         "templates_deployed": list(TEMPLATE_NAMES),
         "engine_busy": bool(omo_sync_res.get("engine_busy")),
         "engine_restart_required": bool(omo_sync_res.get("engine_restart_required")),
+        "omo_config_synced": omo_cfg_synced,
         "omo_sync": omo_sync_res,
         "doctor": doc_json,
     }
@@ -238,6 +244,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Deploy omo-native, settings, and hc templates to hc machines.")
     parser.add_argument("--only", nargs="+", help="Restrict deployment to specific machine name(s).")
     parser.add_argument("--upgrade-omo", action="store_true", help="Upgrade global `omo-ai` via bun if outdated and sync adapters.")
+    parser.add_argument("--sync-omo-config", action="store_true", help="Also sync local `~/.omo/omo.jsonc` to every remote hc machine.")
     parser.add_argument("--hot-reload-lanes", action="store_true", help="Send non-disruptive hot-reload notice to live sibling agy lanes.")
     args = parser.parse_args()
 
@@ -249,7 +256,7 @@ def main() -> int:
     results: List[MachineDeployResult] = []
     for m in machines:
         try:
-            results.append(deploy_machine(m, upgrade_omo=args.upgrade_omo))
+            results.append(deploy_machine(m, upgrade_omo=args.upgrade_omo, sync_omo_config=args.sync_omo_config))
         except (FleetDeployError, OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
             results.append({"machine": str(m.get("name") or "unknown"), "status": "error", "error": str(exc)})
 

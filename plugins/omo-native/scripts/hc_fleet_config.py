@@ -153,6 +153,22 @@ def _upsert_remote_text(name: str, rel_path: str, block: str, markers: tuple[str
     remote_write(name, rel_path, updated.encode("utf-8"))
 
 
+def sync_omo_jsonc_remote(name: str, local_path: Optional[str] = None) -> bool:
+    """Sync local `~/.omo/omo.jsonc` to remote `name` (backing up prior file if changed)."""
+    src = os.path.expanduser(local_path) if local_path else os.path.join(HOME, ".omo", "omo.jsonc")
+    if not os.path.isfile(src):
+        return False
+    with open(src, "rb") as f:
+        payload = f.read()
+    prev = remote_read(name, ".omo/omo.jsonc")
+    if prev == payload:
+        return True
+    if prev is not None:
+        remote_write(name, ".omo/omo.jsonc.bak-agy-sync", prev)
+    remote_write(name, ".omo/omo.jsonc", payload)
+    return True
+
+
 def deploy_full_permissions_env(name: str, os_kind: str) -> None:
     """Register full-permission Claude settings, shell profiles, and OS env vars on `name`."""
     merge_json_remote(name, ".claude/settings.json", fp.merge_claude_full_permissions)

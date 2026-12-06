@@ -35,6 +35,7 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/omo_agents_sync.py",
     "plugins/omo-native/scripts/agent_routing_data.py",
     "plugins/omo-native/scripts/agent_routing.py",
+    "plugins/omo-native/scripts/omo_model_policy.py",
     "plugins/omo-native/scripts/engine_installer.py",
     "plugins/omo-native/scripts/computer_use_mcp.py",
     "plugins/omo-native/scripts/omo_sync_audit.py",

@@ -44,8 +44,11 @@ agy-omo status             # Show omo-ai sync audit, available CLIs, and OmO 5.1
 agy-omo harness            # Inspect full OmO 5.1.99 subsystem classification & 32 native agents
 agy-omo sync-agents        # Recompile all 32 native agy agents from local omo-ai
 agy-omo probe --live       # Live readiness check for codex, claude, agy 3P Claude quota, and hc
-agy-omo route              # Print host-resolved OmO category/model routing table
-agy-omo update --fleet     # Upgrade local omo-ai and sync/hot-reload all connected hc machines
+agy-omo route                    # Print host-resolved OmO category/model routing table
+agy-omo config astra status      # Inspect ~/.omo/omo.jsonc Astra policy (restrained | off)
+agy-omo config astra off --fleet # Block Astra via exclude_models & sync across all hc machines
+agy-omo config astra restrained  # Restore omo.jsonc-guided Astra restraint (concurrency cap 1)
+agy-omo update --fleet           # Upgrade local omo-ai and sync/hot-reload all connected hc machines
 agy-omo doctor             # Diagnose plugins, MCP servers, hooks, templates, and scripts
 ```
 
@@ -53,9 +56,10 @@ agy-omo doctor             # Diagnose plugins, MCP servers, hooks, templates, an
 
 ## 3. Architecture & Key Capabilities
 
-1. **AGY-First Cognitive Tiering (`Orchestrator (Neon)` + Selective `Carbon`)**
-   - Mirrors OmO's Fable/Astra cost-and-intelligence tiering natively inside `agy`: **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`) handles everyday planning and decomposition, **`Carbon`** (`pro` -> `gemini-4-carbon-high`) is reserved strictly for peak reasoning/design/review (`ultrabrain`, `deep-high`, `architect`, `plan-consultant`, `plan-reviewer`, `gate-reviewer`, `visual-engineering`, `artistry`), and **`Hydrogen`** (`flash` / `flash_lite`) handles fast discovery, QA, and extraction.
-   - Reads optional user overrides from `~/.omo/omo.jsonc` (`categories.<name>.model`, `git_master.include_co_authored_by`, `disabled_hooks`).
+1. **AGY-First Cognitive Tiering (`Orchestrator (Neon)` + Selective `Carbon`) & `~/.omo/omo.jsonc` Astra Policy**
+   - Mirrors OmO's model-matching guide natively inside `agy`: **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`) handles everyday planning and decomposition, **`Carbon`** (`pro` -> `gemini-4-carbon-high`) is reserved strictly for the 6 frontier roles (`ultrabrain`, `deep-high`, `architect`, `plan-consultant`, `plan-reviewer`, `gate-reviewer`), **`Neon`** (`inherit`) handles everyday/creative/review work (`deep-low`, `unspecified-low`, `unspecified-high`, `visual-engineering`, `artistry`, `omo-native-code-reviewer`, `dream`), and **`Hydrogen`** (`flash` / `flash_lite`) handles fast discovery, QA, and extraction.
+   - Reads full `~/.omo/omo.jsonc` model-matching rules (`categories.*.models`, `agents.*.models`, `exclude_models`, `task.model_concurrency`, `model_profile`, `git_master.include_co_authored_by`, `disabled_hooks`).
+   - Supports live Astra restraint (`restrained` default: Astra permitted only for `omo.jsonc`-designated targets within `model_concurrency`) and hard block (`agy-omo config astra off [--fleet]` or `omo-native_agents` `model_policy` writing `exclude_models: ["*astra*"]`).
 
 2. **Interactive `hc` (`herdr-core`) Child Lanes for Codex & Claude**
    - Whenever `hc` is installed (`hc_lane_mode: true`), `omo-native_agents` (`run`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`) launches Codex (`codex --no-daemon`) and Claude Code as **persistent interactive `hc` child lanes** (`hc run --bg`) using live `hc templates --json` model configurations — **never** one-shot `claude -p` or `codex exec`.

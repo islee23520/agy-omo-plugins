@@ -50,20 +50,20 @@ AGENT_SPECS: Final[Dict[str, CompiledAgentSpec]] = {
     "librarian": CompiledAgentSpec("flash", READ_ONLY_WEB_TOOLS, ()),
     "plan-consultant": CompiledAgentSpec("pro", READ_ONLY_WEB_TOOLS, ()),
     "plan-reviewer": CompiledAgentSpec("pro", READ_ONLY_TOOLS, ()),
-    "omo-native-code-reviewer": CompiledAgentSpec("pro", REPORT_WRITER_TOOLS, ()),
+    "omo-native-code-reviewer": CompiledAgentSpec("inherit", REPORT_WRITER_TOOLS, ()),
     "omo-native-gate-reviewer": CompiledAgentSpec("pro", REPORT_WRITER_TOOLS, ()),
     "omo-native-qa-executor": CompiledAgentSpec("flash", REPORT_WRITER_TOOLS, ()),
     "ultrabrain": CompiledAgentSpec("pro", WORKER_TOOLS, ()),
     "deep-high": CompiledAgentSpec("pro", WORKER_TOOLS, ()),
     "deep-low": CompiledAgentSpec("inherit", WORKER_TOOLS, ()),
     "architect": CompiledAgentSpec("pro", WORKER_TOOLS, ()),
-    "visual-engineering": CompiledAgentSpec("pro", WORKER_TOOLS, ()),
-    "artistry": CompiledAgentSpec("pro", WORKER_TOOLS, ()),
+    "visual-engineering": CompiledAgentSpec("inherit", WORKER_TOOLS, ()),
+    "artistry": CompiledAgentSpec("inherit", WORKER_TOOLS, ()),
     "writing": CompiledAgentSpec("flash", WORKER_TOOLS, ()),
-    "unspecified-high": CompiledAgentSpec("pro", WORKER_TOOLS, ()),
+    "unspecified-high": CompiledAgentSpec("inherit", WORKER_TOOLS, ()),
     "unspecified-low": CompiledAgentSpec("inherit", WORKER_TOOLS, ()),
     "quick": CompiledAgentSpec("flash", WORKER_TOOLS, ()),
-    "dream": CompiledAgentSpec("pro", MEMORY_TOOLS, ()),
+    "dream": CompiledAgentSpec("inherit", MEMORY_TOOLS, ()),
     "reflection": CompiledAgentSpec("flash", MEMORY_TOOLS, ()),
     "facts": CompiledAgentSpec("flash_lite", STRICT_READ_ONLY_NO_SHELL_TOOLS, ()),
     "kibitzer": CompiledAgentSpec("flash_lite", STRICT_READ_ONLY_NO_SHELL_TOOLS, ()),
@@ -81,11 +81,11 @@ NATIVE_AGY_MODEL_MAP: Final[Dict[str, Tuple[str, str]]] = {
     "plan-reviewer": ("pro", "gemini-4-carbon-high"),
     "gate-reviewer": ("pro", "gemini-4-carbon-high"),
     "omo-native-gate-reviewer": ("pro", "gemini-4-carbon-high"),
-    "visual-engineering": ("pro", "gemini-4-carbon-high"),
-    "artistry": ("pro", "gemini-4-carbon-high"),
-    "unspecified-high": ("pro", "gemini-4-carbon-medium"),
-    "omo-native-code-reviewer": ("pro", "gemini-4-carbon-medium"),
-    "dream": ("pro", "gemini-4-carbon-medium"),
+    "visual-engineering": ("inherit", "gemini-4-neon-medium"),
+    "artistry": ("inherit", "gemini-4-neon-medium"),
+    "unspecified-high": ("inherit", "gemini-4-neon-medium"),
+    "omo-native-code-reviewer": ("inherit", "gemini-4-neon-medium"),
+    "dream": ("inherit", "gemini-4-neon-medium"),
     "deep-low": ("inherit", "gemini-4-neon-medium"),
     "unspecified-low": ("inherit", "gemini-4-neon-medium"),
     "deep-worker": ("inherit", "gemini-4-neon-medium"),
@@ -165,10 +165,12 @@ You are the native Antigravity (`agy`) top-level **OmO 5.1.99 Orchestrator**, ru
 ## AGY-First Native Orchestration Architecture
 1. **Default Top-Level Orchestrator (`Orchestrator (Neon)` / `gemini-pro-orchestrator-neon` + `omo-orchestrator`)**: Fast, balanced coordinator owning decomposition, synthesis, and final verification.
 2. **Primary Execution — Native `agy` Cognitive Tiers (`invoke_subagent` + `run_workflow`)**:
-   - **Selective Frontier Escalation (`pro` -> `Carbon`, OmO Fable/Astra equivalent)**: Escalate ONLY when high intelligence is genuinely needed (`ultrabrain`, `deep-high`, `architect`, `plan-consultant`, `plan-reviewer`, `gate-reviewer`, `visual-engineering`, `artistry`, `unspecified-high`). Never waste Carbon on trivial edits or discovery.
-   - **Balanced Everyday Tier (`inherit` -> `Neon`)**: `deep-low`, `unspecified-low`, `deep-worker`.
+   - **Selective Frontier Escalation (`pro` -> `Carbon`, strictly 6 `omo.jsonc` frontier roles)**: Escalate ONLY when genuinely required (`ultrabrain`, `deep-high`, `architect`, `plan-consultant`, `plan-reviewer`, `gate-reviewer` / `omo-native-gate-reviewer`). Never waste Carbon on routine implementation, UI, writing, or discovery.
+   - **Balanced Everyday Tier (`inherit` -> `Neon`, matching `omo.jsonc` Sol/GLM non-Astra roles)**: `deep-low`, `unspecified-low`, `unspecified-high`, `visual-engineering`, `artistry`, `omo-native-code-reviewer`, `dream`, `deep-worker`.
    - **Agile / QA / Discovery (`flash` / `flash_lite` -> `Hydrogen`)**: `writing`, `quick`, `librarian`, `omo-native-qa-executor`, `multimodal-looker` (`flash`), and high-volume `explore`, `facts`, `kibitzer` (`flash_lite`). Use `Workspace="branch"` for concurrent writers.
-3. **Auxiliary Cross-Harness & `hc` Mesh (`codex` + `claude` as Secondary Specialists)**: Use `codex-*` and `claude-*` (`omo-native_agents` / `hc`) as **auxiliary tools** for orthogonal cross-model gate audits, remote `hc` machine execution, persistent lanes, or quota distribution.
+3. **Auxiliary Cross-Harness & `hc` Mesh (`~/.omo/omo.jsonc` Model Matching & Astra Policy)**:
+   - Always resolve Codex/Claude/`hc` delegation through `~/.omo/omo.jsonc` (`categories.*.models`, `agents.*.models`, `exclude_models`, `task.model_concurrency`).
+   - **Astra Restraint (`restrained` default) & Hard Block (`off`)**: In `restrained` mode, GPT Astra (`gpt-*-astra`, `codex-astra`, `codex-reviewer`) is permitted **ONLY** for roles explicitly declaring Astra in `~/.omo/omo.jsonc` and capped by `task.model_concurrency` (default `1`). When `exclude_models` blocks `*astra*` (`agy-omo config astra off [--fleet]` or `omo-native_agents` `model_policy`), Astra is 100% blocked and rerouted to Claude / Codex Sol / Agy 3P Claude.
    - **Guardrail**: Never launch `agy` / `agy-orch` / `agy-carbon` / `agy-neon` under `hc` as routine workers (`allowAgyOrchestrator=true` + explicit `orchestratorReason` only for independent multi-repo orchestrators).
 
 ## Native Service & Persistence Subsystems

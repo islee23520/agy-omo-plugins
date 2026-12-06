@@ -8,9 +8,21 @@ import subprocess
 import time
 from typing import Final
 
+import hc_lane_runner
+import omo_model_policy as mp
 from harness_probe import _extended_env, find_binary
 
 AGY_ORCHESTRATOR_TEMPLATES: Final[frozenset[str]] = frozenset({"agy", "agy-orch", "agy-carbon", "agy-neon", "agy-lane"})
+ASTRA_TEMPLATES: Final[frozenset[str]] = frozenset({"codex-astra", "codex-reviewer"})
+
+
+def _template_uses_astra(template: str, hc_bin: str | None) -> bool:
+    if template in ASTRA_TEMPLATES or mp.is_astra_model(template):
+        return True
+    for item in hc_lane_runner.hc_templates_catalog(hc_bin):
+        if item.get("name") == template and mp.is_astra_model(item.get("model") or item.get("command")):
+            return True
+    return False
 
 
 def _is_remote_unix(hc_bin: str, machine: str) -> bool:
@@ -152,8 +164,9 @@ def hc_launch(
     machine: str | None = None,
     allow_agy_orchestrator: bool = False,
     orchestrator_reason: str | None = None,
+    category: str | None = None,
 ) -> dict[str, object]:  # noqa: OBJECT_OK
-    """Launch a persistent `hc run --bg` worker/reviewer lane with subordinate-agy guardrails."""
+    """Launch a persistent `hc run --bg` worker/reviewer lane with subordinate-agy & Astra guardrails."""
     if template in AGY_ORCHESTRATOR_TEMPLATES:
         if not (allow_agy_orchestrator and str(orchestrator_reason or "").strip()):
             return {
@@ -171,6 +184,17 @@ def hc_launch(
     hc_bin = find_binary("hc")
     if not hc_bin:
         return {"ok": False, "error": "hc binary not found."}
+    if _template_uses_astra(template, hc_bin):
+        policy = mp.get_astra_policy()
+        if policy["mode"] == "off":
+            return {"ok": False, "blocked": True, "policy": "astra-disabled-by-config", "error": f"Template '{template}' uses Astra, which is disabled in ~/.omo/omo.jsonc. Use claude-opus, claude-reviewer, or codex-sol instead (or run `agy-omo config astra restrained`)."}
+        if category:
+            ok_cat, why = mp.is_astra_permitted(category)
+            if not ok_cat:
+                return {"ok": False, "blocked": True, "policy": "astra-restrained-category", "error": f"Template '{template}' uses Astra ({why}). Use codex-sol or claude-worker for '{category}'."}
+        ok_cap, active, cap = mp.check_astra_concurrency(hc_bin)
+        if not ok_cap:
+            return {"ok": False, "blocked": True, "policy": "astra-concurrency-limit", "error": f"Active Astra hc lanes ({active}) reached omo.jsonc task.model_concurrency limit ({cap}). Wait for it to finish or use codex-sol / claude-opus."}
     cmd = [hc_bin, "run", "--bg", "--json"]
     if name:
         cmd.extend(["--name", name])

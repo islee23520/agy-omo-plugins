@@ -79,6 +79,23 @@ def _build_agent_matrix_message() -> str:
         hc_desc = "unavailable (direct CLI fallback)"
     omo_desc = f"installed ({omo.get('version')})" if omo.get("usable") else "MISSING (omo.dev required)"
 
+    policy_line = ""
+    try:
+        import omo_model_policy as mp
+
+        pol = mp.get_astra_policy()
+        allowed_txt = ", ".join(pol["astraAllowedTargets"]) if pol["astraAllowedTargets"] else "NONE (all Astra blocked)"
+        policy_line = (
+            f"\n[omo-native model-policy] `~/.omo/omo.jsonc` Astra mode={pol['mode']} "
+            f"(profile={pol['modelProfile'] or 'default'}, max_concurrency={pol['astraMaxConcurrency']}, "
+            f"exclude_models={pol['excludeModels'] or 'none'}).\n"
+            f"- Astra allowed targets: {allowed_txt}.\n"
+            "- Follow `~/.omo/omo.jsonc` model matching strictly; never delegate non-Astra categories or ad-hoc tasks to Astra. "
+            "Toggle anytime via `agy-omo config astra off|restrained [--fleet]` or `omo-native_agents` `model_policy`."
+        )
+    except (ImportError, OSError):
+        policy_line = ""
+
     return (
         "[omo-native agent-matrix] Detected external agent readiness on this machine:\n"
         f"- omo.dev (`omo-ai`): {omo_desc}\n"
@@ -86,7 +103,8 @@ def _build_agent_matrix_message() -> str:
         f"- `claude`: {claude_desc}\n"
         f"- `agy` 3P Claude fallback: {agy_desc}\n"
         f"- `hc`: {hc_desc}\n"
-        "Use `omo-native_agents` (`discover`, `route`, `run`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`) or `invoke_subagent` (`codex-worker`, `codex-reviewer`, `claude-worker`, `claude-architect`, `claude-reviewer`) to delegate sub-tasks automatically using the usable tools above."
+        "Use `omo-native_agents` (`discover`, `route`, `run`, `model_policy`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`) or `invoke_subagent` (`codex-worker`, `codex-reviewer`, `claude-worker`, `claude-architect`, `claude-reviewer`) to delegate sub-tasks automatically using the usable tools above."
+        + policy_line
     )
 
 

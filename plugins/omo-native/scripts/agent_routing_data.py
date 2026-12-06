@@ -30,9 +30,9 @@ CATEGORY_ROUTING: Final[Dict[str, RouteTuple]] = {
     "explore": ("codex", "luna", "low", "claude", "haiku", "medium", "researcher", "codex-quick", "claude-quick"),
     "librarian": ("codex", "luna", "low", "claude", "haiku", "medium", "researcher", "codex-quick", "claude-quick"),
     "omo-native-code-reviewer": ("claude", "opus", "medium", "codex", "sol", "high", "reviewer", "claude-reviewer", "codex-reviewer"),
-    "omo-native-gate-reviewer": ("codex", "astra", "high", "claude", "opus", "high", "reviewer", "codex-reviewer", "codex-reviewer"),
+    "omo-native-gate-reviewer": ("codex", "astra", "high", "claude", "opus", "high", "reviewer", "codex-reviewer", "claude-reviewer"),
     "omo-native-qa-executor": ("codex", "sol", "medium", "claude", "sonnet", "medium", "implementer", "codex-sol", "claude-worker"),
-    "dream": ("claude", "opus", "medium", "codex", "astra", "medium", "implementer", "claude-opus", "codex-astra"),
+    "dream": ("claude", "opus", "medium", "codex", "sol", "medium", "implementer", "claude-opus", "codex-sol"),
     "reflection": ("claude", "sonnet", "medium", "codex", "sol", "medium", "implementer", "claude-worker", "codex-sol"),
     "facts": ("codex", "luna", "low", "claude", "haiku", "medium", "implementer", "codex-quick", "claude-quick"),
     "kibitzer": ("codex", "luna", "low", "claude", "haiku", "medium", "researcher", "codex-quick", "claude-quick"),
@@ -40,8 +40,8 @@ CATEGORY_ROUTING: Final[Dict[str, RouteTuple]] = {
 }
 
 ROLE_DEFAULT_ROUTING: Final[Dict[str, RouteTuple]] = {
-    "reviewer": ("codex", "astra", "high", "claude", "opus", "high", "reviewer", "codex-reviewer", "claude-reviewer"),
-    "architect": ("claude", "opus", "high", "codex", "astra", "high", "architect", "claude-architect", "codex-astra"),
+    "reviewer": ("claude", "opus", "high", "codex", "sol", "high", "reviewer", "claude-reviewer", "codex-sol"),
+    "architect": ("claude", "opus", "high", "codex", "sol", "high", "architect", "claude-architect", "codex-sol"),
     "quick": ("codex", "luna", "low", "claude", "haiku", "medium", "quick", "codex-quick", "claude-quick"),
     "researcher": ("codex", "luna", "low", "claude", "haiku", "medium", "researcher", "codex-quick", "claude-quick"),
     "implementer": ("codex", "sol", "medium", "claude", "sonnet", "medium", "implementer", "codex-sol", "claude-worker"),

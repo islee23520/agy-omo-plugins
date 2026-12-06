@@ -28,6 +28,7 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "agent_cache",
     "harness_probe",
     "agent_routing",
+    "omo_model_policy",
     "hc_lanes",
     "external_agents",
     "external_agents_mcp",

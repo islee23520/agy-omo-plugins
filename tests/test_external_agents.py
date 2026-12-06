@@ -100,8 +100,10 @@ def _patch_bins(monkeypatch: pytest.MonkeyPatch, present: set[str]) -> None:
 
 
 def test_resolve_route_architect_falls_back_to_agy_claude_quota_when_claude_unavailable(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(tmp_path / "missing-omo.jsonc"))
     _patch_bins(monkeypatch, {"codex", "agy"})
     probe = _fake_probe(codex_usable=True, claude_usable=False, agy_usable=True, claude_reason="cooldown (800s left)")
     res = ea.resolve_route(category="architect", fallback="cross", probe=probe)
@@ -111,7 +113,10 @@ def test_resolve_route_architect_falls_back_to_agy_claude_quota_when_claude_unav
     assert res["fallbackUsed"] is True
 
 
-def test_resolve_route_deep_high_cross_fallback_to_claude_then_agy(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_resolve_route_deep_high_cross_fallback_to_claude_then_agy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(tmp_path / "missing-omo.jsonc"))
     _patch_bins(monkeypatch, {"claude", "agy"})
     probe = _fake_probe(codex_usable=False, claude_usable=True, agy_usable=True)
     res_claude = ea.resolve_route(category="deep-high", fallback="cross", probe=probe)
@@ -127,7 +132,8 @@ def test_resolve_route_deep_high_cross_fallback_to_claude_then_agy(monkeypatch: 
     assert res_agy["resolvedModel"] == "claude-opus-5-5-high"
 
 
-def test_resolve_route_none_fallback_and_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_resolve_route_none_fallback_and_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(tmp_path / "missing-omo.jsonc"))
     _patch_bins(monkeypatch, {"agy"})
     probe = _fake_probe(codex_usable=False, claude_usable=False, agy_usable=True)
     assert ea.resolve_route(category="architect", fallback="none", probe=probe)["ok"] is False

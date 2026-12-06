@@ -7,10 +7,32 @@ import os
 import sys
 from typing import Dict, Final, List, Optional, Tuple, Union
 
-HOME: Final[str] = os.path.expanduser("~")
-DEFAULT_CONFIG_PATH: Final[str] = os.path.join(HOME, ".omo", "omo.jsonc")
+if sys.version_info >= (3, 8):
+    from typing import TypedDict
+else:  # pragma: no cover
+    from typing_extensions import TypedDict
 
-ConfigMap = Dict[str, Union[str, bool, List[str], Dict[str, Union[str, bool, Dict[str, str]]]]]
+DEFAULT_CONFIG_REL: Final[Tuple[str, str]] = (".omo", "omo.jsonc")
+_AGENT_KEY_ALIASES: Final[Dict[str, Tuple[str, ...]]] = {
+    "gate-reviewer": ("omo-native-gate-reviewer", "gate-reviewer", "omo-senpi-gate-reviewer"),
+    "omo-native-gate-reviewer": ("omo-native-gate-reviewer", "gate-reviewer", "omo-senpi-gate-reviewer"),
+    "omo-senpi-gate-reviewer": ("omo-native-gate-reviewer", "gate-reviewer", "omo-senpi-gate-reviewer"),
+    "omo-native-code-reviewer": ("omo-native-code-reviewer", "omo-senpi-code-reviewer"),
+    "omo-senpi-code-reviewer": ("omo-native-code-reviewer", "omo-senpi-code-reviewer"),
+    "qa-executor": ("omo-native-qa-executor", "qa-executor", "omo-senpi-qa-executor"),
+    "omo-native-qa-executor": ("omo-native-qa-executor", "qa-executor", "omo-senpi-qa-executor"),
+    "omo-senpi-qa-executor": ("omo-native-qa-executor", "qa-executor", "omo-senpi-qa-executor"),
+}
+
+
+class ModelEntry(TypedDict):
+    model: str
+    reasoning: Optional[str]
+
+
+JsonScalar = Union[str, int, float, bool, None]
+JsonVal = Union[JsonScalar, List[JsonScalar], Dict[str, JsonScalar]]
+ConfigMap = Dict[str, object]  # noqa: OBJECT_OK
 
 
 def config_path(override: Optional[str] = None) -> str:
@@ -18,7 +40,9 @@ def config_path(override: Optional[str] = None) -> str:
     if override and override.strip():
         return os.path.expanduser(override.strip())
     env_p = os.environ.get("OMO_CONFIG_PATH", "").strip()
-    return os.path.expanduser(env_p) if env_p else DEFAULT_CONFIG_PATH
+    if env_p:
+        return os.path.expanduser(env_p)
+    return os.path.join(os.path.expanduser("~"), *DEFAULT_CONFIG_REL)
 
 
 def strip_jsonc(raw: str) -> str:
@@ -107,15 +131,86 @@ def load_omo_config(path: Optional[str] = None) -> Tuple[ConfigMap, Optional[str
         return {}, str(exc)
 
 
-def get_category_model_override(category: str, path: Optional[str] = None) -> Optional[str]:
-    """Return configured `categories.<category>.model` override if present."""
-    cfg, _ = load_omo_config(path)
-    cats = cfg.get("categories")
-    if isinstance(cats, dict):
-        entry = cats.get(category)
-        if isinstance(entry, dict) and isinstance(entry.get("model"), str) and entry["model"].strip():
-            return entry["model"].strip()
+def _parse_model_item(item: object) -> Optional[ModelEntry]:  # noqa: OBJECT_OK
+    if isinstance(item, str):
+        raw = item.strip()
+        if not raw:
+            return None
+        if ":" in raw:
+            head, tail = raw.rsplit(":", 1)
+            if head.strip() and tail.strip().lower() in ("off", "low", "medium", "high", "xhigh", "max"):
+                return {"model": head.strip(), "reasoning": tail.strip().lower()}
+        return {"model": raw, "reasoning": None}
+    if isinstance(item, dict):
+        m = item.get("model")
+        if not isinstance(m, str) or not m.strip():
+            return None
+        r = item.get("reasoning") or item.get("reasoning_effort") or item.get("variant")
+        eff = r.strip().lower() if isinstance(r, str) and r.strip() else None
+        return {"model": m.strip(), "reasoning": eff}
     return None
+
+
+def extract_entry_models(entry: object) -> List[ModelEntry]:  # noqa: OBJECT_OK
+    """Extract ordered `{model, reasoning}` entries from an `omo.jsonc` category/agent block."""
+    if not isinstance(entry, dict):
+        return []
+    out: List[ModelEntry] = []
+    models = entry.get("models")
+    if isinstance(models, list):
+        for item in models:
+            parsed = _parse_model_item(item)
+            if parsed is not None:
+                out.append(parsed)
+    single = _parse_model_item(entry)
+    if single is not None and not out:
+        out.append(single)
+    return out
+
+
+def get_target_models(target: str, path: Optional[str] = None) -> List[ModelEntry]:
+    """Return ordered `{model, reasoning}` entries for an agent or category from `omo.jsonc`."""
+    cfg, _ = load_omo_config(path)
+    key = target.strip().lower()
+    if not key:
+        return []
+    keys = _AGENT_KEY_ALIASES.get(key, (key,))
+    for section in ("agents", "categories"):
+        block = cfg.get(section)
+        if not isinstance(block, dict):
+            continue
+        for candidate in keys:
+            found = extract_entry_models(block.get(candidate))
+            if found:
+                return found
+    return []
+
+
+def get_category_model_override(category: str, path: Optional[str] = None) -> Optional[str]:
+    """Return primary configured model for `category` (`models[0].model` or legacy `model`)."""
+    entries = get_target_models(category, path)
+    return entries[0]["model"] if entries else None
+
+
+def get_exclude_models(path: Optional[str] = None) -> List[str]:
+    """Return normalized `exclude_models` globs from `omo.jsonc` plus env overrides."""
+    cfg, _ = load_omo_config(path)
+    out: List[str] = []
+    raw = cfg.get("exclude_models")
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, str) and item.strip() and item.strip() not in out:
+                out.append(item.strip())
+    env_ex = os.environ.get("OMO_EXCLUDE_MODELS", "").strip()
+    if env_ex:
+        for tok in env_ex.split(","):
+            s = tok.strip()
+            if s and s not in out:
+                out.append(s)
+    if os.environ.get("OMO_DISABLE_ASTRA", "").strip().lower() in ("1", "true", "yes", "on"):
+        if "*astra*" not in out:
+            out.append("*astra*")
+    return out
 
 
 def get_include_co_authored_by(path: Optional[str] = None) -> bool:
