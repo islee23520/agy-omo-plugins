@@ -199,3 +199,37 @@ def test_default_agent_only_profile_sets_omo_without_skip_permissions(shell_bin:
     ps_block = fp.render_powershell_profile_block(full_permissions=False)
     assert '@("--agent", "omo")' in ps_block
     assert "--dangerously-skip-permissions" not in ps_block
+
+
+def test_build_windows_reg_env_python_executes_cleanly_standalone(monkeypatch: pytest.MonkeyPatch) -> None:
+    import types
+
+    written: dict[str, str] = {}
+
+    class _FakeKey:
+        def __enter__(self) -> _FakeKey:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+    fake_winreg = types.ModuleType("winreg")
+    fake_winreg.HKEY_CURRENT_USER = 1
+    fake_winreg.KEY_READ = 2
+    fake_winreg.KEY_SET_VALUE = 4
+    fake_winreg.REG_SZ = 1
+    fake_winreg.REG_EXPAND_SZ = 2
+    fake_winreg.OpenKey = lambda *_a: _FakeKey()
+    fake_winreg.SetValueEx = lambda _k, name, _r, _t, val: written.__setitem__(str(name), str(val))
+    fake_winreg.QueryValueEx = lambda _k, _name: ("C:\\Windows", 2)
+
+    fake_ctypes = types.ModuleType("ctypes")
+    fake_ctypes.windll = types.SimpleNamespace(user32=types.SimpleNamespace(SendMessageTimeoutW=lambda *_a: 1))
+    monkeypatch.setitem(sys.modules, "winreg", fake_winreg)
+    monkeypatch.setitem(sys.modules, "ctypes", fake_ctypes)
+
+    script = fp.build_windows_reg_env_python()
+    exec(compile(script, "<winreg-test>", "exec"), {})
+    for key in fp.FULL_PERM_ENV_KEYS:
+        assert written[key] == "1"
+    assert r"%USERPROFILE%\.local\bin" in written["Path"]

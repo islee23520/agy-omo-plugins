@@ -187,13 +187,14 @@ def merge_agy_full_permissions_config(obj: JsonMap) -> JsonMap:
     return obj
 
 
-def apply_windows_reg_env_local(env_keys: Tuple[str, ...] = FULL_PERM_ENV_KEYS) -> None:
+def apply_windows_reg_env_local(env_keys: Optional[Tuple[str, ...]] = None) -> None:
     """Write env vars and `~/.local/bin` into Windows HKCU Environment."""
     import ctypes
     import winreg
 
+    keys = FULL_PERM_ENV_KEYS if env_keys is None else env_keys
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
-        for name in env_keys:
+        for name in keys:
             winreg.SetValueEx(k, name, 0, winreg.REG_SZ, "1")
         try:
             cur_path, ptype = winreg.QueryValueEx(k, "Path")
@@ -212,7 +213,8 @@ def build_windows_reg_env_python() -> str:
     """Return a stdlib Python script invoking Windows HKCU env registration."""
     import inspect
 
-    return inspect.getsource(apply_windows_reg_env_local) + f"\nFULL_PERM_ENV_KEYS = {FULL_PERM_ENV_KEYS!r}\nimport os\napply_windows_reg_env_local()\n"
+    header = f"from __future__ import annotations\nimport os\nFULL_PERM_ENV_KEYS = {FULL_PERM_ENV_KEYS!r}\n"
+    return header + inspect.getsource(apply_windows_reg_env_local) + "\napply_windows_reg_env_local()\n"
 
 
 def update_json_file(path: str, updater: Callable[[JsonMap], JsonMap]) -> None:
