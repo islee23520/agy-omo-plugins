@@ -6,6 +6,7 @@ from typing import Dict, Final, Tuple
 
 READ_ONLY_ROLES: Final[frozenset[str]] = frozenset({"reviewer", "architect", "researcher"})
 AGY_GUIDE_FIRST_CATEGORIES: Final[frozenset[str]] = frozenset({"visual-engineering", "writing", "multimodal-looker"})
+CLAUDE_GUIDE_FIRST_CATEGORIES: Final[frozenset[str]] = frozenset({"artistry", "architect", "plan-consultant"})
 VALID_ROLES: Final[frozenset[str]] = frozenset({"implementer", "reviewer", "architect", "researcher", "quick"})
 VALID_HARNESSES: Final[frozenset[str]] = frozenset({"auto", "codex", "claude", "agy"})
 VALID_FALLBACKS: Final[frozenset[str]] = frozenset({"cross", "none", "agy"})
@@ -20,8 +21,8 @@ CATEGORY_ROUTING: Final[Dict[str, RouteTuple]] = {
     "deep-low": ("codex", "sol", "medium", "claude", "sonnet", "medium", "implementer", "codex-sol", "claude-worker"),
     "gate-reviewer": ("codex", "astra", "high", "claude", "opus", "high", "reviewer", "codex-reviewer", "claude-reviewer"),
     "plan-reviewer": ("codex", "astra", "xhigh", "claude", "opus", "high", "reviewer", "codex-reviewer", "claude-reviewer"),
-    "architect": ("claude", "opus", "high", "codex", "astra", "high", "architect", "claude-architect", "codex-astra"),
-    "plan-consultant": ("claude", "opus", "high", "codex", "astra", "high", "architect", "claude-architect", "codex-astra"),
+    "architect": ("claude", "opus", "high", "codex", "sol", "high", "architect", "claude-architect", "codex-sol"),
+    "plan-consultant": ("claude", "opus", "high", "codex", "sol", "high", "architect", "claude-architect", "codex-sol"),
     "unspecified-high": ("claude", "opus", "medium", "codex", "sol", "high", "implementer", "claude-opus", "codex-sol"),
     "unspecified-low": ("claude", "sonnet", "medium", "codex", "sol", "medium", "implementer", "claude-worker", "codex-sol"),
     "visual-engineering": ("agy", "gemini-4-carbon-high", "high", "claude", "opus", "high", "implementer", "agy-carbon", "claude-opus"),

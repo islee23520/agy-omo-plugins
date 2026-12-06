@@ -15,11 +15,13 @@ else:  # pragma: no cover
     from typing_extensions import TypedDict
 
 import omo_config
+from agent_routing_data import AGY_GUIDE_FIRST_CATEGORIES, CLAUDE_GUIDE_FIRST_CATEGORIES
 
 ASTRA_EXCLUDE_PATTERN: Final[str] = "*astra*"
 VALID_ASTRA_MODES: Final[Tuple[str, ...]] = ("restrained", "off")
+GUIDE_NON_ASTRA_TARGETS: Final[frozenset[str]] = AGY_GUIDE_FIRST_CATEGORIES | CLAUDE_GUIDE_FIRST_CATEGORIES
 DEFAULT_ASTRA_TARGETS: Final[frozenset[str]] = frozenset({
-    "ultrabrain", "deep-high", "architect", "omo-native-gate-reviewer", "gate-reviewer", "plan-consultant", "plan-reviewer",
+    "ultrabrain", "deep-high", "omo-native-gate-reviewer", "gate-reviewer", "plan-reviewer",
 })
 _EXCLUDE_PROP_RE: Final[re.Pattern[str]] = re.compile(r'("exclude_models"\s*:\s*\[[^\]]*\]\s*,?\s*)', re.DOTALL)
 
@@ -94,7 +96,7 @@ def _scan_declared_targets(cfg: omo_config.ConfigMap) -> Tuple[List[str], List[s
             entries = omo_config.extract_entry_models(raw_entry) if isinstance(name, str) else []
             if not entries:
                 continue
-            if any(is_astra_model(e["model"]) for e in entries):
+            if any(is_astra_model(e["model"]) for e in entries) and name not in GUIDE_NON_ASTRA_TARGETS:
                 if name not in astra_targets:
                     astra_targets.append(name)
             elif name not in non_astra and name not in astra_targets:

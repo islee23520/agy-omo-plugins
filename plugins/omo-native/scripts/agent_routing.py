@@ -14,6 +14,7 @@ import omo_model_policy as mp
 from agent_routing_data import (  # noqa: F401
     AGY_GUIDE_FIRST_CATEGORIES,
     CATEGORY_ROUTING,
+    CLAUDE_GUIDE_FIRST_CATEGORIES,
     CLAUDE_UNAVAILABLE_PATTERNS,
     READ_ONLY_ROLES,
     ROLE_DEFAULT_ROUTING,
@@ -148,6 +149,10 @@ def _apply_jsonc_override(
         if cand and cand["harness"] == "agy":
             return "agy", cand["model"], effort or cand["effort"], cand["template"], "omo.jsonc"
         return "auto", None, effort, None, "agy-guide-first"
+    if harness == "auto" and norm_category in CLAUDE_GUIDE_FIRST_CATEGORIES:
+        if cand and cand["harness"] == "claude":
+            return "claude", cand["model"], effort or cand["effort"], cand["template"], "omo.jsonc"
+        return "auto", None, effort, None, "claude-guide-first"
     if cand and harness in ("auto", cand["harness"]):
         return cand["harness"], cand["model"], effort or cand["effort"], cand["template"], "omo.jsonc"
     return harness, model, effort, None, "default"

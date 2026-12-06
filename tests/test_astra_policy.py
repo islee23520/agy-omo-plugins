@@ -83,10 +83,8 @@ def test_omo_jsonc_restrained_mode_allows_only_declared_astra_targets(
     assert policy["mode"] == "restrained"
     assert policy["astraMaxConcurrency"] == 1
     assert set(policy["astraAllowedTargets"]) == {
-        "architect",
         "deep-high",
         "omo-native-gate-reviewer",
-        "plan-consultant",
         "plan-reviewer",
         "ultrabrain",
     }
@@ -121,11 +119,19 @@ def test_omo_jsonc_restrained_mode_allows_only_declared_astra_targets(
     assert vis_codex["harness"] == "codex"
     assert "sol" in str(vis_codex["resolvedModel"])
 
-    # Non-Gemini non-Astra categories follow omo.jsonc (Sol/Claude), never Astra
-    art = agent_routing.resolve_route(category="artistry", probe=probe)
-    assert art["harness"] == "codex"
-    assert "sol" in str(art["resolvedModel"])
-    assert art["astraAllowed"] is False
+    # OmO Guide Claude-only categories (artistry, architect, plan-consultant) stay on Claude Opus, never Codex/Astra
+    for claude_cat in ("artistry", "architect", "plan-consultant"):
+        cr = agent_routing.resolve_route(category=claude_cat, probe=probe)
+        assert cr["harness"] == "claude"
+        assert cr["resolvedModel"] == "opus"
+        assert cr["modelSource"] == "claude-guide-first"
+        assert cr["astraAllowed"] is False
+
+    # Non-guide non-Astra Codex categories follow omo.jsonc (Sol), never Astra
+    dlow = agent_routing.resolve_route(category="deep-low", probe=probe)
+    assert dlow["harness"] == "codex"
+    assert "sol" in str(dlow["resolvedModel"])
+    assert dlow["astraAllowed"] is False
 
     # Unmapped external models skip cleanly to the next local runnable candidate (Sol)
     ulow = agent_routing.resolve_route(category="unspecified-low", probe=probe)
