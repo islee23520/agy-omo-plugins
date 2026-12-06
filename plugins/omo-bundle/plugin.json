@@ -2,6 +2,6 @@
   "name": "omo-bundle",
   "displayName": "OmO Bundle (Omowright + MCPs + Compiled Skills)",
   "description": "Exposes OmO's ToS-hardened omowright Chrome BrowserSkill integration, bsk/ast-grep/omo-memory MCP servers, and compiled ToS-compliant OmO bundled skills into Antigravity.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "logo": "assets/logo.svg"
 }

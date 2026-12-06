@@ -15,9 +15,9 @@ else:  # pragma: no cover
     from typing_extensions import TypedDict
 
 DEFAULT_MESSAGE: Final[str] = (
-    "[omo-native hot-reload] `omo-native` v2.4.0 was updated at ~/.gemini/config/plugins/omo-native "
-    "(with 32 native agents incl. multimodal-looker, 14 skills, surface guards, claim-receipt Stop gate, "
-    "init-deep-advisor, /skill mount, and Omo slash-command routing). "
+    "[omo-native hot-reload] `omo-native` v2.5.0 was updated at ~/.gemini/config/plugins/omo-native "
+    "(default `omo` orchestrator, 31 subagents incl. multimodal-looker, 15 skills, omo.jsonc Astra policy & guide-first routing, "
+    "surface guards, claim-receipt Stop gate, init-deep-advisor, /skill mount, and OmO slash-command routing). "
     "Keep your current task uninterrupted — on your next turn, read ~/.gemini/config/plugins/omo-native/rules/AGENTS.md "
     "(or run `/reload` anytime; run `/mcp` only if you need new MCP tools immediately without restarting)."
 )

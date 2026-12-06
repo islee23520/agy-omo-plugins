@@ -1,6 +1,6 @@
 # agy-omo-plugins
 
-A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi-agent orchestration philosophy natively into **Google Antigravity (`agy`)** — combining `omo-native` (`v2.4.0`), hookless `omo-bundle` (`v1.0.0`), 14 `herdr-core` (`hc`) templates, the `agy-omo` CLI wrapper, and a cross-platform `statusline.py`.
+A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi-agent orchestration philosophy natively into **Google Antigravity (`agy`)** — combining `omo-native` (`v2.5.0`), hookless `omo-bundle` (`v1.1.0`), 14 `herdr-core` (`hc`) templates, the `agy-omo` CLI wrapper, and a cross-platform `statusline.py`.
 
 > **Prerequisite & License Note — Requires Local `omo.dev` (`omo-ai`)**
 > This repository is an **independent companion adapter** distributed under the MIT License and does **not** redistribute proprietary `omo.dev` (`omo-ai`) prompts, skills, or runtime binaries.
@@ -85,8 +85,8 @@ agy-omo doctor             # Diagnose plugins, MCP servers, hooks, templates, an
 |---|---|
 | `install.sh` / `install.ps1` | macOS/Linux & Windows one-line bootstrap installers |
 | `install.py` | Core installer: syncs `omo-ai`, compiles skills/agents, deploys templates, `statusline.py`, `agy-omo`, and permissions |
-| `plugins/omo-native/` (`v2.4.0`) | 32 native `agy` agents (11 tracked + 21 compiled locally), 15 native skills (incl. `web-reader`, `cross-agent`, `hc-orchestration`, `teammode`, `agy-dag`, `agy-goal-loop`), 8 MCP servers, 5 lifecycle hooks, `/<skill>` & slash-command router, and multi-host `hc` fleet deployer |
-| `plugins/omo-bundle/` (`v1.0.0`) | Hookless (`hooks.json: {}`) container: `browser` + 20 compiled `< 24 KB` OmO skills via `skill_compiler.py`, `bsk` (`omowright`), `ast-grep`, and `omo-memory` (`memfs` + persona runner ops) MCPs |
+| `plugins/omo-native/` (`v2.5.0`) | 32 native `agy` agents (11 tracked + 21 compiled locally), 15 native skills (incl. `web-reader`, `cross-agent`, `hc-orchestration`, `teammode`, `agy-dag`, `agy-goal-loop`), 8 MCP servers, 5 lifecycle hooks, `/<skill>` & slash-command router, and multi-host `hc` fleet deployer |
+| `plugins/omo-bundle/` (`v1.1.0`) | Hookless (`hooks.json: {}`) container: `browser` + 20 compiled `< 24 KB` OmO skills via `skill_compiler.py`, `bsk` (`omowright`), `ast-grep`, and `omo-memory` (`memfs` + persona runner ops) MCPs |
 | `templates/herdr-core/` | 14 standardized `hc` interactive templates (`agy*`, `codex-*`, `claude*`; all Claude templates include `--dangerously-skip-permissions`) |
 | `statusline/statusline.py` | Cross-platform Antigravity CLI status line (`Python 3.8.2+`, no `jq` required) |
 
