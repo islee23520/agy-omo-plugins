@@ -2,9 +2,13 @@
 """Cross-platform 1:1 port of statusline.sh for Antigravity CLI."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import os
 import sys
+import tempfile
+import time
 from typing import Dict, List, Optional, Tuple, Union
 
 ESC = "\u001b["
@@ -14,6 +18,10 @@ GREEN = ESC + "32m"
 YELLOW = ESC + "33m"
 RED = ESC + "31m"
 CYAN = ESC + "36m"
+RAINBOW_RGB: Tuple[Tuple[int, int, int], ...] = (
+    (255, 85, 85), (255, 165, 65), (255, 235, 85), (85, 235, 130), (65, 220, 255), (105, 155, 255), (205, 120, 255),
+)
+KEYWORD_TTL_SECONDS = 1800
 
 Number = Union[int, float]
 Scalar = Union[None, bool, int, float, str]
@@ -149,6 +157,75 @@ def _render_quota(qobj: BucketMap) -> Optional[str]:
     return " · ".join(quota_items) if quota_items else None
 
 
+def rainbow_text(text: str) -> str:
+    """Apply a smooth 24-bit ANSI rainbow gradient across visible characters (respecting NO_COLOR)."""
+    if not text or os.environ.get("NO_COLOR", "").strip() or os.environ.get("TERM", "") == "dumb":
+        return text
+    vis = [idx for idx, ch in enumerate(text) if not ch.isspace()]
+    if not vis:
+        return text
+    stops = RAINBOW_RGB
+    span = max(1, len(vis) - 1)
+    out: List[str] = []
+    pos = 0
+    for idx, ch in enumerate(text):
+        if ch.isspace():
+            out.append(ch)
+            continue
+        t = (pos / span) * (len(stops) - 1)
+        pos += 1
+        lo = min(int(math.floor(t)), len(stops) - 2)
+        frac = t - lo
+        r = int(stops[lo][0] + (stops[lo + 1][0] - stops[lo][0]) * frac)
+        g = int(stops[lo][1] + (stops[lo + 1][1] - stops[lo][1]) * frac)
+        b = int(stops[lo][2] + (stops[lo + 1][2] - stops[lo][2]) * frac)
+        out.append(f"{ESC}1;38;2;{r};{g};{b}m{ch}")
+    out.append(RESET)
+    return "".join(out)
+
+
+def _read_kw_file(path: str, now: float) -> Tuple[float, List[str]]:
+    if not os.path.isfile(path):
+        return 0.0, []
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            obj = json.load(f)
+        if not isinstance(obj, dict):
+            return 0.0, []
+        ts = float(obj.get("ts") or 0.0)
+        if ts <= 0 or (now - ts) > KEYWORD_TTL_SECONDS:
+            return 0.0, []
+        raw = obj.get("keywords")
+        items = raw if isinstance(raw, list) else str(raw or "").split(",")
+        return ts, [str(x).strip().upper() for x in items if str(x).strip()]
+    except (OSError, ValueError, TypeError):
+        return 0.0, []
+
+
+def _load_active_keywords(data: PayloadMap, max_items: int = 2) -> List[str]:
+    base = os.environ.get("OMO_SURFACE_BASE", "").strip() or os.path.join(tempfile.gettempdir(), "omo-native-surface")
+    now = time.time()
+    cands: List[str] = []
+    for k in ("conversation_id", "conversationId", "session_id", "sessionId"):
+        v = data.get(k)
+        if isinstance(v, str) and v.strip():
+            h = hashlib.sha256(v.strip().encode("utf-8", errors="replace")).hexdigest()[:24]
+            cands.append(os.path.join(base, h, "active_keyword.json"))
+    ws = data.get("workspace")
+    ws_cwd = ws.get("current_dir") if isinstance(ws, dict) else None
+    for v in (data.get("cwd"), ws_cwd):
+        if isinstance(v, str) and v.strip():
+            norm = os.path.normcase(os.path.realpath(v.strip()))
+            ch = hashlib.sha256(norm.encode("utf-8", errors="replace")).hexdigest()[:12]
+            cands.append(os.path.join(base, "_cwd_keywords", f"{ch}.json"))
+    best_ts, best_kws = 0.0, []
+    for path in cands:
+        ts, kws = _read_kw_file(path, now)
+        if ts > best_ts:
+            best_ts, best_kws = ts, kws
+    return best_kws[:max_items]
+
+
 def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
     """Render an Antigravity CLI status payload dict into a formatted ANSI line."""
     if not isinstance(data, dict):
@@ -172,7 +249,10 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
             if sub_usd is not None and sub_usd > 0:
                 cost_part += f" {DIM}(sub ${fmt_usd(sub_usd)}){RESET}"
 
-    parts = [p for p in (ctx_part, tok_part, quota_part, cost_part) if p is not None]
+    kws = _load_active_keywords(data, max_items=1 if eff_width < 95 else 2)
+    kw_part: Optional[str] = rainbow_text("✦ " + "·".join(kws)) if kws else None
+
+    parts = [p for p in (kw_part, ctx_part, tok_part, quota_part, cost_part) if p is not None]
     return f" {DIM}│{RESET} ".join(parts)
 
 

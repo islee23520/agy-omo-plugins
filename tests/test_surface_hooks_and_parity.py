@@ -263,3 +263,34 @@ def test_omo_bundle_overlap_suppression_and_tos_skill_unlink(
     assert res["linked"] == 1
     assert not (b_skills / "ultimate-browsing").exists()
     assert (b_skills / "git").exists()
+
+
+def test_pre_invoke_persists_rainbow_keywords_and_respects_goal_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _isolate_surface(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    cid = "conv-kw-1"
+
+    out1 = hook_pre_invoke.process_pre_invoke({"conversationId": cid, "lastUserInput": "ultrawork ulw-plan fix it", "cwd": str(repo)})
+    banners = [
+        step["systemMessage"]["metadata"]["user_markdown"]
+        for step in out1.get("injectSteps", [])
+        if isinstance(step.get("systemMessage", {}).get("metadata"), dict)
+    ]
+    assert any("ULTRAWORK" in b and "ULW-PLAN" in b for b in banners)
+    saved = hook_state.read_turn_state(cid, "active_keyword")
+    assert saved is not None and saved["keywords"] == "ULTRAWORK,ULW-PLAN"
+
+    # Active goal loop keeps ULTRAWORK alive even on plain follow-up turn; stopping clears it
+    goals = repo / ".omo" / "ulw-loop" / cid / "goals.json"
+    goals.parent.mkdir(parents=True)
+    goals.write_text(json.dumps({"driverStatus": "running", "goals": [{"id": "G1", "status": "in_progress"}]}), encoding="utf-8")
+    out2 = hook_pre_invoke.process_pre_invoke({"conversationId": cid, "lastUserInput": "continue next check", "cwd": str(repo)})
+    assert hook_state.read_turn_state(cid, "active_keyword")["keywords"] == "ULTRAWORK"
+    assert not any("mode active" in str(s.get("systemMessage", {}).get("metadata", {})) for s in out2.get("injectSteps", []))
+
+    goals.write_text(json.dumps({"driverStatus": "complete", "goals": [{"id": "G1", "status": "done"}]}), encoding="utf-8")
+    hook_pre_invoke.process_pre_invoke({"conversationId": cid, "lastUserInput": "all done now", "cwd": str(repo)})
+    assert hook_state.read_turn_state(cid, "active_keyword")["keywords"] == ""

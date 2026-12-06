@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 STATUSLINE_DIR = REPO_ROOT / "statusline"
@@ -87,3 +92,46 @@ def test_statusline_cli_utf8_and_graceful_invalid_stdin() -> None:
     )
     assert res_bad.returncode == 0
     assert res_bad.stdout == ""
+
+
+def test_rainbow_keyword_gradient_and_active_keyword_statusline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    styled = statusline.rainbow_text("ULTRAWORK")
+    assert "\u001b[1;38;2;" in styled
+    assert re.sub(r"\x1b\[[0-9;]*m", "", styled) == "ULTRAWORK"
+
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert statusline.rainbow_text("ULTRAWORK") == "ULTRAWORK"
+    monkeypatch.delenv("NO_COLOR", raising=False)
+
+    surf = tmp_path / "surface"
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    cid = "conv-rainbow-1"
+    ch = hashlib.sha256(cid.encode("utf-8")).hexdigest()[:24]
+    kw_file = surf / ch / "active_keyword.json"
+    kw_file.parent.mkdir(parents=True)
+    kw_file.write_text(json.dumps({"keywords": "ULTRAWORK,ULW-PLAN", "ts": time.time()}), encoding="utf-8")
+
+    payload = {
+        "terminal_width": 120,
+        "conversation_id": cid,
+        "context_window": {"total_input_tokens": 1000, "total_output_tokens": 200, "context_window_size": 100000},
+    }
+    rendered = statusline.render(payload)
+    assert "\u001b[1;38;2;" in rendered
+    assert "ULTRAWORK·ULW-PLAN" in re.sub(r"\x1b\[[0-9;]*m", "", rendered)
+
+    # Stale keyword (>30 min) is ignored; fresh cwd fallback works when conversation_id omitted
+    kw_file.write_text(json.dumps({"keywords": "ULTRAWORK", "ts": time.time() - 3600}), encoding="utf-8")
+    work = tmp_path / "proj"
+    work.mkdir()
+    cwd_hash = hashlib.sha256(str(work.resolve()).encode("utf-8")).hexdigest()[:12]
+    cwd_file = surf / "_cwd_keywords" / f"{cwd_hash}.json"
+    cwd_file.parent.mkdir(parents=True)
+    cwd_file.write_text(json.dumps({"keywords": "HYPERPLAN", "ts": time.time()}), encoding="utf-8")
+
+    rendered_cwd = statusline.render({"terminal_width": 120, "cwd": str(work), "context_window": {}})
+    assert "HYPERPLAN" in re.sub(r"\x1b\[[0-9;]*m", "", rendered_cwd)

@@ -2,10 +2,16 @@
 """Prompt router for `omo.dev` slash commands and OmO native keyword triggers."""
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import shutil
+import sys
+import time
 from typing import Final, List, Optional
+
+import hook_state
 
 IS_WIN: Final[bool] = os.name == "nt"
 
@@ -31,6 +37,11 @@ BROWSER_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 MASS_ULW_RE: Final[re.Pattern[str]] = re.compile(rf"{BOUNDARY_L}mass-ulw{HYPHEN_R}", re.IGNORECASE)
+TEAMMODE_RE: Final[re.Pattern[str]] = re.compile(rf"{BOUNDARY_L}teammode{HYPHEN_R}", re.IGNORECASE)
+HIGHLIGHT_SLASH: Final[frozenset[str]] = frozenset({
+    "dream", "reflect", "facts", "kibitzer", "palace", "memory", "people", "agreements", "side-panel-diff", "dag", "doctor", "remote", "team",
+})
+KEYWORD_TTL_SECONDS: Final[int] = 1800
 OMO_RELAY_RE: Final[re.Pattern[str]] = re.compile(rf"{BOUNDARY_L}omo-relay{HYPHEN_R}", re.IGNORECASE)
 VISUALIZE_RE: Final[re.Pattern[str]] = re.compile(
     rf"{BOUNDARY_L}(?:visualize|show_html_page|desktop_html_preview){HYPHEN_R}", re.IGNORECASE
@@ -151,3 +162,62 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
     if not matched:
         return None
     return f"[omo-native router] Active session `{conv_id}`:\n" + "\n".join(matched)
+
+
+def extract_active_keywords(last_input: str) -> List[str]:
+    """Return ordered unique uppercase OmO mode/skill keywords found in `last_input`."""
+    if not last_input or not last_input.strip():
+        return []
+    found: List[str] = []
+    if ULW_RE.search(last_input):
+        found.append("ULTRAWORK" if re.search(rf"{BOUNDARY_L}ultrawork{BOUNDARY_R}", last_input, re.IGNORECASE) else "ULW")
+    for pat, label in (
+        (ULW_LOOP_RE, "ULW-LOOP"), (ULW_PLAN_RE, "ULW-PLAN"), (ULW_EXEC_RE, "ULW-EXECUTE"),
+        (ULW_RESEARCH_RE, "ULW-RESEARCH"), (HYPERPLAN_RE, "HYPERPLAN"), (MASS_ULW_RE, "MASS-ULW"),
+        (REVIEW_WORK_RE, "REVIEW-WORK"), (VISUAL_QA_RE, "VISUAL-QA"), (WEB_READER_RE, "WEB-READER"),
+        (MEMORY_PALACE_RE, "PALACE"), (BROWSER_RE, "OMOWRIGHT"), (OMO_RELAY_RE, "OMO-RELAY"),
+        (VISUALIZE_RE, "VISUALIZE"), (TEAMMODE_RE, "TEAMMODE"),
+    ):
+        if pat.search(last_input) and label not in found:
+            found.append(label)
+    cmd_m = SLASH_CMD_RE.match(last_input)
+    if cmd_m:
+        cmd_name = cmd_m.group(1).lower()
+        if cmd_name in HIGHLIGHT_SLASH and cmd_name.upper() not in found:
+            found.append(cmd_name.upper())
+    return found[:3]
+
+
+def _has_running_goal_loop(conv_id: str, roots: List[str]) -> bool:
+    safe = "".join(ch if (ch.isalnum() or ch in ("-", "_", ".")) else "_" for ch in (conv_id or "default"))
+    for root in roots:
+        for cand in (safe, conv_id):
+            gp = os.path.join(root, ".omo", "ulw-loop", cand, "goals.json")
+            if not os.path.isfile(gp):
+                continue
+            try:
+                with open(gp, encoding="utf-8", errors="ignore") as f:
+                    data = json.load(f)
+                if isinstance(data, dict) and data.get("driverStatus") == "running":
+                    return True
+            except (OSError, json.JSONDecodeError):
+                continue
+    return False
+
+
+def sync_active_keywords(conv_id: str, cwd: str, last_input: str, roots: List[str]) -> Optional[str]:
+    """Persist active OmO keywords for statusline rainbow display and return inline banner if newly armed."""
+    kws = extract_active_keywords(last_input)
+    eff = kws if kws else (["ULTRAWORK"] if _has_running_goal_loop(conv_id, roots) else [])
+    payload = {"keywords": ",".join(eff), "ts": time.time(), "convId": conv_id, "cwd": cwd}
+    try:
+        hook_state.write_turn_state(conv_id, "active_keyword", payload)
+        norm_cwd = os.path.normcase(os.path.realpath(cwd or os.path.expanduser("~")))
+        cwd_key = hashlib.sha256(norm_cwd.encode("utf-8", errors="replace")).hexdigest()[:12]
+        cwd_path = os.path.join(hook_state.SURFACE_BASE, "_cwd_keywords", f"{cwd_key}.json")
+        hook_state.atomic_write_json(cwd_path, payload)
+    except OSError as exc:
+        sys.stderr.write(f"warning: active keyword persist skipped: {exc}\n")
+    if kws:
+        return "🌈 " + " · ".join(f"**{k}**" for k in kws) + " mode active"
+    return None

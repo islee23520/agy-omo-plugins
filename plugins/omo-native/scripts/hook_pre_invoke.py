@@ -193,6 +193,9 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
         routed = prompt_router.route_prompt(last_input, conv_id)
         if routed:
             messages.append(routed)
+        kw_banner = prompt_router.sync_active_keywords(conv_id, mem_cwd, last_input, roots)
+        if kw_banner:
+            passive_banners.append(kw_banner)
         prev_mounted = state.get("mountedSkills")
         mounted_map = dict(prev_mounted) if isinstance(prev_mounted, dict) else {}
         mount_msg, updated_mounted = skill_resolver.resolve_skill_mounts(
