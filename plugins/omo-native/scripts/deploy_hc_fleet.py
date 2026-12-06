@@ -73,6 +73,7 @@ OMO_BUNDLE_SYNC_FILES: Final[Tuple[str, ...]] = (
 TEMPLATE_NAMES: Final[List[str]] = [
     "agy.md",
     "agy-orch.md",
+    "agy-carbon.md",
     "agy-neon.md",
     "codex-sol.md",
     "codex-astra.md",

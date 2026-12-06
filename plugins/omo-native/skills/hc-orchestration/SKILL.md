@@ -29,7 +29,7 @@ Use this skill whenever launching persistent interactive lanes via `hc`, orchest
 
 > **PATH note on remote Unix machines**: Non-login `hc exec --on <m>` shells may omit `~/.local/bin` and `/opt/homebrew/bin`. Prepend `export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"` before running `agy` or `hc` on remote macOS/Linux hosts.
 
-## 3. Standardized `hc` Template Catalog (13 Templates)
+## 3. Standardized `hc` Template Catalog (14 Templates)
 
 Matches OmO 5.1.99's model-matching guide; `deploy_hc_fleet.py` automatically renders each host's optimal Codex slug (`gpt-6.2-*` vs `gpt-6.1-sol`/`gpt-6-astra`) from `~/.codex/models_cache.json`:
 
@@ -45,9 +45,10 @@ Matches OmO 5.1.99's model-matching guide; `deploy_hc_fleet.py` automatically re
 | `claude-architect` | `claude --permission-mode plan --model opus` | `architect` / `plan-consultant` read-only design |
 | `claude-reviewer` | `claude --permission-mode plan --model opus` | Read-only cross-model gate reviewer |
 | `claude-quick` | `claude --dangerously-skip-permissions --model haiku` | Fast Claude Haiku worker/discovery (`quick` cross-fallback on hosts without Codex) |
-| `agy` | `agy --dangerously-skip-permissions --model gemini-pro-orchestrator` | Default interactive Antigravity (`agy`) session (`Orchestrator (Carbon)`, full permissions) |
-| `agy-orch` | `agy --dangerously-skip-permissions --model gemini-pro-orchestrator` | **[MULTI-LANE ORCHESTRATOR ONLY]** Independent epic/repo Orchestrator (`Orchestrator (Carbon)`) |
-| `agy-neon` | `agy --dangerously-skip-permissions --model gemini-4-neon-high` | **[MULTI-LANE ORCHESTRATOR ONLY]** Independent deep Neon Orchestrator |
+| `agy` | `agy --dangerously-skip-permissions --model gemini-pro-orchestrator-neon` | Default interactive Antigravity (`agy`) session (`Orchestrator (Neon)`, full permissions) |
+| `agy-orch` | `agy --dangerously-skip-permissions --model gemini-pro-orchestrator-neon` | **[MULTI-LANE ORCHESTRATOR ONLY]** Independent epic/repo Orchestrator (`Orchestrator (Neon)`) |
+| `agy-carbon` | `agy --dangerously-skip-permissions --model gemini-4-carbon-high` | **[FRONTIER CARBON ESCALATION]** Gemini 4 Carbon (High) frontier escalation lane (OmO Fable/Astra tier) |
+| `agy-neon` | `agy --dangerously-skip-permissions --model gemini-4-neon-high` | **[MULTI-LANE ORCHESTRATOR ONLY]** Independent deep Neon High lane |
 
 ## 4. Non-Negotiable `hc` Execution Rules
 

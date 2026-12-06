@@ -168,7 +168,16 @@ def test_agent_routing_covers_all_categories_curated_personas_and_multimodal(mon
     for cat, entry in table.items():
         assert entry["nativeAgyTier"] in {"pro", "inherit", "flash", "flash_lite"}, f"missing native tier for {cat}"
         assert str(entry["nativeAgyModel"]).startswith("gemini-4-"), f"missing native model for {cat}"
-    assert (table["ultrabrain"]["nativeAgyTier"], table["ultrabrain"]["nativeAgyModel"]) == ("pro", "gemini-4-neon-xhigh")
-    assert (table["architect"]["nativeAgyTier"], table["architect"]["nativeAgyModel"]) == ("pro", "gemini-4-carbon-high")
-    assert (table["deep-low"]["nativeAgyTier"], table["deep-low"]["nativeAgyModel"]) == ("inherit", "gemini-4-carbon-medium")
+    for frontier_cat in ("ultrabrain", "architect", "deep-high", "gate-reviewer", "artistry"):
+        assert (table[frontier_cat]["nativeAgyTier"], table[frontier_cat]["nativeAgyModel"]) == ("pro", "gemini-4-carbon-high")
+    assert (table["unspecified-high"]["nativeAgyTier"], table["unspecified-high"]["nativeAgyModel"]) == ("pro", "gemini-4-carbon-medium")
+    assert (table["deep-low"]["nativeAgyTier"], table["deep-low"]["nativeAgyModel"]) == ("inherit", "gemini-4-neon-medium")
+    assert (table["quick"]["nativeAgyTier"], table["quick"]["nativeAgyModel"]) == ("flash", "gemini-4-hydrogen-medium")
     assert (table["explore"]["nativeAgyTier"], table["explore"]["nativeAgyModel"]) == ("flash_lite", "gemini-4-hydrogen-low")
+
+    agy_ultra = agent_routing.resolve_route(category="ultrabrain", harness="agy", probe=probe)
+    agy_low = agent_routing.resolve_route(category="deep-low", harness="agy", probe=probe)
+    agy_quick = agent_routing.resolve_route(category="quick", harness="agy", probe=probe)
+    assert (agy_ultra["harness"], agy_ultra["resolvedModel"], agy_ultra["recommendedTemplate"]) == ("agy", "gemini-4-carbon-high", "agy-carbon")
+    assert (agy_low["harness"], agy_low["resolvedModel"], agy_low["recommendedTemplate"]) == ("agy", "gemini-4-neon-medium", "agy-orch")
+    assert (agy_quick["harness"], agy_quick["resolvedModel"], agy_quick["recommendedTemplate"]) == ("agy", "gemini-4-hydrogen-medium", "agy-orch")

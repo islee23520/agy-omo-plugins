@@ -1,11 +1,11 @@
 ---
 name: cross-agent
-description: "Auxiliary Codex, Claude Code, and remote/local `hc` orchestration inside `omo-native` (`ulw`, `agy-dag`, `ulw-execute`, `review-work`). Keeps `Orchestrator (Carbon)` and native `agy` subagents primary, while routing auxiliary cross-model/remote tasks via OmO 5.1.99 category matching."
+description: "Auxiliary Codex, Claude Code, and remote/local `hc` orchestration inside `omo-native` (`ulw`, `agy-dag`, `ulw-execute`, `review-work`). Keeps `Orchestrator (Neon)` + selective `Carbon` frontier and native `agy` subagents primary, while routing auxiliary cross-model/remote tasks via OmO 5.1.99 category matching."
 ---
 
 # cross-agent — Auxiliary Multi-Harness Orchestration (`codex` / `claude` / `hc`)
 
-`omo-native` uses **Antigravity (`agy` — `Orchestrator (Carbon)` + native subagents)** as the **primary** environment, and provides `codex` (`codex exec`), `claude` (`claude -p`), and `hc` as **auxiliary specialists** for orthogonal cross-model gate reviews, remote machine execution, long-lived background terminals, and quota offloading.
+`omo-native` uses **Antigravity (`agy` — `Orchestrator (Neon)` default + selective `Carbon` frontier escalation + native subagents)** as the **primary** environment, and provides `codex` (`codex exec`), `claude` (`claude -p`), and `hc` as **auxiliary specialists** for orthogonal cross-model gate reviews, remote machine execution, long-lived background terminals, and quota offloading. (Pass `harness="agy"` to `omo-native_agents run` to allocate `gemini-4-carbon-high` on frontier categories directly on `agy`.)
 
 ## 1. AGY-First Guardrail (`agy` Primary & Orchestrator, Codex/Claude Auxiliary)
 

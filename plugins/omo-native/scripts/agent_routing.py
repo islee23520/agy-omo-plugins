@@ -252,10 +252,14 @@ def resolve_route(
         if bin_path:
             sel_model, sel_effort, sel_tmpl = fb_m, fb_e, fb_t
 
-    if selected == "codex" and sel_model:
+    nat_tier, nat_model = native_agy_route_for(norm_category, eff_role)
+    if selected == "agy" and not fallback_used:
+        sel_model = model or nat_model
+        sel_effort = effort if model else None
+        sel_tmpl = "agy-carbon" if (sel_model and "carbon" in sel_model) else "agy-orch"
+    elif selected == "codex" and sel_model:
         sel_model = resolve_codex_model(sel_model)
 
-    nat_tier, nat_model = native_agy_route_for(norm_category)
     return {
         "ok": bool(bin_path),
         "category": norm_category,

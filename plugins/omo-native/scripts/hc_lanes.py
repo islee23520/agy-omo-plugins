@@ -10,7 +10,7 @@ from typing import Final
 
 from harness_probe import _extended_env, find_binary
 
-AGY_ORCHESTRATOR_TEMPLATES: Final[frozenset[str]] = frozenset({"agy", "agy-orch", "agy-neon", "agy-lane"})
+AGY_ORCHESTRATOR_TEMPLATES: Final[frozenset[str]] = frozenset({"agy", "agy-orch", "agy-carbon", "agy-neon", "agy-lane"})
 
 
 def _is_remote_unix(hc_bin: str, machine: str) -> bool:

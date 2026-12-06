@@ -161,7 +161,7 @@ def cmd_update(fleet: bool = False, pull_repo: bool = False) -> int:
 def main() -> int:
     argv = sys.argv[1:]
     known = {"start", "status", "doctor", "probe", "route", "harness", "sync-agents", "update", "-h", "--help"}
-    start_flags = ("--no-update-check", "--auto-update", "--omo-orchestrator", "--safe")
+    start_flags = ("--no-update-check", "--auto-update", "--omo-orchestrator", "--carbon", "--safe")
     if not argv or (argv[0] not in known and argv[0] not in start_flags):
         return cmd_start(argv)
     if argv[0] in start_flags:
@@ -172,7 +172,8 @@ def main() -> int:
     p_start = sub.add_parser("start", help="Check omo.dev/agents and launch agy (default).")
     p_start.add_argument("--no-update-check", action="store_true")
     p_start.add_argument("--auto-update", action="store_true")
-    p_start.add_argument("--omo-orchestrator", action="store_true", help="Launch agy with `--agent omo-orchestrator`.")
+    p_start.add_argument("--omo-orchestrator", action="store_true", help="Launch agy with `--agent omo-orchestrator` on Orchestrator (Neon).")
+    p_start.add_argument("--carbon", action="store_true", help="Launch agy on Orchestrator (Carbon) frontier planner tier.")
     p_start.add_argument("--safe", action="store_true", help="Do not pass `--dangerously-skip-permissions` automatically.")
     sub.add_parser("status", help="Show omo-ai sync status, usable agents, and OmO 5.1.99 routing.")
     sub.add_parser("doctor", help="Run full omo-native doctor report.")
@@ -190,8 +191,11 @@ def main() -> int:
     args, rest = parser.parse_known_args(argv)
     if args.cmd in (None, "start"):
         extra = list(rest)
+        has_model = "--model" in extra or any(str(a).startswith("--model=") for a in extra)
+        if getattr(args, "carbon", False) and not has_model:
+            extra = ["--model", fp.CARBON_ORCHESTRATOR_MODEL_ID, *extra]
+            has_model = True
         if getattr(args, "omo_orchestrator", False):
-            has_model = "--model" in extra or any(str(a).startswith("--model=") for a in extra)
             if not has_model:
                 extra = ["--model", fp.DEFAULT_ORCHESTRATOR_MODEL_ID, *extra]
             if "--agent" not in extra:

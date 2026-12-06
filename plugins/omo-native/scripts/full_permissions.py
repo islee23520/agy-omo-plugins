@@ -9,8 +9,9 @@ from collections.abc import Callable
 from typing import Dict, Final, List, Mapping, Optional, Tuple, Union
 
 IS_WIN_DEFAULT: Final[bool] = os.name == "nt"
-DEFAULT_ORCHESTRATOR_MODEL: Final[str] = "Orchestrator (Carbon)"
-DEFAULT_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator"
+DEFAULT_ORCHESTRATOR_MODEL: Final[str] = "Orchestrator (Neon)"
+DEFAULT_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator-neon"
+CARBON_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator"
 FULL_PERM_ENV_KEYS: Final[Tuple[str, ...]] = ("AGY_OMO_FULL_PERMISSIONS", "AGY_DANGEROUSLY_SKIP_PERMISSIONS", "CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS")
 POSIX_BLOCK_START: Final[str] = "# >>> agy-omo full-permissions >>>"
 POSIX_BLOCK_END: Final[str] = "# <<< agy-omo full-permissions <<<"

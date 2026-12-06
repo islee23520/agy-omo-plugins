@@ -66,8 +66,8 @@ agy-omo doctor             # 전체 플러그인·MCP·훅·스크립트 진단
      1. `(Recommended) 지금 이 머신 OmO 자동 업데이트` (`omo_sync.py --upgrade`)
      2. `이 머신 + 연결된 hc 전체 머신 동시 업데이트` (`omo_sync.py --upgrade` + `deploy_hc_fleet.py --upgrade-omo --hot-reload-lanes`)
      3. `이번 세션은 건너뛰기`
-3. **AGY-First 네이티브 오케스트레이션 (`Orchestrator (Carbon)` 플래너 + 보조 Codex/Claude)**
-   - **기본 플래너 (`Orchestrator (Carbon)`)**: 최상위 `omo-orchestrator`가 `gemini-pro-orchestrator` (`Orchestrator (Carbon)`)로 계획·분해·종합·검증을 총괄하고, 네이티브 `agy` 서브에이전트 4티어(`pro` Neon/Carbon 고난도 추론·아키텍처·리뷰, `inherit` 균형 구현, `flash` Hydrogen 빠른 실행/QA/미디어, `flash_lite` 초고속 탐색·추출)를 **1차 주력**으로 배분합니다.
+3. **AGY-First 네이티브 오케스트레이션 (`Orchestrator (Neon)` 기본 + 선택적 `Carbon` 프론티어, 보조 Codex/Claude)**
+   - **일상 오케스트레이터 (`Orchestrator (Neon)`) + 선택적 `Carbon` 승격**: OmO의 Fable/Astra 모델 매칭 철학을 `agy`에 맞게 이식했습니다. 일상적인 계획·조율은 가성비/속도가 균형 잡힌 **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`)이 담당하고, 고난도 추론·아키텍처·설계·최종 게이트 리뷰(`ultrabrain`, `deep-high`, `architect`, `plan-consultant`, `plan-reviewer`, `gate-reviewer`, `visual-engineering`, `artistry`)에만 비용이 높은 **`Carbon`** (`pro` → `gemini-4-carbon-high`, `agy-omo --carbon`, `hc run agy-carbon`)을 선택적으로 할당하며, 단순 탐색·작업은 **`Hydrogen`** (`flash`/`flash_lite`)으로 배분합니다.
    - **보조 크로스-하니스 (`codex` / `claude` / `hc`)**: 다른 모델 관점의 교차 검증, 원격 `hc` 머신 오프로딩, 장기 백그라운드 터미널, 쿼타 분산이 필요할 때 보조 수단으로 활용합니다 (`hc` 하위 일반 워커로 `agy` 실행은 차단, 멀티 레인 예외만 허용).
    - **`claude` CLI 불가 시**: 미설치, 15분 쿼타 쿨다운, 런타임 rate-limit/인증 오류 발생 시 **`agy -p`의 3P Claude 쿼타(`claude-opus-5-5-*` / `claude-sonnet-5-5-*`)** 로 자동 전환합니다.
 
@@ -81,5 +81,5 @@ agy-omo doctor             # 전체 플러그인·MCP·훅·스크립트 진단
 | `install.py` | `omo.dev` 필수 검사, 플러그인/템플릿/크로스 플랫폼 `statusline.py`/`agy-omo`/풀퍼미션 등록 설치기 |
 | `plugins/omo-native/` (`v2.4.0`) | OmO 5.1.99 네이티브 32종 에이전트(저장소 11종 + `omo_sync.py` 로컬 생성 21종), 14종 네이티브 스킬(`teammode`, `work-with-pr`, `tech-debt-audit`, `remove-deadcode`, `github-triage`, `get-unpublished-changes` 포함), 8종 MCP, 표면 가드레일(`PreToolUse`/`PostToolUse`), `omo.dev` 패리티(`claim-receipt`, `init-deep-advisor`, 17+ 슬래시 커맨드, `/palace`, `/side-panel-diff`, 유니버설 `/<skill>`/`$<skill>` 마운트), `full_permissions.py`, Windows NTFS live-swap 엔진 업데이터, 플릿 배포기 |
 | `plugins/omo-bundle/` (`v1.0.0`) | `omo-ai` 24종 스킬 자동 링크(ToS 위반 `ultimate-browsing` 제외), `bsk`, `ast-grep`, `omo-memory`(memfs) MCP 및 단독/보조 가드 훅 |
-| `templates/herdr-core/` | `hc` 13종 표준 에이전트 템플릿 (`claude`/`agy` 풀퍼미션 기본 템플릿 포함, 읽기 전용 리뷰어/아키텍트는 `--permission-mode plan` / `--sandbox read-only` 유지) |
+| `templates/herdr-core/` | `hc` 14종 표준 에이전트 템플릿 (`agy`/`agy-carbon`/`claude` 포함, 읽기 전용 리뷰어/아키텍트는 `--permission-mode plan` / `--sandbox read-only` 유지) |
 | `statusline/statusline.py` | Antigravity CLI 크로스 플랫폼 상태 표시줄 스크립트 (`Python 3.8.2+`, `jq` 불필요; POSIX/Windows 공용) |

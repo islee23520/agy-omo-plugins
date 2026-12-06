@@ -14,13 +14,12 @@ Coordinate parallel specialists cleanly under `omo-orchestrator` (`agy`) without
 - **Staged/diamond dependency graph**: Use `run_workflow` + `dag_store.py` (`agy-dag`).
 - **Native `/swarm` board**: Use `swarm` **only** when the user explicitly invoked `/swarm`.
 
-## Role Assignment (AGY-First Native Primary, Codex/Claude Auxiliary)
-- **Planner / Orchestrator**: `omo-orchestrator` on **`Orchestrator (Carbon)`** (`gemini-pro-orchestrator`)
-- **Codebase & Docs**: `explore` (`flash_lite`), `librarian` (`flash`)
-- **Design & Planning**: `architect` (`pro` / Carbon High), `plan-consultant` (`pro` / Carbon High), `plan-reviewer` (`pro` / Neon High)
-- **Media Context Firewall**: `multimodal-looker` (`flash` / Carbon Medium) for screenshots/PDFs/video
-- **Primary Native Implementation**: `deep-low` / `unspecified-low` / `deep-worker` (`inherit` Carbon), `deep-high` / `ultrabrain` (`pro` Neon), `visual-engineering` / `artistry` (`pro` Carbon), `writing` / `quick` (`flash` Hydrogen)
-- **Verification**: `omo-native-qa-executor` / `qa-executor` (`flash`), then ONE independent `omo-native-gate-reviewer` / `gate-reviewer` (`pro` Neon)
+## Role Assignment (AGY-First: Neon Orchestrator + Selective Carbon Frontier, Codex/Claude Auxiliary)
+- **Default Orchestrator**: `omo-orchestrator` on **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`) — add `--carbon` only for frontier planning sessions
+- **Codebase & Docs**: `explore` (`flash_lite` / Hydrogen Low), `librarian` (`flash` / Hydrogen Medium)
+- **Selective Frontier Escalation (`pro` → Carbon High, OmO Fable/Astra equivalent)**: `architect`, `plan-consultant`, `plan-reviewer`, `ultrabrain`, `deep-high`, `visual-engineering`, `artistry`, `omo-native-gate-reviewer` / `gate-reviewer`
+- **Media Context Firewall & Standard Balanced**: `multimodal-looker` (`flash` / Neon Medium), `deep-low` / `unspecified-low` / `deep-worker` (`inherit` / Neon Medium)
+- **Agile / QA / Writing**: `writing`, `quick`, `omo-native-qa-executor` / `qa-executor` (`flash` / Hydrogen)
 - **Auxiliary Cross-Model / Remote `hc` Specialists**: optional `codex-worker`, `claude-worker`, `codex-reviewer`, `claude-reviewer` for orthogonal blind-spot checks or remote execution (never a panel).
 
 ## Rules

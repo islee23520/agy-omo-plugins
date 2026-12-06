@@ -127,24 +127,24 @@ def test_external_agents_honors_full_permission_env_only_for_non_readonly(
 
 def test_herdr_core_templates_set_expected_permission_flags() -> None:
     tmpl_dir = REPO_ROOT / "templates" / "herdr-core"
-    for name in ("claude.md", "claude-worker.md", "claude-opus.md", "claude-quick.md", "agy.md", "agy-orch.md", "agy-neon.md"):
+    for name in ("claude.md", "claude-worker.md", "claude-opus.md", "claude-quick.md", "agy.md", "agy-orch.md", "agy-carbon.md", "agy-neon.md"):
         text = (tmpl_dir / name).read_text(encoding="utf-8")
         assert "--dangerously-skip-permissions" in text
     for name in ("agy.md", "agy-orch.md"):
         text = (tmpl_dir / name).read_text(encoding="utf-8")
-        assert "--model gemini-pro-orchestrator" in text
-        assert "gemini-pro-orchestrator-neon" not in text
+        assert "--model gemini-pro-orchestrator-neon" in text
+    assert "--model gemini-4-carbon-high" in (tmpl_dir / "agy-carbon.md").read_text(encoding="utf-8")
     for name in ("claude-architect.md", "claude-reviewer.md"):
         text = (tmpl_dir / name).read_text(encoding="utf-8")
         assert "--permission-mode plan" in text
         assert "--dangerously-skip-permissions" not in text
 
 
-def test_carbon_orchestrator_default_in_settings_and_agy_omo_cli(
+def test_neon_orchestrator_default_and_carbon_flag_in_agy_omo_cli(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     merged = fp.merge_agy_full_permissions_settings({})
-    assert merged["model"] == "Orchestrator (Carbon)"
+    assert merged["model"] == "Orchestrator (Neon)"
 
     fake_agy = tmp_path / ("agy.cmd" if os.name == "nt" else "agy")
     fake_agy.write_text("", encoding="utf-8")
@@ -155,10 +155,13 @@ def test_carbon_orchestrator_default_in_settings_and_agy_omo_cli(
 
     monkeypatch.setattr(sys, "argv", ["agy-omo", "--omo-orchestrator", "--no-update-check"])
     agy_omo.main()
+    monkeypatch.setattr(sys, "argv", ["agy-omo", "--carbon", "--omo-orchestrator", "--no-update-check"])
+    agy_omo.main()
     monkeypatch.setattr(sys, "argv", ["agy-omo", "--omo-orchestrator", "--no-update-check", "--model", "gemini-4-neon-high"])
     agy_omo.main()
 
     assert "--agent" in calls[0] and "omo-orchestrator" in calls[0]
-    assert "--model" in calls[0] and "gemini-pro-orchestrator" in calls[0]
-    assert calls[1].count("--model") == 1
-    assert "gemini-4-neon-high" in calls[1]
+    assert "--model" in calls[0] and "gemini-pro-orchestrator-neon" in calls[0]
+    assert "--model" in calls[1] and "gemini-pro-orchestrator" in calls[1]
+    assert "gemini-pro-orchestrator-neon" not in calls[1]
+    assert calls[2].count("--model") == 1 and "gemini-4-neon-high" in calls[2]

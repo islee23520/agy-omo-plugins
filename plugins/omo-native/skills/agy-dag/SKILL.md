@@ -9,20 +9,21 @@ Use this skill when the user asks for `mass-ulw`, `agy-dag`, a task DAG, staged 
 
 Read the built-in `run-workflow` skill (`~/.gemini/antigravity-cli/builtin/skills/run-workflow/SKILL.md`) before writing your first workflow script if its primitives are not in context.
 
-## 1. Category → `omo-native` Agent Routing Table (AGY-First Native Primary, Codex/Claude Auxiliary)
+## 1. Category → `omo-native` Agent Routing Table (Neon Orchestrator + Selective Carbon Frontier, Codex/Claude Auxiliary)
 
-Keep **`Orchestrator (Carbon)`** (`gemini-pro-orchestrator`) as the DAG Orchestrator. Route nodes primarily to Antigravity native subagents via `agent(...)` matched by cognitive tier, and reach for auxiliary Codex/Claude specialists (`omo-native_agents` `run` or `codex-*`/`claude-*`) when cross-model gate audit or remote `hc` execution adds value:
+Keep **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`) as the everyday DAG Orchestrator and allocate expensive **`Carbon`** (`pro` -> `gemini-4-carbon-high`, OmO Fable/Astra tier) selectively only where peak intelligence is needed. Reach for auxiliary Codex/Claude specialists (`omo-native_agents` `run` or `codex-*`/`claude-*`) when cross-model gate audit or remote `hc` execution adds value:
 
 | OmO Category | Primary Native `agy` Subagent (`tier` / CLI model) | Auxiliary Cross-Harness (`codex ↔ claude`) | When to use & `workspace` |
 |---|---|---|---|
 | `explore` / `librarian` | `"explore"` (`flash_lite` / `hydrogen-low`) / `"librarian"` (`flash` / `hydrogen-medium`) | `codex-quick` / `claude-quick` | Fast read-only codebase/docs search (`workspace="inherit"`) |
 | `quick` / `writing` | `"quick"` (`flash` / `hydrogen-medium`) / `"writing"` (`flash` / `hydrogen-high`) | `claude-quick` / `claude-worker` | Small focused edits, configs, docs (`workspace="branch"` if concurrent) |
-| `deep-low` / `unspecified-low` | `"deep-low"` / `"unspecified-low"` (`inherit` -> Carbon balanced) | `codex-worker` (`sol`) / `claude-worker` (`sonnet`) | Scoped implementation & bugfixes (`workspace="branch"` for parallel writers) |
-| `deep-high` / `ultrabrain` | `"deep-high"` (`pro` / `neon-high`) / `"ultrabrain"` (`pro` / `neon-xhigh`) | `codex-worker` (`astra`) / `claude-worker` (`opus`) | Complex multi-file logic & hard debugging (`workspace="branch"`) |
-| `visual-engineering` / `artistry` / `unspecified-high` | `"visual-engineering"` / `"artistry"` / `"unspecified-high"` (`pro` / `carbon-high`) | `claude-worker` (`opus`) / `codex-sol` | UI/frontend, creative & broad multi-file work (`workspace="branch"`) |
-| `architect` / `plan-consultant` | `"architect"` / `"plan-consultant"` (`pro` / `carbon-high`) | `claude-architect` (`opus/plan`) / `codex-astra` | Read-only architecture & pre-planning design (`workspace="inherit"`) |
-| `qa` / `multimodal-looker` | `"omo-native-qa-executor"` / `"qa-executor"` (`flash` / `hydrogen-high`), `"multimodal-looker"` (`flash` / `carbon-medium`) | — | Real-surface manual QA & isolated media analysis (`workspace="inherit"`) |
-| `gate-reviewer` / `plan-reviewer` | `"omo-native-gate-reviewer"` / `"plan-reviewer"` (`pro` / `neon-high`) | `"codex-reviewer"` / `"claude-reviewer"` | Independent final audit (`APPROVE` / `REJECT`, `workspace="inherit"`) |
+| `deep-low` / `unspecified-low` | `"deep-low"` / `"unspecified-low"` (`inherit` -> `neon-medium`) | `codex-worker` (`sol`) / `claude-worker` (`sonnet`) | Balanced scoped implementation & bugfixes (`workspace="branch"` for parallel writers) |
+| `deep-high` / `ultrabrain` | `"deep-high"` / `"ultrabrain"` (`pro` / **`carbon-high`** — Fable/Astra tier) | `codex-worker` (`astra`) / `claude-worker` (`opus`) | Complex multi-file logic & hard debugging (`workspace="branch"`) |
+| `visual-engineering` / `artistry` | `"visual-engineering"` / `"artistry"` (`pro` / **`carbon-high`**) | `claude-worker` (`opus`) / `codex-sol` | High-craft UI/frontend & creative design (`workspace="branch"`) |
+| `unspecified-high` | `"unspecified-high"` (`pro` / **`carbon-medium`**) | `claude-opus` / `codex-sol` | High-effort uncategorized work (`workspace="branch"`) |
+| `architect` / `plan-consultant` | `"architect"` / `"plan-consultant"` (`pro` / **`carbon-high`**) | `claude-architect` (`opus/plan`) / `codex-astra` | Read-only architecture & pre-planning design (`workspace="inherit"`) |
+| `qa` / `multimodal-looker` | `"omo-native-qa-executor"` / `"qa-executor"` (`flash` / `hydrogen-high`), `"multimodal-looker"` (`flash` / `neon-medium`) | — | Real-surface manual QA & isolated media analysis (`workspace="inherit"`) |
+| `gate-reviewer` / `plan-reviewer` | `"omo-native-gate-reviewer"` / `"plan-reviewer"` (`pro` / **`carbon-high`**) | `"codex-reviewer"` / `"claude-reviewer"` | Independent frontier audit (`APPROVE` / `REJECT`, `workspace="inherit"`) |
 
 ## 2. Caching, Retry & Amend via `DagCache`
 
