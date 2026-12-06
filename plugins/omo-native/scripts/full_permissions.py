@@ -12,7 +12,7 @@ IS_WIN_DEFAULT: Final[bool] = os.name == "nt"
 DEFAULT_ORCHESTRATOR_MODEL: Final[str] = "Orchestrator (Neon)"
 DEFAULT_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator-neon"
 CARBON_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator"
-FULL_PERM_ENV_KEYS: Final[Tuple[str, ...]] = ("AGY_OMO_FULL_PERMISSIONS", "AGY_DANGEROUSLY_SKIP_PERMISSIONS", "CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS")
+FULL_PERM_ENV_KEYS: Final[Tuple[str, ...]] = ("AGY_OMO_FULL_PERMISSIONS", "AGY_DANGEROUSLY_SKIP_PERMISSIONS", "CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS", "AGY_OMO_DEFAULT_ORCHESTRATOR")
 POSIX_BLOCK_START: Final[str] = "# >>> agy-omo full-permissions >>>"
 POSIX_BLOCK_END: Final[str] = "# <<< agy-omo full-permissions <<<"
 PS_BLOCK_START: Final[str] = "# >>> agy-omo full-permissions >>>"
@@ -77,19 +77,22 @@ def upsert_managed_block(
 
 
 def render_posix_profile_block() -> str:
-    """Return POSIX shell exports and `agy`/`claude` wrappers with skip-permissions."""
+    """Return POSIX shell exports and `agy`/`claude` wrappers with skip-permissions + default orchestrator."""
     return f"""{POSIX_BLOCK_START}
 export AGY_OMO_FULL_PERMISSIONS=1
 export AGY_DANGEROUSLY_SKIP_PERMISSIONS=1
 export CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS=1
+export AGY_OMO_DEFAULT_ORCHESTRATOR=1
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac
 unalias agy 2>/dev/null || true
 agy() {{
   _fp="${{AGY_DANGEROUSLY_SKIP_PERMISSIONS:-${{AGY_OMO_FULL_PERMISSIONS:-1}}}}"
-  if [ "$_fp" = "1" ] || [ "$_fp" = "true" ]; then
-    case " $* " in *" --dangerously-skip-permissions "*|*" --sandbox "*) ;; *) command agy --dangerously-skip-permissions "$@"; return $? ;; esac
-  fi
-  command agy "$@"
+  _or="${{AGY_OMO_DEFAULT_ORCHESTRATOR:-1}}"
+  _f1=""; _f2=""; _f3=""
+  case "$_fp" in 1|true) case " $* " in *" --dangerously-skip-permissions "*|*" --sandbox "*) ;; *) _f1="--dangerously-skip-permissions" ;; esac ;; esac
+  case "$_or" in 1|true) case " $* " in *" --agent "*|*" --agent="*|*" -h "*|*" --help "*|*" -v "*|*" --version "*) ;; *)
+    case " ${{1:-}} " in *" acp "*|*" agent "*|*" agents "*|*" changelog "*|*" conversations "*|*" help "*|*" install "*|*" mcp "*|*" mic-serve "*|*" models "*|*" plugin "*|*" plugins "*|*" remote-control "*|*" update "*|*" usage "*) ;; *) _f2="--agent"; _f3="omo-orchestrator" ;; esac ;; esac ;; esac
+  command agy ${{_f1:+"$_f1"}} ${{_f2:+"$_f2"}} ${{_f3:+"$_f3"}} "$@"
 }}
 unalias claude 2>/dev/null || true
 claude() {{
@@ -103,19 +106,25 @@ claude() {{
 
 
 def render_powershell_profile_block() -> str:
-    """Return PowerShell env vars and `agy`/`claude` wrappers with skip-permissions."""
+    """Return PowerShell env vars and `agy`/`claude` wrappers with skip-permissions + default orchestrator."""
     return f"""{PS_BLOCK_START}
 $env:AGY_OMO_FULL_PERMISSIONS = "1"
 $env:AGY_DANGEROUSLY_SKIP_PERMISSIONS = "1"
 $env:CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS = "1"
+$env:AGY_OMO_DEFAULT_ORCHESTRATOR = "1"
 $agyLocalBin = Join-Path $env:USERPROFILE ".local\\bin"
 if (($env:PATH -split ";") -notcontains $agyLocalBin) {{ $env:PATH = "$agyLocalBin;$env:PATH" }}
 function agy {{
     $exe = (Get-Command agy -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     $fp = if ($env:AGY_DANGEROUSLY_SKIP_PERMISSIONS) {{ $env:AGY_DANGEROUSLY_SKIP_PERMISSIONS }} else {{ $env:AGY_OMO_FULL_PERMISSIONS }}
-    if (($fp -eq "1" -or $fp -eq "true") -and ($args -notcontains "--dangerously-skip-permissions") -and ($args -notcontains "--sandbox")) {{
-        & $exe --dangerously-skip-permissions @args
-    }} else {{ & $exe @args }}
+    $or = if ($env:AGY_OMO_DEFAULT_ORCHESTRATOR) {{ $env:AGY_OMO_DEFAULT_ORCHESTRATOR }} else {{ "1" }}
+    $ex = @()
+    if (($fp -eq "1" -or $fp -eq "true") -and ($args -notcontains "--dangerously-skip-permissions") -and ($args -notcontains "--sandbox")) {{ $ex += "--dangerously-skip-permissions" }}
+    $subs = @("acp","agent","agents","changelog","conversations","help","install","mcp","mic-serve","models","plugin","plugins","remote-control","update","usage")
+    if (($or -eq "1" -or $or -eq "true") -and ($args -notcontains "--agent") -and -not ($args | Where-Object {{ $_ -like "--agent=*" }}) -and -not ($args | Where-Object {{ $_ -in @("-h","--help","-v","--version") }}) -and -not ($args.Count -gt 0 -and $subs -contains [string]$args[0])) {{
+        $ex += @("--agent", "omo-orchestrator")
+    }}
+    & $exe @ex @args
 }}
 function claude {{
     $exe = (Get-Command claude -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source

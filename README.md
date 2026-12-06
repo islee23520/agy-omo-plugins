@@ -13,8 +13,8 @@ A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi
 
 ## 1. One-Line Install
 
-> **Permissions Note (`--with-full-permissions`)**
-> By default, `install.sh` / `install.ps1` configures `AGY_OMO_FULL_PERMISSIONS=1`, `AGY_DANGEROUSLY_SKIP_PERMISSIONS=1`, `CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS=1`, shell wrappers, `~/.claude/settings.json` (`bypassPermissions`), `agy` settings (`Orchestrator (Neon)` + `always-proceed`), and `--dangerously-skip-permissions` on `hc` worker templates. Pass `--no-full-permissions` (`install.sh`) or `-NoFullPermissions` (`install.ps1`) to opt out.
+> **Permissions & Default Agent Note (`--with-full-permissions`)**
+> By default, `install.sh` / `install.ps1` configures `AGY_OMO_FULL_PERMISSIONS=1`, `AGY_DANGEROUSLY_SKIP_PERMISSIONS=1`, `CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS=1`, `AGY_OMO_DEFAULT_ORCHESTRATOR=1`, shell wrappers (so running plain `agy` automatically uses `--agent omo-orchestrator` on `Orchestrator (Neon)`; opt out with `AGY_OMO_DEFAULT_ORCHESTRATOR=0`), `~/.claude/settings.json` (`bypassPermissions`), `agy` settings (`Orchestrator (Neon)` + `always-proceed`), and `--dangerously-skip-permissions` on `hc` worker templates. Pass `--no-full-permissions` (`install.sh`) or `-NoFullPermissions` (`install.ps1`) to opt out.
 
 ### macOS / Linux
 
@@ -32,13 +32,13 @@ irm https://raw.githubusercontent.com/islee23520/agy-omo-plugins/main/install.ps
 
 ---
 
-## 2. `agy-omo` CLI Usage
+## 2. Running `agy` & `agy-omo` CLI Usage
 
-Installation places `~/.local/bin/agy-omo` (`%USERPROFILE%\.local\bin\agy-omo.cmd` on Windows):
+After installation, running plain `agy` in a shell automatically launches with `--agent omo-orchestrator` on `Orchestrator (Neon)`. `~/.local/bin/agy-omo` (`%USERPROFILE%\.local\bin\agy-omo.cmd` on Windows) also provides companion management commands:
 
 ```bash
-agy-omo                    # Probe local harnesses + launch agy (`--agent omo-orchestrator` default)
-agy-omo --omo-orchestrator # Start top-level native OmO Orchestrator on Orchestrator (Neon)
+agy                        # Directly launches OmO Orchestrator (`--agent omo-orchestrator`) on Neon
+agy-omo                    # Same, plus startup OmO update check + harness probe
 agy-omo --carbon           # Escalate session model to Gemini 4 Carbon (High)
 agy-omo status             # Show omo-ai sync audit, available CLIs, and OmO 5.1.99 routing
 agy-omo harness            # Inspect full OmO 5.1.99 subsystem classification & 32 native agents

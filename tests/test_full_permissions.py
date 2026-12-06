@@ -47,19 +47,25 @@ def test_posix_profile_block_unaliases_and_forwards_dangerously_skip_permissions
 
     cmd_str = (
         f'PATH="{fake_bin}:$PATH"; . "{rc}"; '
-        'echo "ENV=$AGY_OMO_FULL_PERMISSIONS|$AGY_DANGEROUSLY_SKIP_PERMISSIONS|$CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS"; '
+        'echo "ENV=$AGY_OMO_FULL_PERMISSIONS|$AGY_DANGEROUSLY_SKIP_PERMISSIONS|$CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS|$AGY_OMO_DEFAULT_ORCHESTRATOR"; '
         'echo "CLAUDE_DEF=$(claude -p hi)"; '
+        'echo "AGY_CHAT=$(agy -c)"; '
+        'echo "AGY_CUSTOM=$(agy --agent explore -p hi)"; '
         'echo "AGY_DEF=$(agy models)"; '
         'echo "CLAUDE_PLAN=$(claude --permission-mode plan -p hi)"; '
+        'AGY_OMO_DEFAULT_ORCHESTRATOR=0; echo "AGY_NO_ORCH=$(agy -c)"; '
         'AGY_DANGEROUSLY_SKIP_PERMISSIONS=0; echo "AGY_OFF=$(agy models)"'
     )
     res = subprocess.run([shell_bin, "-c", cmd_str], capture_output=True, text=True, timeout=10)
     assert res.returncode == 0, f"{shell_bin} failed: {res.stderr}"
     lines = dict(ln.split("=", 1) for ln in res.stdout.strip().splitlines() if "=" in ln)
-    assert lines["ENV"] == "1|1|1"
+    assert lines["ENV"] == "1|1|1|1"
     assert lines["CLAUDE_DEF"] == "--dangerously-skip-permissions -p hi"
+    assert lines["AGY_CHAT"] == "--dangerously-skip-permissions --agent omo-orchestrator -c"
+    assert lines["AGY_CUSTOM"] == "--dangerously-skip-permissions --agent explore -p hi"
     assert lines["AGY_DEF"] == "--dangerously-skip-permissions models"
     assert lines["CLAUDE_PLAN"] == "--permission-mode plan -p hi"
+    assert lines["AGY_NO_ORCH"] == "--dangerously-skip-permissions -c"
     assert lines["AGY_OFF"] == "models"
 
 
@@ -131,6 +137,9 @@ def test_herdr_core_templates_set_expected_permission_flags() -> None:
     for name in ("claude.md", "claude-worker.md", "claude-opus.md", "claude-quick.md", "claude-architect.md", "claude-reviewer.md", "agy.md", "agy-orch.md", "agy-carbon.md", "agy-neon.md"):
         text = (tmpl_dir / name).read_text(encoding="utf-8")
         assert "--dangerously-skip-permissions" in text
+    for name in ("agy.md", "agy-orch.md", "agy-carbon.md", "agy-neon.md"):
+        text = (tmpl_dir / name).read_text(encoding="utf-8")
+        assert "--agent omo-orchestrator" in text
     for name in ("agy.md", "agy-orch.md"):
         text = (tmpl_dir / name).read_text(encoding="utf-8")
         assert "--model gemini-pro-orchestrator-neon" in text
