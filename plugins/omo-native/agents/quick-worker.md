@@ -15,6 +15,7 @@ tools:
   - manage_task
   - search_web
   - send_message
+  - finish
 inheritMcp: true
 inheritCustomizations: true
 ---

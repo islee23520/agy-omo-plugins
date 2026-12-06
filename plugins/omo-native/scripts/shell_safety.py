@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 import sys
-from typing import Final, List, Optional
+from typing import Final, List, Optional, Tuple
 
 if sys.version_info >= (3, 8):
     from typing import TypedDict
@@ -157,6 +157,34 @@ def _check_git_segment(args: List[str]) -> Optional[GuardDecision]:
     return None
 
 
+BENIGN_INSPECTORS: Final[frozenset[str]] = frozenset({"rg", "grep", "ag", "ack", "git", "pytest", "ruff"})
+TOS_SCRIPT_TOKENS: Final[Tuple[str, ...]] = ("extract_cookies.py",)
+TOS_BYPASS_API_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:connectCloakProfile|buildCloakBrowserArgs|findCloakBrowserPath|resolveCloakProfile|createCaptcha|injectCookies)\b"
+)
+TOS_INLINE_RUNNERS: Final[frozenset[str]] = frozenset(
+    {"bun", "bun.exe", "node", "node.exe", "python", "python3", "python.exe", "sh", "bash", "zsh", "pwsh", "powershell"}
+)
+
+
+def _check_tos_violation(base: str, args: List[str]) -> Optional[GuardDecision]:
+    plain = [strip_quotes(a) for a in args]
+    joined = " ".join(plain)
+    if base in BENIGN_INSPECTORS or base.startswith("python") and ("-m" in plain and "pytest" in plain):
+        return None
+    for tok in TOS_SCRIPT_TOKENS:
+        if any(tok in p for p in ([base] + plain)):
+            return {"decision": "deny", "reason": f"ToSGuard blocked cookie extraction tool `{tok}`."}
+    if base in TOS_INLINE_RUNNERS and (
+        TOS_BYPASS_API_RE.search(joined) or ("omowright" in joined and "cloak" in joined.lower())
+    ):
+        return {
+            "decision": "deny",
+            "reason": "ToSGuard blocked prohibited Cloak/CAPTCHA/cookie bypass invocation; use `omo-bundle_bsk` (`focused: false`) + `bsk_assist` human handoff.",
+        }
+    return None
+
+
 def _check_segment(tokens: List[str], depth: int = 0) -> Optional[GuardDecision]:
     core = _strip_env_wrappers(tokens)
     if not core:
@@ -171,6 +199,9 @@ def _check_segment(tokens: List[str], depth: int = 0) -> Optional[GuardDecision]
                 if nested:
                     return nested
 
+    tos_hit = _check_tos_violation(base, args)
+    if tos_hit:
+        return tos_hit
     rm_hit = _check_rm_segment(base, args)
     if rm_hit:
         return rm_hit

@@ -261,3 +261,34 @@ def test_external_agents_mcp_stdio_roundtrip(tmp_path: Path) -> None:
     blocked_payload = json.loads(responses[3]["result"]["content"][0]["text"])
     assert blocked_payload["policy"] == "no-subordinate-agy-under-hc"
     assert responses[4]["result"]["isError"] is True
+
+
+def test_exec_harness_agy_uses_plan_mode_and_ndjson_stdin_and_agy_first_gemini(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: dict[str, object] = {}  # noqa: OBJECT_OK
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        seen["input"] = kwargs.get("input")
+        ndjson = json.dumps({"event": "result", "result": {"conversation_id": "c-stream", "response": "DONE"}})
+        return subprocess.CompletedProcess(cmd, 0, ndjson, "")
+
+    monkeypatch.setattr(ea.subprocess, "run", fake_run)
+    rc, sid, out, _err = ea._exec_harness(
+        "agy", "/usr/bin/agy", str(tmp_path), "audit codebase", True, False, "gemini-4-carbon-high", None, None, 30, {}, json_schema='{"type":"object"}'
+    )
+    assert rc == 0 and sid == "c-stream" and out == "DONE"
+    cmd_list = seen["cmd"]
+    assert isinstance(cmd_list, list)
+    assert "--mode" in cmd_list and cmd_list[cmd_list.index("--mode") + 1] == "plan"
+    assert "--input-format" in cmd_list and "stream-json" in cmd_list
+    assert "--json-schema" in cmd_list
+    assert not any(str(x).startswith("--print=") for x in cmd_list)
+    assert json.loads(str(seen["input"]))["message"]["content"] == "audit codebase"
+
+    probe = _fake_probe(codex_usable=True, claude_usable=True, agy_usable=True)
+    _patch_bins(monkeypatch, {"codex", "claude", "agy"})
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(tmp_path / "missing-omo.jsonc"))
+    assert ea.resolve_route(category="visual-engineering", probe=probe)["harness"] == "agy"
+    assert ea.resolve_route(category="writing", probe=probe)["harness"] == "agy"

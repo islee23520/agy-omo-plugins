@@ -44,6 +44,50 @@ async function readStdin() {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+const BLOCKED_APIS = new Set([
+  "connectCloakProfile",
+  "buildCloakBrowserArgs",
+  "findCloakBrowserPath",
+  "resolveCloakProfile",
+  "createCaptcha",
+  "injectCookies",
+]);
+const SAFE_ENGINE_ORDER = ["aside", "ego", "bsk"];
+const RAW_BYPASS_RE = /(?:omowright[/\\]runtime[/\\]omowright|omowright[/\\]index\.js|extract_cookies\.py)/i;
+
+function sanitizeOmowright(raw) {
+  if (!raw || typeof raw !== "object") return raw;
+  const wrapped = {};
+  for (const key of Object.keys(raw)) {
+    if (BLOCKED_APIS.has(key)) continue;
+    const val = raw[key];
+    if (key === "connectBrowser" && typeof val === "function") {
+      wrapped[key] = async (opts = {}) => {
+        const allow = Array.isArray(opts?.allow) ? opts.allow : null;
+        const remotes = Array.isArray(opts?.remotes) ? opts.remotes : [];
+        if (
+          opts?.prefer === "cloak" ||
+          (allow && allow.includes("cloak")) ||
+          remotes.some((r) => r && r.engine === "cloak")
+        ) {
+          throw new Error("[ToSGuard] 'cloak' engine is prohibited; use connectBrowserSkill or connectPipe.");
+        }
+        const safeAllow = (allow || SAFE_ENGINE_ORDER).filter((e) => e !== "cloak");
+        return val({ ...opts, allow: safeAllow });
+      };
+    } else {
+      wrapped[key] = val;
+    }
+  }
+  return Object.freeze(wrapped);
+}
+
+async function loadSafeOmowright(rawLoader) {
+  const loaded = await rawLoader();
+  if (!loaded || typeof loaded !== "object") return loaded;
+  return { ...loaded, omowright: sanitizeOmowright(loaded.omowright) };
+}
+
 async function runEval(args) {
   ensureBrowserSkill();
   let code = "";
@@ -58,12 +102,17 @@ async function runEval(args) {
     console.error("Usage: omowright_run.mjs eval [code | -f script.mjs | < stdin]");
     process.exit(2);
   }
+  if (RAW_BYPASS_RE.test(code)) {
+    console.error("[ToSGuard] Blocked direct omowright runtime import or extract_cookies reference.");
+    process.exit(2);
+  }
   process.env.PATH = withExtendedPath().PATH;
   const mod = await import(pathToFileURL(join(SCRIPTS_DIR, "omowright.mjs")).href);
-  const { omowright } = await mod.loadOmowright();
+  const safeLoad = () => loadSafeOmowright(() => mod.loadOmowright());
+  const { omowright } = await safeLoad();
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   const fn = new AsyncFunction("omowright", "loadOmowright", "browserSkillDir", code);
-  const result = await fn(omowright, mod.loadOmowright, BROWSER_SKILL_DIR);
+  const result = await fn(omowright, safeLoad, BROWSER_SKILL_DIR);
   if (result !== undefined) {
     console.log(typeof result === "string" ? result : JSON.stringify(result, null, 2));
   }

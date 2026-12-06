@@ -119,7 +119,7 @@ def test_sync_and_audit_all_32_agents_and_reject_invalid_tools(tmp_path: Path) -
         assert fm["inheritMcp"] is True
         assert fm["inheritCustomizations"] is True
         if name in ("facts", "kibitzer", "multimodal-looker"):
-            assert tools == ["read_file", "send_message"]
+            assert tools == ["read_file", "send_message", "finish"]
 
     # Negative test: inject forbidden `call_mcp_tool` into one agent and confirm audit rejects it
     (agents_dir / "multimodal-looker.md").write_text(

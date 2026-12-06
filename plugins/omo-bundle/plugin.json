@@ -1,6 +1,7 @@
 {
   "name": "omo-bundle",
-  "displayName": "OmO Bundle (Omowright + Skills + Hooks)",
-  "description": "Brings OmO's omowright Chrome BrowserSkill integration, bundled ast-grep MCP, portable lifecycle hooks (kill-guard, keyword skill router, comment-checker, gh reminder, boulder continuation), and OmO bundled skills into Antigravity.",
-  "version": "1.0.0"
+  "displayName": "OmO Bundle (Omowright + MCPs + Compiled Skills)",
+  "description": "Exposes OmO's ToS-hardened omowright Chrome BrowserSkill integration, bsk/ast-grep/omo-memory MCP servers, and compiled ToS-compliant OmO bundled skills into Antigravity.",
+  "version": "1.0.0",
+  "logo": "assets/logo.svg"
 }

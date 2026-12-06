@@ -11,6 +11,7 @@ commandExecutionPolicy: auto
 tools:
   - read_file
   - send_message
+  - finish
 inheritMcp: true
 inheritCustomizations: true
 ---

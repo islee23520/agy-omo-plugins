@@ -26,7 +26,18 @@ KNOWN_RUNTIMES: Final[frozenset[str]] = frozenset({
     "task-config",
     "thread-sdk",
 })
-EXCLUDED_SKILLS: Final[frozenset[str]] = frozenset({"browser", "give-me-tips", "onboarding", "ultimate-browsing"})
+EXCLUDED_SKILLS: Final[frozenset[str]] = frozenset({
+    "browser",
+    "give-me-tips",
+    "onboarding",
+    "ultimate-browsing",
+    "mass-ulw",
+    "ulw-loop",
+    "omo-relay",
+    "visualize",
+    "x-search",
+})
+NATIVE_BUNDLE_SKILLS: Final[frozenset[str]] = frozenset({"browser"})
 
 
 class AuditSummary(TypedDict):
@@ -72,24 +83,49 @@ def load_link_module(bundle_root: str, mod_name: str = "link_omo_skills_audit") 
         return set(EXCLUDED_SKILLS), str(err)
 
 
-def _read_manifest_skills(manifest_path: str, installed_ver: Optional[str]) -> Set[str]:
+def _expected_adapter_version(bundle_root: str) -> Optional[str]:
+    comp_script = os.path.join(bundle_root, "scripts", "skill_compiler.py")
+    if not os.path.isfile(comp_script):
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("skill_compiler_audit", comp_script)
+        if spec and spec.loader:
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            ver = getattr(mod, "ADAPTER_VERSION", None)
+            return str(ver) if ver else None
+    except (OSError, ImportError, AttributeError):
+        return None
+    return None
+
+
+def _read_manifest_skills(
+    manifest_path: str, installed_ver: Optional[str], expected_adapter_ver: Optional[str] = None
+) -> Tuple[Set[str], Optional[str]]:
     try:
         with open(manifest_path, encoding="utf-8") as f:
             loaded = json.load(f)
     except (OSError, json.JSONDecodeError):
-        return set()
+        return set(), None
     if isinstance(loaded, list):
-        return {str(x) for x in loaded}
+        return {str(x) for x in loaded}, "list"
     if isinstance(loaded, dict):
         skills_list = loaded.get("skills")
-        copy_stale = loaded.get("mode") == "copy" and installed_ver and loaded.get("version") != installed_ver
-        if isinstance(skills_list, list) and not copy_stale:
-            return {str(x) for x in skills_list}
-    return set()
+        mode = str(loaded.get("mode") or "")
+        ver_stale = mode in ("copy", "compiled") and bool(installed_ver) and loaded.get("version") != installed_ver
+        adapter_stale = (
+            mode == "compiled"
+            and bool(expected_adapter_ver)
+            and loaded.get("adapter_version") != expected_adapter_ver
+        )
+        if isinstance(skills_list, list) and not ver_stale and not adapter_stale:
+            return {str(x) for x in skills_list}, mode or None
+        return set(), mode or None
+    return set(), None
 
 
 def audit_skills(skills_dir: str, installed_ver: Optional[str], bundle_root: str) -> Tuple[Set[str], List[str], List[str]]:
-    """Compare live `omo-ai/plugin/skills` against linked skills in `omo-bundle`."""
+    """Compare live `omo-ai/plugin/skills` against compiled/linked skills in `omo-bundle`."""
     excluded, _ = load_link_module(bundle_root)
     wanted_skills: Set[str] = set()
     if os.path.isdir(skills_dir):
@@ -100,21 +136,38 @@ def audit_skills(skills_dir: str, installed_ver: Optional[str], bundle_root: str
             if os.path.isdir(sdir) and os.path.isfile(os.path.join(sdir, "SKILL.md")):
                 wanted_skills.add(entry)
 
-    manifest_skills = _read_manifest_skills(os.path.join(bundle_root, ".linked-omo-skills.json"), installed_ver)
+    exp_adapter = _expected_adapter_version(bundle_root)
+    manifest_skills, mode = _read_manifest_skills(
+        os.path.join(bundle_root, ".linked-omo-skills.json"), installed_ver, exp_adapter
+    )
     bundle_skills_dir = os.path.join(bundle_root, "skills")
     live_linked = {
         name
         for name in wanted_skills
-        if os.path.islink(os.path.join(bundle_skills_dir, name)) or os.path.exists(os.path.join(bundle_skills_dir, name))
+        if (
+            os.path.isfile(os.path.join(bundle_skills_dir, name, "SKILL.md"))
+            if mode == "compiled"
+            else (os.path.islink(os.path.join(bundle_skills_dir, name)) or os.path.exists(os.path.join(bundle_skills_dir, name)))
+        )
     }
-    return wanted_skills, sorted(wanted_skills - (manifest_skills & live_linked)), sorted(manifest_skills - wanted_skills)
+    stale_on_disk = (
+        {
+            e
+            for e in os.listdir(bundle_skills_dir)
+            if os.path.lexists(os.path.join(bundle_skills_dir, e))
+            and (e in (excluded - NATIVE_BUNDLE_SKILLS) or (e in NATIVE_BUNDLE_SKILLS and os.path.islink(os.path.join(bundle_skills_dir, e))))
+        }
+        if os.path.isdir(bundle_skills_dir)
+        else set()
+    )
+    return wanted_skills, sorted(wanted_skills - (manifest_skills & live_linked)), sorted((manifest_skills - wanted_skills) | stale_on_disk)
 
 
 def compute_status(installed_ver: Optional[str], latest_ver: Optional[str], audit: AuditSummary) -> str:
     """Compute overall synchronization health status string."""
     if audit["broken_adapters"]:
         return "broken_adapter"
-    if audit["new_runtimes"] or audit["removed_runtimes"] or audit["unlinked_skills"]:
+    if audit["new_runtimes"] or audit["removed_runtimes"] or audit["unlinked_skills"] or audit["stale_linked_skills"]:
         return "drift_detected"
     if (
         audit["missing_agents"]

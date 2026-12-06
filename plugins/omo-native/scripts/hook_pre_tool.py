@@ -25,7 +25,7 @@ def evaluate_pre_tool(raw_stdin: str) -> surface_guards.GuardDecision:
     inp = surface_guards.payload_to_tool_input(payload)
     if inp.tool_name == "run_command":
         cmd = inp.args.get("CommandLine") or inp.args.get("command") or ""
-        verdict = surface_guards.check_destructive_command(cmd)
+        verdict = surface_guards.check_destructive_command(cmd) or surface_guards.check_git_commit_attribution(cmd)
         if verdict:
             return verdict
     elif inp.tool_name in ("write_file", "write_to_file"):

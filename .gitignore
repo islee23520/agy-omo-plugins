@@ -34,3 +34,7 @@ plugins/omo-native/agents/dream.md
 plugins/omo-native/agents/reflection.md
 plugins/omo-native/agents/facts.md
 plugins/omo-native/agents/kibitzer.md
+
+# Compiled OmO bundled skills generated locally by `link_omo_skills.py`
+plugins/omo-bundle/skills/*
+!plugins/omo-bundle/skills/browser/

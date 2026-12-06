@@ -13,7 +13,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import time
 import unicodedata
 import uuid
@@ -954,7 +953,7 @@ def memory_status(identity, include_log=False):
     sys_bytes = 0
     if identity["exists"]:
         st = _git(repo, ["status", "--porcelain"])
-        dirty = [l.strip() for l in st.stdout.decode("utf-8", errors="replace").splitlines() if l.strip()]
+        dirty = [ln.strip() for ln in st.stdout.decode("utf-8", errors="replace").splitlines() if ln.strip()]
         if sha:
             lg = _git(repo, ["log", "--oneline", "-n", "10", sha])
             commits = lg.stdout.decode("utf-8", errors="replace").splitlines()

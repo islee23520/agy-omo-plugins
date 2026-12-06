@@ -9,98 +9,12 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import omo_memory_core as core  # noqa: E402
+import omo_memory_ops as ops  # noqa: E402
+from omo_memory_mcp_schema import MEMORY_TOOLS as TOOLS  # noqa: E402
 
-TOOLS = [
-    {
-        "name": "omo_memory",
-        "description": (
-            "Edit or initialize OmO's persistent git-backed memory blocks (`~/.omo/memory/agents/<agentId>/repo/`) "
-            "with automatic local git commit. Supports `init`, `create`, `str_replace`, `insert`, "
-            "`delete`, `rename`, `update_description`, `agreements`, and `log`. Never store secrets/tokens here."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "command": {
-                    "type": "string",
-                    "enum": ["create", "str_replace", "insert", "delete", "rename", "update_description", "init", "agreements", "log"],
-                    "description": "Memory operation to perform.",
-                },
-                "reason": {"type": "string", "description": "Git commit message explaining this memory change (required for writes)."},
-                "file_path": {"type": "string", "description": "Path relative to the memory repo (e.g. 'notes/foo.md', 'system/human.md')."},
-                "old_path": {"type": "string", "description": "Current path for rename."},
-                "new_path": {"type": "string", "description": "Destination path for rename."},
-                "old_string": {"type": "string", "description": "Exact unique text to replace (str_replace)."},
-                "new_string": {"type": "string", "description": "Replacement text (str_replace)."},
-                "insert_line": {"type": "integer", "description": "Line index (0-based/1-based clamped) to insert at."},
-                "insert_text": {"type": "string", "description": "Text to insert."},
-                "description": {"type": "string", "description": "YAML frontmatter description (create, update_description)."},
-                "file_text": {"type": "string", "description": "Initial markdown body text (create)."},
-                "source": {"type": "string", "enum": ["user", "agent", "inferred"], "description": "Provenance of saved content."},
-                "user_quote": {"type": "string", "description": "Verbatim user message when source='user'."},
-                "agreements_action": {"type": "string", "enum": ["list", "add", "ack", "drop"], "description": "Action when command='agreements'."},
-                "text": {"type": "string", "description": "Agreement text (1..240 chars) for agreements_action='add'."},
-                "agreement_id": {"type": "string", "description": "8-char agreement ID for ack/drop."},
-                "cwd": {"type": "string", "description": "Workspace directory to resolve the OmO agent identity from (defaults to current directory)."},
-                "agent_id": {"type": "string", "description": "Explicit OmO agent ID override (e.g. 'agent-01234567')."},
-            },
-            "required": ["command"],
-        },
-    },
-    {
-        "name": "omo_memory_read",
-        "description": "Read a markdown note from OmO's native memory repository by relative path.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "file_path": {"type": "string", "description": "Path relative to the memory repo (e.g. 'system/human.md', 'notes/foo.md')."},
-                "start_line": {"type": "integer", "description": "Optional 1-based start line."},
-                "end_line": {"type": "integer", "description": "Optional 1-based end line."},
-                "cwd": {"type": "string"},
-                "agent_id": {"type": "string"},
-            },
-            "required": ["file_path"],
-        },
-    },
-    {
-        "name": "omo_memory_search",
-        "description": "Search OmO's native memory notes across paths, YAML descriptions, and bodies.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string", "description": "Space-separated search terms (all must match)."},
-                "all_agents": {"type": "boolean", "description": "Search across all local durable OmO agent repos instead of just current workspace agent."},
-                "limit": {"type": "integer", "description": "Max matching notes to return (default 25)."},
-                "cwd": {"type": "string"},
-                "agent_id": {"type": "string"},
-            },
-            "required": ["query"],
-        },
-    },
-    {
-        "name": "omo_memory_people",
-        "description": "List people cards & relationship graph in OmO native memory, or inspect a specific person's card and observations.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "description": "Optional person slug, name, or alias to inspect."},
-                "cwd": {"type": "string"},
-                "agent_id": {"type": "string"},
-            },
-        },
-    },
-    {
-        "name": "omo_memory_status",
-        "description": "Inspect the resolved OmO agent identity, HEAD commit, token footprint, dirty files, and all local durable agent repos.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "cwd": {"type": "string"},
-                "agent_id": {"type": "string"},
-            },
-        },
-    },
-]
+
+class UnknownMemoryToolError(Exception):
+    """Raised when an unknown `omo-memory` MCP tool is requested."""
 
 
 def _resolve(args):
@@ -141,7 +55,29 @@ def handle_call(name, args):
         return core.people_info(identity, args.get("name"))
     if name == "omo_memory_status":
         return core.memory_status(identity, include_log=True)
-    raise ValueError("Unknown tool: %s" % name)
+    if name == "omo_memory_record_fact":
+        return ops.record_fact(
+            identity,
+            scope=str(args.get("scope") or "project"),
+            text=str(args.get("text") or ""),
+            date=args.get("date"),
+            source=str(args.get("source") or "agent"),
+            user_quote=args.get("user_quote"),
+            person=args.get("person"),
+        )
+    if name == "omo_memory_record_agreement":
+        return ops.record_agreement(
+            identity,
+            action=str(args.get("action") or "new"),
+            text=args.get("text"),
+            agreement_id=args.get("agreement_id"),
+            applies=str(args.get("applies") or "global"),
+            date=args.get("date"),
+        )
+    if name == "omo_memory_prepare_run":
+        cwd = str(args.get("cwd") or os.getcwd())
+        return ops.prepare_persona_run(identity, persona=str(args.get("persona") or "reflection"), cwd=cwd, transcript_path=args.get("transcript_path"))
+    raise UnknownMemoryToolError("Unknown tool: %s" % name)
 
 
 def handle_message(message):
@@ -152,7 +88,7 @@ def handle_message(message):
         return {
             "protocolVersion": params.get("protocolVersion", "2025-06-18"),
             "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": "omo-memory", "version": "1.0.0"},
+            "serverInfo": {"name": "omo-memory", "version": "1.1.0"},
         }
     if method == "ping":
         return {}
@@ -164,7 +100,7 @@ def handle_message(message):
             data = handle_call(name, args)
             text = json.dumps(data, indent=2, ensure_ascii=False)
             return {"content": [{"type": "text", "text": text[:core.MAX_READ_BYTES]}]}
-        except Exception as e:
+        except (core.MemoryError, ops.MemoryOpsError, UnknownMemoryToolError, OSError, ValueError, TypeError) as e:
             return {"content": [{"type": "text", "text": "%s: %s" % (type(e).__name__, e)}], "isError": True}
     raise KeyError(method)
 
@@ -175,8 +111,8 @@ def main():
         if stream is not None and hasattr(stream, "reconfigure"):
             try:
                 stream.reconfigure(encoding="utf-8", errors="replace")
-            except Exception:
-                pass
+            except OSError as exc:
+                sys.stderr.write("omo-memory stdio reconfigure skipped: %s\n" % exc)
     for line in sys.stdin:
         if not line.strip():
             continue

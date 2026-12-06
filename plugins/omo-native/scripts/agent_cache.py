@@ -109,3 +109,63 @@ def clear_cooldown(harness: str | None = None) -> dict[str, object]:  # noqa: OB
         data["cooldowns"] = {}
     save_readiness_cache(data)
     return {"ok": True, "cleared": harness or "all"}
+
+
+def parse_codex_jsonl(stdout_text: str) -> tuple[str | None, str | None]:
+    """Extract session ID and final agent_message text from Codex JSONL stdout."""
+    session_id: str | None = None
+    last_agent_msg: str | None = None
+    for line in (stdout_text or "").splitlines():
+        s = line.strip()
+        if not s.startswith("{"):
+            continue
+        try:
+            obj = json.loads(s)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        for key in ("thread_id", "session_id", "sessionId"):
+            val = obj.get(key)
+            if isinstance(val, str) and val:
+                session_id = val
+        if obj.get("type") == "item.completed":
+            item = obj.get("item") or {}
+            if item.get("type") == "agent_message" and isinstance(item.get("text"), str):
+                last_agent_msg = item["text"]
+    return session_id, last_agent_msg
+
+
+def _extract_result_obj(obj: dict[str, object]) -> tuple[str | None, str]:  # noqa: OBJECT_OK
+    inner = obj.get("result")
+    target = inner if isinstance(inner, dict) else obj
+    sid = target.get("session_id") or target.get("sessionId") or target.get("conversation_id") or target.get("conversationId")
+    text = target.get("result") or target.get("response") or target.get("text") or target.get("message") or target.get("error")
+    return (str(sid) if sid else None), (json.dumps(target, ensure_ascii=False) if text is None else str(text))
+
+
+def parse_json_result(stdout_text: str) -> tuple[str | None, str]:
+    """Parse single-JSON or NDJSON stream-json result from Claude or Agy CLI stdout."""
+    raw = (stdout_text or "").strip()
+    if not raw:
+        return None, ""
+    try:
+        obj = json.loads(raw)
+        if isinstance(obj, dict):
+            return _extract_result_obj(obj)
+    except json.JSONDecodeError as exc:
+        sys.stderr.write(f"external_agents json decode fallback: {exc}\n")
+    last_result: dict[str, object] | None = None  # noqa: OBJECT_OK
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s.startswith("{"):
+            continue
+        try:
+            item = json.loads(s)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict) and (item.get("event") == "result" or "result" in item or "response" in item):
+            last_result = item
+    if last_result is not None:
+        return _extract_result_obj(last_result)
+    return None, raw

@@ -214,3 +214,20 @@ def test_unpublished_changes_reports_dirty_worktree(tmp_path: Path) -> None:
     assert rep["has_unpublished"] is True
     assert len(rep["unpushed_commits"]) == 1
     assert rep["worktrees"][0]["dirty_count"] == 1
+
+
+def test_copy_plugin_tree_prunes_orphans_and_stale_skills(tmp_path: Path) -> None:
+    src = tmp_path / "src"
+    dst = tmp_path / "dst"
+    (src / "scripts").mkdir(parents=True)
+    (src / "scripts" / "keep.py").write_text("# keep\n", encoding="utf-8")
+    (dst / "scripts").mkdir(parents=True)
+    (dst / "scripts" / "deleted_old.py").write_text("# stale\n", encoding="utf-8")
+    (dst / "skills" / "ultimate-browsing").mkdir(parents=True)
+    (dst / "skills" / "git").mkdir(parents=True)
+
+    installer._copy_plugin_tree(str(src), str(dst), pname="omo-bundle")
+    assert (dst / "scripts" / "keep.py").is_file()
+    assert not (dst / "scripts" / "deleted_old.py").exists()
+    assert not (dst / "skills" / "ultimate-browsing").exists()
+    assert (dst / "skills" / "git").is_dir()

@@ -13,6 +13,7 @@ tools:
   - run_command
   - search_web
   - send_message
+  - finish
 inheritMcp: true
 inheritCustomizations: true
 ---

@@ -1,23 +1,30 @@
 from __future__ import annotations
 
 import ast
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
-NO_EXCUSE_CHECKER = (
-    Path.home()
-    / ".gemini"
-    / "config"
-    / "plugins"
-    / "omo-bundle"
-    / "skills"
-    / "programming"
-    / "scripts"
-    / "python"
-    / "check-no-excuse-rules.py"
-)
+
+
+def _resolve_no_excuse_checker() -> Path | None:
+    candidates = []
+    env_root = os.environ.get("OMO_AI_ROOT", "").strip()
+    if env_root:
+        candidates.append(Path(env_root) / "plugin" / "skills" / "programming" / "scripts" / "python" / "check-no-excuse-rules.py")
+    candidates.extend([
+        Path.home() / ".bun" / "install" / "global" / "node_modules" / "omo-ai" / "plugin" / "skills" / "programming" / "scripts" / "python" / "check-no-excuse-rules.py",
+        Path.home() / ".gemini" / "config" / "plugins" / "omo-bundle" / "skills" / "programming" / "scripts" / "python" / "check-no-excuse-rules.py",
+    ])
+    return next((c for c in candidates if c.is_file()), None)
+
+
+NO_EXCUSE_CHECKER = _resolve_no_excuse_checker()
 
 V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/omo_catalog_data.py",
@@ -26,6 +33,7 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/agent_frontmatter.py",
     "plugins/omo-native/scripts/omo_agent_specs.py",
     "plugins/omo-native/scripts/omo_agents_sync.py",
+    "plugins/omo-native/scripts/agent_routing_data.py",
     "plugins/omo-native/scripts/agent_routing.py",
     "plugins/omo-native/scripts/engine_installer.py",
     "plugins/omo-native/scripts/computer_use_mcp.py",
@@ -43,19 +51,34 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/prompt_router.py",
     "plugins/omo-native/scripts/skill_resolver.py",
     "plugins/omo-native/scripts/hook_pre_invoke.py",
+    "plugins/omo-native/scripts/omo_config.py",
+    "plugins/omo-native/scripts/omo_memory_bridge.py",
+    "plugins/omo-native/scripts/omo_resume_render.py",
+    "plugins/omo-native/scripts/omo_state_resume.py",
+    "plugins/omo-native/scripts/visualize_lint.py",
+    "plugins/omo-native/scripts/visualize_mcp.py",
     "plugins/omo-native/scripts/palace_diff_render.py",
     "plugins/omo-native/scripts/hot_reload_lanes.py",
     "plugins/omo-native/scripts/doctor.py",
     "plugins/omo-native/scripts/hc_fleet_config.py",
     "plugins/omo-native/scripts/hc_fleet_transport.py",
     "plugins/omo-native/scripts/deploy_hc_fleet.py",
+    "plugins/omo-native/scripts/install_tree.py",
     "plugins/omo-native/scripts/full_permissions.py",
     "plugins/omo-native/scripts/agy_omo.py",
     "plugins/omo-native/scripts/external_agents.py",
+    "plugins/omo-native/scripts/external_agents_mcp_tools.py",
+    "plugins/omo-native/scripts/external_agents_mcp.py",
+    "plugins/omo-native/scripts/hc_lane_runner.py",
     "plugins/omo-native/scripts/hc_lanes.py",
+    "plugins/omo-native/scripts/omo_memory_runner.py",
     "statusline/statusline.py",
     "install.py",
     "plugins/omo-native/skills/get-unpublished-changes/scripts/unpublished_changes.py",
+    "plugins/omo-bundle/scripts/omo_memory_ops.py",
+    "plugins/omo-bundle/scripts/omo_memory_mcp_schema.py",
+    "plugins/omo-bundle/scripts/omo_memory_mcp.py",
+    "plugins/omo-bundle/scripts/skill_compiler.py",
     "plugins/omo-bundle/scripts/link_omo_skills.py",
     "plugins/omo-bundle/scripts/hook_stop.py",
     "plugins/omo-bundle/scripts/hook_pre_invoke.py",
@@ -92,8 +115,8 @@ def test_all_plugin_python_files_parse_under_python_38_floor() -> None:
 
 
 def test_v240_modules_pass_no_excuse_checker_with_zero_violations() -> None:
-    if not NO_EXCUSE_CHECKER.is_file():
-        return
+    if NO_EXCUSE_CHECKER is None or not NO_EXCUSE_CHECKER.is_file():
+        pytest.fail("check-no-excuse-rules.py could not be located in OMO_AI_ROOT or installed plugin.")
     targets = [str(REPO_ROOT / rel) for rel in V240_PYTHON_FILES]
     proc = subprocess.run(
         [sys.executable, str(NO_EXCUSE_CHECKER), *targets],
@@ -102,3 +125,17 @@ def test_v240_modules_pass_no_excuse_checker_with_zero_violations() -> None:
         timeout=30,
     )
     assert proc.returncode == 0, f"no-excuse violations:\n{proc.stdout}\n{proc.stderr}"
+
+
+def test_repo_plugins_pass_agy_strict_validate_when_installed() -> None:
+    agy_bin = shutil.which("agy")
+    if not agy_bin:
+        return
+    for pname in ("omo-bundle",):
+        proc = subprocess.run(
+            [agy_bin, "plugin", "validate", str(REPO_ROOT / "plugins" / pname), "--strict", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        assert proc.returncode == 0, f"{pname} strict validate failed:\n{proc.stdout}\n{proc.stderr}"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 from typing import Final, List, Optional
 
 IS_WIN: Final[bool] = os.name == "nt"
@@ -14,6 +15,21 @@ HYPHEN_R: Final[str] = r"(?![A-Za-z0-9_-])"
 
 ULW_RE: Final[re.Pattern[str]] = re.compile(rf"{BOUNDARY_L}(?:ultrawork|ulw){BOUNDARY_R}", re.IGNORECASE)
 ULW_LOOP_RE: Final[re.Pattern[str]] = re.compile(rf"{BOUNDARY_L}ulw-loop{HYPHEN_R}", re.IGNORECASE)
+ULW_PLAN_RE: Final[re.Pattern[str]] = re.compile(rf"{BOUNDARY_L}ulw-plan{HYPHEN_R}", re.IGNORECASE)
+ULW_EXEC_RE: Final[re.Pattern[str]] = re.compile(rf"{BOUNDARY_L}ulw-execute{HYPHEN_R}", re.IGNORECASE)
+ULW_RESEARCH_RE: Final[re.Pattern[str]] = re.compile(rf"{BOUNDARY_L}ulw-research{HYPHEN_R}", re.IGNORECASE)
+HYPERPLAN_RE: Final[re.Pattern[str]] = re.compile(rf"{BOUNDARY_L}hyperplan{HYPHEN_R}", re.IGNORECASE)
+REVIEW_WORK_RE: Final[re.Pattern[str]] = re.compile(rf"{BOUNDARY_L}review-work{HYPHEN_R}", re.IGNORECASE)
+VISUAL_QA_RE: Final[re.Pattern[str]] = re.compile(rf"{BOUNDARY_L}visual-qa{HYPHEN_R}", re.IGNORECASE)
+WEB_READER_RE: Final[re.Pattern[str]] = re.compile(rf"{BOUNDARY_L}web-reader{HYPHEN_R}", re.IGNORECASE)
+MEMORY_PALACE_RE: Final[re.Pattern[str]] = re.compile(
+    rf"(?:{BOUNDARY_L}memory-palace{HYPHEN_R}|메모리\s*팰리스)",
+    re.IGNORECASE,
+)
+BROWSER_RE: Final[re.Pattern[str]] = re.compile(
+    rf"(?:{BOUNDARY_L}(?:omowright|browserskill|browser-skill|bsk){HYPHEN_R}|(?<![A-Za-z0-9가-힣_-])(?:오모라이트|브라우저\s*스킬)(?![A-Za-z0-9가-힣_-]))",
+    re.IGNORECASE,
+)
 MASS_ULW_RE: Final[re.Pattern[str]] = re.compile(rf"{BOUNDARY_L}mass-ulw{HYPHEN_R}", re.IGNORECASE)
 OMO_RELAY_RE: Final[re.Pattern[str]] = re.compile(rf"{BOUNDARY_L}omo-relay{HYPHEN_R}", re.IGNORECASE)
 VISUALIZE_RE: Final[re.Pattern[str]] = re.compile(
@@ -37,19 +53,19 @@ def _py_cmd(script_name: str, args: str = "") -> str:
 
 
 SLASH_COMMAND_ROUTES: Final[dict[str, str]] = {
-    "memory": "Inspect/search OmO git-backed memfs via `omo-bundle_omo-memory` (`omo_memory_status`, `omo_memory_read`, `omo_memory_search`).",
-    "remember": "Record durable user/project memory via `omo-bundle_omo-memory` (`omo_memory`) (no plaintext secrets).",
+    "memory": "Call `omo-bundle_omo-memory` (`omo_memory_status`, `omo_memory_read`, `omo_memory_search`) to inspect live memfs.",
+    "remember": "Call `omo-bundle_omo-memory` `omo_memory_record_fact` or `omo_memory` to commit durable facts (never secrets).",
     "memfs": "Inspect or edit git-backed memfs blocks via `omo-bundle_omo-memory` (`omo_memory`, `omo_memory_read`, `omo_memory_status`).",
     "memory-repository": "Inspect memfs repo layout and sync status via `omo-bundle_omo-memory` (`omo_memory_status`).",
-    "recompile": "Reconcile memfs blocks and surface observations via `omo-bundle_omo-memory` + `invoke_subagent(TypeName=\"kibitzer\")`.",
-    "people": "Inspect or update people graph notes via `omo-bundle_omo-memory` (`omo_memory_people`, `omo_memory_read`).",
-    "agreements": "Read or update `notes/agreements` via `omo-bundle_omo-memory` or extract agreements with `invoke_subagent(TypeName=\"facts\")`.",
-    "init": "Initialize memfs or project `AGENTS.md`: use `omo-bundle_omo-memory` (`omo_memory_status`) or follow the `init-deep` skill.",
-    "dream": "Run deep memory consolidation via `invoke_subagent(TypeName=\"dream\")` paired with `omo-bundle_omo-memory`.",
-    "reflect": "Run conversation reflection via `invoke_subagent(TypeName=\"reflection\")` paired with `omo-bundle_omo-memory`.",
-    "sleeptime": "Run background memory consolidation (`dream` / `reflection`) via `invoke_subagent`.",
-    "facts": "Extract durable atomic facts via `invoke_subagent(TypeName=\"facts\")` (strictly read-only).",
-    "kibitzer": "Solicit strictly read-only memory observations via `invoke_subagent(TypeName=\"kibitzer\")`.",
+    "recompile": "Call `omo_memory_prepare_run(persona='kibitzer')` then `invoke_subagent(TypeName='kibitzer')` with `personaContext`, applying edits via `omo-bundle_omo-memory`.",
+    "people": "Inspect or update people graph notes via `omo-bundle_omo-memory` (`omo_memory_people`, `omo_memory_record_fact`).",
+    "agreements": "Call `omo_memory_record_agreement` or run `omo_memory_prepare_run(persona='facts')` -> `invoke_subagent(TypeName='facts')` with `personaContext`.",
+    "init": "Initialize memfs (`omo_memory(command='init')`) or project `AGENTS.md` (`init-deep` skill).",
+    "dream": "Call `omo-bundle_omo-memory` `omo_memory_prepare_run(persona='dream')`, then `invoke_subagent(TypeName='dream')` passing `personaContext` + run tool bindings (`omo_memory*`).",
+    "reflect": "Call `omo-bundle_omo-memory` `omo_memory_prepare_run(persona='reflection')`, then `invoke_subagent(TypeName='reflection')` passing `personaContext`.",
+    "sleeptime": "Call `omo_memory_prepare_run(persona='dream')` -> `invoke_subagent(TypeName='dream')` (and `reflection`) with `personaContext`.",
+    "facts": "Call `omo_memory_prepare_run(persona='facts')`, then `invoke_subagent(TypeName='facts')` passing `personaContext` so extracted items commit via `omo_memory_record_fact` / `omo_memory_record_agreement`.",
+    "kibitzer": "Call `omo_memory_prepare_run(persona='kibitzer')`, then `invoke_subagent(TypeName='kibitzer')` passing `personaContext` (strictly read-only).",
     "search": "Search memfs (`omo_memory_search`), past transcripts (`omo-native_sessions` `sessions_search`), or codebase (`rg` / `omo-bundle_ast-grep`).",
     "doctor": f"Run `{_py_cmd('doctor.py')}` and `{_py_cmd('omo_sync.py', '--check')}` to diagnose OmO Native adapters and fleet health.",
     "tasks": "Inspect active background tasks (`manage_task(Action='list')`, `manage_subagents(Action='list')`) and `.omo/` ledgers via `omo_ledger.py`.",
@@ -91,6 +107,24 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
         matched.append(
             f'- `agy-goal-loop`: Follow native `agy-goal-loop` via `{loop_cmd} ... --session "{conv_id}"`.'
         )
+    if ULW_PLAN_RE.search(last_input):
+        matched.append("- `ulw-plan`: Follow compiled `ulw-plan` with `plan-consultant`/`plan-reviewer` (`Model=\"pro\"`) + `ask_question`.")
+    if ULW_EXEC_RE.search(last_input):
+        matched.append("- `ulw-execute`: Follow compiled `ulw-execute` using `omo_ledger.py`, `Workspace=\"branch\"`, and `update_steps`.")
+    if ULW_RESEARCH_RE.search(last_input):
+        matched.append("- `ulw-research`: Follow compiled `ulw-research` fan-out (`explore`/`librarian`) + `web-reader`.")
+    if HYPERPLAN_RE.search(last_input):
+        matched.append("- `hyperplan`: Follow compiled `hyperplan` cross-critique + `plan-consultant` (`Model=\"pro\"`) handoff.")
+    if REVIEW_WORK_RE.search(last_input):
+        matched.append("- `review-work`: Run manual surface QA first, then spawn ONE `gate-reviewer` (`Model=\"pro\"`).")
+    if VISUAL_QA_RE.search(last_input):
+        matched.append("- `visual-qa`: Use `omo-bundle_bsk` (`focused: false`), `omowright_run.mjs` (`connectPipe`), and `multimodal-looker`.")
+    if WEB_READER_RE.search(last_input):
+        matched.append("- `web-reader`: Use layered ToS-safe fetching (`search_web` -> public APIs/`yt-dlp`/Jina -> `browser` + `bsk_assist`).")
+    if MEMORY_PALACE_RE.search(last_input):
+        matched.append(f"- `memory-palace`: Render self-contained HTML Memory Palace via `{_py_cmd('palace_diff_render.py', '--mode palace --open')}`.")
+    if BROWSER_RE.search(last_input):
+        matched.append("- `browser`: Use `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff) or `omowright_run.mjs` (`connectBrowserSkill`/`connectPipe`).")
     if MASS_ULW_RE.search(last_input):
         matched.append("- `agy-dag`: Follow native `agy-dag` (`run_workflow` + `dag_store.py`).")
     if OMO_RELAY_RE.search(last_input):
@@ -102,10 +136,17 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
             "- `omo-native_visualize`: Use `omo-native_visualize` MCP (`visualize_lint`, `visualize_render`, `visualize_open`) for self-contained offline HTML."
         )
     if CROSS_AGENT_RE.search(last_input):
-        matched.append(
-            "- `cross-agent`: Delegate Codex/Claude/hc lanes via `omo-native_agents` (`discover`, `run`, `hc_launch`) "
-            'or `invoke_subagent(TypeName="codex-worker" | "codex-reviewer" | "claude-worker")`.'
-        )
+        if shutil.which("hc"):
+            matched.append(
+                "- `cross-agent` (**HC-NATIVE LANE MODE**): `hc` is installed — run Codex/Claude strictly as interactive "
+                "`hc` child lanes (`hc_launch`/`hc_wait`/`hc_send`/`hc_kill` or `omo-native_agents run`, honoring `hc templates --json` "
+                "models), NEVER `claude -p` or `codex exec`. Or delegate via `invoke_subagent(TypeName=\"codex-worker\" | \"codex-reviewer\" | \"claude-worker\")`."
+            )
+        else:
+            matched.append(
+                "- `cross-agent`: Delegate Codex/Claude lanes via `omo-native_agents` (`discover`, `run`) "
+                'or `invoke_subagent(TypeName="codex-worker" | "codex-reviewer" | "claude-worker")`.'
+            )
 
     if not matched:
         return None

@@ -100,6 +100,7 @@ def test_external_agents_honors_full_permission_env_only_for_non_readonly(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     seen_flags: list[tuple[str, bool]] = []
+    monkeypatch.setenv("OMO_DISABLE_HC_LANES", "1")
     monkeypatch.setenv("CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS", "1")
     monkeypatch.setattr(
         ea,

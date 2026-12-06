@@ -26,6 +26,7 @@ if NATIVE_SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, NATIVE_SCRIPTS_DIR)
 
 import full_permissions as fp  # noqa: E402
+import install_tree  # noqa: E402
 
 
 class InstallError(Exception):
@@ -93,24 +94,8 @@ def install_or_upgrade_omo(bun_bin: str | None) -> None:
         raise InstallError(f"`bun add -g omo-ai@latest` failed with exit code {res.returncode}")
 
 
-def _copy_plugin_tree(src_dir: str, dst_dir: str) -> None:
-    for root, dirs, files in os.walk(src_dir):
-        dirs[:] = [d for d in dirs if d != "__pycache__"]
-        rel_root = os.path.relpath(root, src_dir)
-        target_root = dst_dir if rel_root == "." else os.path.join(dst_dir, rel_root)
-        os.makedirs(target_root, exist_ok=True)
-        for fn in files:
-            if fn.endswith((".pyc", ".pyo")) or fn in (".DS_Store", ".linked-omo-skills.json", ".synced-omo-agents.json"):
-                continue
-            src_file = os.path.join(root, fn)
-            dst_file = os.path.join(target_root, fn)
-            if IS_WIN and rel_root == "." and fn in ("hooks.json", "mcp_config.json"):
-                with open(src_file, encoding="utf-8") as f:
-                    txt = f.read().replace('"python3"', '"python"').replace("python3 -I ", "python -I ")
-                with open(dst_file, "w", encoding="utf-8") as f:
-                    f.write(txt)
-            else:
-                shutil.copy2(src_file, dst_file)
+def _copy_plugin_tree(src_dir: str, dst_dir: str, pname: str = "") -> None:
+    install_tree.copy_plugin_tree(src_dir, dst_dir, is_win=IS_WIN, pname=pname)
 
 
 def enable_plugins_in_config() -> None:
@@ -239,7 +224,7 @@ def main() -> int:
 
     os.makedirs(PLUGINS_DIR, exist_ok=True)
     for pname in ("omo-native", "omo-bundle"):
-        _copy_plugin_tree(os.path.join(REPO_ROOT, "plugins", pname), os.path.join(PLUGINS_DIR, pname))
+        _copy_plugin_tree(os.path.join(REPO_ROOT, "plugins", pname), os.path.join(PLUGINS_DIR, pname), pname=pname)
     enable_plugins_in_config()
 
     extras: dict[str, object] = {}  # noqa: OBJECT_OK

@@ -20,12 +20,14 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import hook_state  # noqa: E402
+import omo_memory_bridge as mem_bridge  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
 import prompt_router  # noqa: E402
 import skill_resolver  # noqa: E402
 
 RELOAD_RE: Final[re.Pattern[str]] = re.compile(r"^\s*/reload(?:\s+(.*))?$", re.IGNORECASE)
 RawVal = Union[str, int, bool, List[str], Dict[str, str]]
+InjectStep = Dict[str, Dict[str, Union[str, Dict[str, str]]]]
 
 
 def _read_rules() -> str:
@@ -130,13 +132,14 @@ def _handle_reload(
     return True, True, header
 
 
-def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[Dict[str, Dict[str, str]]]]:
-    """Build injected system messages for a PreInvocation hook payload."""
+def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]]:
+    """Build injected system messages and passive `user_markdown` banners for PreInvocation."""
     conv_id = str(payload.get("conversationId") or "default")
     last_input = str(payload.get("lastUserInput") or "")
     sp = resume.hook_state_path(conv_id)
     state = resume.load_hook_state(sp)
     messages: List[str] = []
+    passive_banners: List[str] = []
 
     advisories = hook_state.drain_advisories(conv_id)
     if advisories:
@@ -159,7 +162,9 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[Dict[str, D
             state["lastBundleDigest"] = cur_digest
             rules_text = _read_rules()
             hot = f"[omo-native hot-reload] Plugin bundle updated on disk ({prev_digest} -> {cur_digest})."
-            messages.append(f"{hot}\n\n{rules_text}" if rules_text else hot)
+            passive_banners.append(hot)
+            if rules_text:
+                messages.append(rules_text)
 
     compacted = (
         (isinstance(prev_steps, int) and initial_steps is not None and initial_steps < prev_steps)
@@ -171,6 +176,10 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[Dict[str, D
         state["resumedOnce"] = True
 
     roots = resume.candidate_roots(payload)
+    mem_cwd = str(payload.get("cwd") or (roots[0] if roots else os.path.expanduser("~")))
+    mem_proj = mem_bridge.project_memfs(mem_cwd, state, compacted)
+    if mem_proj:
+        messages.append(mem_proj)
     if resume_reason and roots:
         snapshot = resume.collect_resume_snapshot(roots, conv_id)
         state_msg = resume.render_compaction_resume_message(snapshot, conv_id, resume_reason)
@@ -200,9 +209,12 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[Dict[str, D
     except OSError as exc:
         sys.stderr.write(f"omo-native hook_pre_invoke state warning: {exc}\n")
 
-    if not messages:
-        return {}
-    return {"injectSteps": [{"systemMessage": {"systemMessage": "\n\n".join(messages)}}]}
+    steps: List[InjectStep] = []
+    if messages:
+        steps.append({"systemMessage": {"systemMessage": "\n\n".join(messages)}})
+    if passive_banners:
+        steps.append({"systemMessage": {"systemMessage": "", "metadata": {"user_markdown": "\n\n".join(passive_banners)}}})
+    return {"injectSteps": steps} if steps else {}
 
 
 def main() -> None:

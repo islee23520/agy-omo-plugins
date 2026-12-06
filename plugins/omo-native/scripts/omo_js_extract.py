@@ -182,10 +182,22 @@ def _extract_curated(task_js: str) -> Tuple[Dict[str, ExtractedAgent], List[str]
     return extracted, warnings
 
 
+def _resolve_js_ident(task_js: str, ident: str, js_vars: Dict[str, str]) -> Optional[str]:
+    if ident in js_vars:
+        return js_vars[ident]
+    pat = rf'(?:^|[,;\s{{])(?:var|let|const)?\s*{re.escape(ident)}\s*=\s*([`"\'])'
+    for m in re.finditer(pat, task_js):
+        parsed = parse_js_string_literal(task_js, m.start(1))
+        if parsed and parsed[0]:
+            js_vars[ident] = parsed[0]
+            return parsed[0]
+    return None
+
+
 def extract_from_omo_task(
-    task_js_path: str, var_candidates: Dict[str, Tuple[str, ...]]
+    task_js_path: str, var_candidates: Optional[Dict[str, Tuple[str, ...]]] = None
 ) -> Tuple[Dict[str, ExtractedAgent], List[str]]:
-    """Extract curated agent and category definitions from `omo-task.js`."""
+    """Extract curated agent and category definitions dynamically from `omo-task.js`."""
     if not os.path.isfile(task_js_path):
         return {}, [f"omo-task.js not found at {task_js_path}"]
 
@@ -194,6 +206,7 @@ def extract_from_omo_task(
 
     js_vars = extract_js_vars(task_js)
     extracted, warnings = _extract_curated(task_js)
+    cand_map = var_candidates or {}
 
     for cat in CATEGORY_AGENT_NAMES:
         m = re.search(rf'\{{name:"{re.escape(cat)}",config:', task_js)
@@ -204,12 +217,17 @@ def extract_from_omo_task(
         desc = extract_field_string(snippet, "description") or f"OmO category specialist: {cat}"
         guidance = extract_field_string(snippet, "callerGuidance") or ""
         prompt = ""
-        for var_name in var_candidates.get(cat, ()):
-            if var_name in js_vars:
-                prompt = js_vars[var_name]
-                break
+        id_m = re.search(r'(?:^|[,{])\s*promptAppend\s*:\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*(?:[,}])', snippet)
+        if id_m:
+            prompt = _resolve_js_ident(task_js, id_m.group(1), js_vars) or ""
         if not prompt:
             prompt = extract_field_string(snippet, "promptAppend") or ""
+        if not prompt:
+            for var_name in cand_map.get(cat, ()):
+                resolved = _resolve_js_ident(task_js, var_name, js_vars)
+                if resolved:
+                    prompt = resolved
+                    break
         if not prompt:
             warnings.append(f"Category '{cat}' promptAppend extraction empty")
         extracted[cat] = {

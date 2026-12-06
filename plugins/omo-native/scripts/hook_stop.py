@@ -2,12 +2,10 @@
 """Stop hook for `omo-native`: Goal Loop, Boulder, and `claim-receipt` driver."""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
 import sys
-import tempfile
 from typing import Dict, Final, List, Optional, Union
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
@@ -30,10 +28,7 @@ def _safe_name(value: str) -> str:
 
 
 def _stop_state_path(conv_id: str) -> str:
-    base = os.path.join(tempfile.gettempdir(), "omo-native-stop-state")
-    os.makedirs(base, mode=0o700, exist_ok=True)
-    key = hashlib.sha256((conv_id or "default").encode("utf-8")).hexdigest()[:24]
-    return os.path.join(base, f"{key}.json")
+    return os.path.join(hook_state.conv_dir(conv_id), "stop_state.json")
 
 
 def _load_json(path: str) -> Dict[str, Union[str, int, bool, List[str], Dict[str, str]]]:
@@ -110,7 +105,7 @@ def _check_goal_loop(roots: List[str], conv_id: str) -> Optional[Dict[str, str]]
         rev = int(doc.get("revision") or 0)
         token = f"rev:{rev}:rem:{len(unfinished)}"
         if not allow_continue(conv_id, "ulw-loop", token):
-            return {}
+            return None
         return {
             "decision": "continue",
             "reason": (
@@ -175,7 +170,7 @@ def _check_boulder(roots: List[str], conv_id: str) -> Optional[Dict[str, str]]:
             continue
         plan_name = work.get("plan_name") or os.path.basename(plan_path)
         if not allow_continue(conv_id, "boulder", f"plan:{plan_name}:rem:{rem}"):
-            return {}
+            return None
         return {
             "decision": "continue",
             "reason": (

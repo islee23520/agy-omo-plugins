@@ -240,4 +240,6 @@ def audit_agent_markdown(name: str, md_text: str) -> FrontmatterAudit:
         errors.append(f"{name}: empty agent prompt body")
 
     tools = _audit_tools_list(name, fm, errors)
+    if not is_orch and tools and "finish" not in tools:
+        errors.append(f"{name}: subagent must declare 'finish' tool for run_workflow compatibility")
     return {"name": name, "ok": not errors, "errors": errors, "tools": tools, "model": model}

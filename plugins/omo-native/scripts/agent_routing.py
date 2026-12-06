@@ -1,15 +1,26 @@
 #!/usr/bin/env python3
-"""OmO 5.1.99 category/role model matching, cross-fallback, and agy 3P Claude quota routing."""
+"""OmO 5.1.99 category/role model matching, cross-fallback, and agy 3P Claude routing."""
 from __future__ import annotations
 
 import sys
-from typing import Dict, Final, Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 if sys.version_info >= (3, 8):
     from typing import TypedDict
 else:  # pragma: no cover
     from typing_extensions import TypedDict
 
+import omo_config
+from agent_routing_data import (  # noqa: F401
+    CATEGORY_ROUTING,
+    CLAUDE_UNAVAILABLE_PATTERNS,
+    READ_ONLY_ROLES,
+    ROLE_DEFAULT_ROUTING,
+    VALID_FALLBACKS,
+    VALID_HARNESSES,
+    VALID_ROLES,
+    RouteTuple,
+)
 from harness_probe import find_binary, probe_harnesses, resolve_codex_model
 from omo_agent_specs import native_agy_route_for
 from omo_harness_catalog import normalize_agent_alias
@@ -38,75 +49,6 @@ class RouteResult(TypedDict, total=False):
     fallbackUsed: bool
     fallbackReason: Optional[str]
     fallbackPolicy: str
-
-READ_ONLY_ROLES: Final[frozenset[str]] = frozenset({"reviewer", "architect", "researcher"})
-VALID_ROLES: Final[frozenset[str]] = frozenset({"implementer", "reviewer", "architect", "researcher", "quick"})
-VALID_HARNESSES: Final[frozenset[str]] = frozenset({"auto", "codex", "claude", "agy"})
-VALID_FALLBACKS: Final[frozenset[str]] = frozenset({"cross", "none", "agy"})
-
-RouteTuple = Tuple[str, str, str, str, str, str, str, str, str]
-
-# OmO 5.1.99 category/agent guide mapped to Codex + Claude with cross-harness fallback.
-CATEGORY_ROUTING: Final[dict[str, RouteTuple]] = {
-    "ultrabrain": ("codex", "astra", "max", "claude", "opus", "max", "implementer", "codex-astra", "claude-opus"),
-    "deep-high": ("codex", "astra", "high", "claude", "opus", "high", "implementer", "codex-astra", "claude-opus"),
-    "deep-low": ("codex", "sol", "medium", "claude", "sonnet", "medium", "implementer", "codex-sol", "claude-worker"),
-    "gate-reviewer": ("codex", "astra", "high", "claude", "opus", "high", "reviewer", "codex-reviewer", "claude-reviewer"),
-    "plan-reviewer": ("codex", "astra", "xhigh", "claude", "opus", "high", "reviewer", "codex-reviewer", "claude-reviewer"),
-    "architect": ("claude", "opus", "high", "codex", "astra", "high", "architect", "claude-architect", "codex-astra"),
-    "plan-consultant": ("claude", "opus", "high", "codex", "astra", "high", "architect", "claude-architect", "codex-astra"),
-    "unspecified-high": ("claude", "opus", "medium", "codex", "sol", "high", "implementer", "claude-opus", "codex-sol"),
-    "unspecified-low": ("claude", "sonnet", "medium", "codex", "sol", "medium", "implementer", "claude-worker", "codex-sol"),
-    "visual-engineering": ("claude", "opus", "high", "codex", "sol", "medium", "implementer", "claude-opus", "codex-sol"),
-    "artistry": ("claude", "opus", "high", "codex", "sol", "medium", "implementer", "claude-opus", "codex-sol"),
-    "writing": ("claude", "sonnet", "low", "codex", "sol", "low", "implementer", "claude-worker", "codex-sol"),
-    "quick": ("codex", "luna", "low", "claude", "haiku", "medium", "quick", "codex-quick", "claude-quick"),
-    "explore": ("codex", "luna", "low", "claude", "haiku", "medium", "researcher", "codex-quick", "claude-quick"),
-    "librarian": ("codex", "luna", "low", "claude", "haiku", "medium", "researcher", "codex-quick", "claude-quick"),
-    # OmO curated native subagents & memory personas
-    "omo-native-code-reviewer": ("claude", "opus", "medium", "codex", "sol", "high", "reviewer", "claude-reviewer", "codex-reviewer"),
-    "omo-native-gate-reviewer": ("codex", "astra", "high", "claude", "opus", "high", "reviewer", "codex-reviewer", "claude-reviewer"),
-    "omo-native-qa-executor": ("codex", "sol", "medium", "claude", "sonnet", "medium", "implementer", "codex-sol", "claude-worker"),
-    "dream": ("claude", "opus", "medium", "codex", "astra", "medium", "implementer", "claude-opus", "codex-astra"),
-    "reflection": ("claude", "sonnet", "medium", "codex", "sol", "medium", "implementer", "claude-worker", "codex-sol"),
-    "facts": ("codex", "luna", "low", "claude", "haiku", "medium", "implementer", "codex-quick", "claude-quick"),
-    "kibitzer": ("codex", "luna", "low", "claude", "haiku", "medium", "researcher", "codex-quick", "claude-quick"),
-    "multimodal-looker": ("claude", "sonnet", "medium", "codex", "sol", "medium", "researcher", "claude-worker", "codex-sol"),
-}
-
-ROLE_DEFAULT_ROUTING: Final[dict[str, RouteTuple]] = {
-    "reviewer": ("codex", "astra", "high", "claude", "opus", "high", "reviewer", "codex-reviewer", "claude-reviewer"),
-    "architect": ("claude", "opus", "high", "codex", "astra", "high", "architect", "claude-architect", "codex-astra"),
-    "quick": ("codex", "luna", "low", "claude", "haiku", "medium", "quick", "codex-quick", "claude-quick"),
-    "researcher": ("codex", "luna", "low", "claude", "haiku", "medium", "researcher", "codex-quick", "claude-quick"),
-    "implementer": ("codex", "sol", "medium", "claude", "sonnet", "medium", "implementer", "codex-sol", "claude-worker"),
-}
-
-CLAUDE_UNAVAILABLE_PATTERNS: Final[tuple[str, ...]] = (
-    "rate limit",
-    "rate_limit",
-    "hit your limit",
-    "usage limit",
-    "quota",
-    "credit balance",
-    "insufficient credits",
-    "insufficient balance",
-    "insufficient_quota",
-    "overloaded",
-    "429",
-    "529",
-    "not logged in",
-    "please log in",
-    "authentication",
-    "unauthorized",
-    "invalid api key",
-    "expired token",
-    "billing",
-    "service unavailable",
-    "temporarily unavailable",
-    "account disabled",
-    "account suspended",
-)
 
 
 def resolve_agy_claude_model(claude_model: Optional[str], effort: Optional[str] = None) -> Optional[str]:
@@ -156,18 +98,16 @@ def _select_fallback(
     selected: str,
     p_harness: Optional[str],
     f_harness: Optional[str],
-    f_model: Optional[str],
-    f_effort: Optional[str],
-    f_tmpl: Optional[str],
-    model: Optional[str],
-    effort: Optional[str],
-    agy_claude_model: Optional[str],
+    fb_spec: Tuple[Optional[str], Optional[str], Optional[str]],
+    req_spec: Tuple[Optional[str], Optional[str], Optional[str]],
     fallback: str,
     probe: Dict[str, ProbeEntry],
 ) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str], Optional[str], bool, Optional[str]]:
     def usable(name: str) -> Optional[str]:
         return find_binary(name) if _is_harness_usable(name, probe) else None
 
+    f_model, f_effort, f_tmpl = fb_spec
+    model, effort, agy_claude_model = req_spec
     primary_state = str((probe.get(selected) or {}).get("reason") or "unavailable").split()[0]
     if fallback == "cross":
         if selected == "claude":
@@ -189,16 +129,26 @@ def _select_fallback(
     elif fallback == "agy" and selected != "agy":
         agy_bin = find_binary("agy")
         if agy_bin:
-            return (
-                "agy",
-                agy_claude_model if p_harness == "claude" else model,
-                None if p_harness == "claude" else effort,
-                None,
-                agy_bin,
-                True,
-                f"{p_harness}-cli-{primary_state} -> agy",
-            )
+            return "agy", (agy_claude_model if p_harness == "claude" else model), (None if p_harness == "claude" else effort), None, agy_bin, True, f"{p_harness}-cli-{primary_state} -> agy"
     return selected, None, None, None, None, False, None
+
+
+def _apply_jsonc_override(harness: str, norm_category: Optional[str], model: Optional[str]) -> Tuple[str, Optional[str]]:
+    if model or not norm_category:
+        return harness, model
+    ov = omo_config.get_category_model_override(norm_category)
+    if not ov:
+        return harness, model
+    slug = ov.split("/", 1)[1] if "/" in ov else ov
+    low = ov.lower()
+    if harness == "auto":
+        if low.startswith(("anthropic/", "claude")):
+            return "claude", slug
+        if low.startswith(("openai/", "chatgpt", "gpt-")):
+            return "codex", slug
+        if low.startswith(("google/", "gemini")):
+            return "agy", slug
+    return harness, slug
 
 
 def resolve_route(
@@ -210,7 +160,7 @@ def resolve_route(
     fallback: str = "cross",
     probe: Optional[Dict[str, ProbeEntry]] = None,
 ) -> RouteResult:
-    """Resolve the active harness, model, effort, and fallback reason for a category/role."""
+    """Resolve active harness, model, effort, and fallback reason for a category/role."""
     norm_category = normalize_agent_alias(category) if category else None
     if norm_category and norm_category not in CATEGORY_ROUTING:
         return {"ok": False, "error": f"Unknown category '{category}'. Choose from: {sorted(CATEGORY_ROUTING)}"}
@@ -221,16 +171,17 @@ def resolve_route(
     if fallback not in VALID_FALLBACKS:
         return {"ok": False, "error": f"Unsupported fallback '{fallback}'. Choose one of: {sorted(VALID_FALLBACKS)}"}
 
+    eff_req_harness, eff_req_model = _apply_jsonc_override(harness, norm_category, model)
     base = CATEGORY_ROUTING[norm_category] if norm_category else ROLE_DEFAULT_ROUTING[role]
     eff_role = base[6] if norm_category else role
-    p_h, p_m, p_e, p_t, f_h, f_m, f_e, f_t = _resolve_requested_pair(harness, base, model, effort)
+    p_h, p_m, p_e, p_t, f_h, f_m, f_e, f_t = _resolve_requested_pair(eff_req_harness, base, eff_req_model, effort)
 
     if p_h == "claude":
-        agy_claude_model = resolve_agy_claude_model(model or p_m, effort or p_e)
+        agy_claude_model = resolve_agy_claude_model(eff_req_model or p_m, effort or p_e)
     elif f_h == "claude":
         agy_claude_model = resolve_agy_claude_model(f_m, f_e)
-    elif model and str(model).strip().lower().startswith("claude-"):
-        agy_claude_model = resolve_agy_claude_model(model, effort)
+    elif eff_req_model and str(eff_req_model).strip().lower().startswith("claude-"):
+        agy_claude_model = resolve_agy_claude_model(eff_req_model, effort)
     else:
         agy_claude_model = resolve_agy_claude_model("sonnet", effort or "medium")
 
@@ -238,7 +189,7 @@ def resolve_route(
         probe = probe_harnesses(live_check=False)
 
     selected: Optional[str] = p_h
-    sel_model: Optional[str] = model or p_m
+    sel_model: Optional[str] = eff_req_model or p_m
     sel_effort: Optional[str] = effort or p_e
     sel_tmpl: Optional[str] = p_t
     fallback_used = False
@@ -247,15 +198,15 @@ def resolve_route(
 
     if not bin_path and selected:
         selected, fb_m, fb_e, fb_t, bin_path, fallback_used, fallback_reason = _select_fallback(
-            selected, p_h, f_h, f_m, f_e, f_t, model, effort, agy_claude_model, fallback, probe
+            selected, p_h, f_h, (f_m, f_e, f_t), (eff_req_model, effort, agy_claude_model), fallback, probe
         )
         if bin_path:
             sel_model, sel_effort, sel_tmpl = fb_m, fb_e, fb_t
 
     nat_tier, nat_model = native_agy_route_for(norm_category, eff_role)
     if selected == "agy" and not fallback_used:
-        sel_model = model or nat_model
-        sel_effort = effort if model else None
+        sel_model = eff_req_model or p_m or nat_model
+        sel_effort = effort if eff_req_model else None
         sel_tmpl = "agy-carbon" if (sel_model and "carbon" in sel_model) else "agy-orch"
     elif selected == "codex" and sel_model:
         sel_model = resolve_codex_model(sel_model)

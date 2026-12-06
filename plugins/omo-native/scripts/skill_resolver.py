@@ -114,7 +114,8 @@ def _policy_redirect(name: str, roots: List[str]) -> Optional[Tuple[str, Optiona
         browser_match = _lookup_skill("omo-bundle", "browser", roots)
         notice = (
             "[omo-native policy-redirect] `/ultimate-browsing` is disabled (WAF/CAPTCHA bypass and cloak profiles are prohibited). "
-            "Redirected safely to `browser` (`omo-bundle_bsk` `focused: false` + `bsk_assist` human handoff)."
+            "Redirected safely to `browser` (`omo-bundle_bsk` `focused: false` + `bsk_assist` human handoff); "
+            "for layered public web/API/media reading, also use the native `web-reader` skill."
         )
         return notice, browser_match
     return None

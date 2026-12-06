@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Static OmO 5.1.99 category/role routing tables and 3P Claude fallback patterns."""
+from __future__ import annotations
+
+from typing import Dict, Final, Tuple
+
+READ_ONLY_ROLES: Final[frozenset[str]] = frozenset({"reviewer", "architect", "researcher"})
+VALID_ROLES: Final[frozenset[str]] = frozenset({"implementer", "reviewer", "architect", "researcher", "quick"})
+VALID_HARNESSES: Final[frozenset[str]] = frozenset({"auto", "codex", "claude", "agy"})
+VALID_FALLBACKS: Final[frozenset[str]] = frozenset({"cross", "none", "agy"})
+
+RouteTuple = Tuple[str, str, str, str, str, str, str, str, str]
+
+# AGY-first Gemini alignment for `visual-engineering` & `writing` matching omo-task.js;
+# remaining categories coordinate Codex + Claude auxiliary specialists alongside native agy tiers.
+CATEGORY_ROUTING: Final[Dict[str, RouteTuple]] = {
+    "ultrabrain": ("codex", "astra", "max", "claude", "opus", "max", "implementer", "codex-astra", "claude-opus"),
+    "deep-high": ("codex", "astra", "high", "claude", "opus", "high", "implementer", "codex-astra", "claude-opus"),
+    "deep-low": ("codex", "sol", "medium", "claude", "sonnet", "medium", "implementer", "codex-sol", "claude-worker"),
+    "gate-reviewer": ("codex", "astra", "high", "claude", "opus", "high", "reviewer", "codex-reviewer", "claude-reviewer"),
+    "plan-reviewer": ("codex", "astra", "xhigh", "claude", "opus", "high", "reviewer", "codex-reviewer", "claude-reviewer"),
+    "architect": ("claude", "opus", "high", "codex", "astra", "high", "architect", "claude-architect", "codex-astra"),
+    "plan-consultant": ("claude", "opus", "high", "codex", "astra", "high", "architect", "claude-architect", "codex-astra"),
+    "unspecified-high": ("claude", "opus", "medium", "codex", "sol", "high", "implementer", "claude-opus", "codex-sol"),
+    "unspecified-low": ("claude", "sonnet", "medium", "codex", "sol", "medium", "implementer", "claude-worker", "codex-sol"),
+    "visual-engineering": ("agy", "gemini-4-carbon-high", "high", "claude", "opus", "high", "implementer", "agy-carbon", "claude-opus"),
+    "artistry": ("claude", "opus", "high", "codex", "sol", "medium", "implementer", "claude-opus", "codex-sol"),
+    "writing": ("agy", "gemini-4-hydrogen-high", "medium", "claude", "sonnet", "low", "implementer", "agy-orch", "claude-worker"),
+    "quick": ("codex", "luna", "low", "claude", "haiku", "medium", "quick", "codex-quick", "claude-quick"),
+    "explore": ("codex", "luna", "low", "claude", "haiku", "medium", "researcher", "codex-quick", "claude-quick"),
+    "librarian": ("codex", "luna", "low", "claude", "haiku", "medium", "researcher", "codex-quick", "claude-quick"),
+    "omo-native-code-reviewer": ("claude", "opus", "medium", "codex", "sol", "high", "reviewer", "claude-reviewer", "codex-reviewer"),
+    "omo-native-gate-reviewer": ("codex", "astra", "high", "claude", "opus", "high", "reviewer", "codex-reviewer", "codex-reviewer"),
+    "omo-native-qa-executor": ("codex", "sol", "medium", "claude", "sonnet", "medium", "implementer", "codex-sol", "claude-worker"),
+    "dream": ("claude", "opus", "medium", "codex", "astra", "medium", "implementer", "claude-opus", "codex-astra"),
+    "reflection": ("claude", "sonnet", "medium", "codex", "sol", "medium", "implementer", "claude-worker", "codex-sol"),
+    "facts": ("codex", "luna", "low", "claude", "haiku", "medium", "implementer", "codex-quick", "claude-quick"),
+    "kibitzer": ("codex", "luna", "low", "claude", "haiku", "medium", "researcher", "codex-quick", "claude-quick"),
+    "multimodal-looker": ("claude", "sonnet", "medium", "codex", "sol", "medium", "researcher", "claude-worker", "codex-sol"),
+}
+
+ROLE_DEFAULT_ROUTING: Final[Dict[str, RouteTuple]] = {
+    "reviewer": ("codex", "astra", "high", "claude", "opus", "high", "reviewer", "codex-reviewer", "claude-reviewer"),
+    "architect": ("claude", "opus", "high", "codex", "astra", "high", "architect", "claude-architect", "codex-astra"),
+    "quick": ("codex", "luna", "low", "claude", "haiku", "medium", "quick", "codex-quick", "claude-quick"),
+    "researcher": ("codex", "luna", "low", "claude", "haiku", "medium", "researcher", "codex-quick", "claude-quick"),
+    "implementer": ("codex", "sol", "medium", "claude", "sonnet", "medium", "implementer", "codex-sol", "claude-worker"),
+}
+
+CLAUDE_UNAVAILABLE_PATTERNS: Final[Tuple[str, ...]] = (
+    "rate limit",
+    "rate_limit",
+    "hit your limit",
+    "usage limit",
+    "quota",
+    "credit balance",
+    "insufficient credits",
+    "insufficient balance",
+    "insufficient_quota",
+    "overloaded",
+    "429",
+    "529",
+    "not logged in",
+    "please log in",
+    "authentication",
+    "unauthorized",
+    "invalid api key",
+    "expired token",
+    "billing",
+    "service unavailable",
+    "temporarily unavailable",
+    "account disabled",
+    "account suspended",
+)

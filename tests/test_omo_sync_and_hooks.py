@@ -86,7 +86,12 @@ def test_hook_session_start_omo_startup_check_states(
 ) -> None:
     cache_path = str(tmp_path / "omo-sync-state.json")
     monkeypatch.setattr(omo_sync, "CACHE_PATH", cache_path)
-    monkeypatch.setattr(omo_sync, "fetch_latest_npm_version", lambda timeout=2.0: "5.2.0")
+    monkeypatch.setattr(
+        omo_sync,
+        "fetch_latest_npm_version",
+        lambda timeout=2.0: (_ for _ in ()).throw(AssertionError("SessionStart must not block on npm HTTP")),
+    )
+    Path(cache_path).write_text(json.dumps({"latest_version": "5.2.0"}), encoding="utf-8")
 
     monkeypatch.setattr(
         omo_sync,
@@ -108,7 +113,25 @@ def test_hook_session_start_omo_startup_check_states(
     assert "[omo-native omo-update-prompt]" in upd_msg
     assert "5.1.99 -> 5.2.0" in upd_msg
 
-    monkeypatch.setattr(omo_sync, "fetch_latest_npm_version", lambda timeout=2.0: "5.1.99")
+    monkeypatch.setattr(
+        omo_sync,
+        "audit_adapters",
+        lambda latest_version=None: {
+            "installed_version": "5.1.99",
+            "engine_matches_omo": True,
+            "engine_version": "5.1.99",
+            "stale_linked_skills": ["ultimate-browsing"],
+        },
+    )
+    drift_msg = hss._run_omo_startup_check()
+    assert "stale_linked_skills=ultimate-browsing" in drift_msg
+
+    Path(cache_path).write_text(json.dumps({"latest_version": "5.1.99"}), encoding="utf-8")
+    monkeypatch.setattr(
+        omo_sync,
+        "audit_adapters",
+        lambda latest_version=None: {"installed_version": "5.1.99", "engine_matches_omo": True, "engine_version": "5.1.99"},
+    )
     assert hss._run_omo_startup_check() == ""
 
 

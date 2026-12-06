@@ -25,6 +25,23 @@ import omo_harness_catalog  # noqa: E402
 import omo_sync  # noqa: E402
 
 IS_WIN: Final[bool] = os.name == "nt"
+AGY_SUBCOMMANDS: Final[frozenset[str]] = frozenset({
+    "acp", "agent", "agents", "changelog", "conversations", "help", "install",
+    "mcp", "mic-serve", "models", "plugin", "plugins", "remote-control", "update", "usage",
+})
+META_FLAGS: Final[frozenset[str]] = frozenset({"--version", "-v", "-h", "--help"})
+
+
+def _should_default_orchestrator(args: list[str]) -> bool:
+    for a in args:
+        if a == "--agent" or str(a).startswith("--agent="):
+            return False
+    first_pos = next((a for a in args if not str(a).startswith("-")), None)
+    if first_pos in AGY_SUBCOMMANDS:
+        return False
+    if any(a in META_FLAGS for a in args):
+        return False
+    return True
 
 
 def _print_banner(harnesses: dict[str, dict[str, object]], update_info: dict[str, object] | None = None) -> None:  # noqa: OBJECT_OK
@@ -89,6 +106,11 @@ def cmd_start(extra_args: list[str], no_update_check: bool = False, auto_update:
         return 1
 
     launch_args = list(extra_args)
+    if _should_default_orchestrator(launch_args):
+        has_model = "--model" in launch_args or any(str(a).startswith("--model=") for a in launch_args)
+        if not has_model:
+            launch_args = ["--model", fp.DEFAULT_ORCHESTRATOR_MODEL_ID, *launch_args]
+        launch_args = ["--agent", "omo-orchestrator", *launch_args]
     if not safe and fp.is_full_permissions_enabled("agy", default=True):
         if "--dangerously-skip-permissions" not in launch_args and "--sandbox" not in launch_args:
             launch_args = ["--dangerously-skip-permissions", *launch_args]

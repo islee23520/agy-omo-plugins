@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Cross-harness subagent runner and discovery facade for Antigravity (`omo-native`).
 
-Invokes official, unmodified `codex`, `claude`, and `agy` CLI binaries locally
-or via `hc exec --on <machine>` without extracting tokens or proxying OAuth.
+Prefers interactive `hc` child lanes (`hc run --bg`) for Codex and Claude whenever `hc`
+is installed, falling back to direct `codex exec` / `claude -p` / `agy` on non-`hc` hosts.
 """
 from __future__ import annotations
 
@@ -23,76 +23,50 @@ import agent_cache  # noqa: E402
 import agent_routing  # noqa: E402
 import full_permissions as fp  # noqa: E402
 import harness_probe  # noqa: E402
+import hc_lane_runner  # noqa: E402
 import hc_lanes  # noqa: E402
-from agent_routing import CATEGORY_ROUTING, READ_ONLY_ROLES, ROLE_DEFAULT_ROUTING, VALID_FALLBACKS, VALID_HARNESSES, VALID_ROLES, _is_claude_unavailable, resolve_agy_claude_model, resolve_route, routing_table  # noqa: E402
-from harness_probe import CLAUDE_COOLDOWN_SECONDS, CODEX_TIER_CANDIDATES, HOME, IS_WIN, READINESS_CACHE_PATH, _extended_env, _probe_version, clear_cooldown, find_binary, get_active_cooldown, list_hc_templates, load_codex_cached_models, probe_harnesses, record_harness_cooldown, resolve_codex_model  # noqa: E402
+from agent_cache import parse_codex_jsonl as _parse_codex_jsonl, parse_json_result as _parse_json_result  # noqa: E402
+from agent_routing import (  # noqa: E402
+    CATEGORY_ROUTING, READ_ONLY_ROLES, ROLE_DEFAULT_ROUTING, VALID_FALLBACKS, VALID_HARNESSES,
+    VALID_ROLES, _is_claude_unavailable, resolve_agy_claude_model, resolve_route, routing_table,
+)
+from harness_probe import (  # noqa: E402
+    CLAUDE_COOLDOWN_SECONDS, CODEX_TIER_CANDIDATES, HOME, IS_WIN, READINESS_CACHE_PATH, _extended_env,
+    _probe_version, clear_cooldown, find_binary, get_active_cooldown, list_hc_templates,
+    load_codex_cached_models, probe_harnesses, record_harness_cooldown, resolve_codex_model,
+)
 from hc_lanes import AGY_ORCHESTRATOR_TEMPLATES, _probe_remote_machines, _run_remote, hc_launch, hc_status  # noqa: E402
+
+VALID_EXEC_MODES = frozenset({"auto", "hc", "direct"})
 
 __all__ = [
     "AGY_ORCHESTRATOR_TEMPLATES", "CATEGORY_ROUTING", "CLAUDE_COOLDOWN_SECONDS", "CODEX_TIER_CANDIDATES",
-    "HOME", "IS_WIN", "READINESS_CACHE_PATH", "READ_ONLY_ROLES", "ROLE_DEFAULT_ROUTING", "VALID_FALLBACKS",
-    "VALID_HARNESSES", "VALID_ROLES", "_is_claude_unavailable", "agent_cache", "agent_routing",
-    "clear_cooldown", "discover", "find_binary", "get_active_cooldown", "harness_probe", "hc_lanes",
-    "hc_launch", "hc_status", "list_hc_templates", "load_codex_cached_models", "main", "probe_harnesses",
-    "record_harness_cooldown", "resolve_agy_claude_model", "resolve_codex_model", "resolve_route",
-    "routing_table", "run_agent",
+    "HOME", "IS_WIN", "READINESS_CACHE_PATH", "READ_ONLY_ROLES", "ROLE_DEFAULT_ROUTING", "VALID_EXEC_MODES",
+    "VALID_FALLBACKS", "VALID_HARNESSES", "VALID_ROLES", "_is_claude_unavailable", "agent_cache",
+    "agent_routing", "clear_cooldown", "discover", "find_binary", "get_active_cooldown", "harness_probe",
+    "hc_lane_runner", "hc_lanes", "hc_launch", "hc_status", "list_hc_templates", "load_codex_cached_models",
+    "main", "probe_harnesses", "record_harness_cooldown", "resolve_agy_claude_model", "resolve_codex_model",
+    "resolve_route", "routing_table", "run_agent",
 ]
 
 
 def discover(include_remote: bool = False) -> dict[str, object]:  # noqa: OBJECT_OK
-    """Discover local (and optionally remote `hc`) coding harnesses and routing."""
+    """Discover local (and optionally remote `hc`) coding harnesses, templates, and routing."""
     local: dict[str, dict[str, object]] = {}  # noqa: OBJECT_OK
     for name in ("codex", "claude", "agy", "hc", "omo"):
         path = find_binary(name)
         local[name] = {"available": bool(path), "path": path, "version": _probe_version(path) if path else None}
+    hc_path = local["hc"]["path"]
     out: dict[str, object] = {  # noqa: OBJECT_OK
         "ok": True, "local": local, "readiness": probe_harnesses(live_check=False),
-        "hc_templates": list_hc_templates(), "codex_cached_models": load_codex_cached_models(), "routing_summary": routing_table(),
+        "hc_lane_mode": bool(local["hc"]["available"]),
+        "hc_templates": list_hc_templates(),
+        "hc_template_details": hc_lane_runner.hc_templates_catalog(hc_path if isinstance(hc_path, str) else None),
+        "codex_cached_models": load_codex_cached_models(), "routing_summary": routing_table(),
     }
-    if include_remote and local["hc"]["available"]:
-        hc_path = local["hc"]["path"]
-        if isinstance(hc_path, str):
-            out["remote"] = _probe_remote_machines(hc_path)
+    if include_remote and isinstance(hc_path, str):
+        out["remote"] = _probe_remote_machines(hc_path)
     return out
-
-
-def _parse_codex_jsonl(stdout_text: str) -> tuple[str | None, str | None]:
-    session_id: str | None = None
-    last_agent_msg: str | None = None
-    for line in (stdout_text or "").splitlines():
-        s = line.strip()
-        if not s.startswith("{"):
-            continue
-        try:
-            obj = json.loads(s)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(obj, dict):
-            continue
-        for key in ("thread_id", "session_id", "sessionId"):
-            val = obj.get(key)
-            if isinstance(val, str) and val:
-                session_id = val
-        if obj.get("type") == "item.completed":
-            item = obj.get("item") or {}
-            if item.get("type") == "agent_message" and isinstance(item.get("text"), str):
-                last_agent_msg = item["text"]
-    return session_id, last_agent_msg
-
-
-def _parse_json_result(stdout_text: str) -> tuple[str | None, str]:
-    raw = (stdout_text or "").strip()
-    if not raw:
-        return None, ""
-    try:
-        obj = json.loads(raw)
-        if isinstance(obj, dict):
-            sid = obj.get("session_id") or obj.get("sessionId") or obj.get("conversation_id") or obj.get("conversationId")
-            text = obj.get("result") or obj.get("response") or obj.get("text") or obj.get("message")
-            return (str(sid) if sid else None), (json.dumps(obj, ensure_ascii=False) if text is None else str(text))
-    except json.JSONDecodeError:
-        return None, raw
-    return None, raw
 
 
 def _run_codex(bin_path: str, work_dir: str, prompt: str, read_only: bool, unsafe: bool, model: str | None, effort: str | None, resume_id: str | None, timeout_seconds: int, env: dict[str, str]) -> tuple[int, str | None, str, str]:
@@ -115,7 +89,7 @@ def _run_codex(bin_path: str, work_dir: str, prompt: str, read_only: bool, unsaf
             last_msg_file.unlink(missing_ok=True)
 
 
-def _exec_harness(selected: str, bin_path: str, work_dir: str, prompt: str, read_only: bool, unsafe: bool, model: str | None, effort: str | None, resume_id: str | None, timeout_seconds: int, env: dict[str, str]) -> tuple[int, str | None, str, str]:
+def _exec_harness(selected: str, bin_path: str, work_dir: str, prompt: str, read_only: bool, unsafe: bool, model: str | None, effort: str | None, resume_id: str | None, timeout_seconds: int, env: dict[str, str], json_schema: str | None = None) -> tuple[int, str | None, str, str]:
     if selected == "codex":
         return _run_codex(bin_path, work_dir, prompt, read_only, unsafe, model, effort, resume_id, timeout_seconds, env)
     if selected == "claude":
@@ -123,69 +97,96 @@ def _exec_harness(selected: str, bin_path: str, work_dir: str, prompt: str, read
         cmd = [bin_path, "-p", "--output-format", "json", "--add-dir", work_dir, *mode_flags]
         stdin_text: str | None = prompt
     else:
-        mode_flags = ["--sandbox", "--mode", "accept-edits"] if read_only else (["--dangerously-skip-permissions"] if unsafe else ["--mode", "accept-edits"])
-        cmd = [bin_path, "--output-format", "json", "--add-dir", work_dir, *mode_flags]
-        stdin_text = None
+        mode_flags = ["--sandbox", "--mode", "plan"] if read_only else (["--dangerously-skip-permissions"] if unsafe else ["--mode", "accept-edits"])
+        cmd = [bin_path, "--input-format", "stream-json", "--output-format", "stream-json", "--add-dir", work_dir, *mode_flags]
+        if json_schema:
+            cmd.extend(["--json-schema", json_schema])
+        stdin_text = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
     if model:
         cmd.extend(["--model", model])
     if effort and not (selected == "agy" and model and str(model).startswith("claude-")):
         cmd.extend(["--effort", effort])
     if resume_id:
         cmd.extend(["--resume", resume_id])
-    if selected == "agy":
-        cmd.append(f"--print={prompt}")
     proc = subprocess.run(cmd, input=stdin_text, cwd=work_dir, capture_output=True, text=True, timeout=int(timeout_seconds), env=env)
     sid, output_text = _parse_json_result(proc.stdout)
     return proc.returncode, sid, output_text or (proc.stderr or "").strip(), (proc.stderr or "").strip()
 
 
-def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = "", cwd: str | None = None, model: str | None = None, effort: str | None = None, machine: str | None = None, resume_id: str | None = None, timeout_seconds: int = 300, fallback: str = "cross", unsafe: bool = False, category: str | None = None) -> dict[str, object]:  # noqa: OBJECT_OK
-    """Execute a scoped subagent task locally or remotely with cross-fallback and agy 3P Claude recovery."""
+def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = "", cwd: str | None = None, model: str | None = None, effort: str | None = None, machine: str | None = None, resume_id: str | None = None, timeout_seconds: int = 300, fallback: str = "cross", unsafe: bool = False, category: str | None = None, json_schema: str | None = None, execution_mode: str = "auto", keep_lane: bool = True) -> dict[str, object]:  # noqa: OBJECT_OK
+    """Execute a scoped subagent task (via interactive `hc` child lane when `hc` is installed)."""
     if harness not in VALID_HARNESSES:
         return {"ok": False, "error": f"Unsupported harness '{harness}'. Choose one of: {sorted(VALID_HARNESSES)}"}
     if role not in VALID_ROLES:
         return {"ok": False, "error": f"Unsupported role '{role}'. Choose one of: {sorted(VALID_ROLES)}"}
     if fallback not in VALID_FALLBACKS:
         return {"ok": False, "error": f"Unsupported fallback '{fallback}'. Choose one of: {sorted(VALID_FALLBACKS)}"}
+    if execution_mode not in VALID_EXEC_MODES:
+        return {"ok": False, "error": f"Unsupported execution_mode '{execution_mode}'."}
     if not str(prompt or "").strip():
         return {"ok": False, "error": "Prompt must be non-empty."}
-    if machine and machine != "local":
+
+    hc_bin = find_binary("hc")
+    use_hc = bool(hc_bin) and execution_mode != "direct" and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1"
+    if execution_mode == "hc" and not hc_bin:
+        return {"ok": False, "error": "execution_mode='hc' requested, but `hc` binary is not installed."}
+
+    if machine and machine != "local" and (not use_hc or harness == "agy"):
         return _run_remote(machine, harness, role, prompt, cwd, model, effort, resume_id, timeout_seconds, fallback, unsafe, category)
 
-    work_dir = os.path.abspath(cwd or os.getcwd())
-    if not os.path.isdir(work_dir):
+    work_dir = os.path.abspath(cwd or os.getcwd()) if (not machine or machine == "local" or cwd) else None
+    if work_dir and (not machine or machine == "local") and not os.path.isdir(work_dir):
         return {"ok": False, "error": f"Working directory does not exist: {work_dir}"}
+
     route = resolve_route(category=category, role=role, harness=harness, model=model, effort=effort, fallback=fallback)
-    if not route.get("ok"):
+    if not route.get("ok") and not (machine and machine != "local" and use_hc):
         return {"ok": False, "error": route.get("error") or f"Harness CLI '{route.get('harness')}' unavailable.", "category": category, "requestedHarness": harness, "available": {k: bool(find_binary(k)) for k in ("codex", "claude", "agy")}}
 
-    selected, bin_path, eff_role = str(route["harness"]), str(route["binPath"]), str(route["role"])
-    eff_model = route["resolvedModel"] if isinstance(route["resolvedModel"], str) else None
-    eff_effort = route["resolvedEffort"] if isinstance(route["resolvedEffort"], str) else None
-    fallback_used, fallback_reason, rec_template = bool(route["fallbackUsed"]), route.get("fallbackReason"), route.get("recommendedTemplate")
-    read_only, primary_error, env, t0 = eff_role in READ_ONLY_ROLES, None, _extended_env(), time.monotonic()
+    selected = str(route.get("harness") or (harness if harness in ("codex", "claude") else "codex"))
+    bin_path = str(route.get("binPath") or "")
+    eff_role = str(route.get("role") or role)
+    eff_model = route["resolvedModel"] if isinstance(route.get("resolvedModel"), str) else model
+    eff_effort = route["resolvedEffort"] if isinstance(route.get("resolvedEffort"), str) else effort
+    fallback_used, fallback_reason = bool(route.get("fallbackUsed")), route.get("fallbackReason")
+    rec_tmpl = route["recommendedTemplate"] if isinstance(route.get("recommendedTemplate"), str) else None
+    read_only, env, t0 = eff_role in READ_ONLY_ROLES, _extended_env(), time.monotonic()
     eff_unsafe = bool(unsafe) or (not read_only and fp.is_full_permissions_enabled(selected, env=env, default=False))
 
+    if use_hc and hc_bin and selected in ("codex", "claude"):
+        lane = hc_lane_runner.hc_run_lane(hc_bin, selected, eff_role, prompt, work_dir, eff_model, eff_effort, read_only, eff_unsafe, rec_tmpl, machine=machine, resume_id=resume_id, timeout_seconds=timeout_seconds, keep_lane=keep_lane, explicit_override=bool(model or effort))
+        lane.setdefault("requestedHarness", harness)
+        lane.setdefault("category", category)
+        lane.setdefault("fallbackUsed", fallback_used)
+        lane.setdefault("fallbackReason", fallback_reason)
+        if not (selected == "claude" and not lane.get("ok") and not machine and fallback in ("cross", "agy") and _is_claude_unavailable(1, str(lane.get("output") or ""), str(lane.get("error") or ""))):
+            return lane
+        if isinstance(lane.get("laneAddress"), str):
+            hc_lane_runner.hc_kill(hc_bin, str(lane["laneAddress"]), remove=True)
+        record_harness_cooldown("claude", str(lane.get("error") or lane.get("output") or "claude unavailable")[:240])
+        agy_bin, agy_model = find_binary("agy"), route.get("agyClaudeFallbackModel")
+        if not (agy_bin and isinstance(agy_model, str)):
+            return lane
+        selected, bin_path, eff_model, eff_effort = "agy", agy_bin, agy_model, None
+        fallback_used, fallback_reason = True, "claude-hc-lane-unavailable -> agy-claude-quota"
+
+    extra_kw = {"json_schema": json_schema} if json_schema is not None else {}
     try:
-        rc, sid, output_text, stderr_text = _exec_harness(selected, bin_path, work_dir, prompt, read_only, eff_unsafe, eff_model, eff_effort, resume_id, timeout_seconds, env)
-        if selected == "claude" and rc != 0 and fallback in ("cross", "agy") and _is_claude_unavailable(rc, output_text, stderr_text):
-            primary_error = f"claude exit {rc}: {(output_text or stderr_text)[:240]}"
-            record_harness_cooldown("claude", primary_error)
+        rc, sid, out_txt, err_txt = _exec_harness(selected, bin_path, work_dir or os.getcwd(), prompt, read_only, eff_unsafe, eff_model, eff_effort, resume_id, timeout_seconds, env, **extra_kw)
+        if selected == "claude" and rc != 0 and fallback in ("cross", "agy") and _is_claude_unavailable(rc, out_txt, err_txt):
+            record_harness_cooldown("claude", f"claude exit {rc}: {(out_txt or err_txt)[:240]}")
             agy_bin, agy_model = find_binary("agy"), route.get("agyClaudeFallbackModel")
             if agy_bin and isinstance(agy_model, str):
-                selected, eff_model, eff_effort, rec_template = "agy", agy_model, None, None
+                selected, eff_model, eff_effort, rec_tmpl = "agy", agy_model, None, None
                 fallback_used, fallback_reason = True, "claude-cli-unavailable -> agy-claude-quota"
                 agy_unsafe = bool(unsafe) or (not read_only and fp.is_full_permissions_enabled("agy", env=env, default=False))
-                rc, sid, output_text, stderr_text = _exec_harness("agy", agy_bin, work_dir, prompt, read_only, agy_unsafe, agy_model, None, None, timeout_seconds, env)
-        res: dict[str, object] = {  # noqa: OBJECT_OK
-            "ok": rc == 0, "harness": selected, "requestedHarness": harness, "fallbackUsed": fallback_used, "fallbackReason": fallback_reason,
-            "category": category, "role": eff_role, "resolvedModel": eff_model, "resolvedEffort": eff_effort, "recommendedTemplate": rec_template,
-            "readOnly": read_only, "machine": "local", "cwd": work_dir, "sessionId": sid, "exitCode": rc, "output": output_text,
-            "stderr": stderr_text[:1000] if rc != 0 else "", "elapsedMs": int((time.monotonic() - t0) * 1000),
+                rc, sid, out_txt, err_txt = _exec_harness("agy", agy_bin, work_dir or os.getcwd(), prompt, read_only, agy_unsafe, agy_model, None, None, timeout_seconds, env, **extra_kw)
+        return {
+            "ok": rc == 0, "executionMode": "direct", "harness": selected, "requestedHarness": harness,
+            "fallbackUsed": fallback_used, "fallbackReason": fallback_reason, "category": category, "role": eff_role,
+            "resolvedModel": eff_model, "resolvedEffort": eff_effort, "recommendedTemplate": rec_tmpl, "readOnly": read_only,
+            "machine": "local", "cwd": work_dir, "sessionId": sid, "exitCode": rc, "output": out_txt,
+            "stderr": err_txt[:1000] if rc != 0 else "", "elapsedMs": int((time.monotonic() - t0) * 1000),
         }
-        if primary_error:
-            res["primaryError"] = primary_error
-        return res
     except subprocess.TimeoutExpired:
         return {"ok": False, "harness": selected, "machine": "local", "error": f"Timed out after {timeout_seconds}s", "elapsedMs": int((time.monotonic() - t0) * 1000)}
 
@@ -215,6 +216,9 @@ def main() -> int:
     p_run.add_argument("--fallback", default="cross", choices=sorted(VALID_FALLBACKS))
     p_run.add_argument("--no-fallback", action="store_true")
     p_run.add_argument("--unsafe", action="store_true")
+    p_run.add_argument("--json-schema", default=None)
+    p_run.add_argument("--execution-mode", default="auto", choices=sorted(VALID_EXEC_MODES))
+    p_run.add_argument("--ephemeral", action="store_true")
 
     args = parser.parse_args()
     if args.command == "discover":
@@ -231,11 +235,7 @@ def main() -> int:
         return 0 if res.get("ok") else 1
     if args.command == "run":
         prompt_text = sys.stdin.read() if args.prompt_stdin else (args.prompt or "")
-        res = run_agent(
-            harness=args.harness, role=args.role, prompt=prompt_text, cwd=args.cwd, model=args.model,
-            effort=args.effort, machine=args.machine, resume_id=args.resume_id, timeout_seconds=args.timeout,
-            fallback="none" if args.no_fallback else args.fallback, unsafe=args.unsafe, category=args.category,
-        )
+        res = run_agent(harness=args.harness, role=args.role, prompt=prompt_text, cwd=args.cwd, model=args.model, effort=args.effort, machine=args.machine, resume_id=args.resume_id, timeout_seconds=args.timeout, fallback="none" if args.no_fallback else args.fallback, unsafe=args.unsafe, category=args.category, json_schema=args.json_schema, execution_mode=args.execution_mode, keep_lane=not args.ephemeral)
         print(json.dumps(res, ensure_ascii=False))
         return 0 if res.get("ok") else 1
     return 1

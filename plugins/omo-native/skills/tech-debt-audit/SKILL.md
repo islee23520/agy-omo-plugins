@@ -10,7 +10,7 @@ description: >-
 Audit a repository or subsystem for structural debt without guesswork, backing every finding with exact file paths, symbol names, and observed evidence.
 
 ## Audit Lenses
-1. **Dead & Unreferenced Code**: Run `omo-native_lsp` (`lsp_find_references`, `lsp_diagnostics`) and `omo-bundle_ast-grep` (`scan` / `search`) to locate orphan exports, unreachable branches, and deprecated shims.
+1. **Dead & Unreferenced Code**: Run `omo-native_lsp` (`find_references`, `diagnostics`) and `omo-bundle_ast-grep` (`scan` / `search`) to locate orphan exports, unreachable branches, and deprecated shims.
 2. **Oversized Modules & Coupling**: Measure pure LOC, parameter counts, duplicated helpers, broad exception handlers, and weak types (`object`/`Any`/suppression comments).
 3. **Test Suite Integrity**: Check for slow sleeps, skipped tests, prose pins, mock echoes, or missing boundary/failure coverage (`programming` skill testing rules).
 4. **Dependency & Config Drift**: Inspect stale lockfiles, hardcoded host paths, and inconsistent environment handling across platforms.

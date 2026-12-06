@@ -26,6 +26,12 @@ LEGACY_BUNDLE_DUPES: Final[List[str]] = [
     "skills/hc-orchestration",
     "skills/mass-ulw",
     "skills/ulw-loop",
+    "skills/omo-relay",
+    "skills/visualize",
+    "skills/ultimate-browsing",
+    "skills/give-me-tips",
+    "skills/onboarding",
+    "skills/x-search",
     "scripts/computer_use_mcp.py",
     "scripts/lsp_mcp.py",
     "scripts/sessions_mcp.py",
@@ -64,6 +70,50 @@ def cleanup_legacy_bundle(machine: str, os_kind: str) -> None:
         return obj
 
     merge_json_remote(machine, ".gemini/config/plugins/omo-bundle/mcp_config.json", trim_bundle_mcp)
+
+
+def collect_bundle_files(bundle_root: str) -> List[str]:
+    """Walk `omo-bundle` returning portable files (excluding compiled `skills/*` except `skills/browser`)."""
+    out: List[str] = []
+    if not os.path.isdir(bundle_root):
+        return out
+    for cur_dir, dirnames, filenames in os.walk(bundle_root):
+        dirnames[:] = sorted(d for d in dirnames if d not in ("__pycache__", ".git", ".pytest_cache"))
+        rel_dir = os.path.relpath(cur_dir, bundle_root).replace(os.sep, "/")
+        if rel_dir == "skills":
+            dirnames[:] = [d for d in dirnames if d == "browser"]
+        for fn in sorted(filenames):
+            if fn.endswith((".pyc", ".pyo")) or fn in (".DS_Store", ".linked-omo-skills.json", "hooks.json", "mcp_config.json"):
+                continue
+            rel = fn if rel_dir == "." else f"{rel_dir}/{fn}"
+            out.append(rel)
+    return sorted(out)
+
+
+def render_bundle_os_file(bundle_root: str, rel_path: str, os_kind: str) -> Optional[bytes]:
+    """Render `omo-bundle` root JSON config with Windows `python` command translation."""
+    src = os.path.join(bundle_root, rel_path)
+    if not os.path.isfile(src):
+        return None
+    with open(src, encoding="utf-8") as f:
+        text = f.read()
+    if os_kind == "windows":
+        text = text.replace('"python3"', '"python"').replace("python3 -I ", "python -I ")
+    return text.encode("utf-8")
+
+
+def prune_remote_orphans(machine: str, os_kind: str, expected_native: List[str], expected_bundle: List[str]) -> None:
+    """Remove deleted files in remote `omo-native/scripts` & `omo-bundle/scripts` without touching compiled artifacts."""
+    py_cmd = "python" if os_kind == "windows" else "python3"
+    keep_nat = {r.split("/", 1)[1] for r in expected_native if r.startswith("scripts/") and "/" not in r[8:]}
+    keep_bun = {r.split("/", 1)[1] for r in expected_bundle if r.startswith("scripts/") and "/" not in r[8:]}
+    one_liner = (
+        "import os; n=os.path.expanduser('~/.gemini/config/plugins/omo-native/scripts'); "
+        "b=os.path.expanduser('~/.gemini/config/plugins/omo-bundle/scripts'); "
+        f"kn={sorted(keep_nat)!r}; kb={sorted(keep_bun)!r}; "
+        "[os.remove(os.path.join(d,f)) for d,k in ((n,kn),(b,kb)) if os.path.isdir(d) for f in os.listdir(d) if os.path.isfile(os.path.join(d,f)) and not f.endswith('.pyc') and f not in k]"
+    )
+    run_hc(["exec", "--on", machine, f'{py_cmd} -c "{one_liner}"'], timeout=20)
 
 
 def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLineCfg]:

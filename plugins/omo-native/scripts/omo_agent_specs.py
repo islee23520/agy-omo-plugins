@@ -6,9 +6,9 @@ from typing import Dict, Final, NamedTuple, Optional, Tuple
 
 from omo_js_extract import PersonaSpec
 
-READ_ONLY_TOOLS: Final[Tuple[str, ...]] = ("read_file", "run_command", "send_message")
-READ_ONLY_WEB_TOOLS: Final[Tuple[str, ...]] = ("read_file", "run_command", "search_web", "send_message")
-REPORT_WRITER_TOOLS: Final[Tuple[str, ...]] = ("read_file", "write_file", "run_command", "search_web", "send_message")
+READ_ONLY_TOOLS: Final[Tuple[str, ...]] = ("read_file", "run_command", "send_message", "finish")
+READ_ONLY_WEB_TOOLS: Final[Tuple[str, ...]] = ("read_file", "run_command", "search_web", "send_message", "finish")
+REPORT_WRITER_TOOLS: Final[Tuple[str, ...]] = ("read_file", "write_file", "run_command", "search_web", "send_message", "finish")
 WORKER_TOOLS: Final[Tuple[str, ...]] = (
     "read_file",
     "write_file",
@@ -17,6 +17,7 @@ WORKER_TOOLS: Final[Tuple[str, ...]] = (
     "manage_task",
     "search_web",
     "send_message",
+    "finish",
 )
 ORCHESTRATOR_TOOLS: Final[Tuple[str, ...]] = (
     "read_file",
@@ -34,8 +35,8 @@ ORCHESTRATOR_TOOLS: Final[Tuple[str, ...]] = (
     "ask_question",
     "schedule",
 )
-MEMORY_TOOLS: Final[Tuple[str, ...]] = ("read_file", "run_command", "send_message")
-STRICT_READ_ONLY_NO_SHELL_TOOLS: Final[Tuple[str, ...]] = ("read_file", "send_message")
+MEMORY_TOOLS: Final[Tuple[str, ...]] = ("read_file", "write_file", "edit_file", "run_command", "send_message", "finish")
+STRICT_READ_ONLY_NO_SHELL_TOOLS: Final[Tuple[str, ...]] = ("read_file", "send_message", "finish")
 
 
 class CompiledAgentSpec(NamedTuple):
@@ -52,14 +53,14 @@ AGENT_SPECS: Final[Dict[str, CompiledAgentSpec]] = {
     "omo-native-code-reviewer": CompiledAgentSpec("pro", REPORT_WRITER_TOOLS, ()),
     "omo-native-gate-reviewer": CompiledAgentSpec("pro", REPORT_WRITER_TOOLS, ()),
     "omo-native-qa-executor": CompiledAgentSpec("flash", REPORT_WRITER_TOOLS, ()),
-    "ultrabrain": CompiledAgentSpec("pro", WORKER_TOOLS, ("ck", "hk")),
-    "deep-high": CompiledAgentSpec("pro", WORKER_TOOLS, ("pk", "vk")),
-    "deep-low": CompiledAgentSpec("inherit", WORKER_TOOLS, ("fk", "gk")),
+    "ultrabrain": CompiledAgentSpec("pro", WORKER_TOOLS, ()),
+    "deep-high": CompiledAgentSpec("pro", WORKER_TOOLS, ()),
+    "deep-low": CompiledAgentSpec("inherit", WORKER_TOOLS, ()),
     "architect": CompiledAgentSpec("pro", WORKER_TOOLS, ()),
     "visual-engineering": CompiledAgentSpec("pro", WORKER_TOOLS, ()),
     "artistry": CompiledAgentSpec("pro", WORKER_TOOLS, ()),
     "writing": CompiledAgentSpec("flash", WORKER_TOOLS, ()),
-    "unspecified-high": CompiledAgentSpec("pro", WORKER_TOOLS, ("mk", "_k")),
+    "unspecified-high": CompiledAgentSpec("pro", WORKER_TOOLS, ()),
     "unspecified-low": CompiledAgentSpec("inherit", WORKER_TOOLS, ()),
     "quick": CompiledAgentSpec("flash", WORKER_TOOLS, ()),
     "dream": CompiledAgentSpec("pro", MEMORY_TOOLS, ()),
@@ -141,13 +142,14 @@ PERSONA_SPECS: Final[Dict[str, PersonaSpec]] = {
 AGY_NATIVE_BINDINGS_PREAMBLE: Final[str] = """## Antigravity Native Tooling & Harness Bindings
 
 When executing inside Antigravity (`agy`), translate any OmO/Senpi tool names in this prompt to their native `agy` equivalents (`inheritMcp: true` exposes all MCP tools directly):
-- **Files & Shell**: `read` -> `read_file`, `write` -> `write_file`, `edit` -> `edit_file`, `bash` -> `run_command` (with `manage_task` for background processes), `grep`/`find`/`ls` -> `run_command` (`rg`, `rg --files`) or `omo-bundle_ast-grep` (`search`, `rewrite`, `scan`).
+- **Files & Shell**: `read` -> `read_file`, `write` -> `write_file`, `edit` -> `edit_file`, `bash` -> `run_command` (`manage_task` for background jobs), `grep`/`find`/`ls` -> `run_command` (`rg`) or `omo-bundle_ast-grep`.
+- **Orchestration & Control**: `task(...)` -> `invoke_subagent(..., Workspace="branch"|"inherit")`, `team_create` -> parallel `invoke_subagent(..., Workspace="branch")` (`/swarm` ONLY on `/swarm`), `task_send` -> `send_message`, `task_cancel` -> `manage_subagents`, `todo` -> `update_steps`, `ask_user_question` -> `ask_question`, `tool.monitor` -> `manage_task`/`schedule`, `eval` -> `run_command`/`run_workflow`, `omo-senpi-*` -> `omo-native-*`.
 - **LSP & Sessions**: `lsp_*` -> `omo-native_lsp`; `session_entries` / history -> `omo-native_sessions`.
-- **Memory & Facts**: `memory` / `record_fact` / `record_agreement` -> `omo-bundle_omo-memory` (`omo_memory`, `omo_memory_read`, `omo_memory_search`, `omo_memory_people`, `omo_memory_status`).
-- **Browser & Desktop**: `browser` / `omowright` -> `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff for login/OTP/CAPTCHA — never bypass WAF/CAPTCHA or clear user profile data); `computer` -> `omo-native_computer`.
+- **Memory & Facts**: `memory` -> `omo-bundle_omo-memory` (`omo_memory`, `omo_memory_read`, `omo_memory_search`, `omo_memory_people`, `omo_memory_status`); `record_fact` -> `omo_memory_record_fact`; `record_agreement` -> `omo_memory_record_agreement`; materialize `$MEMORY_DIR`, `$TRANSCRIPT_PATH`, `$AUDIT_PATH`, `$SYSTEM_TOKENS_PATH` before running `dream`/`reflection`/`facts`/`kibitzer` via `omo_memory_prepare_run`.
+- **Browser, Web Reader & Desktop**: `browser` / `omowright` -> `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff for login/OTP/CAPTCHA) and `~/.gemini/config/plugins/omo-bundle/scripts/omowright_run.mjs`; public layered reading -> `web-reader` skill; desktop -> `omo-native_computer`.
 - **Service-Reimplemented Tools**: `omo-relay` / fleet / threads -> `omo-native_relay` over `hc`; `visualize` (`show_html_page`) -> `omo-native_visualize` (`visualize_lint`, `visualize_render`, `visualize_open`).
 - **External Docs & Cross-Harness**: `context7` / `grep_app` -> `omo-native_context7` / `omo-native_grep_app`; Codex/Claude/hc lanes -> `omo-native_agents` (`route`, `run`, `hc_launch`).
-- **Safety & Policy**: Never add `Co-Authored-By` git trailers unless requested; never launch `agy-orch`/`agy-neon` under `hc` as routine workers.
+- **Safety & Policy**: Never bypass WAF/CAPTCHA, extract cookies, add `Co-Authored-By` trailers unless configured/requested, or launch `agy-orch`/`agy-neon` under `hc` as routine workers.
 """
 
 ORCHESTRATOR_DESC: Final[str] = (
@@ -175,7 +177,8 @@ You are the native Antigravity (`agy`) top-level **OmO 5.1.99 Orchestrator**, ru
 - **Multi-Machine Relay**: `omo-native_relay` MCP (`relay_*`) over `hc`.
 - **Inline HTML Preview & Palace/Diff**: `omo-native_visualize` MCP (`visualize_lint`, `visualize_render`, `visualize_open`) + `palace_diff_render.py`.
 - **Persistent Memory**: `omo-bundle_omo-memory` MCP (`omo_memory*`) + `dream` / `reflection` / `facts` / `kibitzer`.
-- **Browser & Desktop**: `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff for login/OTP/CAPTCHA) and `omo-native_computer`.
+- **Browser, Web Reader & Desktop**: `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff for login/OTP/CAPTCHA), `~/.gemini/config/plugins/omo-bundle/scripts/omowright_run.mjs` (`connectBrowserSkill` / `connectPipe`), `web-reader` skill, and `omo-native_computer`.
+- **Compiled OmO Skills**: All bundled `omo-bundle/skills/*` carry compiled Antigravity native adapter bindings and `< 24 KB` budgets.
 - **Code & Sessions**: `omo-native_lsp`, `omo-bundle_ast-grep`, `omo-native_sessions`, `omo-native_context7`, `omo-native_grep_app`.
 
 ## Verification & Safety Discipline

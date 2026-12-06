@@ -68,7 +68,15 @@ def _build_agent_matrix_message() -> str:
     claude_desc = "usable (opus/sonnet/haiku)" if claude.get("usable") else f"unavailable ({claude.get('reason') or 'missing'})"
     agy_desc = "usable (3P Claude quota: claude-opus-5-5-*, claude-sonnet-5-5-*)" if agy.get("usable") else f"unavailable ({agy.get('reason') or 'missing'})"
     templates = hc.get("templates")
-    hc_desc = f"usable ({len(templates) if isinstance(templates, list) else 0} templates)" if hc.get("usable") else "unavailable"
+    t_count = len(templates) if isinstance(templates, list) else 0
+    if hc.get("usable"):
+        hc_desc = (
+            f"usable ({t_count} templates) — HC-NATIVE LANE MODE ACTIVE: Run Codex & Claude strictly as interactive "
+            "`hc` child lanes (`hc_launch`/`hc_wait`/`hc_send`/`hc_kill` or `omo-native_agents run`, honoring `hc templates --json` "
+            "models), NEVER `claude -p` / `codex exec`"
+        )
+    else:
+        hc_desc = "unavailable (direct CLI fallback)"
     omo_desc = f"installed ({omo.get('version')})" if omo.get("usable") else "MISSING (omo.dev required)"
 
     return (
@@ -78,7 +86,7 @@ def _build_agent_matrix_message() -> str:
         f"- `claude`: {claude_desc}\n"
         f"- `agy` 3P Claude fallback: {agy_desc}\n"
         f"- `hc`: {hc_desc}\n"
-        "Use `omo-native_agents` (`route` / `run` / `hc_launch`) or `invoke_subagent` (`codex-worker`, `codex-reviewer`, `claude-worker`, `claude-architect`, `claude-reviewer`) to delegate sub-tasks automatically using the usable tools above."
+        "Use `omo-native_agents` (`discover`, `route`, `run`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`) or `invoke_subagent` (`codex-worker`, `codex-reviewer`, `claude-worker`, `claude-architect`, `claude-reviewer`) to delegate sub-tasks automatically using the usable tools above."
     )
 
 
@@ -86,7 +94,7 @@ def _run_omo_startup_check() -> str:
     try:
         import omo_sync
 
-        latest_ver = omo_sync.fetch_latest_npm_version(timeout=2.0) or _read_cached_latest(omo_sync.CACHE_PATH)
+        latest_ver = _read_cached_latest(omo_sync.CACHE_PATH)
         audit = omo_sync.audit_adapters(latest_version=latest_ver)
     except (ImportError, OSError, subprocess.SubprocessError, ValueError) as exc:
         sys.stderr.write(f"[omo-native] omo startup audit skipped: {exc}\n")
@@ -118,7 +126,18 @@ def _run_omo_startup_check() -> str:
         alerts.append(f"`senpi-desktop-engine` ({eng_ver}) trails `omo-ai` ({installed_ver})")
 
     drift_details: List[str] = []
-    for key in ("broken_adapters", "new_runtimes", "removed_runtimes", "unlinked_skills"):
+    drift_keys = (
+        "broken_adapters",
+        "new_runtimes",
+        "removed_runtimes",
+        "unlinked_skills",
+        "stale_linked_skills",
+        "missing_agents",
+        "drifted_agents",
+        "frontmatter_errors",
+        "unclassified_extensions",
+    )
+    for key in drift_keys:
         items = audit.get(key)
         if isinstance(items, list) and items:
             drift_details.append(f"{key}=" + ",".join(str(x) for x in items))

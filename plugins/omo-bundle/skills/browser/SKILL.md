@@ -73,9 +73,8 @@ EOF
 - **Never bypass CAPTCHA / anti-bot gates**; use `bsk_assist` / `requestHelp` for human handoff.
 - **Never use `connectCloakProfile()` or WAF/anti-bot bypasses**; stop and report or hand off to the user via `bsk_assist` when gated.
 
-## 5. Full OmO Reference Docs
-Detailed command schemas, owned-engine recipes, remote browsing, and error codes live in OmO's bundled skill directory:
+## 5. Safe Reference & Layered Web Reading
+For public articles, APIs, and media before escalating to a browser, follow the native `web-reader` skill (`~/.gemini/config/plugins/omo-native/skills/web-reader/SKILL.md`).
+Detailed command and installation docs for ToS-compliant attached/owned Chrome flows:
 - `~/.bun/install/global/node_modules/omo-ai/plugin/skills/browser/references/commands.md`
 - `~/.bun/install/global/node_modules/omo-ai/plugin/skills/browser/references/install.md`
-- `~/.bun/install/global/node_modules/omo-ai/plugin/skills/browser/references/remote.md`
-- `~/.bun/install/global/node_modules/omo-ai/plugin/skills/browser/references/owned-engine/README.md`

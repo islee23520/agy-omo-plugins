@@ -113,10 +113,16 @@ def _tier_counts(entries: Dict[str, CatalogEntry]) -> Dict[str, int]:
     return counts
 
 
-def _list_live_files(directory: str) -> List[str]:
+def _is_extension_entry(name: str) -> bool:
+    if name.startswith("."):
+        return False
+    return name.endswith((".js", ".mjs", "-persona.md"))
+
+
+def _list_live_extensions(directory: str) -> List[str]:
     if not os.path.isdir(directory):
         return []
-    return sorted(e for e in os.listdir(directory) if not e.startswith("."))
+    return sorted(e for e in os.listdir(directory) if _is_extension_entry(e))
 
 
 def _list_live_dirs(directory: str, marker: Optional[str] = None) -> List[str]:
@@ -140,7 +146,7 @@ def build_catalog(omo_root: Optional[str] = None) -> CatalogReport:
     root = omo_ai_root(omo_root)
     plugin_dir = os.path.join(root, "plugin")
 
-    live_extensions = _list_live_files(os.path.join(plugin_dir, "extensions"))
+    live_extensions = _list_live_extensions(os.path.join(plugin_dir, "extensions"))
     live_runtimes = _list_live_dirs(os.path.join(plugin_dir, "runtime"))
     live_skills = _list_live_dirs(os.path.join(plugin_dir, "skills"), marker="SKILL.md")
 

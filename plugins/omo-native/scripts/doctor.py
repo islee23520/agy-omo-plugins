@@ -111,6 +111,10 @@ def _probe_omo_modules(scripts_dir: str, agents_dir: str) -> Dict[str, Union[Opt
     engine_matches = False
     audit_ok = False
     fm_errors: List[str] = []
+    stale_skills: List[str] = []
+    missing_ag: List[str] = []
+    drifted_ag: List[str] = []
+    unclass_ext: List[str] = []
 
     try:
         import computer_use_mcp
@@ -126,6 +130,10 @@ def _probe_omo_modules(scripts_dir: str, agents_dir: str) -> Dict[str, Union[Opt
         adapter_status = str(aa.get("status") or "")
         omo_ai_ver = aa.get("installed_version")
         engine_matches = bool(aa.get("engine_matches_omo"))
+        stale_skills = list(aa.get("stale_linked_skills") or [])
+        missing_ag = list(aa.get("missing_agents") or [])
+        drifted_ag = list(aa.get("drifted_agents") or [])
+        unclass_ext = list(aa.get("unclassified_extensions") or [])
     except (ImportError, OSError, json.JSONDecodeError):
         adapter_status = None
     try:
@@ -145,6 +153,10 @@ def _probe_omo_modules(scripts_dir: str, agents_dir: str) -> Dict[str, Union[Opt
         "engine_matches_omo": engine_matches,
         "agents_audit_ok": audit_ok,
         "agents_invalid_tools": fm_errors,
+        "stale_linked_skills": stale_skills,
+        "missing_agents": missing_ag,
+        "drifted_agents": drifted_ag,
+        "unclassified_extensions": unclass_ext,
     }
 
 
@@ -186,51 +198,43 @@ def main() -> int:
     except (ImportError, OSError, subprocess.SubprocessError):
         ext_harnesses = None
 
+    bundle_manifest = read_json(os.path.join(OMO_BUNDLE_ROOT, ".linked-omo-skills.json")) or {}
     plugins_cfg = cfg.get("plugins")
     swarm_cfg = plugins_cfg.get("swarm") if isinstance(plugins_cfg, dict) else None
     report = {
-        "host": platform.node(),
-        "os": platform.system(),
-        "plugin_name": plugin.get("name"),
-        "plugin_version": plugin.get("version"),
+        "host": platform.node(), "os": platform.system(),
+        "plugin_name": plugin.get("name"), "plugin_version": plugin.get("version"),
         "logo_present": os.path.isfile(os.path.join(PLUGIN_ROOT, "assets", "logo.svg")),
-        "agents_count": len(agents),
-        "agents": agents,
+        "agents_count": len(agents), "agents": agents,
         "main_agents": [a for a in agents if a == "omo-orchestrator"],
         "subagents_count": len([a for a in agents if a != "omo-orchestrator"]),
-        "skills": skills,
-        "skills_count": len(skills),
-        "agents_audit_ok": probed["agents_audit_ok"],
-        "agents_invalid_tools": probed["agents_invalid_tools"],
-        "mcp_servers": own_mcps,
-        "omo_bundle_mcp_servers": bundle_mcps,
+        "skills": skills, "skills_count": len(skills),
+        "agents_audit_ok": probed["agents_audit_ok"], "agents_invalid_tools": probed["agents_invalid_tools"],
+        "mcp_servers": own_mcps, "omo_bundle_mcp_servers": bundle_mcps,
         "combined_mcp_servers": sorted(set(own_mcps) | set(bundle_mcps)),
-        "hooks_count": len(hooks),
-        "scripts": scripts_status,
+        "hooks_count": len(hooks), "scripts": scripts_status,
         "missing_scripts": [k for k, ok in scripts_status.items() if not ok],
-        "external_harnesses_count": ext_harnesses,
-        "settings_model": settings.get("model"),
+        "external_harnesses_count": ext_harnesses, "settings_model": settings.get("model"),
         "swarm_enabled": isinstance(swarm_cfg, dict) and swarm_cfg.get("enabled") is True,
-        "hc_templates_dir": tmpl_dir,
-        "hc_templates": hc_templates,
+        "hc_templates_dir": tmpl_dir, "hc_templates": hc_templates,
         "omo_builtins": {
             "omo_ai_version": probed["omo_ai_version"],
             "senpi_desktop_engine": probed["desktop_engine"],
             "senpi_desktop_engine_version": probed["desktop_engine_version"],
             "engine_matches_omo": probed["engine_matches_omo"],
             "adapter_status": probed["adapter_status"],
+            "stale_linked_skills": probed["stale_linked_skills"],
+            "missing_agents": probed["missing_agents"],
+            "drifted_agents": probed["drifted_agents"],
+            "unclassified_extensions": probed["unclassified_extensions"],
+            "compiled_skills_mode": bundle_manifest.get("mode"),
+            "compiled_skills_adapter_version": bundle_manifest.get("adapter_version"),
             "ast_grep_cli": os.path.isfile(os.path.join(omo_root, "runtime", "ast-grep-mcp", "cli.js")),
             "lsp_daemon_cli": os.path.isfile(os.path.join(omo_root, "runtime", "lsp-daemon", "dist", "cli.js")),
             "sessions_cli": os.path.isfile(os.path.join(omo_root, "skills", "coding-agent-sessions", "scripts", "cli.ts")),
             "omowright_mjs": os.path.isfile(os.path.join(omo_root, "skills", "browser", "scripts", "omowright.mjs")),
         },
-        "cli_tools": {
-            "agy": find_bin("agy"),
-            "codex": find_bin("codex"),
-            "hc": find_bin("hc"),
-            "bsk": find_bin("bsk"),
-            "omo_skills_dir": os.path.isdir(os.path.join(omo_root, "skills")),
-        },
+        "cli_tools": {"agy": find_bin("agy"), "codex": find_bin("codex"), "hc": find_bin("hc"), "bsk": find_bin("bsk"), "omo_skills_dir": os.path.isdir(os.path.join(omo_root, "skills"))},
     }
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0 if not report["missing_scripts"] and not probed["agents_invalid_tools"] else 1

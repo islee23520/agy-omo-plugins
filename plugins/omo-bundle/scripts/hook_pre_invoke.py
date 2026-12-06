@@ -10,7 +10,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sys
 from typing import Dict, Final, List, Optional, Tuple, Union
 
@@ -94,22 +93,6 @@ def save_state(path: str, data: Dict[str, StateValue]) -> None:
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
     os.replace(tmp, path)
-
-
-def find_comment_checker() -> Tuple[Optional[str], Optional[str]]:
-    cli = os.path.join(HOME, ".bun", "install", "global", "node_modules", "@code-yeongyu", "comment-checker", "cli.js")
-    if not os.path.isfile(cli):
-        return None, None
-    bun_names = ["bun.exe", "bun"] if IS_WIN else ["bun"]
-    for name in bun_names:
-        p = os.path.join(HOME, ".bun", "bin", name)
-        if os.path.isfile(p):
-            return p, cli
-    for cmd in ("bun", "node"):
-        found = shutil.which(cmd)
-        if found:
-            return found, cli
-    return None, None
 
 
 def check_comments(files: List[str]) -> Optional[str]:

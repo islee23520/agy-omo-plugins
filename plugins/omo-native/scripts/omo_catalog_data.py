@@ -46,10 +46,6 @@ EXTENSION_CLASSIFICATION: Final[Dict[str, CatalogEntry]] = {
     "reflection-persona.md": _e("native_direct", "agents/reflection.md", "Compiled directly to native agy subagent"),
     "facts-persona.md": _e("native_direct", "agents/facts.md", "Compiled directly to native agy subagent"),
     "kibitzer-persona.md": _e("native_direct", "agents/kibitzer.md", "Compiled directly to native agy read-only subagent"),
-    "assets.generated.json": _e("native_direct", "omo-ai static asset table", "Internal OmO extension asset manifest"),
-    "CaseFolding.txt": _e("native_direct", "omo-ai Unicode case-folding table", "Internal OmO extension data"),
-    "loro_wasm_bg.wasm": _e("native_direct", "omo-ai CRDT WASM asset", "Internal OmO extension binary"),
-    "quickjs.wasm": _e("native_direct", "bun / python3 / omowright_run.mjs", "Internal JS sandbox binary"),
     "omo-thread-client.js": _e("service_reimplemented", "omo-native_relay MCP (relay_core.py / relay_mcp.py)", "Re-implemented over hc / doriface-host mesh"),
     "omo-member.js": _e("service_reimplemented", "omo-native_relay MCP + invoke_subagent / send_message", "Cross-thread member messaging mapped to hc & agy subagents"),
     "omo-desktop-toolkit.js": _e("service_reimplemented", "omo-native_visualize MCP (visualize_mcp.py)", "Self-contained HTML lint + preview + browser capture"),
@@ -84,7 +80,7 @@ SKILL_CLASSIFICATION: Final[Dict[str, CatalogEntry]] = {
     "onboarding": _e("cloud_only_classified", "agy-omo status / doctor", "OmO TUI onboarding"),
     "give-me-tips": _e("cloud_only_classified", "agy-omo doctor / harness", "OmO TUI tips"),
     "x-search": _e("cloud_only_classified", "search_web", "Conditional xAI X/Twitter search"),
-    "ultimate-browsing": _e("policy_restricted", "omo-bundle_bsk (focused: false) + bsk_assist", "WAF/CAPTCHA bypass disabled by ToS & safety policy"),
+    "ultimate-browsing": _e("policy_restricted", "omo-bundle_bsk (focused: false) + bsk_assist + web-reader skill", "WAF/CAPTCHA bypass disabled by ToS & safety policy"),
 }
 
 CURATED_AGENT_NAMES: Final[Tuple[str, ...]] = (

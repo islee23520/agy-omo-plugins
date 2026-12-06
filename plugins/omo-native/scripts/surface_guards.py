@@ -9,6 +9,8 @@ from typing import Dict, Final, List, NamedTuple, Optional, Tuple, Union
 
 import claim_receipt
 import hook_state
+import omo_config
+import omo_memory_bridge as mem_bridge
 from shell_safety import GuardDecision, check_destructive_command  # noqa: F401
 
 READ_ONLY_SUBAGENTS: Final[frozenset[str]] = frozenset({
@@ -168,9 +170,31 @@ def _validate_plan_markdown(conv_id: str, target: str) -> None:
         hook_state.clear_advisories_for_tag(conv_id, tag)
 
 
+def check_git_commit_attribution(cmd: str) -> Optional[GuardDecision]:
+    """Block `Co-Authored-By:` trailers on `git commit` unless enabled in `omo.jsonc`."""
+    if not cmd or "co-authored-by:" not in cmd.lower():
+        return None
+    if not re.search(r"\bgit(?:\.exe)?\b[^\n;|&]*\bcommit\b", cmd, re.IGNORECASE):
+        return None
+    if omo_config.get_include_co_authored_by():
+        return None
+    return {
+        "decision": "deny",
+        "reason": "GitMasterAttributionGuard blocked `Co-Authored-By:` trailer in `git commit` (`include_co_authored_by: false`).",
+    }
+
+
 def process_post_tool(inp: HookToolInput) -> None:
     """Process `PostToolUse` guardrails and receipt recording (strictly `{}` output)."""
     tool = inp.tool_name
+    if tool == "update_steps":
+        if not inp.error and "done" in (inp.args.get("steps") or "").lower():
+            hook_state.queue_advisory(
+                inp.conv_id,
+                "todo_fanout",
+                "[omo-native todo-fanout-reminder] Verify observed tool output on every completed step before final report.",
+            )
+        return
     if tool == "run_command":
         cmd = inp.args.get("CommandLine") or inp.args.get("command") or ""
         kinds = claim_receipt.classify_command(cmd)
@@ -215,5 +239,9 @@ def process_post_tool(inp: HookToolInput) -> None:
     hook_state.mark_read_flag(inp.conv_id, target)
     relevant = not _is_exempt_write_path(target, inp.artifact_dir) and not target.lower().endswith(CODE_IRRELEVANT_EXTS)
     hook_state.record_receipt(inp.conv_id, "edit", {"path": target, "relevant": relevant, "stepIdx": inp.step_idx})
+    if relevant:
+        slop = mem_bridge.check_ai_slop_comments([target])
+        if slop:
+            hook_state.queue_advisory(inp.conv_id, f"slop_{hook_state.path_hash16(target)}", slop)
     if re.search(r"[/\\]\.omo[/\\]plans[/\\][^/\\]+\.md$", target):
         _validate_plan_markdown(inp.conv_id, target)

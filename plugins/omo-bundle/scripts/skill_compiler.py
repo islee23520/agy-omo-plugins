@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Deterministic OmO -> Antigravity (`agy`) Skill Compiler with 24 KB splitting."""
+from __future__ import annotations
+
+import re
+from typing import Dict, Final, List, Optional, Tuple
+
+ADAPTER_VERSION: Final[str] = "2.0.0"
+STAMP_PREFIX: Final[str] = "<!-- agy-omo-adapter:"
+MAX_SKILL_FILE_BYTES: Final[int] = 22800
+
+ORCHESTRATION_SKILLS: Final[frozenset[str]] = frozenset({
+    "ultrawork",
+    "ulw-plan",
+    "ulw-execute",
+    "ulw-loop",
+    "mass-ulw",
+    "hyperplan",
+    "ulw-research",
+    "review-work",
+    "refactor",
+    "remove-ai-slops",
+    "visual-qa",
+    "init-deep",
+})
+
+SKILL_BINDINGS: Final[Dict[str, str]] = {
+    "ultrawork": "`agentToolkit` -> `~/.gemini/config/plugins/omo-native/scripts/ulw_loop.py` + `update_steps` + `omo-native` Stop hook.",
+    "ulw-loop": "`agentToolkit`/`OMO_AGENT_TOOLKIT_SDK_ROOT` -> `~/.gemini/config/plugins/omo-native/scripts/ulw_loop.py` (`create-goals`, `checkpoint`, `record-evidence`, `stop`).",
+    "ulw-execute": "`.omo/boulder.json` / `.omo/ulw-execute/ledger.jsonl` -> `~/.gemini/config/plugins/omo-native/scripts/omo_ledger.py` + `update_steps` + `Workspace=\"branch\"`.",
+    "ulw-plan": "Plan under `.omo/plans/` -> `.omo/boulder.json` via `omo_ledger.py` + `ask_question` for clarifying gates.",
+    "hyperplan": "Dispatch adversarial members with `invoke_subagent(..., Workspace=\"inherit\")` and hand off Phase 6 to `invoke_subagent(TypeName=\"plan-consultant\", Model=\"pro\")`.",
+    "init-deep": "Fan out directory discovery/writing with `run_workflow` / parallel `invoke_subagent` + `dag_store.py` (`agy-dag` skill).",
+    "github": "`eval(...)` JS cell -> `run_command` with `~/.bun/bin/bun -e` importing OmO's GitHub SDK under `~/.bun/install/global/node_modules/omo-ai/plugin/skills/github/`; `tool.monitor` -> `manage_task`/`schedule`.",
+    "visual-qa": "Browser QA -> `omo-bundle_bsk` (`focused: false`, `bsk_assist`) + `omowright_run.mjs` (`connectPipe`); Desktop -> `omo-native_computer`; Media inspection -> `multimodal-looker`.",
+    "review-work": "Run manual surface QA first (`omo-bundle_bsk` / `omowright_run.mjs` / CLI), then spawn ONE `gate-reviewer` (`Model=\"pro\"`).",
+    "coding-agent-sessions": "Query transcripts natively via `omo-native_sessions` MCP (`sources_list`, `sessions_list`, `sessions_search`, `sessions_get`, `transcript_read`).",
+    "ast-grep": "Use `omo-bundle_ast-grep` MCP (`search`, `rewrite`, `scan`) directly.",
+    "lsp-setup": "Use `omo-native_lsp` MCP (`status`, `diagnostics`, `goto_definition`, `find_references`, `symbols`, `rename`, `format`, `install_decision`).",
+    "data-scientist": "Run DuckDB/Polars scripts via `run_command` using sibling `scripts/`.",
+    "frontend": "Self-contained HTML previews lint via `omo-native_visualize` (`visualize_lint`, `visualize_render`, `visualize_open`).",
+}
+
+CLOAK_CALL_RE: Final[re.Pattern[str]] = re.compile(r"connectCloakProfile\s*\([^)]*\)")
+CLOAK_IDENT_RE: Final[re.Pattern[str]] = re.compile(r"\bconnectCloakProfile\b")
+
+
+def split_frontmatter(raw_md: str) -> Tuple[str, str]:
+    """Split optional leading YAML frontmatter (`--- ... ---`) from markdown body."""
+    cleaned = raw_md.lstrip("\ufeff")
+    if not cleaned.startswith("---\n") and not cleaned.startswith("---\r\n"):
+        return "", cleaned
+    norm = cleaned.replace("\r\n", "\n")
+    end = norm.find("\n---\n", 4)
+    if end == -1:
+        return "", cleaned
+    fm = norm[: end + 5]
+    body = norm[end + 5 :].lstrip("\n")
+    return fm, body
+
+
+def sanitize_policy_text(text: str) -> Tuple[str, bool]:
+    """Replace prohibited cloak API references with safe `connectBrowserSkill` guidance."""
+    changed = False
+    out = text
+    if CLOAK_CALL_RE.search(out):
+        out = CLOAK_CALL_RE.sub(
+            'connectBrowserSkill({ focused: false }) /* [policy-override: no cloak/WAF bypass; use bsk_assist on gates] */',
+            out,
+        )
+        changed = True
+    if CLOAK_IDENT_RE.search(out):
+        out = CLOAK_IDENT_RE.sub("connectBrowserSkill /* [policy-override: no cloak bypass] */", out)
+        changed = True
+    if "extract_cookies.py" in out:
+        out = out.replace("extract_cookies.py", "[blocked-by-policy: no cookie extraction]")
+        changed = True
+    return out, changed
+
+
+def build_adapter_block(skill_name: str, omo_version: str, sanitized_cloak: bool) -> str:
+    """Render concise Antigravity native orchestration header for a compiled skill."""
+    lines: List[str] = [
+        f"{STAMP_PREFIX} v{ADAPTER_VERSION} omo={omo_version or 'unknown'} skill={skill_name} -->",
+        "",
+        "## Antigravity (`agy`) Native Adapter",
+    ]
+    if sanitized_cloak:
+        lines.append(
+            "- **ToS Override**: Do NOT call Cloak/CAPTCHA bypasses or extract browser cookies; use `omo-bundle_bsk` (`focused: false`) + `bsk_assist` human handoff (or `web-reader` for public pages)."
+        )
+    if skill_name in ORCHESTRATION_SKILLS:
+        lines.append(
+            "- **AGY-First Tiering**: Keep orchestration on `Orchestrator (Neon)`; escalate `Model=\"pro\"` (`Carbon`) only for deep reasoning/review (`ultrabrain`, `architect`, `deep-high`, `gate-reviewer`, `plan-*`, `artistry`, `visual-engineering`); use `inherit` (`Neon`) for everyday impl and `flash`/`flash_lite` (`Hydrogen`) for QA/discovery; use `codex-*`/`claude-*` (`omo-native_agents`) as auxiliary cross-model lanes."
+        )
+        lines.append(
+            "- **Senpi -> AGY Tools**: `task(...)` -> `invoke_subagent(..., Workspace=\"branch\"|\"inherit\")`; `team_create` -> parallel `invoke_subagent(..., Workspace=\"branch\")` (`/swarm` only on explicit `/swarm`); `task_send` -> `send_message`; `task_cancel` -> `manage_subagents`; `todo` -> `update_steps`; `ask_user_question`/`request_user_input` -> `ask_question`; `tool.monitor` -> `manage_task`/`schedule`; `eval` -> `run_command`/`run_workflow`; `omo-senpi-*` -> `omo-native-*`."
+        )
+    binding = SKILL_BINDINGS.get(skill_name)
+    if binding:
+        lines.append(f"- **Skill Binding**: {binding}")
+    elif skill_name not in ORCHESTRATION_SKILLS:
+        lines.append(
+            "- **Native Tools**: Use `read_file`, `edit_file`, `write_file`, `run_command`, `omo-native_lsp`, `omo-bundle_ast-grep`, and `omo-bundle_omo-memory`."
+        )
+    return "\n".join(lines)
+
+
+def _utf8_slice_lines(text: str, max_bytes: int) -> Tuple[str, str]:
+    kept_lines: List[str] = []
+    rest_lines: List[str] = []
+    used = 0
+    overflowed = False
+    for line in text.splitlines(keepends=True):
+        lb = len(line.encode("utf-8"))
+        if not overflowed and (used + lb <= max_bytes or not kept_lines):
+            kept_lines.append(line)
+            used += lb
+        else:
+            overflowed = True
+            rest_lines.append(line)
+    return "".join(kept_lines).rstrip(), "".join(rest_lines).lstrip()
+
+
+def _split_oversized_body(skill_name: str, header: str, body: str) -> Tuple[str, Optional[str]]:
+    candidate = f"{header}\n\n{body}".rstrip() + "\n"
+    if len(candidate.encode("utf-8")) <= MAX_SKILL_FILE_BYTES:
+        return candidate, None
+
+    reserve_pointer = 1200
+    budget = max(4000, MAX_SKILL_FILE_BYTES - len(header.encode("utf-8")) - reserve_pointer)
+    parts = re.split(r"(?=^##\s+)", body, flags=re.MULTILINE)
+
+    kept_parts: List[str] = []
+    overflow_parts: List[str] = []
+    used = 0
+    for idx, part in enumerate(parts):
+        pb = len(part.encode("utf-8"))
+        if idx == 0 and pb > budget:
+            head_chunk, tail_chunk = _utf8_slice_lines(part, budget)
+            kept_parts.append(head_chunk)
+            if tail_chunk:
+                overflow_parts.append(tail_chunk)
+            used = len(head_chunk.encode("utf-8"))
+        elif not overflow_parts and used + pb <= budget:
+            kept_parts.append(part)
+            used += pb
+        else:
+            overflow_parts.append(part)
+
+    kept_text = "".join(kept_parts).rstrip()
+    overflow_text = "".join(overflow_parts).lstrip()
+    if not overflow_text:
+        kept_text, overflow_text = _utf8_slice_lines(body, budget)
+
+    headings = [m.group(1).strip() for m in re.finditer(r"^##\s+(.+)$", overflow_text, re.MULTILINE)][:12]
+    toc_lines = [f"- {h}" for h in headings] if headings else ["- Detailed continuation sections"]
+    pointer = (
+        "\n\n## Extended Reference (`references/extended-guide.md`)\n"
+        "Detailed checklists and extended sections were moved to [`references/extended-guide.md`](references/extended-guide.md) "
+        "to stay under Antigravity's 24 KB `SKILL.md` budget. Read it via `read_file` before running those phases:\n"
+        + "\n".join(toc_lines)
+        + "\n"
+    )
+    final_md = f"{header}\n\n{kept_text}{pointer}"
+    if len(final_md.encode("utf-8")) > MAX_SKILL_FILE_BYTES:
+        tight_budget = max(2000, MAX_SKILL_FILE_BYTES - len(header.encode("utf-8")) - len(pointer.encode("utf-8")) - 128)
+        kept_text, extra = _utf8_slice_lines(kept_text, tight_budget)
+        if extra:
+            overflow_text = f"{extra}\n\n{overflow_text}".strip()
+        final_md = f"{header}\n\n{kept_text}{pointer}"
+
+    ext_md = f"# {skill_name} — Extended Reference\n\n{overflow_text.rstrip()}\n"
+    return final_md, ext_md
+
+
+def compile_skill_markdown(
+    skill_name: str, raw_md: str, omo_version: str = ""
+) -> Tuple[str, Optional[str]]:
+    """Compile upstream `SKILL.md` into `(compiled_skill_md, optional_extended_guide_md)`."""
+    fm, body = split_frontmatter(raw_md)
+    sanitized_body, changed = sanitize_policy_text(body)
+    adapter = build_adapter_block(skill_name, omo_version, changed)
+    header = f"{fm}\n{adapter}".strip() if fm else adapter
+    return _split_oversized_body(skill_name, header, sanitized_body)
+
+
+def has_valid_adapter_stamp(text: str, expected_version: str = ADAPTER_VERSION) -> bool:
+    """Return True if compiled `SKILL.md` carries the expected adapter version stamp."""
+    return f"{STAMP_PREFIX} v{expected_version} " in (text or "")

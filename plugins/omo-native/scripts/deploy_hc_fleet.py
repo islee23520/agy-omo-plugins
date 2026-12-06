@@ -21,9 +21,12 @@ if SCRIPT_DIR not in sys.path:
 from hc_fleet_config import (  # noqa: E402, F401
     LEGACY_BUNDLE_DUPES,
     cleanup_legacy_bundle,
+    collect_bundle_files,
     deploy_cli_shim_and_statusline,
     deploy_full_permissions_env,
     merge_agy_configs,
+    prune_remote_orphans,
+    render_bundle_os_file,
 )
 from hc_fleet_transport import (  # noqa: E402
     HOME,
@@ -50,7 +53,11 @@ __all__ = [
     "render_template_for_host",
 ]
 
-TEMPLATES_ROOT: Final[str] = os.path.join(HOME, ".config", "herdr-core", "templates")
+TEMPLATES_ROOT: Final[str] = (
+    os.path.join(os.environ.get("APPDATA") or os.path.join(HOME, "AppData", "Roaming"), "herdr-core", "templates")
+    if os.name == "nt"
+    else os.path.join(HOME, ".config", "herdr-core", "templates")
+)
 OMO_BUNDLE_ROOT: Final[str] = os.path.join(HOME, ".gemini", "config", "plugins", "omo-bundle")
 
 ROOT_EXCLUDED_FILES: Final[frozenset[str]] = frozenset({
@@ -63,10 +70,21 @@ ROOT_EXCLUDED_FILES: Final[frozenset[str]] = frozenset({
 SKIP_WALK_DIRS: Final[frozenset[str]] = frozenset({"__pycache__", ".git", ".pytest_cache"})
 
 OMO_BUNDLE_SYNC_FILES: Final[Tuple[str, ...]] = (
+    "plugin.json",
+    "hooks.json",
+    "mcp_config.json",
+    "assets/logo.svg",
+    "scripts/ast_grep_mcp.py",
+    "scripts/bsk_mcp.py",
     "scripts/hook_session.py",
     "scripts/hook_pre_invoke.py",
     "scripts/hook_stop.py",
     "scripts/link_omo_skills.py",
+    "scripts/skill_compiler.py",
+    "scripts/omo_memory_core.py",
+    "scripts/omo_memory_mcp.py",
+    "scripts/omowright_run.mjs",
+    "skills/browser/SKILL.md",
     "rules/AGENTS.md",
 )
 
@@ -168,8 +186,9 @@ def deploy_machine(machine_info: Dict[str, Union[str, int, bool]], upgrade_omo: 
             return {"machine": name, "status": "unreachable", "reason": str(machine_info.get("why") or probe.stderr.decode("utf-8", errors="replace").strip())}
 
     os_kind = detect_os(name)
+    native_files = collect_plugin_files()
     files_synced: List[str] = []
-    for rel in collect_plugin_files():
+    for rel in native_files:
         with open(os.path.join(PLUGIN_ROOT, rel), "rb") as f:
             remote_write(name, f".gemini/config/plugins/omo-native/{rel}", f.read())
         files_synced.append(rel)
@@ -178,11 +197,17 @@ def deploy_machine(machine_info: Dict[str, Union[str, int, bool]], upgrade_omo: 
         files_synced.append(rel)
 
     cleanup_legacy_bundle(name, os_kind)
-    for bundle_rel in OMO_BUNDLE_SYNC_FILES:
+    bundle_files = collect_bundle_files(OMO_BUNDLE_ROOT) or [r for r in OMO_BUNDLE_SYNC_FILES if r not in ("hooks.json", "mcp_config.json")]
+    for bundle_rel in bundle_files:
         bundle_src = os.path.join(OMO_BUNDLE_ROOT, bundle_rel)
         if os.path.isfile(bundle_src):
             with open(bundle_src, "rb") as f:
                 remote_write(name, f".gemini/config/plugins/omo-bundle/{bundle_rel}", f.read())
+    for brel in ("hooks.json", "mcp_config.json"):
+        rendered = render_bundle_os_file(OMO_BUNDLE_ROOT, brel, os_kind)
+        if rendered is not None:
+            remote_write(name, f".gemini/config/plugins/omo-bundle/{brel}", rendered)
+    prune_remote_orphans(name, os_kind, native_files, bundle_files)
 
     merge_agy_configs(name, deploy_cli_shim_and_statusline(name, os_kind))
     deploy_full_permissions_env(name, os_kind)
@@ -193,6 +218,9 @@ def deploy_machine(machine_info: Dict[str, Union[str, int, bool]], upgrade_omo: 
             remote_write(name, f"{tmpl_prefix}/{tmpl}", render_template_for_host(tmpl, f.read(), remote_codex))
 
     omo_sync_res, doc_json = _run_remote_checks(name, os_kind, upgrade_omo)
+    audit_obj = omo_sync_res.get("audit")
+    if isinstance(audit_obj, dict) and (audit_obj.get("broken_adapters") or audit_obj.get("stale_linked_skills")):
+        raise FleetDeployError(f"Post-sync audit failed on {name}: {audit_obj.get('status')}")
     return {
         "machine": name,
         "status": "deployed",

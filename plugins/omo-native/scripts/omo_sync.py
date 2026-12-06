@@ -49,6 +49,11 @@ class SyncCacheState(TypedDict):
     new_runtimes: List[str]
     removed_runtimes: List[str]
     unlinked_skills: List[str]
+    stale_linked_skills: List[str]
+    missing_agents: List[str]
+    drifted_agents: List[str]
+    frontmatter_errors: List[str]
+    unclassified_extensions: List[str]
     status: str
 
 
@@ -144,6 +149,11 @@ def write_cache(audit: AuditSummary, latest_version: Optional[str]) -> SyncCache
         "new_runtimes": list(audit.get("new_runtimes") or []),
         "removed_runtimes": list(audit.get("removed_runtimes") or []),
         "unlinked_skills": list(audit.get("unlinked_skills") or []),
+        "stale_linked_skills": list(audit.get("stale_linked_skills") or []),
+        "missing_agents": list(audit.get("missing_agents") or []),
+        "drifted_agents": list(audit.get("drifted_agents") or []),
+        "frontmatter_errors": list(audit.get("frontmatter_errors") or []),
+        "unclassified_extensions": list(audit.get("unclassified_extensions") or []),
         "status": str(audit.get("status") or "ok"),
     }
     tmp = CACHE_PATH + ".tmp"
