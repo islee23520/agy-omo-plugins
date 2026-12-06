@@ -55,9 +55,9 @@ def test_agy_omo_conditional_orchestrator_default(monkeypatch: pytest.MonkeyPatc
     agy_omo.cmd_start(["--agent", "explore", "-p", "hi"], no_update_check=True)
     agy_omo.cmd_start(["plugin", "list"], no_update_check=True)
 
-    assert "--agent" in captured[0] and "omo-orchestrator" in captured[0]
-    assert captured[1].count("explore") == 1 and "omo-orchestrator" not in captured[1]
-    assert "omo-orchestrator" not in captured[2]
+    assert "--agent" in captured[0] and "omo" in captured[0]
+    assert captured[1].count("explore") == 1 and "omo" not in captured[1]
+    assert "omo" not in captured[2]
 
 
 def test_shell_safety_blocks_tos_bypasses_and_co_authored_by_while_allowing_inspectors() -> None:

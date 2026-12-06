@@ -116,7 +116,8 @@ CROSS_HARNESS_AGENT_NAMES: Final[Tuple[str, ...]] = (
 )
 ALIAS_AGENT_NAMES: Final[Tuple[str, ...]] = ("gate-reviewer", "qa-executor", "deep-worker", "quick-worker")
 UTILITY_AGENT_NAMES: Final[Tuple[str, ...]] = ("multimodal-looker",)
-ORCHESTRATOR_AGENT_NAMES: Final[Tuple[str, ...]] = ("omo-orchestrator",)
+ORCHESTRATOR_AGENT_NAMES: Final[Tuple[str, ...]] = ("omo",)
+LEGACY_AGENT_NAMES: Final[Tuple[str, ...]] = ("omo-orchestrator",)
 
 AGENT_ALIASES: Final[Dict[str, str]] = {
     "omo-senpi-code-reviewer": "omo-native-code-reviewer",

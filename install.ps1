@@ -2,7 +2,8 @@ param(
     [switch]$InstallOmo,
     [switch]$UpgradeOmo,
     [switch]$Check,
-    [switch]$NoFullPermissions
+    [switch]$NoFullPermissions,
+    [switch]$NoDefaultAgent
 )
 
 $ErrorActionPreference = "Stop"
@@ -59,6 +60,7 @@ if (Test-Path (Join-Path $InstallDir ".git")) {
 
 $pyArgs = @((Join-Path $InstallDir "install.py"), "--with-hc-templates", "--with-statusline", "--install-cli")
 if (-not $NoFullPermissions) { $pyArgs += "--with-full-permissions" }
+if ($NoDefaultAgent) { $pyArgs += "--no-default-agent" }
 if ($Check) { $pyArgs += "--check" }
 if ($InstallOmo) { $pyArgs += "--install-omo" }
 if ($UpgradeOmo) { $pyArgs += "--upgrade-omo" }

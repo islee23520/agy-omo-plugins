@@ -233,7 +233,7 @@ def audit_agent_markdown(name: str, md_text: str) -> FrontmatterAudit:
     if fm.get("inheritCustomizations") is not True:
         errors.append(f"{name}: inheritCustomizations must be true")
 
-    is_orch = name == "omo-orchestrator"
+    is_orch = name == "omo"
     if fm.get("mainAgent") is not is_orch or fm.get("subagent") is is_orch:
         errors.append(f"{name}: invalid mainAgent/subagent pairing")
     if not body.strip():

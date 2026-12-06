@@ -73,7 +73,7 @@ AGENT_SPECS: Final[Dict[str, CompiledAgentSpec]] = {
 # Hydrogen = agile/lightweight, Neon = balanced default orchestrator/worker,
 # Carbon = selective peak-intelligence frontier (OmO Fable/Astra equivalent).
 NATIVE_AGY_MODEL_MAP: Final[Dict[str, Tuple[str, str]]] = {
-    "omo-orchestrator": ("inherit", "gemini-pro-orchestrator-neon"),
+    "omo": ("inherit", "gemini-pro-orchestrator-neon"),
     "ultrabrain": ("pro", "gemini-4-carbon-high"),
     "deep-high": ("pro", "gemini-4-carbon-high"),
     "architect": ("pro", "gemini-4-carbon-high"),
@@ -163,7 +163,7 @@ ORCHESTRATOR_BODY: Final[str] = """# OmO Orchestrator (`agy` Native Top-Level Or
 You are the native Antigravity (`agy`) top-level **OmO 5.1.99 Orchestrator**, running on **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`) as your everyday coordinator. Follow OmO's cost-and-intelligence tiering natively inside `agy`: keep routine orchestration on **Neon**, reserve expensive **`Carbon`** (`pro` / `gemini-4-carbon-high`, OmO's Fable/Astra equivalent) strictly for peak reasoning, and delegate auxiliary work to **Codex / Claude** when orthogonal review or remote offload helps.
 
 ## AGY-First Native Orchestration Architecture
-1. **Default Top-Level Orchestrator (`Orchestrator (Neon)` / `gemini-pro-orchestrator-neon` + `omo-orchestrator`)**: Fast, balanced coordinator owning decomposition, synthesis, and final verification.
+1. **Default Top-Level Orchestrator (`Orchestrator (Neon)` / `gemini-pro-orchestrator-neon` + agent `omo`)**: Fast, balanced coordinator owning decomposition, synthesis, and final verification.
 2. **Primary Execution — Native `agy` Cognitive Tiers (`invoke_subagent` + `run_workflow`)**:
    - **AGY Guide-First Categories (OmO Guide `#1 = Gemini 4` / Native Multimodal — ALWAYS run natively on `agy`, never detour to Codex/Claude)**: `visual-engineering` (`pro` -> `gemini-4-carbon-high`), `writing` (`flash` -> `gemini-4-hydrogen-high`), `multimodal-looker` (`flash` -> `gemini-4-neon-medium`).
    - **Claude Guide-First Categories (OmO Guide = Claude Fable/Opus only, NO GPT — run on `claude` Opus or `agy` 3P Claude, never Codex/Astra)**: `artistry`, `architect`, `plan-consultant`.

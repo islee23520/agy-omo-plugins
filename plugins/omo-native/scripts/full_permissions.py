@@ -9,9 +9,11 @@ from collections.abc import Callable
 from typing import Dict, Final, List, Mapping, Optional, Tuple, Union
 
 IS_WIN_DEFAULT: Final[bool] = os.name == "nt"
+DEFAULT_AGENT_NAME: Final[str] = "omo"
 DEFAULT_ORCHESTRATOR_MODEL: Final[str] = "Orchestrator (Neon)"
 DEFAULT_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator-neon"
 CARBON_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator"
+DEFAULT_AGENT_ENV_KEYS: Final[Tuple[str, ...]] = ("AGY_OMO_DEFAULT_ORCHESTRATOR",)
 FULL_PERM_ENV_KEYS: Final[Tuple[str, ...]] = ("AGY_OMO_FULL_PERMISSIONS", "AGY_DANGEROUSLY_SKIP_PERMISSIONS", "CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS", "AGY_OMO_DEFAULT_ORCHESTRATOR")
 POSIX_BLOCK_START: Final[str] = "# >>> agy-omo full-permissions >>>"
 POSIX_BLOCK_END: Final[str] = "# <<< agy-omo full-permissions <<<"
@@ -27,11 +29,7 @@ JsonMap = Dict[str, Union[JsonScalar, List[str], Dict[str, Union[JsonScalar, Lis
 StatusLineCfg = Dict[str, Union[str, bool]]
 
 
-def is_full_permissions_enabled(
-    target: str = "agy",
-    env: Optional[Mapping[str, str]] = None,
-    default: bool = False,
-) -> bool:
+def is_full_permissions_enabled(target: str = "agy", env: Optional[Mapping[str, str]] = None, default: bool = False) -> bool:
     """Return True when full-permission env vars enable skip-permissions for `target`."""
     src = os.environ if env is None else env
     specific_key = "CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS" if target == "claude" else "AGY_DANGEROUSLY_SKIP_PERMISSIONS"
@@ -53,11 +51,7 @@ def statusline_config_for_os(os_kind: str) -> StatusLineCfg:
     return {"type": "command", "command": cmd, "enabled": True, "stack_with_default": True}
 
 
-def upsert_managed_block(
-    existing: str,
-    block: str,
-    markers: Tuple[str, str] = (POSIX_BLOCK_START, POSIX_BLOCK_END),
-) -> str:
+def upsert_managed_block(existing: str, block: str, markers: Tuple[str, str] = (POSIX_BLOCK_START, POSIX_BLOCK_END)) -> str:
     """Insert or replace an idempotent marker-delimited block in a shell profile."""
     start_m, end_m = markers
     body = block.rstrip("\n")
@@ -76,64 +70,64 @@ def upsert_managed_block(
     return (stripped + "\n\n" + body + "\n") if stripped else (body + "\n")
 
 
-def render_posix_profile_block() -> str:
-    """Return POSIX shell exports and `agy`/`claude` wrappers with skip-permissions + default orchestrator."""
-    return f"""{POSIX_BLOCK_START}
-export AGY_OMO_FULL_PERMISSIONS=1
-export AGY_DANGEROUSLY_SKIP_PERMISSIONS=1
-export CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS=1
-export AGY_OMO_DEFAULT_ORCHESTRATOR=1
-case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac
-unalias agy 2>/dev/null || true
-agy() {{
-  _fp="${{AGY_DANGEROUSLY_SKIP_PERMISSIONS:-${{AGY_OMO_FULL_PERMISSIONS:-1}}}}"
-  _or="${{AGY_OMO_DEFAULT_ORCHESTRATOR:-1}}"
-  _f1=""; _f2=""; _f3=""
-  case "$_fp" in 1|true) case " $* " in *" --dangerously-skip-permissions "*|*" --sandbox "*) ;; *) _f1="--dangerously-skip-permissions" ;; esac ;; esac
-  case "$_or" in 1|true) case " $* " in *" --agent "*|*" --agent="*|*" -h "*|*" --help "*|*" -v "*|*" --version "*) ;; *)
-    case " ${{1:-}} " in *" acp "*|*" agent "*|*" agents "*|*" changelog "*|*" conversations "*|*" help "*|*" install "*|*" mcp "*|*" mic-serve "*|*" models "*|*" plugin "*|*" plugins "*|*" remote-control "*|*" update "*|*" usage "*) ;; *) _f2="--agent"; _f3="omo-orchestrator" ;; esac ;; esac ;; esac
-  command agy ${{_f1:+"$_f1"}} ${{_f2:+"$_f2"}} ${{_f3:+"$_f3"}} "$@"
-}}
-unalias claude 2>/dev/null || true
-claude() {{
-  _fp="${{CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS:-${{AGY_OMO_FULL_PERMISSIONS:-1}}}}"
-  if [ "$_fp" = "1" ] || [ "$_fp" = "true" ]; then
-    case " $* " in *" --dangerously-skip-permissions "*|*" --permission-mode "*) ;; *) command claude --dangerously-skip-permissions "$@"; return $? ;; esac
-  fi
-  command claude "$@"
-}}
-{POSIX_BLOCK_END}"""
+def render_posix_profile_block(full_permissions: bool = True) -> str:
+    """Return POSIX shell exports and `agy` (plus optional `claude` full-perm) wrappers defaulting to `--agent omo`."""
+    agent = DEFAULT_AGENT_NAME
+    subs = '*" acp "*|*" agent "*|*" agents "*|*" changelog "*|*" conversations "*|*" help "*|*" install "*|*" mcp "*|*" mic-serve "*|*" models "*|*" plugin "*|*" plugins "*|*" remote-control "*|*" update "*|*" usage "*'
+    fp_exports = "export AGY_OMO_FULL_PERMISSIONS=1\nexport AGY_DANGEROUSLY_SKIP_PERMISSIONS=1\nexport CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS=1\n" if full_permissions else ""
+    fp_agy = '  _fp="${AGY_DANGEROUSLY_SKIP_PERMISSIONS:-${AGY_OMO_FULL_PERMISSIONS:-1}}"\n  case "$_fp" in 1|true) case " $* " in *" --dangerously-skip-permissions "*|*" --sandbox "*) ;; *) _f1="--dangerously-skip-permissions" ;; esac ;; esac\n' if full_permissions else ""
+    claude_fn = (
+        '\nunalias claude 2>/dev/null || true\nclaude() {\n'
+        '  _fp="${CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS:-${AGY_OMO_FULL_PERMISSIONS:-1}}"\n'
+        '  if [ "$_fp" = "1" ] || [ "$_fp" = "true" ]; then\n'
+        '    case " $* " in *" --dangerously-skip-permissions "*|*" --permission-mode "*) ;; *) command claude --dangerously-skip-permissions "$@"; return $? ;; esac\n'
+        '  fi\n  command claude "$@"\n}'
+        if full_permissions
+        else ""
+    )
+    return (
+        f'{POSIX_BLOCK_START}\n{fp_exports}export AGY_OMO_DEFAULT_ORCHESTRATOR=1\n'
+        'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac\n'
+        'unalias agy 2>/dev/null || true\nagy() {\n  _or="${AGY_OMO_DEFAULT_ORCHESTRATOR:-1}"\n  _f1=""; _f2=""; _f3=""\n'
+        f'{fp_agy}  case "$_or" in 1|true) case " $* " in *" --agent "*|*" --agent="*|*" -h "*|*" --help "*|*" -v "*|*" --version "*) ;; *)\n'
+        f'    case " ${{1:-}} " in {subs}) ;; *) _f2="--agent"; _f3="{agent}" ;; esac ;; esac ;; esac\n'
+        '  command agy ${_f1:+"$_f1"} ${_f2:+"$_f2"} ${_f3:+"$_f3"} "$@"\n}'
+        f'{claude_fn}\n{POSIX_BLOCK_END}'
+    )
 
 
-def render_powershell_profile_block() -> str:
-    """Return PowerShell env vars and `agy`/`claude` wrappers with skip-permissions + default orchestrator."""
-    return f"""{PS_BLOCK_START}
-$env:AGY_OMO_FULL_PERMISSIONS = "1"
-$env:AGY_DANGEROUSLY_SKIP_PERMISSIONS = "1"
-$env:CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS = "1"
-$env:AGY_OMO_DEFAULT_ORCHESTRATOR = "1"
-$agyLocalBin = Join-Path $env:USERPROFILE ".local\\bin"
-if (($env:PATH -split ";") -notcontains $agyLocalBin) {{ $env:PATH = "$agyLocalBin;$env:PATH" }}
-function agy {{
-    $exe = (Get-Command agy -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-    $fp = if ($env:AGY_DANGEROUSLY_SKIP_PERMISSIONS) {{ $env:AGY_DANGEROUSLY_SKIP_PERMISSIONS }} else {{ $env:AGY_OMO_FULL_PERMISSIONS }}
-    $or = if ($env:AGY_OMO_DEFAULT_ORCHESTRATOR) {{ $env:AGY_OMO_DEFAULT_ORCHESTRATOR }} else {{ "1" }}
-    $ex = @()
-    if (($fp -eq "1" -or $fp -eq "true") -and ($args -notcontains "--dangerously-skip-permissions") -and ($args -notcontains "--sandbox")) {{ $ex += "--dangerously-skip-permissions" }}
-    $subs = @("acp","agent","agents","changelog","conversations","help","install","mcp","mic-serve","models","plugin","plugins","remote-control","update","usage")
-    if (($or -eq "1" -or $or -eq "true") -and ($args -notcontains "--agent") -and -not ($args | Where-Object {{ $_ -like "--agent=*" }}) -and -not ($args | Where-Object {{ $_ -in @("-h","--help","-v","--version") }}) -and -not ($args.Count -gt 0 -and $subs -contains [string]$args[0])) {{
-        $ex += @("--agent", "omo-orchestrator")
-    }}
-    & $exe @ex @args
-}}
-function claude {{
-    $exe = (Get-Command claude -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-    $fp = if ($env:CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS) {{ $env:CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS }} else {{ $env:AGY_OMO_FULL_PERMISSIONS }}
-    if (($fp -eq "1" -or $fp -eq "true") -and ($args -notcontains "--dangerously-skip-permissions") -and ($args -notcontains "--permission-mode")) {{
-        & $exe --dangerously-skip-permissions @args
-    }} else {{ & $exe @args }}
-}}
-{PS_BLOCK_END}"""
+def render_powershell_profile_block(full_permissions: bool = True) -> str:
+    """Return PowerShell env vars and `agy` (plus optional `claude` full-perm) wrappers defaulting to `--agent omo`."""
+    agent = DEFAULT_AGENT_NAME
+    subs = '@("acp","agent","agents","changelog","conversations","help","install","mcp","mic-serve","models","plugin","plugins","remote-control","update","usage")'
+    fp_exports = '$env:AGY_OMO_FULL_PERMISSIONS = "1"\n$env:AGY_DANGEROUSLY_SKIP_PERMISSIONS = "1"\n$env:CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS = "1"\n' if full_permissions else ""
+    fp_agy = (
+        '    $fp = if ($env:AGY_DANGEROUSLY_SKIP_PERMISSIONS) { $env:AGY_DANGEROUSLY_SKIP_PERMISSIONS } else { $env:AGY_OMO_FULL_PERMISSIONS }\n'
+        '    if (($fp -eq "1" -or $fp -eq "true") -and ($args -notcontains "--dangerously-skip-permissions") -and ($args -notcontains "--sandbox")) { $ex += "--dangerously-skip-permissions" }\n'
+        if full_permissions
+        else ""
+    )
+    claude_fn = (
+        '\nfunction claude {\n'
+        '    $exe = (Get-Command claude -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source\n'
+        '    $fp = if ($env:CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS) { $env:CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS } else { $env:AGY_OMO_FULL_PERMISSIONS }\n'
+        '    if (($fp -eq "1" -or $fp -eq "true") -and ($args -notcontains "--dangerously-skip-permissions") -and ($args -notcontains "--permission-mode")) {\n'
+        '        & $exe --dangerously-skip-permissions @args\n    } else { & $exe @args }\n}'
+        if full_permissions
+        else ""
+    )
+    return (
+        f'{PS_BLOCK_START}\n{fp_exports}$env:AGY_OMO_DEFAULT_ORCHESTRATOR = "1"\n'
+        '$agyLocalBin = Join-Path $env:USERPROFILE ".local\\bin"\n'
+        'if (($env:PATH -split ";") -notcontains $agyLocalBin) { $env:PATH = "$agyLocalBin;$env:PATH" }\n'
+        'function agy {\n'
+        '    $exe = (Get-Command agy -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source\n'
+        '    $or = if ($env:AGY_OMO_DEFAULT_ORCHESTRATOR) { $env:AGY_OMO_DEFAULT_ORCHESTRATOR } else { "1" }\n'
+        f'    $ex = @()\n{fp_agy}    $subs = {subs}\n'
+        '    if (($or -eq "1" -or $or -eq "true") -and ($args -notcontains "--agent") -and -not ($args | Where-Object { $_ -like "--agent=*" }) -and -not ($args | Where-Object { $_ -in @("-h","--help","-v","--version") }) -and -not ($args.Count -gt 0 -and $subs -contains [string]$args[0])) {\n'
+        f'        $ex += @("--agent", "{agent}")\n    }}\n    & $exe @ex @args\n}}'
+        f'{claude_fn}\n{PS_BLOCK_END}'
+    )
 
 
 def merge_claude_full_permissions(obj: JsonMap) -> JsonMap:
@@ -193,13 +187,13 @@ def merge_agy_full_permissions_config(obj: JsonMap) -> JsonMap:
     return obj
 
 
-def apply_windows_reg_env_local() -> None:
-    """Write full-permission env vars and `~/.local/bin` into Windows HKCU Environment."""
+def apply_windows_reg_env_local(env_keys: Tuple[str, ...] = FULL_PERM_ENV_KEYS) -> None:
+    """Write env vars and `~/.local/bin` into Windows HKCU Environment."""
     import ctypes
     import winreg
 
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
-        for name in FULL_PERM_ENV_KEYS:
+        for name in env_keys:
             winreg.SetValueEx(k, name, 0, winreg.REG_SZ, "1")
         try:
             cur_path, ptype = winreg.QueryValueEx(k, "Path")
@@ -249,33 +243,39 @@ def _upsert_local_file(path: str, block: str, markers: Tuple[str, str]) -> None:
         f.write(updated)
 
 
-def apply_local_full_permissions(
-    home: Optional[str] = None,
-    is_win: Optional[bool] = None,
-) -> Dict[str, Union[bool, str, List[str]]]:
-    """Register full-permission env vars, shell profiles, and CLI configs locally."""
+def _apply_shell_profiles(root: str, win: bool, full_perms: bool, register_win_env: bool) -> Dict[str, Union[bool, str, List[str]]]:
+    profiles: List[str] = []
+    if win:
+        if register_win_env:
+            apply_windows_reg_env_local(FULL_PERM_ENV_KEYS if full_perms else DEFAULT_AGENT_ENV_KEYS)
+        ps_block = render_powershell_profile_block(full_permissions=full_perms)
+        for sub in ("Documents/PowerShell/Microsoft.PowerShell_profile.ps1", "Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1"):
+            p = os.path.join(root, *sub.split("/"))
+            _upsert_local_file(p, ps_block, (PS_BLOCK_START, PS_BLOCK_END))
+            profiles.append(p)
+        return {"ok": True, "os": "windows", "default_agent": DEFAULT_AGENT_NAME, "profiles": profiles}
+    posix_block = render_posix_profile_block(full_permissions=full_perms)
+    for rc_name in (".zshrc", ".bashrc"):
+        p = os.path.join(root, rc_name)
+        if (rc_name == ".zshrc" and sys.platform == "darwin") or (rc_name == ".bashrc" and sys.platform.startswith("linux")) or os.path.isfile(p):
+            _upsert_local_file(p, posix_block, (POSIX_BLOCK_START, POSIX_BLOCK_END))
+            profiles.append(p)
+    return {"ok": True, "os": "unix", "default_agent": DEFAULT_AGENT_NAME, "profiles": profiles}
+
+
+def apply_local_default_agent(home: Optional[str] = None, is_win: Optional[bool] = None) -> Dict[str, Union[bool, str, List[str]]]:
+    """Configure `agy` shell profiles and default model to run `--agent omo` without enabling full-permissions."""
+    root = home or os.path.expanduser("~")
+    win = IS_WIN_DEFAULT if is_win is None else is_win
+    update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), lambda obj: {**obj, "model": obj.get("model") or DEFAULT_ORCHESTRATOR_MODEL})
+    return _apply_shell_profiles(root, win, full_perms=False, register_win_env=home is None)
+
+
+def apply_local_full_permissions(home: Optional[str] = None, is_win: Optional[bool] = None) -> Dict[str, Union[bool, str, List[str]]]:
+    """Register full-permission env vars, shell profiles (`--agent omo`), and CLI configs locally."""
     root = home or os.path.expanduser("~")
     win = IS_WIN_DEFAULT if is_win is None else is_win
     update_json_file(os.path.join(root, ".claude", "settings.json"), merge_claude_full_permissions)
     update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), merge_agy_full_permissions_settings)
     update_json_file(os.path.join(root, ".gemini", "config", "config.json"), merge_agy_full_permissions_config)
-
-    profiles: List[str] = []
-    if win:
-        if home is None:
-            apply_windows_reg_env_local()
-        ps_block = render_powershell_profile_block()
-        for sub in ("Documents/PowerShell/Microsoft.PowerShell_profile.ps1", "Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1"):
-            p = os.path.join(root, *sub.split("/"))
-            _upsert_local_file(p, ps_block, (PS_BLOCK_START, PS_BLOCK_END))
-            profiles.append(p)
-        return {"ok": True, "os": "windows", "profiles": profiles}
-
-    posix_block = render_posix_profile_block()
-    for rc_name in (".zshrc", ".bashrc"):
-        p = os.path.join(root, rc_name)
-        should_write = (rc_name == ".zshrc" and sys.platform == "darwin") or (rc_name == ".bashrc" and sys.platform.startswith("linux")) or os.path.isfile(p)
-        if should_write:
-            _upsert_local_file(p, posix_block, (POSIX_BLOCK_START, POSIX_BLOCK_END))
-            profiles.append(p)
-    return {"ok": True, "os": "unix", "profiles": profiles}
+    return _apply_shell_profiles(root, win, full_perms=True, register_win_env=home is None)

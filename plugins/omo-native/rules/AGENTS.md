@@ -5,7 +5,7 @@ Bundled OmO skills (from `omo-bundle`) reference OmO/Senpi tools or SDKs that do
 
 | OmO / Senpi reference | `agy` native tool / `omo-native` equivalent |
 |---|---|
-| `omo-orchestrator` (top-level OmO session) | Native `mainAgent: true` `omo-orchestrator` (`agy --agent omo-orchestrator` or `agy-omo --omo-orchestrator`) |
+| `omo-orchestrator` (top-level OmO session) | Native `mainAgent: true` `omo` (default `agy` agent; `agy --agent omo` or `agy-omo --omo`) |
 | `task(subagent_type="explore" \| "librarian" \| "plan-consultant" \| "plan-reviewer")` | `invoke_subagent(TypeName="explore" \| "librarian" \| "plan-consultant" \| "plan-reviewer")` or `omo-native_agents` `run(category=...)` |
 | `task(subagent_type="omo-native-code-reviewer" \| "omo-native-gate-reviewer" \| "omo-native-qa-executor")` *(or legacy `omo-senpi-*`)* | `invoke_subagent(TypeName="omo-native-code-reviewer" \| "omo-native-gate-reviewer" \| "omo-native-qa-executor")` *(aliases: `gate-reviewer`, `qa-executor`)* or `codex-reviewer` / `claude-reviewer` |
 | `task(category="<any of the 10 OmO categories>")` | Native `agy` category subagents (`ultrabrain`, `deep-high`, `deep-low`, `architect`, `visual-engineering`, `artistry`, `writing`, `unspecified-high`, `unspecified-low`, `quick`) OR `omo-native_agents` `run(category=...)` |
@@ -28,7 +28,7 @@ Bundled OmO skills (from `omo-bundle`) reference OmO/Senpi tools or SDKs that do
 
 ## OmO 5.1.99 Service Classification Policy (`omo_harness_catalog.py`)
 Every `omo-ai` extension, runtime, skill, and agent is audited (`agy-omo harness` / `harness_catalog` MCP tool) into 4 tiers:
-1. **`native_direct`**: 32 native `agy` agents (`omo-orchestrator` + 7 curated + 10 category + 4 memory personas + 5 cross-harness + 4 aliases + `multimodal-looker`), 14 native skills, `omo-native_lsp`, `omo-native_computer`, `omo-native_sessions`, `omo-bundle_ast-grep`, `omo-bundle_omo-memory`, `ulw_loop.py`, `dag_store.py`, `omo_ledger.py`, `claim_receipt.py`, `init_deep_advisor.py`, `surface_guards.py`, `prompt_router.py`, `skill_resolver.py`.
+1. **`native_direct`**: 32 native `agy` agents (`omo` + 7 curated + 10 category + 4 memory personas + 5 cross-harness + 4 aliases + `multimodal-looker`), 14 native skills, `omo-native_lsp`, `omo-native_computer`, `omo-native_sessions`, `omo-bundle_ast-grep`, `omo-bundle_omo-memory`, `ulw_loop.py`, `dag_store.py`, `omo_ledger.py`, `claim_receipt.py`, `init_deep_advisor.py`, `surface_guards.py`, `prompt_router.py`, `skill_resolver.py`.
 2. **`service_reimplemented`**: `omo-relay` (`bunshin-ts` / `thread-sdk` / `omo-thread-client.js` / `omo-member.js`) -> `omo-native_relay` MCP over `hc`; `visualize` (`omo-desktop-toolkit.js` / `omo-side-panel.js`) -> `omo-native_visualize` MCP + `palace_diff_render.py` locally.
 3. **`cloud_only_classified`**: `omo-device-account.js`, `omo-device-service.js`, `omo-sdk`, `omo-memory-sync*.js`, `omo-telemetry-*.js`, `omo-feedback.js`, `omo-wake.js`, `omo-onboarding-scan.js` -> replaced by local `agy`/`codex`/`claude`/`hc`/local git memory; never proxied.
 4. **`policy_restricted`**: `ultimate-browsing` (WAF/CAPTCHA bypass prohibited; redirected to `browser`).
@@ -49,7 +49,7 @@ Every `omo-ai` extension, runtime, skill, and agent is audited (`agy-omo harness
 
 ## AGY-First Native Orchestration Policy (`Orchestrator (Neon)` Default + Selective `Carbon` Frontier)
 - **AGY-First Cognitive Tiering (OmO Fable/Astra Philosophy Natively in AGY)**:
-  1. **Default Orchestrator (`Orchestrator (Neon)` / `gemini-pro-orchestrator-neon` + `omo-orchestrator`)**: Fast, balanced everyday coordinator owning planning, task decomposition, synthesis, and verification (`agy-omo --omo-orchestrator`; pass `--carbon` or `hc run agy-carbon` when peak planning intelligence is needed).
+  1. **Default Orchestrator (`Orchestrator (Neon)` / `gemini-pro-orchestrator-neon` + agent `omo`)**: Fast, balanced everyday coordinator owning planning, task decomposition, synthesis, and verification (`agy` / `agy-omo`; pass `--carbon` or `hc run agy-carbon` when peak planning intelligence is needed).
   2. **Primary Subagents — Native `agy` Tiers (`invoke_subagent` + `run_workflow`)**: Delegate natively first according to cognitive load:
      - `AGY Guide-First` (**OmO Model Matching Guide `#1 = Gemini 4` / Native Multimodal — ALWAYS prefer native `agy` via `invoke_subagent`, never detour to Codex/Claude**): `visual-engineering` (`pro` / `gemini-4-carbon-high`), `writing` (`flash` / `gemini-4-hydrogen-high`), `multimodal-looker` (`flash` / `gemini-4-neon-medium`).
      - `Claude Guide-First` (**OmO Model Matching Guide = Claude Fable/Opus only, NO GPT — run on `claude` Opus or `agy` 3P Claude, never Codex/Astra**): `artistry`, `architect`, `plan-consultant`.

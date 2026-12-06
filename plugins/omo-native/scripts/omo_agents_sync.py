@@ -44,6 +44,7 @@ from omo_catalog_data import (  # noqa: E402
     CATEGORY_AGENT_NAMES,
     CROSS_HARNESS_AGENT_NAMES,
     CURATED_AGENT_NAMES,
+    LEGACY_AGENT_NAMES,
     MEMORY_PERSONA_NAMES,
     UTILITY_AGENT_NAMES,
 )
@@ -86,9 +87,9 @@ def _compile_all_agents(omo_root: str) -> Tuple[Dict[str, str], List[str]]:
     persona_extracted, persona_warnings = extract_personas(ext_dir, PERSONA_SPECS)
 
     orch_spec = AgentRenderSpec(
-        "omo-orchestrator", ORCHESTRATOR_DESC, "inherit", True, False, ORCHESTRATOR_TOOLS, ORCHESTRATOR_BODY
+        "omo", ORCHESTRATOR_DESC, "inherit", True, False, ORCHESTRATOR_TOOLS, ORCHESTRATOR_BODY
     )
-    rendered: Dict[str, str] = {"omo-orchestrator": render_agent_markdown(orch_spec)}
+    rendered: Dict[str, str] = {"omo": render_agent_markdown(orch_spec)}
 
     for name in CURATED_AGENT_NAMES:
         spec = AGENT_SPECS[name]
@@ -158,6 +159,11 @@ def sync_agents(agents_dir: Optional[str] = None, omo_root: Optional[str] = None
                 f.write(content)
             written.append(name)
 
+    for legacy in LEGACY_AGENT_NAMES:
+        legacy_path = os.path.join(target_dir, f"{legacy}.md")
+        if os.path.isfile(legacy_path):
+            os.remove(legacy_path)
+
     hand_pool = set(CROSS_HARNESS_AGENT_NAMES) | set(ALIAS_AGENT_NAMES) | set(UTILITY_AGENT_NAMES)
     hand_authored = sorted(n for n in hand_pool if os.path.isfile(os.path.join(target_dir, f"{n}.md")))
     omo_ver = _installed_omo_version(root)
@@ -213,6 +219,9 @@ def audit_agents(agents_dir: Optional[str] = None, omo_root: Optional[str] = Non
         if not fm_audit["ok"]:
             fm_errors.extend(fm_audit["errors"])
 
+    legacy_present = sorted(n for n in LEGACY_AGENT_NAMES if n in present)
+    if legacy_present:
+        warnings.append(f"Legacy agent file(s) still present: {', '.join(legacy_present)}")
     ok = not missing and not drifted and not fm_errors and not warnings
     status = "ok" if ok else ("frontmatter_error" if fm_errors else "drift_detected")
     return {

@@ -231,3 +231,13 @@ def test_copy_plugin_tree_prunes_orphans_and_stale_skills(tmp_path: Path) -> Non
     assert not (dst / "scripts" / "deleted_old.py").exists()
     assert not (dst / "skills" / "ultimate-browsing").exists()
     assert (dst / "skills" / "git").is_dir()
+
+    nat_src = tmp_path / "nat_src"
+    nat_dst = tmp_path / "nat_dst"
+    (nat_src / "agents").mkdir(parents=True)
+    (nat_src / "agents" / "omo.md").write_text("---\nname: omo\n---\n", encoding="utf-8")
+    (nat_dst / "agents").mkdir(parents=True)
+    (nat_dst / "agents" / "omo-orchestrator.md").write_text("---\nname: omo-orchestrator\n---\n", encoding="utf-8")
+    installer._copy_plugin_tree(str(nat_src), str(nat_dst), pname="omo-native")
+    assert (nat_dst / "agents" / "omo.md").is_file()
+    assert not (nat_dst / "agents" / "omo-orchestrator.md").exists()

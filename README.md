@@ -13,8 +13,8 @@ A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi
 
 ## 1. One-Line Install
 
-> **Permissions & Default Agent Note (`--with-full-permissions`)**
-> By default, `install.sh` / `install.ps1` configures `AGY_OMO_FULL_PERMISSIONS=1`, `AGY_DANGEROUSLY_SKIP_PERMISSIONS=1`, `CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS=1`, `AGY_OMO_DEFAULT_ORCHESTRATOR=1`, shell wrappers (so running plain `agy` automatically uses `--agent omo-orchestrator` on `Orchestrator (Neon)`; opt out with `AGY_OMO_DEFAULT_ORCHESTRATOR=0`), `~/.claude/settings.json` (`bypassPermissions`), `agy` settings (`Orchestrator (Neon)` + `always-proceed`), and `--dangerously-skip-permissions` on `hc` worker templates. Pass `--no-full-permissions` (`install.sh`) or `-NoFullPermissions` (`install.ps1`) to opt out.
+> **Permissions & Default Agent (`omo`) Note**
+> By default, installing configures **`omo`** as the default `agy` agent across shell profiles (`~/.zshrc`, `~/.bashrc`, PowerShell profiles — so plain `agy` automatically runs `--agent omo` on `Orchestrator (Neon)`), `agy-omo`, and `hc` templates (opt out via `AGY_OMO_DEFAULT_ORCHESTRATOR=0` or `--no-default-agent`). In addition, `install.sh` / `install.ps1` enables `--with-full-permissions` (`AGY_OMO_FULL_PERMISSIONS=1`, `AGY_DANGEROUSLY_SKIP_PERMISSIONS=1`, `CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS=1`, `~/.claude/settings.json` `bypassPermissions`, `agy` `always-proceed`); pass `--no-full-permissions` (`install.sh`) or `-NoFullPermissions` (`install.ps1`) to keep default `--agent omo` without full-permissions.
 
 ### macOS / Linux
 
@@ -34,10 +34,10 @@ irm https://raw.githubusercontent.com/islee23520/agy-omo-plugins/main/install.ps
 
 ## 2. Running `agy` & `agy-omo` CLI Usage
 
-After installation, running plain `agy` in a shell automatically launches with `--agent omo-orchestrator` on `Orchestrator (Neon)`. `~/.local/bin/agy-omo` (`%USERPROFILE%\.local\bin\agy-omo.cmd` on Windows) also provides companion management commands:
+After installation, running plain `agy` in a shell automatically launches with `--agent omo` on `Orchestrator (Neon)`. `~/.local/bin/agy-omo` (`%USERPROFILE%\.local\bin\agy-omo.cmd` on Windows) also provides companion management commands:
 
 ```bash
-agy                        # Directly launches OmO Orchestrator (`--agent omo-orchestrator`) on Neon
+agy                        # Directly launches OmO (`--agent omo`) on Orchestrator (Neon)
 agy-omo                    # Same, plus startup OmO update check + harness probe
 agy-omo --carbon           # Escalate session model to Gemini 4 Carbon (High)
 agy-omo status             # Show omo-ai sync audit, available CLIs, and OmO 5.1.99 routing

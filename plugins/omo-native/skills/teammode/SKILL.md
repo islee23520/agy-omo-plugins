@@ -7,7 +7,7 @@ description: >-
 
 # Team Mode (OmO 5.1.99 Native Parallel Orchestration)
 
-Coordinate parallel specialists cleanly under `omo-orchestrator` (`agy`) without file conflicts or premature completion claims.
+Coordinate parallel specialists cleanly under `omo` (`agy` default orchestrator) without file conflicts or premature completion claims.
 
 ## Choosing the Orchestration Primitive
 - **Parallel isolated edits (`teammode`)**: Launch parallel `invoke_subagent(..., Workspace="branch")` workers or `omo-native_agents` (`run` / `hc_launch` for `codex-worker` / `claude-worker`).
@@ -15,7 +15,7 @@ Coordinate parallel specialists cleanly under `omo-orchestrator` (`agy`) without
 - **Native `/swarm` board**: Use `swarm` **only** when the user explicitly invoked `/swarm`.
 
 ## Role Assignment (AGY-First: Neon Orchestrator + Selective Carbon Frontier, Codex/Claude Auxiliary)
-- **Default Orchestrator**: `omo-orchestrator` on **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`) — add `--carbon` only for frontier planning sessions
+- **Default Orchestrator**: `omo` on **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`) — add `--carbon` only for frontier planning sessions
 - **Codebase & Docs**: `explore` (`flash_lite` / Hydrogen Low), `librarian` (`flash` / Hydrogen Medium)
 - **Selective Frontier Escalation (`pro` → Carbon High, OmO Fable/Astra equivalent)**: `architect`, `plan-consultant`, `plan-reviewer`, `ultrabrain`, `deep-high`, `visual-engineering`, `artistry`, `omo-native-gate-reviewer` / `gate-reviewer`
 - **Media Context Firewall & Standard Balanced**: `multimodal-looker` (`flash` / Neon Medium), `deep-low` / `unspecified-low` / `deep-worker` (`inherit` / Neon Medium)

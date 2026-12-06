@@ -61,7 +61,7 @@ def test_posix_profile_block_unaliases_and_forwards_dangerously_skip_permissions
     lines = dict(ln.split("=", 1) for ln in res.stdout.strip().splitlines() if "=" in ln)
     assert lines["ENV"] == "1|1|1|1"
     assert lines["CLAUDE_DEF"] == "--dangerously-skip-permissions -p hi"
-    assert lines["AGY_CHAT"] == "--dangerously-skip-permissions --agent omo-orchestrator -c"
+    assert lines["AGY_CHAT"] == "--dangerously-skip-permissions --agent omo -c"
     assert lines["AGY_CUSTOM"] == "--dangerously-skip-permissions --agent explore -p hi"
     assert lines["AGY_DEF"] == "--dangerously-skip-permissions models"
     assert lines["CLAUDE_PLAN"] == "--permission-mode plan -p hi"
@@ -93,13 +93,13 @@ def test_agy_omo_cmd_start_injects_dangerously_skip_permissions_unless_safe(
     monkeypatch.setattr(agy_omo.ea, "probe_harnesses", lambda live_check=False: {"omo": {"usable": True, "version": "5.1.99"}, "agy": {"usable": True, "path": str(fake_agy)}, "codex": {}, "claude": {}, "hc": {}})
     monkeypatch.setattr(agy_omo.subprocess, "call", lambda cmd: calls.append(list(cmd)) or 0)
 
-    agy_omo.cmd_start(["--agent", "omo-orchestrator"], no_update_check=True)
-    agy_omo.cmd_start(["--agent", "omo-orchestrator"], no_update_check=True, safe=True)
-    agy_omo.cmd_start(["--sandbox", "--agent", "omo-orchestrator"], no_update_check=True)
+    agy_omo.cmd_start(["--agent", "omo"], no_update_check=True)
+    agy_omo.cmd_start(["--agent", "omo"], no_update_check=True, safe=True)
+    agy_omo.cmd_start(["--sandbox", "--agent", "omo"], no_update_check=True)
 
-    assert calls[0] == [str(fake_agy), "--dangerously-skip-permissions", "--agent", "omo-orchestrator"]
-    assert calls[1] == [str(fake_agy), "--agent", "omo-orchestrator"]
-    assert calls[2] == [str(fake_agy), "--sandbox", "--agent", "omo-orchestrator"]
+    assert calls[0] == [str(fake_agy), "--dangerously-skip-permissions", "--agent", "omo"]
+    assert calls[1] == [str(fake_agy), "--agent", "omo"]
+    assert calls[2] == [str(fake_agy), "--sandbox", "--agent", "omo"]
 
 
 def test_external_agents_honors_full_permission_env_only_for_non_readonly(
@@ -139,7 +139,7 @@ def test_herdr_core_templates_set_expected_permission_flags() -> None:
         assert "--dangerously-skip-permissions" in text
     for name in ("agy.md", "agy-orch.md", "agy-carbon.md", "agy-neon.md"):
         text = (tmpl_dir / name).read_text(encoding="utf-8")
-        assert "--agent omo-orchestrator" in text
+        assert "--agent omo " in text
     for name in ("agy.md", "agy-orch.md"):
         text = (tmpl_dir / name).read_text(encoding="utf-8")
         assert "--model gemini-pro-orchestrator-neon" in text
@@ -162,15 +162,40 @@ def test_neon_orchestrator_default_and_carbon_flag_in_agy_omo_cli(
     monkeypatch.setattr(agy_omo.ea, "probe_harnesses", lambda live_check=False: {"omo": {"usable": True, "version": "5.1.99"}, "agy": {"usable": True, "path": str(fake_agy)}, "codex": {}, "claude": {}, "hc": {}})
     monkeypatch.setattr(agy_omo.subprocess, "call", lambda cmd: calls.append(list(cmd)) or 0)
 
-    monkeypatch.setattr(sys, "argv", ["agy-omo", "--omo-orchestrator", "--no-update-check"])
+    monkeypatch.setattr(sys, "argv", ["agy-omo", "--omo", "--no-update-check"])
     agy_omo.main()
-    monkeypatch.setattr(sys, "argv", ["agy-omo", "--carbon", "--omo-orchestrator", "--no-update-check"])
+    monkeypatch.setattr(sys, "argv", ["agy-omo", "--carbon", "--omo", "--no-update-check"])
     agy_omo.main()
     monkeypatch.setattr(sys, "argv", ["agy-omo", "--omo-orchestrator", "--no-update-check", "--model", "gemini-4-neon-high"])
     agy_omo.main()
 
-    assert "--agent" in calls[0] and "omo-orchestrator" in calls[0]
+    assert "--agent" in calls[0] and "omo" in calls[0]
     assert "--model" in calls[0] and "gemini-pro-orchestrator-neon" in calls[0]
     assert "--model" in calls[1] and "gemini-pro-orchestrator" in calls[1]
     assert "gemini-pro-orchestrator-neon" not in calls[1]
+    assert "--agent" in calls[2] and "omo" in calls[2]
     assert calls[2].count("--model") == 1 and "gemini-4-neon-high" in calls[2]
+
+
+@pytest.mark.parametrize("shell_bin", [s for s in ("zsh", "bash") if shutil.which(s)])
+def test_default_agent_only_profile_sets_omo_without_skip_permissions(shell_bin: str, tmp_path: Path) -> None:
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    exe = fake_bin / "agy"
+    exe.write_text("#!/usr/bin/env sh\nprintf '%s\\n' \"$*\"\n", encoding="utf-8")
+    exe.chmod(0o755)
+
+    res_unix = fp.apply_local_default_agent(home=str(tmp_path), is_win=False)
+    assert res_unix["default_agent"] == "omo"
+    rc = Path(str(res_unix["profiles"][0]))
+    cmd = f'PATH="{fake_bin}:$PATH"; . "{rc}"; echo "CHAT=$(agy -c)"; echo "SUB=$(agy agent)"'
+    proc = subprocess.run([shell_bin, "-c", cmd], capture_output=True, text=True, timeout=10)
+    assert proc.returncode == 0, proc.stderr
+    out = dict(ln.split("=", 1) for ln in proc.stdout.strip().splitlines() if "=" in ln)
+    assert out["CHAT"] == "--agent omo -c"
+    assert out["SUB"] == "agent"
+    assert not (tmp_path / ".claude" / "settings.json").exists()
+
+    ps_block = fp.render_powershell_profile_block(full_permissions=False)
+    assert '@("--agent", "omo")' in ps_block
+    assert "--dangerously-skip-permissions" not in ps_block

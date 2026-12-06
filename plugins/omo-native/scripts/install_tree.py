@@ -6,6 +6,8 @@ import os
 import shutil
 from typing import Final, Set, Tuple
 
+STALE_AGENT_FILES: Final[Tuple[str, ...]] = ("omo-orchestrator.md",)
+
 STALE_SKILL_NAMES: Final[Tuple[str, ...]] = (
     "ultimate-browsing",
     "give-me-tips",
@@ -32,6 +34,9 @@ def prune_orphans(src_dir: str, dst_dir: str, pname: str) -> None:
     for root, dirs, files in os.walk(dst_dir, topdown=False):
         rel_root = os.path.relpath(root, dst_dir).replace("\\", "/")
         if rel_root == "agents" and pname == "omo-native":
+            for fn in files:
+                if fn in STALE_AGENT_FILES:
+                    os.remove(os.path.join(root, fn))
             continue
         if (rel_root == "skills" or rel_root.startswith("skills/")) and pname == "omo-bundle":
             if rel_root == "skills":

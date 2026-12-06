@@ -198,6 +198,7 @@ def main() -> int:
     parser.add_argument("--install-cli", action="store_true", help="Install `agy-omo` launcher into ~/.local/bin/.")
     parser.add_argument("--with-full-permissions", action="store_true", help="Register full-permission env vars, shell profiles, and CLI configs.")
     parser.add_argument("--no-full-permissions", action="store_true", help="Skip full-permission registration even when requested.")
+    parser.add_argument("--no-default-agent", action="store_true", help="Skip configuring shell profiles to run `agy` with `--agent omo` by default.")
     args = parser.parse_args()
 
     prereqs = check_prereqs()
@@ -239,6 +240,8 @@ def main() -> int:
         extras["cli"] = install_cli_shim()
     if args.with_full_permissions and not args.no_full_permissions:
         extras["full_permissions"] = fp.apply_local_full_permissions()
+    elif not args.no_default_agent:
+        extras["default_agent"] = fp.apply_local_default_agent()
 
     sync_script = os.path.join(PLUGINS_DIR, "omo-native", "scripts", "omo_sync.py")
     sync_flag = "--upgrade" if args.upgrade_omo else "--sync"
