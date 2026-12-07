@@ -260,3 +260,46 @@ def test_copy_plugin_tree_prunes_orphans_and_stale_skills(tmp_path: Path) -> Non
     assert (nat_dst / "agents" / "deep-worker.md").is_file()
     assert not (nat_dst / "agents" / "omo.md").exists()
     assert not (nat_dst / "agents" / "omo-orchestrator.md").exists()
+
+
+def test_install_auto_installs_hc_templates_when_hc_present_unless_opted_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_home = tmp_path / "home"
+    fake_omo = tmp_path / "omo"
+    (fake_omo / "plugin" / "skills").mkdir(parents=True)
+    (fake_omo / "package.json").write_text(json.dumps({"version": "5.1.101"}), encoding="utf-8")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    hc_bin = fake_bin / "hc"
+    hc_bin.write_text("#!/bin/sh\necho '{\"templates\":[]}'\n", encoding="utf-8")
+    hc_bin.chmod(0o755)
+
+    monkeypatch.setattr(installer, "HOME", str(fake_home))
+    monkeypatch.setattr(installer, "GEMINI_CFG_DIR", str(fake_home / ".gemini" / "config"))
+    monkeypatch.setattr(installer, "PLUGINS_DIR", str(fake_home / ".gemini" / "config" / "plugins"))
+    monkeypatch.setattr(installer, "AGY_CLI_DIR", str(fake_home / ".gemini" / "antigravity-cli"))
+    monkeypatch.setattr(installer, "IS_WIN", False)
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("OMO_AI_ROOT", str(fake_omo))
+    monkeypatch.setenv("PATH", f"{fake_bin}:{os.environ.get('PATH', '')}")
+
+    tdir, copied = installer.install_hc_templates()
+    assert Path(tdir) == fake_home / ".config" / "herdr-core" / "templates"
+    assert "codex-sol.md" in copied and "agy.md" in copied
+
+    called: list[str] = []
+    monkeypatch.setattr(installer, "install_hc_templates", lambda: (called.append("called") or (str(tmp_path), ["a.md"])))
+    monkeypatch.setattr(installer, "enable_plugins_in_config", lambda: None)
+    monkeypatch.setattr(installer, "_copy_plugin_tree", lambda *_a, **_kw: None)
+    monkeypatch.setattr(installer, "probe_usable_agents", lambda: {})
+    monkeypatch.setattr(installer.fp, "apply_local_default_agent", lambda: {})
+    monkeypatch.setattr(installer.subprocess, "run", lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, "{}", ""))
+
+    monkeypatch.setattr(sys, "argv", ["install.py", "--no-hc-templates"])
+    assert installer.main() == 0
+    assert called == []
+
+    monkeypatch.setattr(sys, "argv", ["install.py"])
+    assert installer.main() == 0
+    assert called == ["called"]

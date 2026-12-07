@@ -159,3 +159,40 @@ def test_external_agents_mcp_exposes_hc_lifecycle_roundtrip(
     assert {"hc_launch", "hc_wait", "hc_send", "hc_kill", "hc_status"}.issubset(tool_names)
     for idx in (2, 3, 4):
         assert replies[idx]["result"]["isError"] is False
+
+
+def test_hc_orchestration_default_status_and_hc_launch_guardrails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir, _log_path = _setup_fake_bins(tmp_path, monkeypatch, block_first=True)
+    import hook_session_start as hss  # noqa: E402
+
+    monkeypatch.delenv("OMO_DISABLE_HC_LANES", raising=False)
+    disc = ea.discover()
+    assert disc["hc_orchestration_default"] is True
+    assert disc["hc_orchestration_mode"] == "hc-default"
+    st_enabled = ea.hc_orchestration_status(str(bin_dir / "hc"))
+    assert st_enabled["defaultExecutionMode"] == "hc" and st_enabled["templatesCount"] == 4
+
+    monkeypatch.setattr(hss, "_build_agent_matrix_message", hss._build_agent_matrix_message)
+    matrix_on = hss._build_agent_matrix_message()
+    assert "[omo-native hc-default]" in matrix_on
+
+    # Opting out via OMO_DISABLE_HC_LANES=1 flips runtime default and suppresses [omo-native hc-default]
+    monkeypatch.setenv("OMO_DISABLE_HC_LANES", "1")
+    st_optout = ea.hc_orchestration_status(str(bin_dir / "hc"))
+    assert st_optout["enabled"] is False and st_optout["mode"] == "disabled-by-env"
+    assert "[omo-native hc-default]" not in hss._build_agent_matrix_message()
+
+    # Absent hc binary falls back to direct mode
+    for mod in (ea, ea.agent_routing, ea.harness_probe, ea.hc_lanes):
+        monkeypatch.setattr(mod, "find_binary", lambda _n: None)
+    monkeypatch.delenv("OMO_DISABLE_HC_LANES", raising=False)
+    st_missing = ea.hc_orchestration_status()
+    assert st_missing["enabled"] is False and st_missing["mode"] == "direct-fallback"
+
+    # Restore fake hc and verify hc_launch surfaces first_message.sent=False as blocked + prefixes remote machine
+    _setup_fake_bins(tmp_path, monkeypatch, block_first=True)
+    blocked = ea.hc_launch(template="codex-sol", prompt="fix", cwd=str(tmp_path), machine="omarchy")
+    assert blocked["ok"] is False and blocked["blocked"] is True
+    assert blocked["laneAddress"] == "omarchy/t9"

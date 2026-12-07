@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import subprocess
 import time
-from typing import Final
+from typing import Final, Optional
 
 import hc_lane_runner
 import omo_model_policy as mp
@@ -14,6 +15,22 @@ from harness_probe import _extended_env, find_binary
 
 AGY_ORCHESTRATOR_TEMPLATES: Final[frozenset[str]] = frozenset({"agy", "agy-orch", "agy-carbon", "agy-neon", "agy-lane"})
 ASTRA_TEMPLATES: Final[frozenset[str]] = frozenset({"codex-astra", "codex-reviewer"})
+
+
+def hc_orchestration_status(hc_bin: Optional[str] = None) -> dict[str, object]:  # noqa: OBJECT_OK
+    """Return active `hc` orchestration default status for the current host."""
+    resolved_hc = hc_bin if hc_bin is not None else find_binary("hc")
+    disabled = os.environ.get("OMO_DISABLE_HC_LANES", "").strip() == "1"
+    enabled = bool(resolved_hc) and not disabled
+    mode = "hc-default" if enabled else ("disabled-by-env" if resolved_hc else "direct-fallback")
+    tmpl_count = len(hc_lane_runner.hc_templates_catalog(resolved_hc)) if resolved_hc else 0
+    return {
+        "enabled": enabled,
+        "mode": mode,
+        "defaultExecutionMode": "hc" if enabled else "direct",
+        "hcAvailable": bool(resolved_hc),
+        "templatesCount": tmpl_count,
+    }
 
 
 def _template_uses_astra(template: str, hc_bin: str | None) -> bool:
@@ -196,7 +213,17 @@ def hc_launch(
     try:
         parsed = json.loads(raw)
         if isinstance(parsed, dict):
-            parsed.setdefault("ok", res.returncode == 0)
+            raw_id = str(parsed.get("address") or parsed.get("id") or name or "")
+            addr = f"{machine}/{raw_id}" if (machine and machine != "local" and raw_id and "/" not in raw_id) else raw_id
+            if addr:
+                parsed.setdefault("laneAddress", addr)
+            first_msg = parsed.get("first_message")
+            if isinstance(first_msg, dict) and first_msg.get("sent") is False:
+                parsed["ok"] = False
+                parsed["blocked"] = True
+                parsed["firstMessage"] = first_msg
+            else:
+                parsed.setdefault("ok", res.returncode == 0)
             return parsed
     except json.JSONDecodeError:
         return {"ok": res.returncode == 0, "output": raw or (res.stderr or "").strip()}

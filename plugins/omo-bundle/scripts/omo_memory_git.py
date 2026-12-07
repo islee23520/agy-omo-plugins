@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Git repository, locking, identity resolution, and secret guards for OmO memory."""
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import unicodedata
+import uuid
+
+HOME = os.path.expanduser("~")
+IS_WIN = os.name == "nt"
+DEFAULT_MAX_SYSTEM_BYTES = 20000
+DEFAULT_MAX_EXT_BYTES = 4000
+MAX_READ_BYTES = 40000
+
+SECRET_PATTERNS = [
+    ("aws_access_key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("pem_block", re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")),
+    ("vendor_token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{30,})\b")),
+    ("api_key_token", re.compile(r"\b(?:sk|pk)-(?:proj-|ant-|live_|test_)?[A-Za-z0-9_-]{16,}\b")),
+    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")),
+    ("auth_header", re.compile(r"\bAuthorization\s*:\s*Bearer\s+[A-Za-z0-9+/_.-]{8,}", re.IGNORECASE)),
+    (
+        "credential_assignment",
+        re.compile(
+            r"\b(?:api[_ -]?key|access[_ -]?key(?:[_ -]?id)?|secret(?:[_ -]?(?:key|access[_ -]?key))?"
+            r"|(?:access|refresh|auth|session|id)[_ -]?token|password|passwd|client[_ -]?secret)"
+            r"\b[\"']?\s*[:=]\s*[\"']?(?!\$\{)(?!process\.env\.)(?!os\.environ)(?!redacted\b)(?!placeholder\b)[^\s\"',;}{]{6,}",
+            re.IGNORECASE,
+        ),
+    ),
+]
+
+
+class MemoryError(Exception):
+    """Raised when an OmO memory validation, lock, or git operation fails."""
+
+
+def memory_root() -> str:
+    override = os.environ.get("OMO_MEMORY_HOME", "").strip()
+    return os.path.abspath(os.path.expanduser(override)) if override else os.path.join(HOME, ".omo", "memory")
+
+
+def _strip_accents_lower(text: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower()
+
+
+def _unicode_slug(base: str) -> str:
+    low = _strip_accents_lower(base)
+    parts, in_dash = [], False
+    for ch in low:
+        cat = unicodedata.category(ch)
+        if cat and cat[0] in ("L", "M", "N"):
+            parts.append(ch)
+            in_dash = False
+        elif not in_dash:
+            parts.append("-")
+            in_dash = True
+    return unicodedata.normalize("NFC", "".join(parts)).strip("-")[:40].rstrip("-") or "agent"
+
+
+def _ascii_slug(base: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", _strip_accents_lower(base)).strip("-")[:40].rstrip("-") or "agent"
+
+
+def compute_agent_ids(hash_source: str, slug_source: str) -> tuple[str, str]:
+    h8 = hashlib.sha256(hash_source.encode("utf-8")).hexdigest()[:8]
+    return f"{_unicode_slug(slug_source)}-{h8}", f"{_ascii_slug(slug_source)}-{h8}"
+
+
+def _identity_dict(agent_id: str, agents_root: str) -> dict:  # noqa: DICT_OK
+    root = os.path.join(agents_root, agent_id)
+    repo = os.path.join(root, "repo")
+    runtime = os.path.join(root, "runtime")
+    return {"agent_id": agent_id, "root": root, "repo": repo, "runtime": runtime, "locks": os.path.join(runtime, "locks"), "exists": os.path.isdir(os.path.join(repo, ".git"))}
+
+
+def resolve_identity(cwd: str | None = None, agent_id: str | None = None) -> dict:  # noqa: DICT_OK
+    mroot = memory_root()
+    agents_root = os.path.join(mroot, "agents")
+    if agent_id and str(agent_id).strip():
+        raw = str(agent_id).strip()
+        if any(x in raw for x in ("/", "\\", "..", "\x00")):
+            raise MemoryError(f"Invalid agent_id: {raw!r}")
+        if os.path.isdir(os.path.join(agents_root, raw, "repo")) or re.match(r"^.+-[0-9a-f]{8}$", raw):
+            return _identity_dict(raw, agents_root)
+        uni_id, leg_id = compute_agent_ids(raw, raw)
+        chosen = leg_id if (leg_id != uni_id and os.path.exists(os.path.join(agents_root, leg_id)) and not os.path.exists(os.path.join(agents_root, uni_id))) else uni_id
+        return _identity_dict(chosen, agents_root)
+
+    target = os.path.abspath(os.path.expanduser(cwd)) if cwd else os.path.abspath(HOME)
+    uni_id, leg_id = compute_agent_ids(target, os.path.basename(target) or "agent")
+    chosen = leg_id if (leg_id != uni_id and not os.path.exists(os.path.join(agents_root, uni_id)) and os.path.exists(os.path.join(agents_root, leg_id))) else uni_id
+    return _identity_dict(chosen, agents_root)
+
+
+def git_run(repo: str, args: list, timeout: int = 15, input_text: str | None = None, extra_env: dict | None = None):
+    env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    if extra_env:
+        env.update(extra_env)
+    return subprocess.run(
+        ["git", "-C", repo, "-c", "core.quotepath=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0", *args],
+        input=input_text.encode("utf-8") if input_text is not None else None,
+        capture_output=True, timeout=timeout, env=env,
+    )
+
+
+def head_sha(repo: str) -> str | None:
+    if not os.path.isdir(os.path.join(repo, ".git")):
+        return None
+    r = git_run(repo, ["rev-parse", "--verify", "-q", "HEAD"])
+    return (r.stdout.decode("utf-8", errors="replace").strip() or None) if r.returncode == 0 else None
+
+
+def git_files_at_head(repo: str, sha: str) -> list:
+    r = git_run(repo, ["ls-tree", "-r", "--name-only", "-z", sha])
+    if r.returncode != 0:
+        return []
+    return sorted(p.decode("utf-8", errors="replace") for p in r.stdout.split(b"\x00") if p and p.endswith(b".md"))
+
+
+def git_show(repo: str, sha: str, rel: str) -> str | None:
+    r = git_run(repo, ["show", f"{sha}:{rel}"])
+    return r.stdout.decode("utf-8", errors="replace") if r.returncode == 0 else None
+
+
+def git_commit_args(agent_id: str, reason: str) -> list:
+    return ["-c", "user.name=agy", "-c", f"user.email={agent_id}@omo.local", "commit", "-m", reason.strip() or "agy memory update"]
+
+
+def list_durable_identities() -> list:
+    agents_root = os.path.join(memory_root(), "agents")
+    out = []
+    if not os.path.isdir(agents_root):
+        return out
+    for name in sorted(os.listdir(agents_root)):
+        if name.startswith("."):
+            continue
+        repo = os.path.join(agents_root, name, "repo")
+        if not os.path.isdir(os.path.join(repo, ".git")):
+            continue
+        sha = head_sha(repo)
+        ls = git_run(repo, ["ls-tree", "-r", "--name-only", "-z", sha]) if sha else None
+        files = [f for f in (ls.stdout.split(b"\x00") if ls and ls.returncode == 0 else []) if f and f.endswith(b".md")]
+        out.append({"agent_id": name, "repo": repo, "head": sha[:8] if sha else None, "files": len(files)})
+    return out
+
+
+def safe_rel_path(repo: str, raw_path: str | None) -> tuple[str, str]:
+    if not raw_path or not isinstance(raw_path, str):
+        raise MemoryError("file_path must be a non-empty string")
+    raw = raw_path.strip()
+    if "\x00" in raw:
+        raise MemoryError("file_path must not contain NUL bytes")
+    norm = raw.replace("\\", "/")
+    if norm.startswith("$MEMORY_DIR/"):
+        norm = norm[len("$MEMORY_DIR/"):]
+    repo_real = os.path.realpath(repo)
+    if os.path.isabs(raw) or re.match(r"^[A-Za-z]:[/\\]", raw):
+        target_real = os.path.realpath(raw)
+        if not (target_real == repo_real or target_real.startswith(repo_real + os.sep)):
+            raise MemoryError(f"Path escapes memory repository: {raw_path}")
+        rel = os.path.relpath(target_real, repo_real).replace("\\", "/")
+    else:
+        rel = norm.lstrip("/")
+    parts = [p for p in rel.split("/") if p]
+    if not parts or any(p in (".", "..") or p.lower() == ".git" for p in parts) or rel.startswith("/") or re.match(r"^[A-Za-z]:/", rel):
+        raise MemoryError(f"Invalid memory path: {raw_path}")
+    cur = repo_real
+    for p in parts:
+        cur = os.path.join(cur, p)
+        if os.path.islink(cur):
+            raise MemoryError(f"Symlinks are not permitted inside memory repo: {'/'.join(parts)}")
+    return "/".join(parts), os.path.join(repo_real, *parts)
+
+
+def check_no_secrets(*texts: str | None) -> None:
+    for t in texts:
+        if not t:
+            continue
+        for kind, pat in SECRET_PATTERNS:
+            if pat.search(t):
+                raise MemoryError(f"Refusing to write secret-like content ({kind}) into plaintext OmO git memory. Use a dedicated secret manager for secrets instead.")
+
+
+def _pid_alive(pid) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if IS_WIN:
+        return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except (ProcessLookupError, PermissionError) as exc:
+        return isinstance(exc, PermissionError)
+    except OSError:
+        return False
+
+
+class RepoWriteLock:
+    """Cooperates with OmO's `runtime/locks/memory-write.lock`."""
+
+    def __init__(self, locks_dir: str, purpose: str = "agy-memory-write", timeout_s: float = 3.0) -> None:
+        self.locks_dir = locks_dir
+        self.lock_path = os.path.join(locks_dir, "memory-write.lock")
+        self.purpose = purpose
+        self.timeout_s = timeout_s
+        self.nonce = uuid.uuid4().hex
+        self.acquired = False
+
+    def __enter__(self) -> RepoWriteLock:
+        os.makedirs(self.locks_dir, mode=0o700, exist_ok=True)
+        deadline = time.monotonic() + self.timeout_s
+        host = os.uname().nodename if hasattr(os, "uname") else os.environ.get("COMPUTERNAME", "unknown")
+        payload = json.dumps({"pid": os.getpid(), "process_start": "agy-python", "hostname": host, "nonce": self.nonce, "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(), "purpose": self.purpose}).encode("utf-8")
+        while True:
+            try:
+                fd = os.open(self.lock_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                try:
+                    os.write(fd, payload)
+                finally:
+                    os.close(fd)
+                self.acquired = True
+                return self
+            except FileExistsError:
+                reclaimed = False
+                try:
+                    st = os.stat(self.lock_path)
+                    with open(self.lock_path, "r", encoding="utf-8", errors="replace") as f:
+                        info = json.load(f)
+                    if (info.get("hostname") == host and not _pid_alive(info.get("pid"))) or (time.time() - st.st_mtime > 120):
+                        os.remove(self.lock_path)
+                        reclaimed = True
+                except FileNotFoundError:
+                    reclaimed = True
+                except (OSError, json.JSONDecodeError) as exc:
+                    sys.stderr.write(f"memory lock probe deferred: {exc}\n")
+                if reclaimed:
+                    continue
+                if time.monotonic() >= deadline:
+                    raise MemoryError(f"Memory write lock busy ({self.lock_path}); another writer is active.")
+                time.sleep(0.05)
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if not self.acquired:
+            return
+        try:
+            with open(self.lock_path, "r", encoding="utf-8", errors="replace") as f:
+                if json.load(f).get("nonce") == self.nonce:
+                    os.remove(self.lock_path)
+        except (OSError, json.JSONDecodeError) as exc:
+            sys.stderr.write(f"memory lock release warning: {exc}\n")

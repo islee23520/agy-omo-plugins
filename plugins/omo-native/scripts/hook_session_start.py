@@ -69,12 +69,21 @@ def _build_agent_matrix_message() -> str:
     agy_desc = "usable (3P Claude quota: claude-opus-5-5-*, claude-sonnet-5-5-*)" if agy.get("usable") else f"unavailable ({agy.get('reason') or 'missing'})"
     templates = hc.get("templates")
     t_count = len(templates) if isinstance(templates, list) else 0
+    hc_default_line = ""
     if hc.get("usable"):
-        hc_desc = (
-            f"usable ({t_count} templates) — HC-NATIVE LANE MODE ACTIVE: Run Codex & Claude strictly as interactive "
-            "`hc` child lanes (`hc_launch`/`hc_wait`/`hc_send`/`hc_kill` or `omo-native_agents run`, honoring `hc templates --json` "
-            "models), NEVER `claude -p` / `codex exec`"
-        )
+        hc_disabled = os.environ.get("OMO_DISABLE_HC_LANES", "").strip() == "1"
+        if hc_disabled:
+            hc_desc = f"available ({t_count} templates) — disabled by OMO_DISABLE_HC_LANES=1 (direct CLI mode)"
+        else:
+            hc_desc = f"usable ({t_count} templates) — HC-DEFAULT ORCHESTRATION ACTIVE (NEVER `claude -p` / `codex exec`)"
+            hc_default_line = (
+                "\n[omo-native hc-default] `hc` orchestration is the ALWAYS-ON DEFAULT for every task in this session: "
+                "keep this `agy` session as Orchestrator and delegate coding, debugging, refactoring, research, review, QA, "
+                "background, and multi-machine work via interactive `hc` child lanes (`omo-native_agents` "
+                "`run`/`hc_launch`/`hc_wait`/`hc_send`/`hc_kill` + `omo-native_relay`, honoring `hc templates --json` and "
+                "`~/.omo/omo.jsonc` Astra policy). AGY-first Gemini/multimodal roles (`visual-engineering`, `writing`, "
+                "`multimodal-looker`, `image-generator`) stay on native `agy` `invoke_subagent`; native `teamwork`/`swarm`/`run_workflow` compose with `hc` lanes."
+            )
     else:
         hc_desc = "unavailable (direct CLI fallback)"
     omo_desc = f"installed ({omo.get('version')})" if omo.get("usable") else "MISSING (omo.dev required)"
@@ -106,6 +115,7 @@ def _build_agent_matrix_message() -> str:
         f"- `agy` 3P Claude fallback: {agy_desc}\n"
         f"- `hc`: {hc_desc}\n"
         "Use `omo-native_agents` (`discover`, `route`, `run`, `model_policy`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`) or `invoke_subagent` (`codex-worker`, `codex-reviewer`, `claude-worker`, `claude-architect`, `claude-reviewer`) to delegate sub-tasks automatically using the usable tools above."
+        + hc_default_line
         + policy_line
     )
 

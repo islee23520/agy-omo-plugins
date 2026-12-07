@@ -69,10 +69,12 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
     cleaned = sanitize_prompt_for_triggers(last_input)
     bare_ulw_text = strip_compound_ulw(cleaned)
     loop_cmd = _py_cmd("ulw_loop.py")
+    hc_default = bool(shutil.which("hc")) and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1"
+    hc_hint = " Default workers/reviewers via interactive `hc` child lanes (`omo-native_agents` `run`/`hc_launch`)." if hc_default else ""
     if ULW_RE.search(bare_ulw_text):
         matched.append(
             "- `ultrawork` + `agy-goal-loop`: Attach to native `/goal` + `teamwork`/`swarm`/`run_workflow` first"
-            f"{_builtin_refs('ultrawork')}, then layer `ultrawork` + `agy-goal-loop`. "
+            f"{_builtin_refs('ultrawork')}, then layer `ultrawork` + `agy-goal-loop`.{hc_hint} "
             f'Register durable Goal via `{loop_cmd} create-goals --session "{conv_id}" --brief "<task>" --when-to-stop "<observable condition>"`.'
         )
     if ULW_LOOP_RE.search(cleaned):
@@ -82,21 +84,21 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
     if ULW_PLAN_RE.search(cleaned):
         matched.append("- `ulw-plan`: Attach to native `/plan` & `/grill-me` (`ask_question` + reviewable Plan artifact) first, then layer `plan-consultant`/`plan-reviewer` (`Model=\"pro\"`) and `.omo/plans/` Boulder state.")
     if ULW_EXEC_RE.search(cleaned):
-        matched.append(f'- `ulw-execute`: Attach to native `swarm` / `run_workflow` + `Workspace="branch"|"share"`{_builtin_refs("ulw-execute")}, then layer `omo_ledger.py` Boulder tracking and `update_steps`.')
+        matched.append(f'- `ulw-execute`: Attach to native `swarm` / `run_workflow` + `Workspace="branch"|"share"`{_builtin_refs("ulw-execute")}, then layer `omo_ledger.py` Boulder tracking and `update_steps`.{hc_hint}')
     if ULW_RESEARCH_RE.search(cleaned):
-        matched.append(f'- `ulw-research`: Attach to built-in `research` + native `swarm` fan-out{_builtin_refs("ulw-research")}, then layer OmO `explore`/`librarian` + `web-reader` claim-graph verification.')
+        matched.append(f'- `ulw-research`: Attach to built-in `research` + native `swarm` fan-out{_builtin_refs("ulw-research")}, then layer OmO `explore`/`librarian` + `web-reader` claim-graph verification.{hc_hint}')
     if HYPERPLAN_RE.search(cleaned):
-        matched.append(f'- `hyperplan`: Attach cross-critique to native `swarm` board{_builtin_refs("hyperplan")} (or parallel `invoke_subagent`) + native Plan artifact, then hand off to `plan-consultant` (`Model="pro"`).')
+        matched.append(f'- `hyperplan`: Attach cross-critique to native `swarm` board{_builtin_refs("hyperplan")} (or parallel `invoke_subagent`) + native Plan artifact, then hand off to `plan-consultant` (`Model="pro"`).{hc_hint}')
     if TEAMMODE_RE.search(cleaned):
         matched.append(
             "- `teammode` (Attach Native `agy` Teamwork / Swarm + OmO): Run ON TOP OF Antigravity's native team harness"
             f"{_builtin_refs('teammode')} — "
             'dispatch native **`teamwork`** via `invoke_subagent(TypeName="teamwork", Role="Teamwork Coordinator", Prompt=...)` for multi-milestone/repo-scale adversarial teams, '
             "native **`swarm`** tool (`swarm` + shared board + `@verifier`) freely for broad parallel slices, "
-            'or parallel `invoke_subagent(..., Workspace="branch"|"share")` + auxiliary `hc` Codex/Claude lanes + ONE `gate-reviewer` for category/cross-model work.'
+            'or parallel `invoke_subagent(..., Workspace="branch"|"share")` + default interactive `hc` Codex/Claude child lanes (`omo-native_agents`) + ONE `gate-reviewer` for category/cross-model work.'
         )
     if REVIEW_WORK_RE.search(cleaned):
-        matched.append("- `review-work`: Run manual surface QA on native `/diff` & `/browser` (or `omo-bundle_bsk`) first, then spawn ONE `gate-reviewer` (`Model=\"pro\"`).")
+        matched.append(f"- `review-work`: Run manual surface QA on native `/diff` & `/browser` (or `omo-bundle_bsk`) first, then spawn ONE `gate-reviewer` (`Model=\"pro\"`).{hc_hint}")
     if VISUAL_QA_RE.search(cleaned):
         matched.append("- `visual-qa`: Attach to native `/browser` (DevTools traces/screenshots) and pair with `omo-bundle_bsk` (`focused: false`, `bsk_assist`), `omowright_run.mjs` (`connectPipe`), and `multimodal-looker`.")
     if WEB_READER_RE.search(cleaned):
@@ -109,7 +111,7 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
         matched.append("- `browser`: Attach to native `/browser` and pair with `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff) or `omowright_run.mjs` (`connectBrowserSkill`/`connectPipe`) for signed-in Chrome tabs & scripted QA.")
     if MASS_ULW_RE.search(cleaned):
         matched.append(
-            f'- `agy-dag` (`mass-ulw`): Attach to native `run_workflow`{_builtin_refs("agy-dag")} and layer `dag_store.py` `DagCache` + OmO category routing on top.'
+            f'- `agy-dag` (`mass-ulw`): Attach to native `run_workflow`{_builtin_refs("agy-dag")} and layer `dag_store.py` `DagCache` + OmO category routing on top.{hc_hint}'
         )
     if OMO_RELAY_RE.search(cleaned):
         matched.append(

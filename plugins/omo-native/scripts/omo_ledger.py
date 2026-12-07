@@ -23,6 +23,10 @@ CHECKED_RE = re.compile(r"^\s*[-*]\s*\[[xX]\]\s+", re.MULTILINE)
 BLOCKED_RE = re.compile(r"^\s*[-*]\s*\[~\]\s+", re.MULTILINE)
 
 
+class LedgerError(Exception):
+    """Raised when reading or updating an OmO ledger fails."""
+
+
 def _utc_now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -227,19 +231,15 @@ def cmd_execute_append(args):
 def main():
     parser = argparse.ArgumentParser(description="Unified .omo/ boulder & ledger CLI for Antigravity.")
     sub = parser.add_subparsers(dest="command", required=True)
-
-    p_bs = sub.add_parser("boulder-status")
-    p_bs.add_argument("--cwd", default=None)
-
-    p_bb = sub.add_parser("boulder-bind")
-    p_bb.add_argument("--work-id", required=True)
-    p_bb.add_argument("--session", required=True)
-    p_bb.add_argument("--cwd", default=None)
-
-    p_bu = sub.add_parser("boulder-unbind")
-    p_bu.add_argument("--work-id", required=True)
-    p_bu.add_argument("--session", required=True)
-    p_bu.add_argument("--cwd", default=None)
+    for cname, spec in (
+        ("boulder-status", (("--cwd", False, None),)),
+        ("boulder-bind", (("--work-id", True, None), ("--session", True, None), ("--cwd", False, None))),
+        ("boulder-unbind", (("--work-id", True, None), ("--session", True, None), ("--cwd", False, None))),
+        ("loop-sessions", (("--cwd", False, None),)),
+    ):
+        sp = sub.add_parser(cname)
+        for flag, req, default in spec:
+            sp.add_argument(flag, required=req, default=default)
 
     p_et = sub.add_parser("execute-tail")
     p_et.add_argument("--limit", type=int, default=20)
@@ -247,19 +247,10 @@ def main():
     p_et.add_argument("--cwd", default=None)
 
     p_ea = sub.add_parser("execute-append")
-    p_ea.add_argument("--event", required=True)
-    p_ea.add_argument("--plan", required=True)
-    p_ea.add_argument("--task", required=True)
-    p_ea.add_argument("--session", required=True)
-    p_ea.add_argument("--commands-json", default=None)
-    p_ea.add_argument("--artifact", default=None)
-    p_ea.add_argument("--adversarial-json", default=None)
-    p_ea.add_argument("--cleanup-json", default=None)
-    p_ea.add_argument("--extra-json", default=None)
-    p_ea.add_argument("--cwd", default=None)
-
-    p_ls = sub.add_parser("loop-sessions")
-    p_ls.add_argument("--cwd", default=None)
+    for flag in ("--event", "--plan", "--task", "--session"):
+        p_ea.add_argument(flag, required=True)
+    for flag in ("--commands-json", "--artifact", "--adversarial-json", "--cleanup-json", "--extra-json", "--cwd"):
+        p_ea.add_argument(flag, default=None)
 
     p_lt = sub.add_parser("loop-tail")
     p_lt.add_argument("--session", required=True)
@@ -267,24 +258,21 @@ def main():
     p_lt.add_argument("--cwd", default=None)
 
     args = parser.parse_args()
+    handlers = {
+        "boulder-status": cmd_boulder_status,
+        "boulder-bind": lambda a: _mutate_boulder_bind(os.path.abspath(a.cwd or os.getcwd()), a.work_id, a.session, bind=True),
+        "boulder-unbind": lambda a: _mutate_boulder_bind(os.path.abspath(a.cwd or os.getcwd()), a.work_id, a.session, bind=False),
+        "execute-tail": cmd_execute_tail,
+        "execute-append": cmd_execute_append,
+        "loop-sessions": ulw_loop.cmd_sessions,
+        "loop-tail": ulw_loop.cmd_ledger_tail,
+    }
+    handler = handlers.get(args.command)
     try:
-        if args.command == "boulder-status":
-            out, code = cmd_boulder_status(args)
-        elif args.command == "boulder-bind":
-            out, code = _mutate_boulder_bind(os.path.abspath(args.cwd or os.getcwd()), args.work_id, args.session, bind=True)
-        elif args.command == "boulder-unbind":
-            out, code = _mutate_boulder_bind(os.path.abspath(args.cwd or os.getcwd()), args.work_id, args.session, bind=False)
-        elif args.command == "execute-tail":
-            out, code = cmd_execute_tail(args)
-        elif args.command == "execute-append":
-            out, code = cmd_execute_append(args)
-        elif args.command == "loop-sessions":
-            out, code = ulw_loop.cmd_sessions(args)
-        elif args.command == "loop-tail":
-            out, code = ulw_loop.cmd_ledger_tail(args)
-        else:
-            raise ValueError(f"Unknown command: {args.command}")
-    except Exception as exc:
+        if handler is None:
+            raise LedgerError(f"Unknown command: {args.command}")
+        out, code = handler(args)
+    except (LedgerError, OSError, json.JSONDecodeError, ValueError) as exc:
         out = {"ok": False, "operation": args.command, "error": {"code": "OMO_LEDGER_EXCEPTION", "message": str(exc)}}
         code = 1
     print(json.dumps(out, ensure_ascii=False))

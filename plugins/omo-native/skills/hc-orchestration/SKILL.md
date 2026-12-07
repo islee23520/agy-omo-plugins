@@ -11,9 +11,9 @@ description: >-
 
 Use this skill whenever launching persistent interactive lanes via `hc`, orchestrating Codex (`codex --no-daemon`) and Claude Code (`claude`) workers/reviewers from Antigravity, or operating across the `hc` fleet.
 
-## 1. Core Policy: `agy` = Orchestrator, `hc` = Interactive Child Lanes for Codex & Claude
+## 1. Core Policy: Always-On `hc` Default Orchestration (`agy` Orchestrator + `hc` Child Lanes)
 
-- **`hc`-Detected Default (NEVER `-p` / `codex exec`)**: Whenever `hc` is installed (`hc --skill`), Codex (`codex --no-daemon`) and Claude Code MUST run interactively inside `hc run --bg` child lanes using the host's live `hc templates --json` model configurations (`omo-native_agents` `run` / `hc_launch` + `hc_wait` / `hc_send` / `hc_kill`). Direct `codex exec` / `claude -p` is allowed only on hosts lacking `hc`.
+- **Always-On `hc` Default Option**: Whenever `hc` is installed (`hc_orchestration_default: true` / `hc_lane_mode: true`), **`hc` orchestration is the default execution mode for EVERY delegated task** (coding, debugging, refactoring, research, plan/code/gate review, QA, background tasks, and cross-machine work) via `omo-native_agents` (`run`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`) and `omo-native_relay` — **NEVER** `-p` or one-shot `codex exec`. Keep AGY-first Gemini/multimodal roles (`visual-engineering`, `writing`, `multimodal-looker`, `image-generator`) on native `agy` `invoke_subagent`. Direct `codex exec` / `claude -p` runs only on hosts lacking `hc` or when `OMO_DISABLE_HC_LANES=1`.
 - **Default rule**: Do **NOT** launch `agy-orch` or `agy-neon` under `hc` for coding, research, or review sub-tasks. Every subordinate `hc` lane must be **Codex** or **Claude Code** (`external_agents.py` / `hc_lanes.py` enforces this guardrail).
 - **Multi-lane `agy` exception**: Only launch `agy-orch` / `agy-neon` when an independent epic, separate repository, or isolated multi-turn workflow genuinely requires its own top-level **Orchestrator** (`allowAgyOrchestrator=true` + `orchestratorReason`). Even then, that `agy` lane delegates its own child tasks to Codex/Claude.
 

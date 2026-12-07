@@ -3,13 +3,13 @@ name: cross-agent
 description: "Auxiliary Codex, Claude Code, and remote/local `hc` orchestration inside `omo-native` (`ulw`, `agy-dag`, `ulw-execute`, `review-work`). Keeps `Orchestrator (Neon)` + selective `Carbon` frontier and native `agy` subagents primary, while routing auxiliary cross-model/remote tasks via OmO 5.1.99 category matching."
 ---
 
-# cross-agent — Auxiliary Multi-Harness Orchestration (`codex` / `claude` / `hc`)
+# cross-agent — Always-On `hc` Multi-Harness Orchestration (`codex` / `claude` / `hc`)
 
-`omo-native` uses **Antigravity (`agy` — `Orchestrator (Neon)` default + selective `Carbon` frontier escalation + native subagents)** as the **primary** environment, and provides `codex`, `claude`, and `hc` as **auxiliary specialists** for orthogonal cross-model gate reviews, remote machine execution, long-lived background terminals, and quota offloading. (Pass `harness="agy"` to `omo-native_agents run` to allocate `gemini-4-carbon-high` on frontier categories directly on `agy`.)
+`omo-native` keeps **Antigravity (`agy` — `Orchestrator (Neon)` default + selective `Carbon` frontier escalation)** as the **top-level Orchestrator** (and runs AGY-first Gemini/multimodal roles natively via `invoke_subagent`), while defaulting **all other delegated coding, debugging, research, review, QA, and multi-machine tasks** to persistent interactive `hc` child lanes (`codex` / `claude` via `omo-native_agents` and `omo-native_relay`). (Pass `harness="agy"` to `omo-native_agents run` to allocate `gemini-4-carbon-high` on frontier categories directly on `agy`.)
 
-## 1. AGY-First & `hc`-Native Child-Lane Guardrail
+## 1. Always-On `hc` Default & Child-Lane Guardrail
 
-- **`hc`-First Interactive Child Lanes (CRITICAL)**: Whenever `hc` (`herdr-core`) is installed on the host (`hc_lane_mode: true` via `omo-native_agents discover`), Codex (`codex --no-daemon`) and Claude Code **MUST** run interactively as `hc` child lanes (`hc run --bg` using the host's `hc templates --json` model configs, via `omo-native_agents` `run`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`) — **NEVER** `-p` or `codex exec` print mode! Direct `codex exec` / `claude -p` runs only on hosts where `hc` is not installed.
+- **Always-On `hc`-First Interactive Child Lanes (CRITICAL)**: Whenever `hc` (`herdr-core`) is installed on the host (`hc_orchestration_default: true` / `hc_lane_mode: true` via `omo-native_agents discover`), `hc` orchestration is the **default option** for delegated Codex and Claude Code work — running interactively as `hc` child lanes (`hc run --bg` using the host's `hc templates --json` model configs, via `omo-native_agents` `run`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`) and **NEVER** `-p` or `codex exec` print mode! Direct `codex exec` / `claude -p` runs only on hosts where `hc` is not installed or when `OMO_DISABLE_HC_LANES=1`.
 - **Cross-fallback (`fallback="cross"`, default)**: When `codex` is absent on a host (e.g. a Claude-only host), `external_agents.py` falls back across harnesses (`codex -> claude`). When **`claude` CLI is unavailable** (missing binary OR runtime rate-limit/quota/auth/service failure), `external_agents.py` automatically falls back to **`agy` on Antigravity's 3P Claude quota** (`claude-opus-5-5-*` / `claude-sonnet-5-5-*`) — never silently falling back to Gemini quota.
 - **`agy` under `hc` gated**: `hc_launch` blocks `agy-orch` / `agy-neon` unless `allowAgyOrchestrator=true` and a concrete `orchestratorReason` are supplied for an independent multi-lane Orchestrator (separate epic/repo/worktree).
 

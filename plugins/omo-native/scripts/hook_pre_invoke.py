@@ -24,6 +24,7 @@ import omo_memory_bridge as mem_bridge  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
 import prompt_router  # noqa: E402
 import skill_resolver  # noqa: E402
+from harness_probe import find_binary  # noqa: E402
 
 RELOAD_RE: Final[re.Pattern[str]] = re.compile(r"^\s*/reload(?:\s+(.*))?$", re.IGNORECASE)
 RawVal = Union[str, int, bool, List[str], Dict[str, str]]
@@ -183,6 +184,11 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
         state_msg = resume.render_compaction_resume_message(snapshot, conv_id, resume_reason)
         if state_msg:
             messages.append(state_msg)
+    if resume_reason in ("compaction", "session-resume") and find_binary("hc") and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1":
+        messages.append(
+            "[omo-native hc-default] Always-on `hc` orchestration remains active: delegate coding/debug/research/review/QA "
+            "work via `omo-native_agents` (`run`/`hc_launch`/`hc_wait`/`hc_send`/`hc_kill`) & `omo-native_relay` (NEVER `-p`/`codex exec`)."
+        )
     if initial_steps is not None and initial_steps != prev_steps:
         state["lastInitialNumSteps"] = initial_steps
 

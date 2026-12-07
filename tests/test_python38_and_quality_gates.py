@@ -120,7 +120,8 @@ def test_all_plugin_python_files_parse_under_python_38_floor() -> None:
 def test_v240_modules_pass_no_excuse_checker_with_zero_violations() -> None:
     if NO_EXCUSE_CHECKER is None or not NO_EXCUSE_CHECKER.is_file():
         pytest.fail("check-no-excuse-rules.py could not be located in OMO_AI_ROOT or installed plugin.")
-    targets = [str(REPO_ROOT / rel) for rel in V240_PYTHON_FILES]
+    targets = [str(p) for p in _all_plugin_scripts()]
+    assert targets
     proc = subprocess.run(
         [sys.executable, str(NO_EXCUSE_CHECKER), *targets],
         capture_output=True,
@@ -134,7 +135,7 @@ def test_repo_plugins_pass_agy_strict_validate_when_installed() -> None:
     agy_bin = shutil.which("agy")
     if not agy_bin:
         return
-    for pname in ("omo-bundle",):
+    for pname in ("omo-native", "omo-bundle"):
         proc = subprocess.run(
             [agy_bin, "plugin", "validate", str(REPO_ROOT / "plugins" / pname), "--strict", "--json"],
             capture_output=True,

@@ -23,6 +23,9 @@ READ_ONLY_SUBAGENTS: Final[frozenset[str]] = frozenset({
     "plan-consultant",
     "plan-reviewer",
 })
+READ_ONLY_ROLES: Final[frozenset[str]] = frozenset({"reviewer", "architect", "researcher"})
+READ_ONLY_HC_TEMPLATES: Final[frozenset[str]] = frozenset({"codex-reviewer", "claude-reviewer", "claude-architect"})
+MUTATING_AGENT_MCP_TOOLS: Final[frozenset[str]] = frozenset({"run", "hc_launch", "hc_wait", "hc_send"})
 TRANSCRIPT_TAIL_BYTES: Final[int] = 262144
 CODE_IRRELEVANT_EXTS: Final[Tuple[str, ...]] = (".md", ".txt", ".log", ".jsonl", ".csv")
 
@@ -59,6 +62,13 @@ def payload_to_tool_input(payload: PayloadMap) -> HookToolInput:
     tc = payload.get("toolCall")
     tool_name = str(tc.get("name") or "") if isinstance(tc, dict) else ""
     raw_args = tc.get("args") if isinstance(tc, dict) and isinstance(tc.get("args"), dict) else {}
+    flat_args: ToolArgsMap = dict(raw_args)
+    if tool_name == "call_mcp_tool" and isinstance(raw_args.get("Arguments"), dict):
+        nested = raw_args.get("Arguments")
+        for key in ("category", "role", "template"):
+            val = nested.get(key)
+            if val is not None:
+                flat_args[f"mcp_{key}"] = str(val)
     ws = payload.get("workspacePaths")
     first_ws = str(ws[0]) if isinstance(ws, list) and ws else ""
     cwd = str(payload.get("cwd") or first_ws or os.getcwd())
@@ -70,7 +80,7 @@ def payload_to_tool_input(payload: PayloadMap) -> HookToolInput:
     return parse_hook_tool_input(
         str(payload.get("conversationId") or "default"),
         tool_name,
-        raw_args,
+        flat_args,
         (cwd, transcript, artifact_dir, error, step_idx),
     )
 
@@ -185,6 +195,33 @@ def check_git_commit_attribution(cmd: str) -> Optional[GuardDecision]:
     }
 
 
+def _is_mutating_agent_tool(inp: HookToolInput) -> bool:
+    tool = inp.tool_name
+    if tool in ("invoke_subagent", "run_workflow"):
+        agent_name = (inp.args.get("TypeName") or inp.args.get("category") or "").strip().lower()
+        return agent_name not in READ_ONLY_SUBAGENTS
+    prefix = ""
+    if tool in (
+        "mcp_omo-native_agents_run",
+        "mcp_omo-native_agents_hc_launch",
+        "mcp_omo-native_agents_hc_wait",
+        "mcp_omo-native_agents_hc_send",
+    ):
+        prefix = ""
+    elif tool == "call_mcp_tool":
+        if (inp.args.get("ServerName") or "").strip() != "omo-native_agents":
+            return False
+        if (inp.args.get("ToolName") or "").strip() not in MUTATING_AGENT_MCP_TOOLS:
+            return False
+        prefix = "mcp_"
+    else:
+        return False
+    role = (inp.args.get(f"{prefix}role") or "").strip().lower()
+    cat = (inp.args.get(f"{prefix}category") or "").strip().lower()
+    tmpl = (inp.args.get(f"{prefix}template") or "").strip().lower()
+    return role not in READ_ONLY_ROLES and cat not in READ_ONLY_SUBAGENTS and tmpl not in READ_ONLY_HC_TEMPLATES
+
+
 def process_post_tool(inp: HookToolInput) -> None:
     """Process `PostToolUse` guardrails and receipt recording (strictly `{}` output)."""
     tool = inp.tool_name
@@ -207,11 +244,8 @@ def process_post_tool(inp: HookToolInput) -> None:
             )
         return
 
-    if tool in ("invoke_subagent", "run_workflow", "mcp_omo-native_agents_run"):
+    if _is_mutating_agent_tool(inp):
         if inp.error:
-            return
-        agent_name = (inp.args.get("TypeName") or inp.args.get("category") or "").strip().lower()
-        if agent_name in READ_ONLY_SUBAGENTS:
             return
         hook_state.queue_advisory(
             inp.conv_id,

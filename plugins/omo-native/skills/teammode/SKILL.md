@@ -29,8 +29,8 @@ Run `teammode` / `팀모드` / `team_create` directly on **Antigravity's native 
 3. **Dependency-ordered staged/diamond DAGs (Native `run_workflow` + `DagCache`)**:
    - When downstream tasks depend on upstream outputs, use native `run_workflow` + `dag_store.py` (`agy-dag` skill).
 
-4. **Scoped OmO category-specialized or cross-harness (`codex`/`claude`/`hc`) teams**:
-   - Complement native `teamwork`/`swarm` with parallel `invoke_subagent(TypeName="<category-or-specialist>", Workspace="branch"|"share")` and/or auxiliary `omo-native_agents` (`run` / `hc_launch` for interactive `codex-*` / `claude-*` `hc` lanes), followed by ONE independent `gate-reviewer` (or `codex-reviewer` / `claude-reviewer`).
+4. **Scoped OmO category-specialized or default `hc` cross-harness (`codex`/`claude`/`hc`) teams**:
+   - Complement native `teamwork`/`swarm` with default interactive `hc` Codex/Claude child lanes via `omo-native_agents` (`run` / `hc_launch`) — and parallel `invoke_subagent(TypeName="<category-or-specialist>", Workspace="branch"|"share")` for AGY-first roles — followed by ONE independent `gate-reviewer` (or `codex-reviewer` / `claude-reviewer` `hc` lane).
 
 ## 2. OmO Cognitive Tiering for Specialist Roles
 - **Default Orchestrator**: Native `agy` on **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`) — escalate `--carbon` only for frontier planning sessions.

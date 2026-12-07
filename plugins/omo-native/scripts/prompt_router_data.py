@@ -104,7 +104,7 @@ VISUALIZE_RE: Final[re.Pattern[str]] = re.compile(
     rf"{BL}(?:visualize|show_html_page|desktop_html_preview){BR}", re.IGNORECASE
 )
 CROSS_AGENT_RE: Final[re.Pattern[str]] = re.compile(
-    rf"(?:{BL}(?:cross[\s_-]*agent|codex-worker|codex-reviewer|claude-worker|claude-architect|claude-reviewer|codex|claude){BR}"
+    rf"(?:{BL}(?:cross[\s_-]*agent|hc[\s_-]*orchestration|herdr[\s_-]*core|doriterm|codex-worker|codex-reviewer|claude-worker|claude-architect|claude-reviewer|codex|claude){BR}"
     rf"|{BL}(?:코덱스|클로드){BR})",
     re.IGNORECASE,
 )
@@ -112,7 +112,7 @@ CROSS_AGENT_RE: Final[re.Pattern[str]] = re.compile(
 SLASH_CMD_RE: Final[re.Pattern[str]] = re.compile(r"^\s*/(?:skill:)?([a-z][a-z0-9-]{1,40})(?:\s+(.*))?$", re.IGNORECASE)
 
 HIGHLIGHT_SLASH: Final[frozenset[str]] = frozenset({
-    "dream", "reflect", "facts", "kibitzer", "palace", "memory", "people", "agreements", "side-panel-diff", "dag", "doctor", "remote", "team",
+    "dream", "reflect", "facts", "kibitzer", "palace", "memory", "people", "agreements", "side-panel-diff", "dag", "doctor", "remote", "hc", "team",
     "teamwork", "swarm", "boost", "goal", "plan", "grill-me",
 })
 KEYWORD_TTL_SECONDS: Final[int] = 1800
@@ -146,6 +146,7 @@ SLASH_COMMAND_ROUTES: Final[dict[str, str]] = {
     "task-kill": "Terminate background tasks/subagents via `manage_task(Action='kill', ...)` or `manage_subagents(Action='kill', ...)`.",
     "dag": f"Inspect or run dependency DAGs via native `run_workflow` + `{py_cmd('dag_store.py')}` (`agy-dag` skill).",
     "computer": "Drive desktop automation/capture via `omo-native_computer` MCP (`computer-use` skill; stop path is user-only).",
+    "hc": "Default interactive `hc` orchestration: call `omo-native_agents` (`discover`, `route`, `run`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`) or `omo-native_relay` (`relay_list_machines`, `relay_shell`, `relay_fanout`) — see `hc-orchestration` skill.",
     "remote": "List/run across connected `hc` fleet machines via `omo-native_relay` MCP (`relay_list_machines`, `relay_shell`, `relay_fanout`).",
     "palace": f"Render self-contained HTML Memory Palace via `{py_cmd('palace_diff_render.py', '--mode palace --open')}` (uses `omo-native_visualize` lint/open).",
     "side-panel-diff": f"Complement native CLI `/diff` with a self-contained HTML diff viewer via `{py_cmd('palace_diff_render.py', '--mode diff --open')}` (uses `omo-native_visualize` lint/open).",

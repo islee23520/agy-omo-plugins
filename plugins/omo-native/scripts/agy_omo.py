@@ -56,13 +56,14 @@ def _print_banner(harnesses: dict[str, dict[str, object]], update_info: dict[str
     sol = codex_models.get("sol") if isinstance(codex_models, dict) else None
     templates = hc.get("templates")
     hc_count = len(templates) if isinstance(templates, list) else 0
+    hc_state = f"{hc_count}(opt-out)" if os.environ.get("OMO_DISABLE_HC_LANES", "").strip() == "1" else f"{hc_count}(default)"
 
     parts = [
         f"omo.dev={omo.get('version') if omo.get('usable') else 'MISSING'}",
         f"codex={(sol or 'ready') if codex.get('usable') else 'off'}",
         f"claude={'ready' if claude.get('usable') else claude.get('reason', 'off')}",
         f"agy3p={'ready' if agy.get('usable') else 'off'}",
-        f"hc={hc_count if hc.get('usable') else 'off'}",
+        f"hc={hc_state if hc.get('usable') else 'off'}",
     ]
     sys.stderr.write("[agy-omo] " + " | ".join(parts) + "\n")
     if update_info and update_info.get("update_available"):
@@ -148,7 +149,7 @@ def cmd_config(target: str = "status", value: str | None = None, fleet: bool = F
 
 def cmd_status() -> int:
     """Print `omo-ai` sync state, local agent readiness, model policy, and OmO routing."""
-    out = {"omo_sync": omo_sync.run_check(offline=False), "harnesses": ea.probe_harnesses(live_check=False), "model_policy": mp.get_astra_policy(), "routing": ea.routing_table()}
+    out = {"omo_sync": omo_sync.run_check(offline=False), "harnesses": ea.probe_harnesses(live_check=False), "hc_orchestration": ea.hc_lanes.hc_orchestration_status(ea.find_binary("hc")), "model_policy": mp.get_astra_policy(), "routing": ea.routing_table()}
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return 0
 

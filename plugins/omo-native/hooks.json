@@ -25,7 +25,7 @@
   "omo-native-post-tool": {
     "PostToolUse": [
       {
-        "matcher": "run_command|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|invoke_subagent|run_workflow|mcp_omo-native_agents_run|update_steps",
+        "matcher": "run_command|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|invoke_subagent|run_workflow|mcp_omo-native_agents_run|mcp_omo-native_agents_hc_launch|mcp_omo-native_agents_hc_wait|mcp_omo-native_agents_hc_send|call_mcp_tool|update_steps",
         "hooks": [
           {
             "type": "command",

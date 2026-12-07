@@ -13,6 +13,10 @@ import re
 import sys
 
 
+class DagStoreError(Exception):
+    """Raised when a DAG cache or library operation fails."""
+
+
 def _utc_now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
@@ -60,8 +64,8 @@ class DagCache:
                     if self.name and not data.get("name"):
                         data["name"] = self.name
                     return data
-            except Exception:
-                pass
+            except (OSError, json.JSONDecodeError) as exc:
+                sys.stderr.write(f"dag_store cache init fallback ({self.path}): {exc}\n")
         now = _utc_now()
         data = {
             "key": self.key,
@@ -79,8 +83,8 @@ class DagCache:
                 data = _read_json(self.path)
                 if isinstance(data, dict) and isinstance(data.get("nodes"), dict):
                     self._data = data
-            except Exception:
-                pass
+            except (OSError, json.JSONDecodeError) as exc:
+                sys.stderr.write(f"dag_store cache reload skipped ({self.path}): {exc}\n")
 
     def _save(self):
         self._data["updated_at"] = _utc_now()
@@ -195,7 +199,7 @@ def cmd_list(args):
             if fname.endswith(".json"):
                 try:
                     items.append(_read_json(os.path.join(lib, fname)))
-                except Exception:
+                except (OSError, json.JSONDecodeError):
                     continue
     return {"library_dir": lib, "dags": items}
 
@@ -214,33 +218,38 @@ def cmd_show(args):
     return meta
 
 
+def _cmd_node_check(args):
+    cache = DagCache(args.key, cwd=args.cwd)
+    hit, res = cache.get(args.id, args.fingerprint)
+    return {"hit": hit, "id": args.id, "fingerprint": args.fingerprint, "result": res}
+
+
+def _cmd_node_set(args):
+    cache = DagCache(args.key, cwd=args.cwd)
+    entry = cache.set(args.id, args.fingerprint, json.loads(args.result_json), status=args.status, error=args.error)
+    return {"id": args.id, "entry": entry}
+
+
+def _cmd_invalidate(args):
+    cache = DagCache(args.key, cwd=args.cwd)
+    nodes = [n.strip() for n in args.nodes.split(",") if n.strip()] if args.nodes else None
+    return {"removed": cache.invalidate(node_ids=nodes, failed_only=args.failed_only), "summary": cache.summary()}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Native agy DAG cache and library CLI.")
     sub = parser.add_subparsers(dest="command", required=True)
-
-    p_save = sub.add_parser("save")
-    p_save.add_argument("--name", required=True)
-    p_save.add_argument("--script", required=True)
-    p_save.add_argument("--description", default="")
-    p_save.add_argument("--cwd", default=None)
-
-    p_list = sub.add_parser("list")
-    p_list.add_argument("--cwd", default=None)
-
-    p_show = sub.add_parser("show")
-    p_show.add_argument("--name", required=True)
-    p_show.add_argument("--cwd", default=None)
-
-    p_init = sub.add_parser("run-init")
-    p_init.add_argument("--key", required=True)
-    p_init.add_argument("--name", default=None)
-    p_init.add_argument("--cwd", default=None)
-
-    p_chk = sub.add_parser("node-check")
-    p_chk.add_argument("--key", required=True)
-    p_chk.add_argument("--id", required=True)
-    p_chk.add_argument("--fingerprint", required=True)
-    p_chk.add_argument("--cwd", default=None)
+    for cname, spec in (
+        ("save", (("--name", True, None), ("--script", True, None), ("--description", False, ""), ("--cwd", False, None))),
+        ("list", (("--cwd", False, None),)),
+        ("show", (("--name", True, None), ("--cwd", False, None))),
+        ("run-init", (("--key", True, None), ("--name", False, None), ("--cwd", False, None))),
+        ("node-check", (("--key", True, None), ("--id", True, None), ("--fingerprint", True, None), ("--cwd", False, None))),
+        ("status", (("--key", True, None), ("--cwd", False, None))),
+    ):
+        sp = sub.add_parser(cname)
+        for flag, req, default in spec:
+            sp.add_argument(flag, required=req, default=default)
 
     p_set = sub.add_parser("node-set")
     p_set.add_argument("--key", required=True)
@@ -257,43 +266,24 @@ def main():
     p_inv.add_argument("--failed-only", action="store_true")
     p_inv.add_argument("--cwd", default=None)
 
-    p_st = sub.add_parser("status")
-    p_st.add_argument("--key", required=True)
-    p_st.add_argument("--cwd", default=None)
-
     args = parser.parse_args()
+    handlers = {
+        "save": cmd_save,
+        "list": cmd_list,
+        "show": cmd_show,
+        "run-init": lambda a: DagCache(a.key, cwd=a.cwd, name=a.name).summary(),
+        "node-check": _cmd_node_check,
+        "node-set": _cmd_node_set,
+        "invalidate": _cmd_invalidate,
+        "status": lambda a: DagCache(a.key, cwd=a.cwd).summary(),
+    }
+    handler = handlers.get(args.command)
     try:
-        if args.command == "save":
-            out = cmd_save(args)
-        elif args.command == "list":
-            out = cmd_list(args)
-        elif args.command == "show":
-            out = cmd_show(args)
-        elif args.command == "run-init":
-            cache = DagCache(args.key, cwd=args.cwd, name=args.name)
-            out = cache.summary()
-        elif args.command == "node-check":
-            cache = DagCache(args.key, cwd=args.cwd)
-            hit, res = cache.get(args.id, args.fingerprint)
-            out = {"hit": hit, "id": args.id, "fingerprint": args.fingerprint, "result": res}
-        elif args.command == "node-set":
-            cache = DagCache(args.key, cwd=args.cwd)
-            parsed_result = json.loads(args.result_json)
-            entry = cache.set(args.id, args.fingerprint, parsed_result, status=args.status, error=args.error)
-            out = {"id": args.id, "entry": entry}
-        elif args.command == "invalidate":
-            cache = DagCache(args.key, cwd=args.cwd)
-            nodes = [n.strip() for n in args.nodes.split(",") if n.strip()] if args.nodes else None
-            removed = cache.invalidate(node_ids=nodes, failed_only=args.failed_only)
-            out = {"removed": removed, "summary": cache.summary()}
-        elif args.command == "status":
-            cache = DagCache(args.key, cwd=args.cwd)
-            out = cache.summary()
-        else:
-            raise ValueError(f"Unknown command: {args.command}")
-        print(json.dumps(out, ensure_ascii=False))
+        if handler is None:
+            raise DagStoreError(f"Unknown command: {args.command}")
+        print(json.dumps(handler(args), ensure_ascii=False))
         return 0
-    except Exception as exc:
+    except (DagStoreError, OSError, json.JSONDecodeError, ValueError) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
 

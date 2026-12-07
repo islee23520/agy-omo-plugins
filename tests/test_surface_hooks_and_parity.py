@@ -117,6 +117,22 @@ def test_post_tool_plan_validator_and_subagent_guard(
     assert len([m for m in msgs if "subagent-guard" in m]) == 1
     assert not any("explore" in m for m in msgs)
 
+    # Lazy call_mcp_tool invocations of omo-native_agents respect read-only vs mutating roles
+    assert hook_post_tool.handle_post_tool(json.dumps({
+        "conversationId": "c-mcp-guard",
+        "cwd": str(tmp_path),
+        "toolCall": {"name": "call_mcp_tool", "args": {"ServerName": "omo-native_agents", "ToolName": "hc_launch", "Arguments": {"template": "codex-reviewer"}}},
+    })) == {}
+    assert hook_state.drain_advisories("c-mcp-guard") == []
+
+    assert hook_post_tool.handle_post_tool(json.dumps({
+        "conversationId": "c-mcp-guard",
+        "cwd": str(tmp_path),
+        "toolCall": {"name": "call_mcp_tool", "args": {"ServerName": "omo-native_agents", "ToolName": "run", "Arguments": {"category": "deep-low", "role": "implementer"}}},
+    })) == {}
+    mcp_msgs = hook_state.drain_advisories("c-mcp-guard")
+    assert len(mcp_msgs) == 1 and "subagent-guard" in mcp_msgs[0]
+
 
 def test_claim_receipt_catches_unverified_and_stale_after_edit_once_per_turn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -175,9 +191,18 @@ def test_init_deep_advisor_prompt_router_and_skill_resolver_tos_and_compaction(
     assert adv is not None and "/init-deep" in adv
     assert init_deep_advisor.should_advise([str(repo)]) is None
 
-    for cmd in ("/memory", "/palace", "/side-panel-diff", "/tasks", "/remote", "/computer", "/doctor", "/dag"):
+    for cmd in ("/memory", "/palace", "/side-panel-diff", "/tasks", "/remote", "/computer", "/doctor", "/dag", "/hc"):
         routed = prompt_router.route_prompt(cmd, "c-route")
         assert routed is not None and cmd in routed
+
+    nat_hc = tmp_path / "native-hc-skills"
+    (nat_hc / "hc-orchestration").mkdir(parents=True)
+    (nat_hc / "hc-orchestration" / "SKILL.md").write_text("# hc-orchestration\nUse hc.\n", encoding="utf-8")
+    monkeypatch.setattr(skill_resolver, "NATIVE_SKILLS_DIR", str(nat_hc))
+    hc_msg, hc_mounted = skill_resolver.resolve_skill_mounts(
+        skill_resolver.MountRequest("Use $hc for this task", [str(repo)], {}, False)
+    )
+    assert hc_msg is not None and "hc-orchestration" in hc_mounted
 
     # Redirect both aliases before filesystem lookup, even if upstream content remains on disk.
     bundle_skills = tmp_path / "bundle-skills"

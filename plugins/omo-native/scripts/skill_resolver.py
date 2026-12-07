@@ -56,11 +56,15 @@ SKILL_ALIASES: Final[Dict[str, str]] = {
     "omo-relay": "omo-relay-native",
     "omorelay": "omo-relay-native",
     "bunshin": "omo-relay-native",
+    "hc": "hc-orchestration",
+    "herdr": "hc-orchestration",
+    "herdr-core": "hc-orchestration",
+    "doriterm": "hc-orchestration",
 }
 
 OMO_COMPAT_DELTA: Final[str] = (
     "[OmO -> Antigravity Native Harness Enhancement]\n"
-    "- `task(...)` -> `invoke_subagent(...)` or `omo-native_agents` (`run`); `team_create` -> native `teamwork` (`invoke_subagent(TypeName=\"teamwork\")`), native `swarm` board, or parallel `invoke_subagent(..., Workspace=\"branch\"|\"share\")`\n"
+    "- `task(...)` -> default to interactive `hc` child lanes via `omo-native_agents` (`run`/`hc_launch`) whenever `hc` is installed (keep AGY-first Gemini/multimodal roles on `invoke_subagent`); `team_create` -> native `teamwork` (`invoke_subagent(TypeName=\"teamwork\")`), native `swarm` board, or parallel `invoke_subagent(..., Workspace=\"branch\"|\"share\")` + `hc` lanes\n"
     "- `todo` -> `update_steps`; `ask_user_question` -> `ask_question` (`/grill-me`); `tool.monitor` -> `manage_task`/`schedule`/`automation`; `eval` -> `run_command`/`run_workflow`\n"
     "- `ulw-loop` -> complements native `/goal` via `ulw_loop.py`; `omo-relay` -> `omo-native_relay`; `visualize` -> native `generative_ui` (App) + `omo-native_visualize` (CLI/offline)\n"
     "- `browser` -> native `/browser` + `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff)"

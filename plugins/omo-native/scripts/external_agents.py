@@ -37,7 +37,7 @@ from harness_probe import (  # noqa: E402
     _probe_version, clear_cooldown, find_binary, get_active_cooldown, list_hc_templates,
     load_codex_cached_models, probe_harnesses, record_harness_cooldown, resolve_codex_model,
 )
-from hc_lanes import AGY_ORCHESTRATOR_TEMPLATES, _probe_remote_machines, _run_remote, hc_launch, hc_status  # noqa: E402
+from hc_lanes import AGY_ORCHESTRATOR_TEMPLATES, _probe_remote_machines, _run_remote, hc_launch, hc_orchestration_status, hc_status  # noqa: E402
 
 VALID_EXEC_MODES = frozenset({"auto", "hc", "direct"})
 
@@ -46,22 +46,25 @@ __all__ = [
     "HOME", "IS_WIN", "READINESS_CACHE_PATH", "READ_ONLY_ROLES", "ROLE_DEFAULT_ROUTING", "VALID_EXEC_MODES",
     "VALID_FALLBACKS", "VALID_HARNESSES", "VALID_ROLES", "_is_claude_unavailable", "agent_cache",
     "agent_routing", "clear_cooldown", "discover", "find_binary", "get_active_cooldown", "harness_probe",
-    "hc_lane_runner", "hc_lanes", "hc_launch", "hc_status", "list_hc_templates", "load_codex_cached_models",
-    "main", "probe_harnesses", "record_harness_cooldown", "resolve_agy_claude_model", "resolve_codex_model",
-    "resolve_route", "routing_table", "run_agent",
+    "hc_lane_runner", "hc_lanes", "hc_launch", "hc_orchestration_status", "hc_status", "list_hc_templates",
+    "load_codex_cached_models", "main", "probe_harnesses", "record_harness_cooldown",
+    "resolve_agy_claude_model", "resolve_codex_model", "resolve_route", "routing_table", "run_agent",
 ]
 
 
 def discover(include_remote: bool = False) -> dict[str, object]:  # noqa: OBJECT_OK
     """Discover local (and optionally remote `hc`) coding harnesses, templates, and routing."""
-    local: dict[str, dict[str, object]] = {}  # noqa: OBJECT_OK
-    for name in ("codex", "claude", "agy", "hc", "omo"):
-        path = find_binary(name)
-        local[name] = {"available": bool(path), "path": path, "version": _probe_version(path) if path else None}
+    local: dict[str, dict[str, object]] = {  # noqa: OBJECT_OK
+        n: {"available": bool(p), "path": p, "version": _probe_version(p) if p else None}
+        for n in ("codex", "claude", "agy", "hc", "omo")
+        for p in (find_binary(n),)
+    }
     hc_path = local["hc"]["path"]
+    hc_orch = hc_orchestration_status(hc_path if isinstance(hc_path, str) else None)
     out: dict[str, object] = {  # noqa: OBJECT_OK
         "ok": True, "local": local, "readiness": probe_harnesses(live_check=False),
         "hc_lane_mode": bool(local["hc"]["available"]),
+        "hc_orchestration_default": hc_orch["enabled"], "hc_orchestration_mode": hc_orch["mode"],
         "hc_templates": list_hc_templates(),
         "hc_template_details": hc_lane_runner.hc_templates_catalog(hc_path if isinstance(hc_path, str) else None),
         "codex_cached_models": load_codex_cached_models(),
@@ -85,15 +88,8 @@ def _run_codex(bin_path: str, work_dir: str, prompt: str, read_only: bool, unsaf
             mode_flags = ["--sandbox", "read-only"] if read_only else (["--dangerously-bypass-approvals-and-sandbox"] if unsafe else ["--sandbox", "workspace-write"])
             cmd = [bin_path, "exec", "--skip-git-repo-check", "--json", "-o", raw_path, "-C", work_dir, *mode_flags, *(["-m", model] if model else []), *(["-c", f'model_reasoning_effort="{effort}"'] if effort else []), "-"]
         proc = subprocess.run(
-            cmd,
-            input=prompt,
-            cwd=work_dir,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=int(timeout_seconds),
-            env=env,
+            cmd, input=prompt, cwd=work_dir, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=int(timeout_seconds), env=env,
         )
         sid, jsonl_msg = _parse_codex_jsonl(proc.stdout)
         file_msg = last_msg_file.read_text(encoding="utf-8", errors="ignore").strip() if (last_msg_file and last_msg_file.is_file()) else ""

@@ -40,6 +40,9 @@ LEGACY_BUNDLE_DUPES: Final[List[str]] = [
     "scripts/ulw_loop.py",
     "scripts/doctor.py",
     "scripts/deploy_hc_fleet.py",
+    "scripts/hook_session.py",
+    "scripts/hook_pre_tool.py",
+    "scripts/hook_post_tool.py",
 ]
 
 

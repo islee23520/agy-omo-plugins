@@ -199,10 +199,13 @@ def main() -> int:
 
     probed = _probe_omo_modules(scripts_dir, agents_dir)
     ext_harnesses: Optional[str] = None
+    hc_orch: Dict[str, object] = {"enabled": False, "mode": "direct-fallback"}  # noqa: OBJECT_OK
     try:
         import external_agents
+        import hc_lanes
 
         ext_harnesses = str(len((external_agents.discover(include_remote=False).get("local") or {}).keys()))
+        hc_orch = hc_lanes.hc_orchestration_status(find_bin("hc"))
     except (ImportError, OSError, subprocess.SubprocessError):
         ext_harnesses = None
 
@@ -224,6 +227,8 @@ def main() -> int:
         "missing_scripts": [k for k, ok in scripts_status.items() if not ok],
         "external_harnesses_count": ext_harnesses, "settings_model": settings.get("model"),
         "swarm_enabled": isinstance(swarm_cfg, dict) and swarm_cfg.get("enabled") is True,
+        "hc_orchestration_default": bool(hc_orch.get("enabled")),
+        "hc_orchestration_mode": str(hc_orch.get("mode") or "direct-fallback"),
         "hc_templates_dir": tmpl_dir, "hc_templates": hc_templates,
         "omo_builtins": {
             "omo_ai_version": probed["omo_ai_version"],
