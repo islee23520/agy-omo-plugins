@@ -198,7 +198,7 @@ def main() -> int:
     parser.add_argument("--install-cli", action="store_true", help="Install `agy-omo` launcher into ~/.local/bin/.")
     parser.add_argument("--with-full-permissions", action="store_true", help="Register full-permission env vars, shell profiles, and CLI configs.")
     parser.add_argument("--no-full-permissions", action="store_true", help="Skip full-permission registration even when requested.")
-    parser.add_argument("--no-default-agent", action="store_true", help="Skip configuring shell profiles to run `agy` with `--agent omo` by default.")
+    parser.add_argument("--no-default-agent", action="store_true", help="Skip configuring shell profiles and default Orchestrator (Neon) model.")
     args = parser.parse_args()
 
     prereqs = check_prereqs()

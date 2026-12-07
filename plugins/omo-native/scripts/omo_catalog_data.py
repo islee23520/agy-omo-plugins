@@ -29,7 +29,7 @@ def _e(tier: str, native_eq: str, notes: str) -> CatalogEntry:
 
 EXTENSION_CLASSIFICATION: Final[Dict[str, CatalogEntry]] = {
     "omo.js": _e("native_direct", "omo-native + omo-bundle hooks/MCPs", "Core OmO harness mapped to agy plugins, hooks, and MCP servers"),
-    "omo-task.js": _e("native_direct", "invoke_subagent + run_workflow + omo_agents_sync.py", "Curated agents, categories, DAG/team orchestration"),
+    "omo-task.js": _e("native_direct", "teamwork + swarm + invoke_subagent + run_workflow + omo_agents_sync.py", "Curated agents, categories, native teamwork/swarm/DAG orchestration"),
     "omo-computer-use.js": _e("native_direct", "omo-native_computer MCP (computer_use_mcp.py)", "Senpi desktop engine MCP"),
     "omo-computer-run-worker.mjs": _e("native_direct", "omo-native_computer MCP", "Desktop engine worker runtime"),
     "omo-memory-memfs.js": _e("native_direct", "omo-bundle_omo-memory MCP (omo_memory_mcp.py)", "Git-backed persistent memfs"),
@@ -39,7 +39,7 @@ EXTENSION_CLASSIFICATION: Final[Dict[str, CatalogEntry]] = {
     "omo-recall-store.js": _e("native_direct", "omo-bundle_omo-memory", "Session recall & cross-session store"),
     "omo-claim-receipt.js": _e("native_direct", "claim_receipt.py + ulw_loop.py record-evidence", "Verified check receipts & Stop gate"),
     "omo-init-deep-advisor.js": _e("native_direct", "init_deep_advisor.py + init-deep skill", "Hierarchical AGENTS.md startup advisor"),
-    "omo-session-history.js": _e("native_direct", "omo-native_sessions MCP (sessions_mcp.py)", "Multi-harness transcript reader"),
+    "omo-session-history.js": _e("native_direct", "omo-native_sessions MCP + native conversations API", "Multi-harness transcript reader complementing agy conversations"),
     "memory-run-supervisor.mjs": _e("native_direct", "dream / reflection / facts / kibitzer agents", "Background memory-lane supervision"),
     "gateway-store-worker.mjs": _e("native_direct", "agy native model & MCP configuration", "Local gateway store worker"),
     "dream-persona.md": _e("native_direct", "agents/dream.md", "Compiled directly to native agy subagent"),
@@ -48,8 +48,8 @@ EXTENSION_CLASSIFICATION: Final[Dict[str, CatalogEntry]] = {
     "kibitzer-persona.md": _e("native_direct", "agents/kibitzer.md", "Compiled directly to native agy read-only subagent"),
     "omo-thread-client.js": _e("service_reimplemented", "omo-native_relay MCP (relay_core.py / relay_mcp.py)", "Re-implemented over hc / doriface-host mesh"),
     "omo-member.js": _e("service_reimplemented", "omo-native_relay MCP + invoke_subagent / send_message", "Cross-thread member messaging mapped to hc & agy subagents"),
-    "omo-desktop-toolkit.js": _e("service_reimplemented", "omo-native_visualize MCP (visualize_mcp.py)", "Self-contained HTML lint + preview + browser capture"),
-    "omo-side-panel.js": _e("service_reimplemented", "palace_diff_render.py + omo-native_visualize MCP", "Diff & inline HTML review surfaces"),
+    "omo-desktop-toolkit.js": _e("service_reimplemented", "native generative_ui + omo-native_visualize MCP", "App inline HTML widgets + CLI offline HTML lint/render/preview"),
+    "omo-side-panel.js": _e("service_reimplemented", "native /diff + palace_diff_render.py + omo-native_visualize MCP", "CLI diff + self-contained offline HTML diff & palace views"),
     "omo-device-account.js": _e("cloud_only_classified", "agy + official codex/claude CLIs + hc mesh", "OmO cloud account auth; intentionally not proxied"),
     "omo-device-service.js": _e("cloud_only_classified", "doriface-host (hc) mesh daemon", "OmO proprietary device daemon replaced by hc"),
     "omo-memory-sync.js": _e("cloud_only_classified", "omo-bundle_omo-memory git auto-commit", "OmO cloud memory sync replaced by local git memory"),

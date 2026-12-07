@@ -77,7 +77,10 @@ def strip_compound_ulw(cleaned: str) -> str:
         out = pat.sub(_blank, out)
     return out
 HYPERPLAN_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}hyper[\s_-]*plan{BR}", re.IGNORECASE)
-TEAMMODE_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}team[\s_-]*mode{BR}", re.IGNORECASE)
+TEAMMODE_RE: Final[re.Pattern[str]] = re.compile(
+    rf"(?:{BL}team[\s_-]*mode{BR}|{BL}teamwork[\s_-]*mode{BR}|{BL}팀\s*모드{BR}|{BL}팀워크(?:\s*모드)?{BR})",
+    re.IGNORECASE,
+)
 REVIEW_WORK_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}review[\s_-]*work{BR}", re.IGNORECASE)
 VISUAL_QA_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}visual[\s_-]*qa{BR}", re.IGNORECASE)
 WEB_READER_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}web[\s_-]*reader{BR}", re.IGNORECASE)
@@ -110,6 +113,7 @@ SLASH_CMD_RE: Final[re.Pattern[str]] = re.compile(r"^\s*/(?:skill:)?([a-z][a-z0-
 
 HIGHLIGHT_SLASH: Final[frozenset[str]] = frozenset({
     "dream", "reflect", "facts", "kibitzer", "palace", "memory", "people", "agreements", "side-panel-diff", "dag", "doctor", "remote", "team",
+    "teamwork", "swarm", "boost", "goal", "plan", "grill-me",
 })
 KEYWORD_TTL_SECONDS: Final[int] = 1800
 
@@ -136,19 +140,39 @@ SLASH_COMMAND_ROUTES: Final[dict[str, str]] = {
     "sleeptime": "Call `omo_memory_prepare_run(persona='dream')` -> `invoke_subagent(TypeName='dream')` (and `reflection`) with `personaContext`.",
     "facts": "Call `omo_memory_prepare_run(persona='facts')`, then `invoke_subagent(TypeName='facts')` passing `personaContext` so extracted items commit via `omo_memory_record_fact` / `omo_memory_record_agreement`.",
     "kibitzer": "Call `omo_memory_prepare_run(persona='kibitzer')`, then `invoke_subagent(TypeName='kibitzer')` passing `personaContext` (strictly read-only).",
-    "search": "Search memfs (`omo_memory_search`), past transcripts (`omo-native_sessions` `sessions_search`), or codebase (`rg` / `omo-bundle_ast-grep`).",
+    "search": "Complement native `/codesearch` with memfs (`omo_memory_search`), past transcripts (`omo-native_sessions` `sessions_search`), and structural AST (`omo-bundle_ast-grep`).",
     "doctor": f"Run `{py_cmd('doctor.py')}` and `{py_cmd('omo_sync.py', '--check')}` to diagnose OmO Native adapters and fleet health.",
-    "tasks": "Inspect active background tasks (`manage_task(Action='list')`, `manage_subagents(Action='list')`) and `.omo/` ledgers via `omo_ledger.py`.",
+    "tasks": "Complement native `/tasks` with `manage_task(Action='list')`, `manage_subagents(Action='list')`, and `.omo/` ledgers via `omo_ledger.py`.",
     "task-kill": "Terminate background tasks/subagents via `manage_task(Action='kill', ...)` or `manage_subagents(Action='kill', ...)`.",
-    "dag": f"Inspect or run dependency DAGs via `run_workflow` and `{py_cmd('dag_store.py')}` (`agy-dag` skill).",
+    "dag": f"Inspect or run dependency DAGs via native `run_workflow` + `{py_cmd('dag_store.py')}` (`agy-dag` skill).",
     "computer": "Drive desktop automation/capture via `omo-native_computer` MCP (`computer-use` skill; stop path is user-only).",
     "remote": "List/run across connected `hc` fleet machines via `omo-native_relay` MCP (`relay_list_machines`, `relay_shell`, `relay_fanout`).",
     "palace": f"Render self-contained HTML Memory Palace via `{py_cmd('palace_diff_render.py', '--mode palace --open')}` (uses `omo-native_visualize` lint/open).",
-    "side-panel-diff": f"Render self-contained HTML diff viewer via `{py_cmd('palace_diff_render.py', '--mode diff --open')}` (uses `omo-native_visualize` lint/open).",
-    "feedback": f"Run `{py_cmd('doctor.py')}` and inspect logs under `~/.gemini/antigravity-cli/log/` (OmO cloud feedback endpoint excluded by policy).",
+    "side-panel-diff": f"Complement native CLI `/diff` with a self-contained HTML diff viewer via `{py_cmd('palace_diff_render.py', '--mode diff --open')}` (uses `omo-native_visualize` lint/open).",
+    "feedback": f"For local plugin diagnostics, run `{py_cmd('doctor.py')}` and inspect logs under `~/.gemini/antigravity-cli/log/` (native Antigravity `/feedback` panel remains unobstructed).",
     "bug": f"Run `{py_cmd('doctor.py')}` and collect reproducible surface logs under `~/.gemini/antigravity-cli/log/`.",
 }
 
-ROUTED_SLASH_NAMES: Final[frozenset[str]] = frozenset(SLASH_COMMAND_ROUTES.keys()) | frozenset(
-    {"reload", "help", "clear", "plugin", "goal", "swarm", "artifact", "compact", "model"}
-)
+NATIVE_AGY_ENHANCEMENT_ROUTES: Final[dict[str, str]] = {
+    "teamwork": "Native Antigravity `/teamwork` harness active — keep Sentinel/Project Orchestrator/Critic/Challenger/Auditor native; enhance with OmO real-surface evidence checks, `.omo/` ledger continuity if present, and optional auxiliary Codex/Claude audit.",
+    "swarm": "Native Antigravity `/swarm` harness active — coordinate named workers & `@verifier` on the live board (`native_swarm_coordination`), enhanced with OmO file-ownership isolation, real-surface verification, and optional cross-model checks.",
+    "goal": "Native Antigravity `/goal` harness active — complement autonomous continuation with OmO real-surface evidence (`claim-receipt`) and optional `.omo/ulw-loop/` durable checkpointing (`ulw_loop.py`) when restart/compaction resume is valuable.",
+    "plan": "Native Antigravity `/plan` harness active — complement Implementation Plan artifacts with OmO `plan-consultant`/`plan-reviewer` (`pro`/Claude Opus) critique and `.omo/plans/` + `omo_ledger.py` Boulder tracking if executing via `ulw-execute`.",
+    "grill-me": "Native Antigravity `/grill-me` interview active — explore code first (`research`/`explore`), ask one sharp `ask_question` at a time with `(Recommended)`, and surface hidden architectural risks (`plan-consultant`).",
+    "boost": "Native Antigravity `/boost` deep reasoning active — complement multi-round challenge/verify workers with OmO hypothesis-driven `debugging` discipline and locking regression tests.",
+    "run-workflow": "Native Antigravity `/run-workflow` active — complement dynamic Python workflows with OmO `DagCache` (`dag_store.py`) fingerprint resume and OmO category `type_name` routing (`agy-dag` skill).",
+    "browser": "Native Antigravity `/browser` subagent active — use built-in browser / Chrome DevTools MCP freely, and pair with `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff) or `omowright_run.mjs` when attached signed-in Chrome tabs or cooperation sync are needed (no cloak/CAPTCHA bypass).",
+}
+
+NATIVE_AGY_SLASH_COMMANDS: Final[frozenset[str]] = frozenset({
+    "add-dir", "agents", "agy-customizations", "antigravity-guide", "artifact", "automation",
+    "boost", "branch", "browser", "btw", "changelog", "clear", "codesearch", "compact", "config",
+    "context", "conversation", "copy", "credits", "cs", "diff", "effort", "exit", "fork",
+    "generative_ui", "goal", "grill-me", "help", "hooks", "keybindings", "learn", "logout", "mcp",
+    "model", "new", "permissions", "plan", "plugin", "plugins", "quit", "quota", "record",
+    "reload", "remote-control", "rename", "resume", "rewind", "run-workflow", "schedule",
+    "settings", "skills", "statusline", "swarm", "switch", "teamwork", "title", "undo", "usage",
+    "voice",
+})
+
+ROUTED_SLASH_NAMES: Final[frozenset[str]] = frozenset(SLASH_COMMAND_ROUTES.keys()) | NATIVE_AGY_SLASH_COMMANDS

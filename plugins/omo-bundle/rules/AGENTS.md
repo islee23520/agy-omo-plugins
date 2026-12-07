@@ -1,7 +1,7 @@
 # OmO Bundle Rules for Antigravity (`agy`)
 
-## Browser Automation (`omowright` + Chrome BrowserSkill)
-- For interactive browser tasks, signed-in sites, open tabs, extension popups, or web QA, read and follow the `browser` skill.
+## Browser Automation (Native `/browser` + `omowright` / Chrome BrowserSkill)
+- Use Antigravity's native `/browser` subagent (App built-in browser or CLI Chrome DevTools MCP) freely for DevTools profiling, Lighthouse audits, traces, and quick interactive checks, and pair it with the `browser` skill (`omo-bundle_bsk` / `omowright_run.mjs`) whenever attached signed-in Chrome tabs, cooperation sync, `bsk_assist` human handoff, or multi-step `omowright` JS scripts are needed.
 - Use the `omo-bundle_bsk` MCP server (`bsk_session`, `bsk_page`, `bsk_inspect`, `bsk_interact`, `bsk_tabs`, etc.) for attached Chrome BrowserSkill control, or run `omowright_run.mjs` for full `omowright` JS API (`connectBrowserSkill`, `connectPipe`). Never use `connectCloakProfile()` or any WAF/anti-bot/CAPTCHA bypass.
 - `ultimate-browser` / `ultimate-browsing` are compatibility aliases for permitted `browser` / `web-reader` use. Original upstream execution and bypass workflows are disabled, including delegation through `hc` or other agents. Stop at access denials or anti-bot gates; request human help instead of trying an alternate route to evade a restriction.
 - Anything needing the user's logged-in session must use the attached BrowserSkill engine (`focused: false`); never silently fall back to a headless browser when the attached browser is missing.
@@ -10,7 +10,7 @@
 ## OmO Bundled Skills & Tools
 - OmO's portable bundled skills (`~/.bun/install/global/node_modules/omo-ai/plugin/skills`) are mounted inside the `omo-bundle` plugin (`ulw-plan`, `ulw-execute`, `ulw-research`, `visual-qa`, `debugging`, `programming`, `refactor`, `remove-ai-slops`, `review-work`, `github`, `git`, `ast-grep`, `coding-agent-sessions`, `data-scientist`, `frontend`, `hyperplan`, `init-deep`, `lsp-setup`, `mass-ulw`, `omo-relay`, `visualize`, `eval-integrity`, `ultrawork`, `ulw-loop`).
 - Prefer `omo-bundle_ast-grep` (`search`, `rewrite`, `scan`) for structural multi-file AST queries/refactors.
-- For `omo-relay` (fleet commands, remote files, threads) and `visualize` (`show_html_page` / `desktop_html_preview`), use `omo-native_relay` and `omo-native_visualize` MCP tools rather than OmO cloud/desktop-only RPCs.
+- For `omo-relay` (fleet commands, remote files, threads), use `omo-native_relay` MCP over `hc`. For `visualize` (`show_html_page` / `desktop_html_preview`), pair native `generative_ui` (Antigravity App) and CLI `/diff` with `omo-native_visualize` MCP for self-contained offline HTML previews rather than OmO cloud/desktop-only RPCs.
 
 ## OmO Native Memory (`memfs`)
 - OmO's persistent git-backed memory (`~/.omo/memory/agents/<agentId>/repo/`) is automatically projected (`<self>`, `<memory>`, `<external_projection>`) into `agy` sessions on start, new commits, and after compaction.

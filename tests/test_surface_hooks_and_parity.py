@@ -106,11 +106,15 @@ def test_post_tool_plan_validator_and_subagent_guard(
         json.dumps({"conversationId": "c-plan", "cwd": str(tmp_path), "toolCall": {"name": "invoke_subagent", "args": {"TypeName": "explore"}}})
     ) == {}
     assert hook_post_tool.handle_post_tool(
+        json.dumps({"conversationId": "c-plan", "cwd": str(tmp_path), "toolCall": {"name": "invoke_subagent", "args": {"TypeName": "research"}}})
+    ) == {}
+    assert hook_post_tool.handle_post_tool(
         json.dumps({"conversationId": "c-plan", "cwd": str(tmp_path), "toolCall": {"name": "invoke_subagent", "args": {"TypeName": "deep-worker"}}})
     ) == {}
     msgs = hook_state.drain_advisories("c-plan")
     assert any("plan-validator" in m for m in msgs)
     assert any("subagent-guard" in m for m in msgs)
+    assert len([m for m in msgs if "subagent-guard" in m]) == 1
     assert not any("explore" in m for m in msgs)
 
 
@@ -207,7 +211,7 @@ def test_init_deep_advisor_prompt_router_and_skill_resolver_tos_and_compaction(
     )
     assert big_msg is not None
     assert "Progressive mount" in big_msg
-    assert "OmO -> Antigravity 2.0" in big_msg
+    assert "OmO -> Antigravity Native Harness" in big_msg
 
 
 def test_palace_diff_render_outputs_valid_escaped_html(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -284,12 +288,10 @@ def test_pre_invoke_persists_rainbow_keywords_and_respects_goal_loop(
     cid = "conv-kw-1"
 
     out1 = hook_pre_invoke.process_pre_invoke({"conversationId": cid, "lastUserInput": "ultrawork ulw-plan fix it", "cwd": str(repo)})
-    banners = [
-        step["systemMessage"]["metadata"]["user_markdown"]
-        for step in out1.get("injectSteps", [])
-        if isinstance(step.get("systemMessage", {}).get("metadata"), dict)
-    ]
-    assert any("ULTRAWORK" in b and "ULW-PLAN" in b for b in banners)
+    steps1 = out1.get("injectSteps", [])
+    assert steps1 and all("metadata" not in step.get("systemMessage", {}) for step in steps1)
+    injected1 = "\n".join(str(step.get("systemMessage", {}).get("systemMessage", "")) for step in steps1)
+    assert "ULTRAWORK" in injected1 and "ULW-PLAN" in injected1
     saved = hook_state.read_turn_state(cid, "active_keyword")
     assert saved is not None and saved["keywords"] == "ULTRAWORK,ULW-PLAN"
 
@@ -299,7 +301,7 @@ def test_pre_invoke_persists_rainbow_keywords_and_respects_goal_loop(
     goals.write_text(json.dumps({"driverStatus": "running", "goals": [{"id": "G1", "status": "in_progress"}]}), encoding="utf-8")
     out2 = hook_pre_invoke.process_pre_invoke({"conversationId": cid, "lastUserInput": "continue next check", "cwd": str(repo)})
     assert hook_state.read_turn_state(cid, "active_keyword")["keywords"] == "ULTRAWORK"
-    assert not any("mode active" in str(s.get("systemMessage", {}).get("metadata", {})) for s in out2.get("injectSteps", []))
+    assert not any("mode active" in str(s.get("systemMessage", {}).get("systemMessage", "")) for s in out2.get("injectSteps", []))
 
     goals.write_text(json.dumps({"driverStatus": "complete", "goals": [{"id": "G1", "status": "done"}]}), encoding="utf-8")
     hook_pre_invoke.process_pre_invoke({"conversationId": cid, "lastUserInput": "all done now", "cwd": str(repo)})
@@ -401,3 +403,107 @@ def test_omo_dev_trigger_word_parity_and_negation_sanitization(
             skill_resolver.MountRequest(token_prompt, [str(tmp_path)], {}, False)
         )
         assert msg is not None and expected_skill in mounted, f"failed mount for {token_prompt!r}: {mounted}"
+
+
+def test_teammode_routes_to_native_teamwork_and_swarm_without_shadowing_builtins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _isolate_surface(tmp_path, monkeypatch)
+
+    # English & Korean teammode/팀모드/팀워크 triggers route natively to agy teamwork + swarm
+    for prompt in (
+        "teammode refactor parser and CLI",
+        "team-mode split work across modules",
+        "team mode parallel migration",
+        "팀모드로 작업해줘",
+        "팀 모드 실행",
+        "팀워크로 병렬 리팩터링해줘",
+    ):
+        routed = prompt_router.route_prompt(prompt, "c-team")
+        assert routed is not None
+        assert 'TypeName="teamwork"' in routed
+        assert "swarm" in routed
+        assert "TEAMMODE" in prompt_router.extract_active_keywords(prompt)
+
+    # Plain English prose containing "teamwork" must not false-trigger
+    assert prompt_router.route_prompt("good teamwork helps engineering velocity", "c-prose") is None
+    assert prompt_router.extract_active_keywords("good teamwork helps engineering velocity") == []
+
+    # Native agy slash commands get complementary OmO enhancement notes and are never shadowed by skill_resolver
+    bundle_skills = tmp_path / "bundle-skills"
+    (bundle_skills / "browser").mkdir(parents=True)
+    (bundle_skills / "browser" / "SKILL.md").write_text("# browser\n", encoding="utf-8")
+    monkeypatch.setattr(skill_resolver, "BUNDLE_SKILLS_DIR", str(bundle_skills))
+    for cmd, expected_hint in (
+        ("/teamwork migrate api", "Native Antigravity `/teamwork`"),
+        ("/swarm split tests", "Native Antigravity `/swarm`"),
+        ("/goal finish migration", "Native Antigravity `/goal`"),
+        ("/plan redesign auth", "Native Antigravity `/plan`"),
+        ("/grill-me new cache", "Native Antigravity `/grill-me`"),
+        ("/boost fix race", "Native Antigravity `/boost`"),
+        ("/run-workflow audit files", "Native Antigravity `/run-workflow`"),
+        ("/browser verify checkout", "Native Antigravity `/browser`"),
+    ):
+        routed = prompt_router.route_prompt(cmd, "c-native")
+        assert routed is not None and expected_hint in routed
+        mount_msg, mounted = skill_resolver.resolve_skill_mounts(
+            skill_resolver.MountRequest(cmd, [str(tmp_path)], {}, False)
+        )
+        assert mount_msg is None and mounted == {}, f"native command {cmd!r} must not be shadowed by skill_resolver"
+
+
+def test_omo_skills_auto_attach_paired_native_builtin_skills_and_harnesses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _isolate_surface(tmp_path, monkeypatch)
+    import native_substrate
+
+    builtin_dir = tmp_path / "builtin-skills"
+    contrib_dir = tmp_path / "builtin-contrib"
+    for bname in ("native_swarm_coordination", "swarm_pane", "run-workflow", "generative_ui", "conversations"):
+        (builtin_dir / bname).mkdir(parents=True)
+        (builtin_dir / bname / "SKILL.md").write_text(f"# Builtin {bname}\nNative instructions.\n", encoding="utf-8")
+    (contrib_dir / "document_deliverables").mkdir(parents=True)
+    (contrib_dir / "document_deliverables" / "SKILL.md").write_text("# Doc deliverables\n", encoding="utf-8")
+
+    nat_dir = tmp_path / "nat-skills"
+    for sk in ("teammode", "agy-dag"):
+        (nat_dir / sk).mkdir(parents=True)
+        (nat_dir / sk / "SKILL.md").write_text(f"# {sk}\nOmO layer.\n", encoding="utf-8")
+    bun_dir = tmp_path / "bun-skills"
+    for sk in ("frontend", "coding-agent-sessions", "hyperplan"):
+        (bun_dir / sk).mkdir(parents=True)
+        (bun_dir / sk / "SKILL.md").write_text(f"# {sk}\nOmO layer.\n", encoding="utf-8")
+
+    monkeypatch.setattr(native_substrate, "BUILTIN_ROOTS", (str(builtin_dir), str(contrib_dir)))
+    monkeypatch.setattr(skill_resolver, "BUILTIN_SKILLS_DIR", str(builtin_dir))
+    monkeypatch.setattr(skill_resolver, "BUILTIN_SKILLS_DIRS", (str(builtin_dir), str(contrib_dir)))
+    monkeypatch.setattr(skill_resolver, "NATIVE_SKILLS_DIR", str(nat_dir))
+    monkeypatch.setattr(skill_resolver, "BUNDLE_SKILLS_DIR", str(bun_dir))
+
+    cases = (
+        ("/teammode refactor parser", "teammode", "builtin:native_swarm_coordination", 'TypeName="teamwork"'),
+        ("/mass-ulw run graph", "agy-dag", "builtin:run-workflow", "run_workflow"),
+        ("/frontend build chart", "frontend", "builtin:generative_ui", "generative_ui"),
+        ("$coding-agent-sessions inspect", "coding-agent-sessions", "builtin:conversations", "conversations"),
+        ("/hyperplan critique auth", "hyperplan", "builtin:native_swarm_coordination", "swarm"),
+    )
+    for prompt, expected_omo, expected_builtin, expected_harness in cases:
+        msg, mounted = skill_resolver.resolve_skill_mounts(
+            skill_resolver.MountRequest(prompt, [str(tmp_path)], {}, False)
+        )
+        assert msg is not None
+        assert expected_omo in mounted and expected_builtin in mounted
+        assert "[omo-native native-attach]" in msg and expected_harness in msg
+
+    # /visualize has no separate omo-bundle SKILL.md, yet still attaches native generative_ui + visualize MCP
+    vis_msg, vis_mounted = skill_resolver.resolve_skill_mounts(
+        skill_resolver.MountRequest("/visualize show architecture", [str(tmp_path)], {}, False)
+    )
+    assert vis_msg is not None and "builtin:generative_ui" in vis_mounted and "generative_ui" in vis_msg
+
+    # Bare keyword routing also includes live native builtin skill paths
+    mass_routed = prompt_router.route_prompt("massulw build API and UI", "c-sub")
+    assert mass_routed is not None and "run-workflow" in mass_routed and "SKILL.md" in mass_routed
+    team_routed = prompt_router.route_prompt("팀모드로 병렬 작업", "c-sub2")
+    assert team_routed is not None and "native_swarm_coordination" in team_routed and 'TypeName="teamwork"' in team_routed

@@ -7,6 +7,7 @@ import os
 import re
 from typing import Dict, Final, List, NamedTuple, Optional, Tuple
 
+import native_substrate
 from prompt_router import ROUTED_SLASH_NAMES
 
 HOME: Final[str] = os.path.expanduser("~")
@@ -17,7 +18,11 @@ GLOBAL_SKILL_ROOTS: Final[Tuple[str, ...]] = (
     os.path.join(HOME, ".gemini", "config", "skills"),
     os.path.join(HOME, ".agents", "skills"),
 )
-BUILTIN_SKILLS_DIR: Final[str] = os.path.join(HOME, ".gemini", "antigravity-cli", "builtin", "skills")
+BUILTIN_SKILLS_DIRS: Final[Tuple[str, ...]] = (
+    os.path.join(HOME, ".gemini", "antigravity-cli", "builtin", "skills"),
+    os.path.join(HOME, ".gemini", "antigravity-cli", "builtin", "contrib", "skills"),
+)
+BUILTIN_SKILLS_DIR: str = BUILTIN_SKILLS_DIRS[0]
 
 MAX_SKILLS_PER_TURN: Final[int] = 4
 INLINE_SKILL_MAX_BYTES: Final[int] = 4096
@@ -54,11 +59,11 @@ SKILL_ALIASES: Final[Dict[str, str]] = {
 }
 
 OMO_COMPAT_DELTA: Final[str] = (
-    "[OmO -> Antigravity 2.0 Tool Compatibility]\n"
-    "- `task(...)` -> `invoke_subagent(...)` or `omo-native_agents` (`run`); `eval` -> `run_command` / `run_workflow`\n"
-    "- `todo` -> `update_steps`; `ask_user_question` -> `ask_question`; `tool.monitor` -> `manage_task` / `schedule`\n"
-    "- `omo-relay` -> `omo-native_relay` MCP; `visualize`/`show_html_page` -> `omo-native_visualize` MCP\n"
-    "- `browser` -> `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff)"
+    "[OmO -> Antigravity Native Harness Enhancement]\n"
+    "- `task(...)` -> `invoke_subagent(...)` or `omo-native_agents` (`run`); `team_create` -> native `teamwork` (`invoke_subagent(TypeName=\"teamwork\")`), native `swarm` board, or parallel `invoke_subagent(..., Workspace=\"branch\"|\"share\")`\n"
+    "- `todo` -> `update_steps`; `ask_user_question` -> `ask_question` (`/grill-me`); `tool.monitor` -> `manage_task`/`schedule`/`automation`; `eval` -> `run_command`/`run_workflow`\n"
+    "- `ulw-loop` -> complements native `/goal` via `ulw_loop.py`; `omo-relay` -> `omo-native_relay`; `visualize` -> native `generative_ui` (App) + `omo-native_visualize` (CLI/offline)\n"
+    "- `browser` -> native `/browser` + `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff)"
 )
 
 
@@ -109,7 +114,7 @@ def _candidate_dirs(ns: str, roots: List[str]) -> List[Tuple[str, str]]:
     if ns == "omo-bundle":
         return [("omo-bundle", BUNDLE_SKILLS_DIR)]
     if ns == "builtin":
-        return [("builtin", BUILTIN_SKILLS_DIR)]
+        return [("builtin", d) for d in (BUILTIN_SKILLS_DIR, BUILTIN_SKILLS_DIRS[1])]
     dirs: List[Tuple[str, str]] = []
     for root in roots:
         for rel in (".agents/skills", ".agent/skills", ".gemini/skills"):
@@ -119,6 +124,7 @@ def _candidate_dirs(ns: str, roots: List[str]) -> List[Tuple[str, str]]:
     dirs.append(("omo-native", NATIVE_SKILLS_DIR))
     dirs.append(("omo-bundle", BUNDLE_SKILLS_DIR))
     dirs.append(("builtin", BUILTIN_SKILLS_DIR))
+    dirs.append(("builtin", BUILTIN_SKILLS_DIRS[1]))
     return dirs
 
 
@@ -170,8 +176,34 @@ def _render_skill_block(match: SkillMatch, inline_budget_left: int) -> Tuple[str
     return msg, 0
 
 
+def _attach_native_substrate(
+    skill_name: str, mounted: Dict[str, str], budget_left: int
+) -> Tuple[List[str], int]:
+    """Attach paired Antigravity native harness directive and co-mount builtin skill(s)."""
+    builtin_roots = (BUILTIN_SKILLS_DIR, BUILTIN_SKILLS_DIRS[1])
+    sub = native_substrate.get_substrate(skill_name)
+    if sub is None:
+        return [], budget_left
+    out: List[str] = []
+    note = native_substrate.format_attachment_note(skill_name, builtin_roots)
+    if note:
+        out.append(note)
+    for bname in sub.builtin_skills:
+        bmatch = _lookup_skill("builtin", bname, [])
+        if bmatch is None:
+            continue
+        mkey = f"builtin:{bname}"
+        if mounted.get(mkey) == bmatch.sha16:
+            continue
+        mounted[mkey] = bmatch.sha16
+        rendered, spent = _render_skill_block(bmatch, budget_left)
+        budget_left -= spent
+        out.append(rendered)
+    return out, budget_left
+
+
 def resolve_skill_mounts(req: MountRequest) -> Tuple[Optional[str], Dict[str, str]]:
-    """Resolve `/<skill>` & `$<skill>` tokens with Pre-FS ToS guards and budget limits."""
+    """Resolve `/<skill>` & `$<skill>` tokens with Pre-FS ToS guards, budget limits, and native substrate auto-attachment."""
     mounted = {} if req.compacted else dict(req.mounted)
     tokens = _extract_tokens(req.last_input)
     if not tokens:
@@ -199,12 +231,19 @@ def resolve_skill_mounts(req: MountRequest) -> Tuple[Optional[str], Dict[str, st
 
         match = _lookup_skill(ns, name, req.roots)
         if match is None:
+            sub_blocks, budget_left = _attach_native_substrate(name, mounted, budget_left)
+            if sub_blocks:
+                blocks.extend(sub_blocks)
+                processed += 1
             continue
         if mounted.get(match.name) == match.sha16:
             blocks.append(f"[omo-native skill-mount] `{match.name}` already mounted in this session (`{match.path}`).")
             processed += 1
             continue
         mounted[match.name] = match.sha16
+        if match.tier != "builtin":
+            sub_blocks, budget_left = _attach_native_substrate(match.name, mounted, budget_left)
+            blocks.extend(sub_blocks)
         rendered, spent = _render_skill_block(match, budget_left)
         budget_left -= spent
         blocks.append(rendered)

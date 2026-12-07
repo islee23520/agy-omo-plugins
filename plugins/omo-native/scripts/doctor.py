@@ -52,6 +52,7 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "surface_guards",
     "claim_receipt",
     "init_deep_advisor",
+    "native_substrate",
     "prompt_router",
     "skill_resolver",
     "hook_session_start",

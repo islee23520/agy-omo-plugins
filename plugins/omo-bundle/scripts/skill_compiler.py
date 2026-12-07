@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Dict, Final, List, Optional, Tuple
 
-ADAPTER_VERSION: Final[str] = "2.0.0"
+ADAPTER_VERSION: Final[str] = "2.2.0"
 STAMP_PREFIX: Final[str] = "<!-- agy-omo-adapter:"
 MAX_SKILL_FILE_BYTES: Final[int] = 22800
 
@@ -25,20 +25,38 @@ ORCHESTRATION_SKILLS: Final[frozenset[str]] = frozenset({
 })
 
 SKILL_BINDINGS: Final[Dict[str, str]] = {
-    "ultrawork": "`agentToolkit` -> `~/.gemini/config/plugins/omo-native/scripts/ulw_loop.py` + `update_steps` + `omo-native` Stop hook.",
-    "ulw-loop": "`agentToolkit`/`OMO_AGENT_TOOLKIT_SDK_ROOT` -> `~/.gemini/config/plugins/omo-native/scripts/ulw_loop.py` (`create-goals`, `checkpoint`, `record-evidence`, `stop`).",
-    "ulw-execute": "`.omo/boulder.json` / `.omo/ulw-execute/ledger.jsonl` -> `~/.gemini/config/plugins/omo-native/scripts/omo_ledger.py` + `update_steps` + `Workspace=\"branch\"`.",
-    "ulw-plan": "Plan under `.omo/plans/` -> `.omo/boulder.json` via `omo_ledger.py` + `ask_question` for clarifying gates.",
-    "hyperplan": "Dispatch adversarial members with `invoke_subagent(..., Workspace=\"inherit\")` and hand off Phase 6 to `invoke_subagent(TypeName=\"plan-consultant\", Model=\"pro\")`.",
+    "ultrawork": "`agentToolkit` -> complements native `/goal` via `~/.gemini/config/plugins/omo-native/scripts/ulw_loop.py` + `update_steps` + `omo-native` Stop hook.",
+    "ulw-loop": "`agentToolkit`/`OMO_AGENT_TOOLKIT_SDK_ROOT` -> complements native `/goal` via `~/.gemini/config/plugins/omo-native/scripts/ulw_loop.py` (`create-goals`, `checkpoint`, `record-evidence`, `stop`).",
+    "ulw-execute": "`.omo/boulder.json` / `.omo/ulw-execute/ledger.jsonl` -> `~/.gemini/config/plugins/omo-native/scripts/omo_ledger.py` + `update_steps` + native `swarm`/`run_workflow` or `Workspace=\"branch\"`.",
+    "ulw-plan": "Complement native `/plan` & `/grill-me` (`ask_question`) with `plan-consultant`/`plan-reviewer` and `.omo/plans/` -> `.omo/boulder.json` via `omo_ledger.py`.",
+    "hyperplan": "Run adversarial cross-critique via native `swarm` or parallel `invoke_subagent(..., Workspace=\"inherit\")` and hand off Phase 6 to `invoke_subagent(TypeName=\"plan-consultant\", Model=\"pro\")`.",
+    "debugging": "Complement native `/boost` with hypothesis-driven debugging, `ultrabrain`/`deep-high`, and locking regression tests.",
     "init-deep": "Fan out directory discovery/writing with `run_workflow` / parallel `invoke_subagent` + `dag_store.py` (`agy-dag` skill).",
     "github": "`eval(...)` JS cell -> `run_command` with `~/.bun/bin/bun -e` importing OmO's GitHub SDK under `~/.bun/install/global/node_modules/omo-ai/plugin/skills/github/`; `tool.monitor` -> `manage_task`/`schedule`.",
-    "visual-qa": "Browser QA -> `omo-bundle_bsk` (`focused: false`, `bsk_assist`) + `omowright_run.mjs` (`connectPipe`); Desktop -> `omo-native_computer`; Media inspection -> `multimodal-looker`.",
-    "review-work": "Run manual surface QA first (`omo-bundle_bsk` / `omowright_run.mjs` / CLI), then spawn ONE `gate-reviewer` (`Model=\"pro\"`).",
-    "coding-agent-sessions": "Query transcripts natively via `omo-native_sessions` MCP (`sources_list`, `sessions_list`, `sessions_search`, `sessions_get`, `transcript_read`).",
+    "visual-qa": "Pair native `/browser` (DevTools traces/screenshots) with `omo-bundle_bsk` (`focused: false`, `bsk_assist`) + `omowright_run.mjs` (`connectPipe`); Desktop -> `omo-native_computer`; Media -> `multimodal-looker`.",
+    "review-work": "Run manual surface QA first (native `/browser` / `omo-bundle_bsk` / `omowright_run.mjs` / CLI), then spawn ONE `gate-reviewer` (`Model=\"pro\"`).",
+    "coding-agent-sessions": "Query cross-harness transcripts via `omo-native_sessions` MCP alongside native `conversations` API for live `agy` threads.",
     "ast-grep": "Use `omo-bundle_ast-grep` MCP (`search`, `rewrite`, `scan`) directly.",
     "lsp-setup": "Use `omo-native_lsp` MCP (`status`, `diagnostics`, `goto_definition`, `find_references`, `symbols`, `rename`, `format`, `install_decision`).",
     "data-scientist": "Run DuckDB/Polars scripts via `run_command` using sibling `scripts/`.",
-    "frontend": "Self-contained HTML previews lint via `omo-native_visualize` (`visualize_lint`, `visualize_render`, `visualize_open`).",
+    "frontend": "Pair native `generative_ui` (Antigravity App widgets) with `omo-native_visualize` (`visualize_lint`, `visualize_render`, `visualize_open`) for offline CLI/HTML previews.",
+}
+
+NATIVE_SUBSTRATE_HEADERS: Final[Dict[str, str]] = {
+    "ultrawork": "Attach to native `/goal` + `teamwork`/`swarm`/`run_workflow` (`~/.gemini/antigravity-cli/builtin/skills/native_swarm_coordination/SKILL.md` & `run-workflow/SKILL.md`) first, then layer OmO durable goals & verification on top.",
+    "ulw-loop": "Attach to native `/goal` continuation first, then layer `.omo/ulw-loop/` durable checkpoints (`ulw_loop.py`) + `Stop` hook on top.",
+    "ulw-plan": "Attach to native `/plan` (`Implementation Plan` artifact, `exit_plan_mode`) & `/grill-me` (`ask_question`) first, then layer `plan-consultant`/`plan-reviewer` + `.omo/plans/` Boulder state on top.",
+    "ulw-execute": "Attach parallel plan execution to native `swarm` (`~/.gemini/antigravity-cli/builtin/skills/native_swarm_coordination/SKILL.md`) or `run_workflow` (`run-workflow/SKILL.md`) with isolated workspaces first, then layer `.omo/boulder.json` + `omo_ledger.py`.",
+    "hyperplan": "Attach adversarial cross-critique to native `swarm` (`~/.gemini/antigravity-cli/builtin/skills/native_swarm_coordination/SKILL.md`) + native Plan artifact first, then hand off Phase 6 to `plan-consultant` (`pro`).",
+    "ulw-research": "Attach multi-track discovery to built-in `research` + native `swarm` (`~/.gemini/antigravity-cli/builtin/skills/native_swarm_coordination/SKILL.md`) first, then layer OmO claim-graph gating & `web-reader`.",
+    "refactor": "Attach multi-file refactors to native `swarm` (`~/.gemini/antigravity-cli/builtin/skills/native_swarm_coordination/SKILL.md`) / `teamwork` + CLI `/diff` first, then layer OmO decomposition & gate verification.",
+    "init-deep": "Attach directory fan-out to native `run_workflow` (`~/.gemini/antigravity-cli/builtin/skills/run-workflow/SKILL.md`) & `agy-customizations` (`agy-customizations/SKILL.md`) first, then layer OmO `init-deep` conventions + `DagCache`.",
+    "frontend": "Attach App HTML widgets to native `generative_ui` (`~/.gemini/antigravity-cli/builtin/skills/generative_ui/SKILL.md`) & Office/PDF outputs to `document_deliverables` (`builtin/contrib/skills/document_deliverables/SKILL.md`) first, pairing `omo-native_visualize` for CLI offline previews.",
+    "coding-agent-sessions": "Attach local Antigravity conversation lifecycle ops to native `conversations` (`~/.gemini/antigravity-cli/builtin/skills/conversations/SKILL.md`) first, pairing `omo-native_sessions` MCP for cross-harness transcripts.",
+    "debugging": "Attach hard root-cause debugging to native `/boost` challenge/verify workflow (or `ultrabrain`/`deep-high`) first, layering OmO hypothesis-driven debugging & regression tests on top.",
+    "visual-qa": "Attach browser QA to native `/browser` (DevTools traces/screenshots) first, pairing `omo-bundle_bsk` (`focused: false`, `bsk_assist`), `omowright_run.mjs`, `omo-native_computer`, and `multimodal-looker`.",
+    "review-work": "Attach manual verification to native CLI `/diff` & `/browser` (or `omo-bundle_bsk`) first, then spawn ONE skeptical `gate-reviewer` (`Model=\"pro\"`).",
+    "data-scientist": "Attach Office/PDF outputs (`.xlsx`, `.pdf`) to native `document_deliverables` (`~/.gemini/antigravity-cli/builtin/contrib/skills/document_deliverables/SKILL.md`) alongside DuckDB/Polars scripts.",
 }
 
 CLOAK_CALL_RE: Final[re.Pattern[str]] = re.compile(r"connectCloakProfile\s*\([^)]*\)")
@@ -83,8 +101,11 @@ def build_adapter_block(skill_name: str, omo_version: str, sanitized_cloak: bool
     lines: List[str] = [
         f"{STAMP_PREFIX} v{ADAPTER_VERSION} omo={omo_version or 'unknown'} skill={skill_name} -->",
         "",
-        "## Antigravity (`agy`) Native Adapter",
+        "## Antigravity (`agy`) Native Harness & Skill Attachment",
     ]
+    substrate = NATIVE_SUBSTRATE_HEADERS.get(skill_name)
+    if substrate:
+        lines.append(f"- **Native Substrate (Attach First)**: {substrate}")
     if sanitized_cloak:
         lines.append(
             "- **ToS Override**: Do NOT call Cloak/CAPTCHA bypasses or extract browser cookies; use `omo-bundle_bsk` (`focused: false`) + `bsk_assist` human handoff (or `web-reader` for public pages)."
@@ -94,7 +115,7 @@ def build_adapter_block(skill_name: str, omo_version: str, sanitized_cloak: bool
             "- **AGY-First Tiering**: Keep orchestration on `Orchestrator (Neon)`; escalate `Model=\"pro\"` (`Carbon`) only for deep reasoning/review (`ultrabrain`, `architect`, `deep-high`, `gate-reviewer`, `plan-*`, `artistry`, `visual-engineering`); use `inherit` (`Neon`) for everyday impl and `flash`/`flash_lite` (`Hydrogen`) for QA/discovery; use `codex-*`/`claude-*` (`omo-native_agents`) as auxiliary cross-model lanes."
         )
         lines.append(
-            "- **Senpi -> AGY Tools**: `task(...)` -> `invoke_subagent(..., Workspace=\"branch\"|\"inherit\")`; `team_create` -> parallel `invoke_subagent(..., Workspace=\"branch\")` (`/swarm` only on explicit `/swarm`); `task_send` -> `send_message`; `task_cancel` -> `manage_subagents`; `todo` -> `update_steps`; `ask_user_question`/`request_user_input` -> `ask_question`; `tool.monitor` -> `manage_task`/`schedule`; `eval` -> `run_command`/`run_workflow`; `omo-senpi-*` -> `omo-native-*`."
+            "- **Senpi -> AGY Native Harness**: `task(...)` -> `invoke_subagent(..., Workspace=\"branch\"|\"share\"|\"inherit\")`; `team_create` -> native `teamwork` (`invoke_subagent(TypeName=\"teamwork\")`), native `swarm` board (`swarm` + `@verifier`), or parallel `invoke_subagent(..., Workspace=\"branch\"|\"share\")`; `task_send` -> `send_message`; `task_cancel` -> `manage_subagents`; `todo` -> `update_steps`; `ask_user_question`/`request_user_input` -> `ask_question` (`/grill-me`); `tool.monitor` -> `manage_task`/`schedule`/`automation`; `eval` -> `run_command`/`run_workflow`; `omo-senpi-*` -> `omo-native-*`."
         )
     binding = SKILL_BINDINGS.get(skill_name)
     if binding:

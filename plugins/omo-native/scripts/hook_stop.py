@@ -186,6 +186,8 @@ def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[
     conv_id = str(payload.get("conversationId") or "").strip()
     if not conv_id or payload.get("terminationReason") not in ("NO_TOOL_CALL", None, ""):
         return {}
+    if payload.get("fullyIdle") is False:
+        return {}
     try:
         if int(payload.get("executionNum") or 0) >= 15:
             return {}

@@ -16,6 +16,7 @@ from shell_safety import GuardDecision, check_destructive_command  # noqa: F401
 READ_ONLY_SUBAGENTS: Final[frozenset[str]] = frozenset({
     "explore",
     "librarian",
+    "research",
     "facts",
     "kibitzer",
     "multimodal-looker",

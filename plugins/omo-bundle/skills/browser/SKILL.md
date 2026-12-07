@@ -15,7 +15,8 @@ Use only site-permitted automation within the user's authorization. Stop at expl
 
 | Need | Engine | How to run in `agy` |
 |---|---|---|
-| Site the user is signed into, open tabs, extension popup, human handoff | **Attached** (Chrome BrowserSkill 0.6.0) | `omo-bundle_bsk` MCP tools (`bsk_session`, `bsk_page`, `bsk_inspect`, `bsk_interact`, `bsk_tabs`, `bsk_assist`) OR `omowright_run.mjs` (`connectBrowserSkill`) |
+| Quick interactive check, DevTools trace, Lighthouse audit, or App built-in browser | **Native `/browser`** (App built-in / CLI Chrome DevTools MCP) | Run native `/browser <task>` unobstructed |
+| Site the user is signed into, open tabs, extension popup, cooperation sync, human handoff | **Attached** (Chrome BrowserSkill 0.6.0) | `omo-bundle_bsk` MCP tools (`bsk_session`, `bsk_page`, `bsk_inspect`, `bsk_interact`, `bsk_tabs`, `bsk_assist`) OR `omowright_run.mjs` (`connectBrowserSkill`) |
 | Local/public QA, device screenshots, scraping, network capture, headless runs | **Owned** (throwaway Chromium profile) | `omowright_run.mjs` with `omowright.connectPipe()` |
 
 **Never substitute a headless browser when the user's signed-in attached browser is required.** If attached BrowserSkill is not ready, run the doctor first and relay the single next step to the user.

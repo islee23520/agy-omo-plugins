@@ -55,9 +55,9 @@ def test_agy_omo_conditional_orchestrator_default(monkeypatch: pytest.MonkeyPatc
     agy_omo.cmd_start(["--agent", "explore", "-p", "hi"], no_update_check=True)
     agy_omo.cmd_start(["plugin", "list"], no_update_check=True)
 
-    assert "--agent" in captured[0] and "omo" in captured[0]
+    assert "--agent" not in captured[0] and "gemini-pro-orchestrator-neon" in captured[0]
     assert captured[1].count("explore") == 1 and "omo" not in captured[1]
-    assert "omo" not in captured[2]
+    assert "--model" not in captured[2] and "--agent" not in captured[2]
 
 
 def test_shell_safety_blocks_tos_bypasses_and_co_authored_by_while_allowing_inspectors() -> None:
@@ -91,6 +91,7 @@ def test_hook_stop_stagnant_falls_through_to_claim_receipt_and_catalog_filters_a
     tr.write_text(json.dumps({"type": "PLANNER_RESPONSE", "source": "MODEL", "content": "All tests passed."}) + "\n", encoding="utf-8")
 
     payload = {"conversationId": "s1", "cwd": str(tmp_path), "terminationReason": "NO_TOOL_CALL", "transcriptPath": str(tr)}
+    assert hook_stop.evaluate_stop({**payload, "fullyIdle": False}) == {}
     assert "goal-driver" in hook_stop.evaluate_stop(payload)["reason"]
     assert "goal-driver" in hook_stop.evaluate_stop(payload)["reason"]
     third = hook_stop.evaluate_stop(payload)

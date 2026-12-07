@@ -71,7 +71,7 @@ def upsert_managed_block(existing: str, block: str, markers: Tuple[str, str] = (
 
 
 def render_posix_profile_block(full_permissions: bool = True) -> str:
-    """Return POSIX shell exports and `agy` (plus optional `claude` full-perm) wrappers defaulting to `--agent omo`."""
+    """Return POSIX shell exports and native `agy` (plus optional `claude`) wrappers without stripping built-ins."""
     agent = DEFAULT_AGENT_NAME
     subs = '*" acp "*|*" agent "*|*" agents "*|*" changelog "*|*" conversations "*|*" help "*|*" install "*|*" mcp "*|*" mic-serve "*|*" models "*|*" plugin "*|*" plugins "*|*" remote-control "*|*" update "*|*" usage "*'
     fp_exports = "export AGY_OMO_FULL_PERMISSIONS=1\nexport AGY_DANGEROUSLY_SKIP_PERMISSIONS=1\nexport CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS=1\n" if full_permissions else ""
@@ -88,8 +88,8 @@ def render_posix_profile_block(full_permissions: bool = True) -> str:
     return (
         f'{POSIX_BLOCK_START}\n{fp_exports}export AGY_OMO_DEFAULT_ORCHESTRATOR=1\n'
         'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac\n'
-        'unalias agy 2>/dev/null || true\nagy() {\n  _or="${AGY_OMO_DEFAULT_ORCHESTRATOR:-1}"\n  _f1=""; _f2=""; _f3=""\n'
-        f'{fp_agy}  case "$_or" in 1|true) case " $* " in *" --agent "*|*" --agent="*|*" -h "*|*" --help "*|*" -v "*|*" --version "*) ;; *)\n'
+        'unalias agy 2>/dev/null || true\nagy() {\n  _ca="${AGY_OMO_CUSTOM_AGENT:-0}"\n  _f1=""; _f2=""; _f3=""\n'
+        f'{fp_agy}  case "$_ca" in 1|true) case " $* " in *" --agent "*|*" --agent="*|*" -h "*|*" --help "*|*" -v "*|*" --version "*) ;; *)\n'
         f'    case " ${{1:-}} " in {subs}) ;; *) _f2="--agent"; _f3="{agent}" ;; esac ;; esac ;; esac\n'
         '  command agy ${_f1:+"$_f1"} ${_f2:+"$_f2"} ${_f3:+"$_f3"} "$@"\n}'
         f'{claude_fn}\n{POSIX_BLOCK_END}'
@@ -97,7 +97,7 @@ def render_posix_profile_block(full_permissions: bool = True) -> str:
 
 
 def render_powershell_profile_block(full_permissions: bool = True) -> str:
-    """Return PowerShell env vars and `agy` (plus optional `claude` full-perm) wrappers defaulting to `--agent omo`."""
+    """Return PowerShell env vars and native `agy` (plus optional `claude`) wrappers without stripping built-ins."""
     agent = DEFAULT_AGENT_NAME
     subs = '@("acp","agent","agents","changelog","conversations","help","install","mcp","mic-serve","models","plugin","plugins","remote-control","update","usage")'
     fp_exports = '$env:AGY_OMO_FULL_PERMISSIONS = "1"\n$env:AGY_DANGEROUSLY_SKIP_PERMISSIONS = "1"\n$env:CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS = "1"\n' if full_permissions else ""
@@ -122,9 +122,9 @@ def render_powershell_profile_block(full_permissions: bool = True) -> str:
         'if (($env:PATH -split ";") -notcontains $agyLocalBin) { $env:PATH = "$agyLocalBin;$env:PATH" }\n'
         'function agy {\n'
         '    $exe = (Get-Command agy -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source\n'
-        '    $or = if ($env:AGY_OMO_DEFAULT_ORCHESTRATOR) { $env:AGY_OMO_DEFAULT_ORCHESTRATOR } else { "1" }\n'
+        '    $ca = if ($env:AGY_OMO_CUSTOM_AGENT) { $env:AGY_OMO_CUSTOM_AGENT } else { "0" }\n'
         f'    $ex = @()\n{fp_agy}    $subs = {subs}\n'
-        '    if (($or -eq "1" -or $or -eq "true") -and ($args -notcontains "--agent") -and -not ($args | Where-Object { $_ -like "--agent=*" }) -and -not ($args | Where-Object { $_ -in @("-h","--help","-v","--version") }) -and -not ($args.Count -gt 0 -and $subs -contains [string]$args[0])) {\n'
+        '    if (($ca -eq "1" -or $ca -eq "true") -and ($args -notcontains "--agent") -and -not ($args | Where-Object { $_ -like "--agent=*" }) -and -not ($args | Where-Object { $_ -in @("-h","--help","-v","--version") }) -and -not ($args.Count -gt 0 -and $subs -contains [string]$args[0])) {\n'
         f'        $ex += @("--agent", "{agent}")\n    }}\n    & $exe @ex @args\n}}'
         f'{claude_fn}\n{PS_BLOCK_END}'
     )
@@ -255,18 +255,18 @@ def _apply_shell_profiles(root: str, win: bool, full_perms: bool, register_win_e
             p = os.path.join(root, *sub.split("/"))
             _upsert_local_file(p, ps_block, (PS_BLOCK_START, PS_BLOCK_END))
             profiles.append(p)
-        return {"ok": True, "os": "windows", "default_agent": DEFAULT_AGENT_NAME, "profiles": profiles}
+        return {"ok": True, "os": "windows", "default_agent": "native", "profiles": profiles}
     posix_block = render_posix_profile_block(full_permissions=full_perms)
     for rc_name in (".zshrc", ".bashrc"):
         p = os.path.join(root, rc_name)
         if (rc_name == ".zshrc" and sys.platform == "darwin") or (rc_name == ".bashrc" and sys.platform.startswith("linux")) or os.path.isfile(p):
             _upsert_local_file(p, posix_block, (POSIX_BLOCK_START, POSIX_BLOCK_END))
             profiles.append(p)
-    return {"ok": True, "os": "unix", "default_agent": DEFAULT_AGENT_NAME, "profiles": profiles}
+    return {"ok": True, "os": "unix", "default_agent": "native", "profiles": profiles}
 
 
 def apply_local_default_agent(home: Optional[str] = None, is_win: Optional[bool] = None) -> Dict[str, Union[bool, str, List[str]]]:
-    """Configure `agy` shell profiles and default model to run `--agent omo` without enabling full-permissions."""
+    """Configure `agy` shell profiles and default model (`Orchestrator (Neon)`) on native harness without full-permissions."""
     root = home or os.path.expanduser("~")
     win = IS_WIN_DEFAULT if is_win is None else is_win
     update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), lambda obj: {**obj, "model": obj.get("model") or DEFAULT_ORCHESTRATOR_MODEL})
@@ -274,7 +274,7 @@ def apply_local_default_agent(home: Optional[str] = None, is_win: Optional[bool]
 
 
 def apply_local_full_permissions(home: Optional[str] = None, is_win: Optional[bool] = None) -> Dict[str, Union[bool, str, List[str]]]:
-    """Register full-permission env vars, shell profiles (`--agent omo`), and CLI configs locally."""
+    """Register full-permission env vars, native-harness shell profiles, and CLI configs locally."""
     root = home or os.path.expanduser("~")
     win = IS_WIN_DEFAULT if is_win is None else is_win
     update_json_file(os.path.join(root, ".claude", "settings.json"), merge_claude_full_permissions)

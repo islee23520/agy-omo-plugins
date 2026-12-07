@@ -12,6 +12,7 @@ import time
 from typing import List, Optional
 
 import hook_state
+import native_substrate
 from prompt_router_data import (  # noqa: F401
     BL,
     BR,
@@ -23,6 +24,7 @@ from prompt_router_data import (  # noqa: F401
     KEYWORD_TTL_SECONDS,
     MASS_ULW_RE,
     MEMORY_PALACE_RE,
+    NATIVE_AGY_ENHANCEMENT_ROUTES,
     OMO_RELAY_RE,
     REVIEW_WORK_RE,
     ROUTED_SLASH_NAMES,
@@ -44,6 +46,14 @@ from prompt_router_data import (  # noqa: F401
 )
 
 
+def _builtin_refs(skill_name: str) -> str:
+    sub = native_substrate.get_substrate(skill_name)
+    if not sub or not sub.builtin_skills:
+        return ""
+    found = [f"`{b}` (`{p}`)" for b in sub.builtin_skills for p in (native_substrate.resolve_builtin_skill_path(b),) if p]
+    return f" [attach native skill: {', '.join(found)}]" if found else ""
+
+
 def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
     """Build concise native routing guidance for a new user prompt, or `None`."""
     if not last_input or not last_input.strip():
@@ -52,7 +62,7 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
     cmd_m = SLASH_CMD_RE.match(last_input)
     if cmd_m:
         cmd_name = cmd_m.group(1).lower()
-        route = SLASH_COMMAND_ROUTES.get(cmd_name)
+        route = SLASH_COMMAND_ROUTES.get(cmd_name) or NATIVE_AGY_ENHANCEMENT_ROUTES.get(cmd_name)
         if route:
             matched.append(f"- `/{cmd_name}`: {route}")
 
@@ -61,39 +71,45 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
     loop_cmd = _py_cmd("ulw_loop.py")
     if ULW_RE.search(bare_ulw_text):
         matched.append(
-            "- `ultrawork` + `agy-goal-loop`: Follow `ultrawork` and `agy-goal-loop`. "
-            f'Register this turn\'s Goal immediately via `{loop_cmd} create-goals --session "{conv_id}" --brief "<task>" --when-to-stop "<observable condition>"` '
-            "so `omo-native` Stop drives continuation until checkpointed complete."
+            "- `ultrawork` + `agy-goal-loop`: Attach to native `/goal` + `teamwork`/`swarm`/`run_workflow` first"
+            f"{_builtin_refs('ultrawork')}, then layer `ultrawork` + `agy-goal-loop`. "
+            f'Register durable Goal via `{loop_cmd} create-goals --session "{conv_id}" --brief "<task>" --when-to-stop "<observable condition>"`.'
         )
     if ULW_LOOP_RE.search(cleaned):
         matched.append(
-            f'- `agy-goal-loop`: Follow native `agy-goal-loop` via `{loop_cmd} ... --session "{conv_id}"`.'
+            f'- `agy-goal-loop`: Attach to native `/goal`{_builtin_refs("agy-goal-loop")} and layer durable `.omo/ulw-loop/` checkpoints via `{loop_cmd} ... --session "{conv_id}"`.'
         )
     if ULW_PLAN_RE.search(cleaned):
-        matched.append("- `ulw-plan`: Follow compiled `ulw-plan` with `plan-consultant`/`plan-reviewer` (`Model=\"pro\"`) + `ask_question`.")
+        matched.append("- `ulw-plan`: Attach to native `/plan` & `/grill-me` (`ask_question` + reviewable Plan artifact) first, then layer `plan-consultant`/`plan-reviewer` (`Model=\"pro\"`) and `.omo/plans/` Boulder state.")
     if ULW_EXEC_RE.search(cleaned):
-        matched.append("- `ulw-execute`: Follow compiled `ulw-execute` using `omo_ledger.py`, `Workspace=\"branch\"`, and `update_steps`.")
+        matched.append(f'- `ulw-execute`: Attach to native `swarm` / `run_workflow` + `Workspace="branch"|"share"`{_builtin_refs("ulw-execute")}, then layer `omo_ledger.py` Boulder tracking and `update_steps`.')
     if ULW_RESEARCH_RE.search(cleaned):
-        matched.append("- `ulw-research`: Follow compiled `ulw-research` fan-out (`explore`/`librarian`) + `web-reader`.")
+        matched.append(f'- `ulw-research`: Attach to built-in `research` + native `swarm` fan-out{_builtin_refs("ulw-research")}, then layer OmO `explore`/`librarian` + `web-reader` claim-graph verification.')
     if HYPERPLAN_RE.search(cleaned):
-        matched.append("- `hyperplan`: Follow compiled `hyperplan` cross-critique + `plan-consultant` (`Model=\"pro\"`) handoff.")
+        matched.append(f'- `hyperplan`: Attach cross-critique to native `swarm` board{_builtin_refs("hyperplan")} (or parallel `invoke_subagent`) + native Plan artifact, then hand off to `plan-consultant` (`Model="pro"`).')
     if TEAMMODE_RE.search(cleaned):
-        matched.append("- `teammode`: Follow native `teammode` with parallel `Workspace=\"branch\"` specialists and ONE final `gate-reviewer`.")
+        matched.append(
+            "- `teammode` (Attach Native `agy` Teamwork / Swarm + OmO): Run ON TOP OF Antigravity's native team harness"
+            f"{_builtin_refs('teammode')} — "
+            'dispatch native **`teamwork`** via `invoke_subagent(TypeName="teamwork", Role="Teamwork Coordinator", Prompt=...)` for multi-milestone/repo-scale adversarial teams, '
+            "native **`swarm`** tool (`swarm` + shared board + `@verifier`) freely for broad parallel slices, "
+            'or parallel `invoke_subagent(..., Workspace="branch"|"share")` + auxiliary `hc` Codex/Claude lanes + ONE `gate-reviewer` for category/cross-model work.'
+        )
     if REVIEW_WORK_RE.search(cleaned):
-        matched.append("- `review-work`: Run manual surface QA first, then spawn ONE `gate-reviewer` (`Model=\"pro\"`).")
+        matched.append("- `review-work`: Run manual surface QA on native `/diff` & `/browser` (or `omo-bundle_bsk`) first, then spawn ONE `gate-reviewer` (`Model=\"pro\"`).")
     if VISUAL_QA_RE.search(cleaned):
-        matched.append("- `visual-qa`: Use `omo-bundle_bsk` (`focused: false`), `omowright_run.mjs` (`connectPipe`), and `multimodal-looker`.")
+        matched.append("- `visual-qa`: Attach to native `/browser` (DevTools traces/screenshots) and pair with `omo-bundle_bsk` (`focused: false`, `bsk_assist`), `omowright_run.mjs` (`connectPipe`), and `multimodal-looker`.")
     if WEB_READER_RE.search(cleaned):
-        matched.append("- `web-reader`: Use layered ToS-safe fetching (`search_web` -> public APIs/`yt-dlp`/Jina -> `browser` + `bsk_assist`).")
+        matched.append("- `web-reader`: Use layered ToS-safe fetching (`search_web` -> public APIs/`yt-dlp`/Jina -> native `/browser` or `browser` + `bsk_assist`).")
     if MEMORY_PALACE_RE.search(cleaned):
         matched.append(f"- `memory-palace`: Render self-contained HTML Memory Palace via `{_py_cmd('palace_diff_render.py', '--mode palace --open')}`.")
     if ULTIMATE_BROWSER_RE.search(cleaned):
         matched.append("- `ultimate-browser` / `ultimate-browsing`: Use `browser` + `bsk_assist` or `web-reader` for permitted access. Original upstream execution is disabled in AGY and hc workers; stop at access denials, anti-bot gates, or CAPTCHA.")
     if BROWSER_RE.search(cleaned):
-        matched.append("- `browser`: Use `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff) or `omowright_run.mjs` (`connectBrowserSkill`/`connectPipe`).")
+        matched.append("- `browser`: Attach to native `/browser` and pair with `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff) or `omowright_run.mjs` (`connectBrowserSkill`/`connectPipe`) for signed-in Chrome tabs & scripted QA.")
     if MASS_ULW_RE.search(cleaned):
         matched.append(
-            "- `agy-dag` (`mass-ulw`): Follow native `agy-dag` (`run_workflow` + `dag_store.py`) to dispatch dependency-ordered waves as a workflow DAG."
+            f'- `agy-dag` (`mass-ulw`): Attach to native `run_workflow`{_builtin_refs("agy-dag")} and layer `dag_store.py` `DagCache` + OmO category routing on top.'
         )
     if OMO_RELAY_RE.search(cleaned):
         matched.append(
@@ -101,7 +117,7 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
         )
     if VISUALIZE_RE.search(cleaned):
         matched.append(
-            "- `omo-native_visualize`: Use `omo-native_visualize` MCP (`visualize_lint`, `visualize_render`, `visualize_open`) for self-contained offline HTML."
+            f'- `omo-native_visualize`: Attach to native `generative_ui`{_builtin_refs("visualize")} (Antigravity App inline/side-panel widgets) and pair with `omo-native_visualize` MCP (`visualize_lint`, `visualize_render`, `visualize_open`) for self-contained offline CLI/HTML previews.'
         )
     if CROSS_AGENT_RE.search(cleaned):
         if shutil.which("hc"):

@@ -48,6 +48,20 @@ def test_compile_skill_markdown_splits_oversized_and_sanitizes_cloak() -> None:
     assert "connectCloakProfile" not in compiled_md
     assert "connectCloakProfile" not in ext_md
     assert "invoke_subagent" in compiled_md
+    assert 'TypeName="teamwork"' in compiled_md
+    assert "only on explicit /swarm" not in compiled_md
+    assert "Native Substrate (Attach First)" in compiled_md
+
+    for sk, expected_ref in (
+        ("frontend", "generative_ui/SKILL.md"),
+        ("coding-agent-sessions", "conversations/SKILL.md"),
+        ("hyperplan", "native_swarm_coordination/SKILL.md"),
+        ("init-deep", "run-workflow/SKILL.md"),
+        ("ulw-plan", "/plan"),
+        ("debugging", "/boost"),
+    ):
+        c_md, _ = skill_compiler.compile_skill_markdown(sk, f"---\nname: {sk}\ndescription: t\n---\n# {sk}\n", "5.1.101")
+        assert "Native Substrate (Attach First)" in c_md and expected_ref in c_md
 
 
 def test_sync_links_compiles_skills_sanitizes_refs_and_prunes_stale(

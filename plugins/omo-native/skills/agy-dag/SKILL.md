@@ -5,7 +5,9 @@ description: "Drives dependency-ordered child work through Antigravity's native 
 
 # agy-dag (Native Antigravity `run_workflow` DAG)
 
-Use this skill when the user asks for `mass-ulw`, `agy-dag`, a task DAG, staged fan-out, or any multi-agent job with real dependencies (task C needs A and B finished first). For fully independent workers with no ordering, plain parallel `invoke_subagent` calls are simpler.
+> **Attached Native Substrate (Always Run On Top Of)**: Antigravity's native **`run_workflow`** (`~/.gemini/antigravity-cli/builtin/skills/run-workflow/SKILL.md`) + **`schedule` / `/automation`** (`~/.gemini/antigravity-cli/builtin/skills/automation/SKILL.md`).
+
+Use this skill when the user asks for `mass-ulw`, `agy-dag`, a task DAG, staged fan-out, or any multi-agent job with real dependencies (task C needs A and B finished first). It enhances Antigravity's native `/run-workflow` (`run_workflow` tool) with `DagCache` SHA-256 fingerprint resume and OmO category routing. For broad independent parallel slices with peer handoffs, prefer native `swarm` (`teammode`); for multi-milestone repo-scale projects, use native `teamwork` (`invoke_subagent(TypeName="teamwork")`).
 
 Read the built-in `run-workflow` skill (`~/.gemini/antigravity-cli/builtin/skills/run-workflow/SKILL.md`) before writing your first workflow script if its primitives are not in context.
 
@@ -31,7 +33,7 @@ Import `DagCache` from `~/.gemini/config/plugins/omo-native/scripts/dag_store.py
 
 - **Idempotent resume / `amend`**: Changing one node's prompt or its upstream dependency output automatically changes its `DagCache.fingerprint(...)` (and transitive dependents), while unchanged completed nodes return cached results immediately without re-running an agent.
 - **`retry` failed nodes**: Run `dag_store.py invalidate --key <key> --failed-only` (or `--nodes id1,id2`), then re-run `run_workflow`.
-- **Save & re-run named DAGs**: Save scripts to `<cwd>/.omo/dags/library/` with `dag_store.py save`, list with `list`, load with `show`, and schedule recurring runs with `agy`'s native `schedule` tool (`CronExpression`).
+- **Save & re-run named DAGs**: Save scripts to `<cwd>/.omo/dags/library/` with `dag_store.py save`, list with `list`, load with `show`, and schedule recurring runs with `agy`'s native `schedule` tool (`/schedule` for in-conversation cron) or `/automation` (persistent background cron sidecar).
 
 ```sh
 python3 -I ~/.gemini/config/plugins/omo-native/scripts/dag_store.py save --name nightly-audit --script .omo/dags/nightly.py --description "Audit and verify repo"

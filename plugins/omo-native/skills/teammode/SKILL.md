@@ -1,27 +1,45 @@
 ---
 name: teammode
 description: >-
-  Coordinate parallel subagent specialists with isolated git branch workspaces,
-  cross-harness Codex/Claude workers, and independent final gate verification.
+  Unified Team Mode for Antigravity (agy): routes teammode / 팀모드 / team_create
+  natively through Antigravity's built-in teamwork subagent and live swarm board,
+  complemented by OmO cognitive-tier specialists, branch-isolated subagents,
+  auxiliary Codex/Claude hc lanes, and independent final gate verification.
 ---
 
-# Team Mode (OmO 5.1.99 Native Parallel Orchestration)
+# Team Mode (Native `agy` Teamwork + Swarm Enhanced by OmO)
 
-Coordinate parallel specialists cleanly under `omo` (`agy` default orchestrator) without file conflicts or premature completion claims.
+> **Attached Native Substrate (Always Run On Top Of)**: Antigravity's native **`teamwork`** (`invoke_subagent(TypeName="teamwork")`) + native **`swarm`** board (`~/.gemini/antigravity-cli/builtin/skills/native_swarm_coordination/SKILL.md` & `swarm_pane/SKILL.md`).
 
-## Choosing the Orchestration Primitive
-- **Parallel isolated edits (`teammode`)**: Launch parallel `invoke_subagent(..., Workspace="branch")` workers or `omo-native_agents` (`run` / `hc_launch` for `codex-worker` / `claude-worker`).
-- **Staged/diamond dependency graph**: Use `run_workflow` + `dag_store.py` (`agy-dag`).
-- **Native `/swarm` board**: Use `swarm` **only** when the user explicitly invoked `/swarm`.
+Run `teammode` / `팀모드` / `team_create` directly on **Antigravity's native multi-agent harness** rather than bypassing built-ins, enhanced with OmO's cognitive tiering, real-surface verification, and cross-model gate discipline.
 
-## Role Assignment (AGY-First: Neon Orchestrator + Selective Carbon Frontier, Codex/Claude Auxiliary)
-- **Default Orchestrator**: `omo` on **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`) — add `--carbon` only for frontier planning sessions
-- **Codebase & Docs**: `explore` (`flash_lite` / Hydrogen Low), `librarian` (`flash` / Hydrogen Medium)
-- **Selective Frontier Escalation (`pro` → Carbon High, OmO Fable/Astra equivalent)**: `architect`, `plan-consultant`, `plan-reviewer`, `ultrabrain`, `deep-high`, `visual-engineering`, `artistry`, `omo-native-gate-reviewer` / `gate-reviewer`
-- **Media Context Firewall & Standard Balanced**: `multimodal-looker` (`flash` / Neon Medium), `deep-low` / `unspecified-low` / `deep-worker` (`inherit` / Neon Medium)
-- **Agile / QA / Writing**: `writing`, `quick`, `omo-native-qa-executor` / `qa-executor` (`flash` / Hydrogen)
-- **Auxiliary Cross-Model / Remote `hc` Specialists**: optional `codex-worker`, `claude-worker`, `codex-reviewer`, `claude-reviewer` for orthogonal blind-spot checks or remote execution (never a panel).
+## 1. Native-First Team Ladder (Choose by Work Shape — Zero Artificial Restrictions)
 
-## Rules
-- Never launch `agy-orch`/`agy-neon` under `hc` as routine workers.
-- Merge/integrate `Workspace="branch"` edits cleanly, run checks on disk, and verify reports directly before closing.
+1. **Multi-milestone, repository-scale, or full adversarial team (Primary `teammode` / `팀모드` -> Native `teamwork`)**:
+   - Dispatch Antigravity's built-in **`teamwork`** orchestrator directly:
+     `invoke_subagent(TypeName="teamwork", Role="Teamwork Coordinator", Prompt="<goal, scope, constraints, acceptance criteria>")`
+     *(or run `/teamwork <goal>` directly)*.
+   - Brings Antigravity's full native team architecture: scoping & milestones (`Sentinel` + `Project Orchestrator`), read-only `Explorers`, exclusive-ownership `Workers`, and independent adversarial gates (`Critic`, `Challenger`, `Auditor`, `Success Auditor`).
+   - Enhance with OmO discipline: keep `.omo/` ledger/plan continuity if active and optionally add an orthogonal cross-model check (`codex-reviewer`/`claude-reviewer`) on critical changes.
+
+2. **Broad parallel file/package slices with live peer handoffs (Native `swarm` Board)**:
+   - Use Antigravity's native **`swarm`** tool (`swarm{action:"title"|"add"|"status"|"model"|"kill"}`, `post_message`, `read_board`, `swarm_wait`, `/swarm board` TUI) directly whenever parallel workers + a `@verifier` benefit from a shared message board — **available on every `teammode` or `team_create` run without requiring `/swarm`**.
+   - Follow `~/.gemini/antigravity-cli/builtin/skills/native_swarm_coordination/SKILL.md`: lean sizing (`2–5` vertical slices), strict file ownership (`workspace:"share"` or `"branch"` for overlapping builds/edits), warm-worker reuse, and `@verifier` on `3+` workers.
+
+3. **Dependency-ordered staged/diamond DAGs (Native `run_workflow` + `DagCache`)**:
+   - When downstream tasks depend on upstream outputs, use native `run_workflow` + `dag_store.py` (`agy-dag` skill).
+
+4. **Scoped OmO category-specialized or cross-harness (`codex`/`claude`/`hc`) teams**:
+   - Complement native `teamwork`/`swarm` with parallel `invoke_subagent(TypeName="<category-or-specialist>", Workspace="branch"|"share")` and/or auxiliary `omo-native_agents` (`run` / `hc_launch` for interactive `codex-*` / `claude-*` `hc` lanes), followed by ONE independent `gate-reviewer` (or `codex-reviewer` / `claude-reviewer`).
+
+## 2. OmO Cognitive Tiering for Specialist Roles
+- **Default Orchestrator**: Native `agy` on **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`) — escalate `--carbon` only for frontier planning sessions.
+- **Discovery & Research**: Built-in `research` (sandboxed survey), `explore` (`flash_lite`), `librarian` (`flash`).
+- **Selective Frontier Escalation (`pro` → Carbon High)**: `visual-engineering` (AGY guide-first), `ultrabrain`, `deep-high`, `architect`, `plan-consultant`, `plan-reviewer`, `omo-native-gate-reviewer` / `gate-reviewer`.
+- **Media Firewall & Everyday Balanced**: `multimodal-looker` (`flash`/Neon), `deep-low` / `unspecified-low` / `unspecified-high` / `artistry` / `deep-worker` (`inherit`/Neon).
+- **Agile / QA / Writing**: `writing`, `quick`, `omo-native-qa-executor` / `qa-executor` (`flash`/Hydrogen).
+- **Auxiliary Cross-Model / Remote `hc` Specialists**: Optional `codex-worker`, `claude-worker`, `codex-reviewer`, `claude-reviewer` honoring `~/.omo/omo.jsonc` Astra policy (never a reviewer panel).
+
+## 3. Verification & Safety Discipline
+- Never launch `agy`/`agy-orch`/`agy-neon` under `hc` as routine workers.
+- Land isolated `share`/`branch` edits cleanly before cleanup, verify modified files and real command outputs on disk, and record `.omo/` ledger evidence when running under an active `ulw` / `ulw-execute` plan.

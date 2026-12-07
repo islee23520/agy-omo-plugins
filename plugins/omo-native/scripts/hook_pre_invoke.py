@@ -133,13 +133,12 @@ def _handle_reload(
 
 
 def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]]:
-    """Build injected system messages and passive `user_markdown` banners for PreInvocation."""
+    """Build injected system messages for PreInvocation (avoiding agy 1.5.25 metadata map panic)."""
     conv_id = str(payload.get("conversationId") or "default")
     last_input = str(payload.get("lastUserInput") or "")
     sp = resume.hook_state_path(conv_id)
     state = resume.load_hook_state(sp)
     messages: List[str] = []
-    passive_banners: List[str] = []
 
     advisories = hook_state.drain_advisories(conv_id)
     if advisories:
@@ -161,8 +160,7 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
         elif prev_digest != cur_digest:
             state["lastBundleDigest"] = cur_digest
             rules_text = _read_rules()
-            hot = f"[omo-native hot-reload] Plugin bundle updated on disk ({prev_digest} -> {cur_digest})."
-            passive_banners.append(hot)
+            messages.append(f"[omo-native hot-reload] Plugin bundle updated on disk ({prev_digest} -> {cur_digest}).")
             if rules_text:
                 messages.append(rules_text)
 
@@ -195,7 +193,7 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
             messages.append(routed)
         kw_banner = prompt_router.sync_active_keywords(conv_id, mem_cwd, last_input, roots)
         if kw_banner:
-            passive_banners.append(kw_banner)
+            messages.append(kw_banner)
         prev_mounted = state.get("mountedSkills")
         mounted_map = dict(prev_mounted) if isinstance(prev_mounted, dict) else {}
         mount_msg, updated_mounted = skill_resolver.resolve_skill_mounts(
@@ -215,8 +213,6 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
     steps: List[InjectStep] = []
     if messages:
         steps.append({"systemMessage": {"systemMessage": "\n\n".join(messages)}})
-    if passive_banners:
-        steps.append({"systemMessage": {"systemMessage": "", "metadata": {"user_markdown": "\n\n".join(passive_banners)}}})
     return {"injectSteps": steps} if steps else {}
 
 
