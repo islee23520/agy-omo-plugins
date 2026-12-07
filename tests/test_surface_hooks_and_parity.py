@@ -294,3 +294,100 @@ def test_pre_invoke_persists_rainbow_keywords_and_respects_goal_loop(
     goals.write_text(json.dumps({"driverStatus": "complete", "goals": [{"id": "G1", "status": "done"}]}), encoding="utf-8")
     hook_pre_invoke.process_pre_invoke({"conversationId": cid, "lastUserInput": "all done now", "cwd": str(repo)})
     assert hook_state.read_turn_state(cid, "active_keyword")["keywords"] == ""
+
+
+def test_omo_dev_trigger_word_parity_and_negation_sanitization(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _isolate_surface(tmp_path, monkeypatch)
+
+    # Mass-ULW variants matching omo.dev (`mass-ulw`, `mass ulw`, `massulw`, `ulw-mass`, `ulwmass`, `mulw`, `meth`) + Korean particles
+    for prompt in (
+        "massulw build API and UI",
+        "mass ulw build API and UI",
+        "mass-ulw build API and UI",
+        "ulw-mass build API and UI",
+        "ulwmass build API and UI",
+        "mulw build API and UI",
+        "meth build API and UI",
+        "massulw로 돌려줘",
+        "/massulw build API",
+        "/skill:mass-ulw build API",
+    ):
+        routed = prompt_router.route_prompt(prompt, "c-mass")
+        assert routed is not None and "agy-dag" in routed, f"missed mass-ulw route for: {prompt}"
+        assert "MASS-ULW" in prompt_router.extract_active_keywords(prompt), f"missed MASS-ULW badge for: {prompt}"
+        assert "ULW" not in prompt_router.extract_active_keywords(prompt), f"unexpected bare ULW for: {prompt}"
+
+    # Compound triggers load both workflows (matching omo.dev onboarding/omo.js)
+    comp_res = prompt_router.route_prompt("massulw research CRDT libraries", "c-comp")
+    assert comp_res is not None and "agy-dag" in comp_res and "ulw-research" in comp_res
+    assert prompt_router.extract_active_keywords("mass ulw research CRDT") == ["MASS-ULW", "ULW-RESEARCH"]
+    assert prompt_router.extract_active_keywords("mulw research CRDT") == ["MASS-ULW", "ULW-RESEARCH"]
+    assert prompt_router.extract_active_keywords("mass ulw plan new API") == ["MASS-ULW", "ULW-PLAN"]
+    assert prompt_router.extract_active_keywords("massulw loop finish PRs") == ["MASS-ULW", "ULW-LOOP"]
+
+    # Compact & spaced variants of remaining omo.dev triggers
+    for prompt, expected_kw in (
+        ("ulwplan design auth", "ULW-PLAN"),
+        ("ulw plan design auth", "ULW-PLAN"),
+        ("ulwloop keep going", "ULW-LOOP"),
+        ("ulw loop keep going", "ULW-LOOP"),
+        ("ulwexecute run plan", "ULW-EXECUTE"),
+        ("ulw exec run plan", "ULW-EXECUTE"),
+        ("ulwresearch analyze perf", "ULW-RESEARCH"),
+        ("ulw research analyze perf", "ULW-RESEARCH"),
+        ("hyper-plan critique this", "HYPERPLAN"),
+        ("hyper plan critique this", "HYPERPLAN"),
+        ("team-mode split work", "TEAMMODE"),
+        ("team mode split work", "TEAMMODE"),
+        ("reviewwork check diff", "REVIEW-WORK"),
+        ("visualqa inspect dashboard", "VISUAL-QA"),
+        ("webreader summarize article", "WEB-READER"),
+        ("use bunshin to inspect hosts", "OMO-RELAY"),
+        ("check my fleet now", "OMO-RELAY"),
+        ("is my fleet up", "OMO-RELAY"),
+        ("run tests on my other machines", "OMO-RELAY"),
+        ("inspect machine mesh health", "OMO-RELAY"),
+        ("ulw로 수정해줘", "ULW"),
+    ):
+        kws = prompt_router.extract_active_keywords(prompt)
+        assert expected_kw in kws, f"expected {expected_kw} in {kws} for {prompt!r}"
+
+    # False-positive & sanitization guards (matching omo.js Qfe + Xfe)
+    for safe_prompt in (
+        "this method returns json",
+        "don't use ulw or massulw for this edit",
+        "avoid mulw and meth here",
+        "without ultrawork please",
+        "see `massulw` and `ulw` in inline code",
+        "```bash\nmassulw run\n```",
+        'quoted "massulw" and "ulw-plan" mention',
+        "check https://example.com/massulw/ulw-plan/docs",
+        "inspect /tmp/massulw/file.txt and foo/ulw",
+        "other machines learning benchmark",
+        "build my fleet management database",
+    ):
+        assert prompt_router.extract_active_keywords(safe_prompt) == [], f"false trigger on: {safe_prompt!r}"
+        assert prompt_router.route_prompt(safe_prompt, "c-safe") is None, f"false route on: {safe_prompt!r}"
+
+    # skill_resolver supports `/skill:<name>` and OmO skill aliases (`/massulw`, `/mulw`, `/ulw-loop`, `/omo-relay`, `/team-mode`)
+    nat_skills = tmp_path / "native-skills"
+    for sk in ("agy-dag", "agy-goal-loop", "omo-relay-native", "teammode"):
+        (nat_skills / sk).mkdir(parents=True)
+        (nat_skills / sk / "SKILL.md").write_text(f"# {sk}\nNative body.\n", encoding="utf-8")
+    monkeypatch.setattr(skill_resolver, "NATIVE_SKILLS_DIR", str(nat_skills))
+
+    for token_prompt, expected_skill in (
+        ("/skill:mass-ulw run graph", "agy-dag"),
+        ("/massulw run graph", "agy-dag"),
+        ("/MASSULW run graph", "agy-dag"),
+        ("/mulw run graph", "agy-dag"),
+        ("/ulw-loop keep going", "agy-goal-loop"),
+        ("/omo-relay check peers", "omo-relay-native"),
+        ("/team-mode parallel work", "teammode"),
+    ):
+        msg, mounted = skill_resolver.resolve_skill_mounts(
+            skill_resolver.MountRequest(token_prompt, [str(tmp_path)], {}, False)
+        )
+        assert msg is not None and expected_skill in mounted, f"failed mount for {token_prompt!r}: {mounted}"

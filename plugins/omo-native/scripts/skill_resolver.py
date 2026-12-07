@@ -25,8 +25,33 @@ TURN_INLINE_BUDGET_BYTES: Final[int] = 6144
 POINTER_PREVIEW_CHARS: Final[int] = 900
 
 SKILL_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9_.:/-])([/$])(?:([a-z0-9][a-z0-9-]*):)?([a-z][a-z0-9-]{1,48})(?![A-Za-z0-9_/-])"
+    r"(?<![A-Za-z0-9_.:/-])([/$])(?:([a-z0-9][a-z0-9-]*):)?([a-z][a-z0-9-]{1,48})(?![A-Za-z0-9_/-])",
+    re.IGNORECASE,
 )
+
+SKILL_ALIASES: Final[Dict[str, str]] = {
+    "mass-ulw": "agy-dag",
+    "massulw": "agy-dag",
+    "ulw-mass": "agy-dag",
+    "ulwmass": "agy-dag",
+    "mulw": "agy-dag",
+    "meth": "agy-dag",
+    "ulw-loop": "agy-goal-loop",
+    "ulwloop": "agy-goal-loop",
+    "ulwplan": "ulw-plan",
+    "ulwexecute": "ulw-execute",
+    "ulw-exec": "ulw-execute",
+    "ulwexec": "ulw-execute",
+    "ulwresearch": "ulw-research",
+    "hyper-plan": "hyperplan",
+    "team-mode": "teammode",
+    "reviewwork": "review-work",
+    "visualqa": "visual-qa",
+    "webreader": "web-reader",
+    "omo-relay": "omo-relay-native",
+    "omorelay": "omo-relay-native",
+    "bunshin": "omo-relay-native",
+}
 
 OMO_COMPAT_DELTA: Final[str] = (
     "[OmO -> Antigravity 2.0 Tool Compatibility]\n"
@@ -63,11 +88,14 @@ def _extract_tokens(text: str) -> List[Tuple[str, str]]:
     out: List[Tuple[str, str]] = []
     seen = set()
     for m in SKILL_TOKEN_RE.finditer(cleaned):
-        sigil, ns, name = m.group(1), (m.group(2) or "").lower(), m.group(3).lower()
-        if not ns and sigil == "/" and name in ROUTED_SLASH_NAMES:
+        sigil, ns, raw_name = m.group(1), (m.group(2) or "").lower(), m.group(3).lower()
+        if not ns and sigil == "/" and raw_name in ROUTED_SLASH_NAMES:
             continue
-        if ns and ns not in ("omo-native", "omo-bundle", "builtin", "workspace"):
+        if ns == "skill":
+            ns = ""
+        elif ns and ns not in ("omo-native", "omo-bundle", "builtin", "workspace"):
             continue
+        name = SKILL_ALIASES.get(raw_name, raw_name)
         key = (ns, name)
         if key not in seen:
             seen.add(key)

@@ -96,7 +96,7 @@ Just type naturally — `omo-native`'s `PreInvocation` hook detects OmO keywords
 | **Plan first, then execute** | `ulw-plan add webhook retry queue` → then `ulw-execute` | Explores codebase, consults `plan-consultant` / `plan-reviewer`, writes `.omo/plans/*.md`; `ulw-execute` tracks progress in `.omo/boulder.json` and isolated branch workspaces |
 | **High-stakes adversarial plan** | `hyperplan redesign multi-tenant billing ledger` | Runs an adversarial cross-critique team before formalizing surviving decisions |
 | **Deep cited research** | `ulw-research compare CRDT engines for collaborative editors` | Fans out `explore`, `librarian`, and `web-reader` with claim-graph verification and cited synthesis |
-| **Dependency-ordered DAG** | `mass-ulw build API, web client, then integration QA` or `/dag` | Executes parallel/staged/diamond graphs via native `run_workflow` with `DagCache` fingerprint resume |
+| **Dependency-ordered DAG** | `massulw build API, web client, then QA` (`mass-ulw`, `mass ulw`, `mulw`, `/dag`) | Executes parallel/staged/diamond graphs via native `run_workflow` with `DagCache` fingerprint resume; compound prompts like `massulw research` or `mass ulw plan` arm both workflows |
 | **Parallel isolated team** | `teammode refactor parser, CLI, and docs in parallel` | Spawns branch-isolated subagents + optional Codex/Claude `hc` lanes, followed by a single independent gate review |
 | **Manual QA + gate review** | `review-work` or `visual-qa check dashboard light/dark` | Runs real-surface QA (CLI/HTTP or `bsk` light/dark screenshots via `multimodal-looker`), then launches ONE skeptical `gate-reviewer` |
 | **Cross-model delegation** | `have codex review this diff` / `claude로 아키텍처 검토해줘` | Routes via `omo-native_agents` (`hc` interactive child lanes when `hc` is installed, respecting `~/.omo/omo.jsonc` Astra policy) |
@@ -125,28 +125,28 @@ agy-omo doctor                    # Diagnose plugins, MCP servers, hooks, templa
 
 ## 4. Prompt Keywords, Rainbow Modes & Slash Commands
 
-### Mode & Workflow Keywords
+### Mode & Workflow Keywords (`omo.dev`-Compatible)
 
-Including any of these keywords in a prompt automatically injects native routing guidance (`prompt_router.py`). Mode keywords also display an inline banner (`🌈 **ULTRAWORK** mode active`) and a **24-bit ANSI rainbow highlight** in `statusline.py` (persisted for 30 minutes or while a Goal Loop is running).
+Including any `omo.dev` trigger word (hyphenated, spaced, compact, or with Korean particles such as `massulw로`, `ulw로`) automatically injects native routing guidance (`prompt_router.py`). Code blocks, inline code, quotes, URLs, paths, and negation clauses (`don't use ulw`, `without massulw`, `avoid mulw`) are sanitized before matching — matching `omo.dev` (`omo.js`) behavior. Active mode keywords also display an inline banner (`🌈 **MASS-ULW** mode active`) and a **24-bit ANSI rainbow highlight** in `statusline.py` (30-minute TTL or active while a Goal Loop is running).
 
-| Keyword(s) | Statusline Rainbow Badge | Routed Workflow / Subsystem |
+| Keyword(s) & Aliases | Statusline Rainbow Badge | Routed Workflow / Subsystem |
 |---|---|---|
-| `ulw`, `ultrawork` | `ULW` / `ULTRAWORK` | `ultrawork` directive + `agy-goal-loop` (`ulw_loop.py` + `Stop` continuation) |
-| `ulw-loop` | `ULW-LOOP` | Native `agy-goal-loop` session checkpointing & multi-turn driver |
-| `ulw-plan` | `ULW-PLAN` | Compiled `ulw-plan` with `plan-consultant` / `plan-reviewer` (`pro`) + `ask_question` |
-| `ulw-execute` | `ULW-EXECUTE` | Compiled `ulw-execute` with `omo_ledger.py` Boulder tracking & `Workspace="branch"` |
-| `ulw-research` | `ULW-RESEARCH` | Compiled `ulw-research` team fan-out (`explore` / `librarian`) + `web-reader` |
-| `hyperplan` | `HYPERPLAN` | Adversarial cross-critique planning + `plan-consultant` (`pro`) handoff |
-| `mass-ulw` | `MASS-ULW` | Native `agy-dag` (`run_workflow` + `dag_store.py` fingerprint cache) |
-| `teammode` | `TEAMMODE` | Parallel branch-isolated subagents + cross-harness workers + gate review |
-| `review-work` | `REVIEW-WORK` | Real-surface manual QA followed by ONE `gate-reviewer` (`pro`) |
-| `visual-qa` | `VISUAL-QA` | Light/dark & mobile/desktop visual QA (`omo-bundle_bsk`, `omowright`, `multimodal-looker`) |
-| `web-reader` | `WEB-READER` | Layered ToS-safe public web, API, and media reading workflow |
-| `memory-palace`, `메모리 팰리스` | `PALACE` | Renders self-contained offline HTML Memory Palace (`palace_diff_render.py --mode palace --open`) |
-| `omowright`, `browserskill`, `browser-skill`, `bsk`, `오모라이트`, `브라우저 스킬` | `OMOWRIGHT` | Attached Chrome (`omo-bundle_bsk`, `focused: false`, `bsk_assist`) or `omowright_run.mjs` (`connectPipe`) |
-| `omo-relay` | `OMO-RELAY` | Multi-machine fleet execution & threads via `omo-native_relay` over `hc` |
+| `ulw`, `ultrawork` *(e.g. `ulw로`)* | `ULW` / `ULTRAWORK` | `ultrawork` directive + `agy-goal-loop` (`ulw_loop.py` + `Stop` continuation) |
+| `massulw`, `mass-ulw`, `mass ulw`, `ulw-mass`, `ulw mass`, `ulwmass`, `mulw`, `meth` | `MASS-ULW` | Native `agy-dag` (`run_workflow` + `dag_store.py` fingerprint cache); combines with `research`/`plan`/`loop` (e.g. `massulw research`, `mass ulw plan`, `mulw research`) |
+| `ulw-loop`, `ulw loop`, `ulwloop`, `mass ulw loop` | `ULW-LOOP` | Native `agy-goal-loop` session checkpointing & multi-turn driver |
+| `ulw-plan`, `ulw plan`, `ulwplan`, `mass ulw plan` | `ULW-PLAN` | Compiled `ulw-plan` with `plan-consultant` / `plan-reviewer` (`pro`) + `ask_question` |
+| `ulw-execute`, `ulw execute`, `ulwexecute`, `ulw-exec`, `ulw exec` | `ULW-EXECUTE` | Compiled `ulw-execute` with `omo_ledger.py` Boulder tracking & `Workspace="branch"` |
+| `ulw-research`, `ulw research`, `ulwresearch`, `mass-ulw research`, `mass ulw research`, `massulw research`, `mulw research` | `ULW-RESEARCH` | Compiled `ulw-research` team fan-out (`explore` / `librarian`) + `web-reader` |
+| `hyperplan`, `hyper-plan`, `hyper plan` | `HYPERPLAN` | Adversarial cross-critique planning + `plan-consultant` (`pro`) handoff |
+| `teammode`, `team-mode`, `team mode` | `TEAMMODE` | Parallel branch-isolated subagents + cross-harness workers + gate review |
+| `review-work`, `review work`, `reviewwork` | `REVIEW-WORK` | Real-surface manual QA followed by ONE `gate-reviewer` (`pro`) |
+| `visual-qa`, `visual qa`, `visualqa` | `VISUAL-QA` | Light/dark & mobile/desktop visual QA (`omo-bundle_bsk`, `omowright`, `multimodal-looker`) |
+| `web-reader`, `web reader`, `webreader` | `WEB-READER` | Layered ToS-safe public web, API, and media reading workflow |
+| `memory-palace`, `memory palace`, `메모리 팰리스` | `PALACE` | Renders self-contained offline HTML Memory Palace (`palace_diff_render.py --mode palace --open`) |
+| `omowright`, `browserskill`, `browser-skill`, `browser skill`, `bsk`, `오모라이트`, `브라우저 스킬` | `OMOWRIGHT` | Attached Chrome (`omo-bundle_bsk`, `focused: false`, `bsk_assist`) or `omowright_run.mjs` (`connectPipe`) |
+| `omo-relay`, `omo relay`, `omorelay`, `bunshin`, `my fleet`, `fleet machines`, `machine mesh`, `my other machines` | `OMO-RELAY` | Multi-machine fleet execution & threads via `omo-native_relay` over `hc` |
 | `visualize`, `show_html_page`, `desktop_html_preview` | `VISUALIZE` | Self-contained offline HTML lint/render/preview via `omo-native_visualize` |
-| `cross-agent`, `codex`, `claude`, `codex-worker`, `codex-reviewer`, `claude-worker`, `코덱스`, `클로드` | — | Auxiliary Codex/Claude routing via `omo-native_agents` (interactive `hc` child lanes when `hc` is present) |
+| `cross-agent`, `cross agent`, `codex`, `claude`, `codex-worker`, `codex-reviewer`, `claude-worker`, `claude-architect`, `claude-reviewer`, `코덱스`, `클로드` | — | Auxiliary Codex/Claude routing via `omo-native_agents` (interactive `hc` child lanes when `hc` is present) |
 
 ### Slash Commands
 
@@ -160,9 +160,9 @@ Start a prompt with any slash command below to invoke its native route directly:
 | **Visualization** | `/palace`, `/side-panel-diff` | Generates and opens self-contained offline HTML Memory Palace or git diff side-panel views via `palace_diff_render.py` + `omo-native_visualize` |
 | **Operations & Reload** | `/reload`, `/reload lanes`, `/reload fleet`, `/doctor`, `/feedback`, `/bug` | Live hot-reloads rules/skills/agents (locally, across sibling `agy` lanes, or fleet-wide) and runs local adapter/log diagnostics |
 
-### Universal Skill Mounting (`/<skill>` & `$<skill>`)
+### Universal Skill Mounting (`/<skill>`, `/skill:<name>` & `$<skill>`)
 
-Mentioning `/<skill-name>` or `$<skill-name>` anywhere outside code fences (optionally namespaced as `/omo-native:<skill>`, `/omo-bundle:<skill>`, `/workspace:<skill>`, or `/builtin:<skill>`) resolves and mounts up to 4 skills per turn (`skill_resolver.py`):
+Mentioning `/<skill-name>`, `/skill:<skill-name>`, or `$<skill-name>` anywhere outside code fences (optionally namespaced as `/omo-native:<skill>`, `/omo-bundle:<skill>`, `/workspace:<skill>`, or `/builtin:<skill>`) resolves and mounts up to 4 skills per turn (`skill_resolver.py`), including OmO aliases (`/mass-ulw`, `/massulw`, `/mulw`, `/meth` → `agy-dag`; `/ulw-loop` → `agy-goal-loop`; `/omo-relay`, `/bunshin` → `omo-relay-native`; `/team-mode` → `teammode`):
 
 - **Resolution precedence**: workspace (`.agents/skills`, `.agent/skills`, `.gemini/skills`) → global (`~/.gemini/config/skills`, `~/.agents/skills`) → `omo-native` → `omo-bundle` → `builtin`.
 - **Progressive context budget**: Skills `<= 4 KB` mount inline (up to `6 KB` per turn); larger skills mount as a structured preview pointer with exact `read_file` path.

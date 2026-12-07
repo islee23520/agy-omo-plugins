@@ -49,6 +49,7 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/hook_stop.py",
     "plugins/omo-native/scripts/init_deep_advisor.py",
     "plugins/omo-native/scripts/hook_session_start.py",
+    "plugins/omo-native/scripts/prompt_router_data.py",
     "plugins/omo-native/scripts/prompt_router.py",
     "plugins/omo-native/scripts/skill_resolver.py",
     "plugins/omo-native/scripts/hook_pre_invoke.py",

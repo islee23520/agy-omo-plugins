@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Static `omo.dev`-compatible trigger patterns, prompt sanitizer, and slash routes."""
+from __future__ import annotations
+
+import os
+import re
+from typing import Final
+
+IS_WIN: Final[bool] = os.name == "nt"
+
+BL: Final[str] = r"(?<![A-Za-z0-9가-힣_-])(?<![A-Za-z0-9가-힣_.-][/\\])"
+# Allow optional Korean postposition after English trigger words (e.g., `massulw로`, `ulw를`)
+# while blocking identifier/path continuations (`method`, `my_ulw_var`, `foo/ulw/bar`).
+BR: Final[str] = r"(?:(?:으로|로|을|를|은|는|이|가|와|과|도|만)(?![가-힣A-Za-z0-9_/-])|(?![A-Za-z0-9가-힣_/-]))"
+
+_MASS_CORE: Final[str] = r"(?:mass[\s_-]*ulw|ulw[\s_-]*mass|mulw|meth)"
+_ULW_OR_MASS: Final[str] = rf"(?:{_MASS_CORE}|ulw)"
+
+# Prompt sanitizer matching `omo.js` (`Qfe` + `Xfe`): ignores code blocks, inline code,
+# blockquotes, quoted strings, URLs, and explicit negation clauses (`don't use ulw`, `no massulw`).
+_FENCE_RE: Final[re.Pattern[str]] = re.compile(r"^ {0,3}(`{3,}|~{3,})[^\n]*(?:\n|$)", re.MULTILINE)
+_INLINE_CODE_RE: Final[re.Pattern[str]] = re.compile(r"(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)")
+_BLOCKQUOTE_RE: Final[re.Pattern[str]] = re.compile(r"^ {0,3}>[^\n]*", re.MULTILINE)
+_DQUOTE_RE: Final[re.Pattern[str]] = re.compile(r'"[^"\n]*"|\u201C[^\u201D\n]*\u201D')
+_SQUOTE_RE: Final[re.Pattern[str]] = re.compile(r"(?<![\w'])'[^'\n]{1,200}'(?![\w])|\u2018[^\u2019\n]{1,200}\u2019")
+_URL_RE: Final[re.Pattern[str]] = re.compile(r"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^\s<>\"'`]+", re.IGNORECASE)
+_NEG_VERB_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:do\s+not|don['\u2019]t|dont|never)\s+(?:load|use|run|invoke|start|trigger|arm|enable)"
+    r"\b[^.;:!?\n]*?(?=[.;:!?\n]|\s(?:but|then|instead|however)\b|\s[\u2014\u2013-]\s|$)",
+    re.IGNORECASE,
+)
+_NEG_KW_CORE: Final[str] = r"(?:(?:mass[\s_-]?)?(?:ultrawork|ulw)(?:[\s_-]?(?:loop|plan|research|exec(?:ute)?|mass))?|mulw|meth)\b"
+_NEG_KW_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:avoid(?:ing)?|skip(?:ping)?|without|no|never|do\s+not|don['\u2019]t|dont)\s+"
+    rf"(?:(?:using|use\s+of|the)\s+)?{_NEG_KW_CORE}"
+    rf"(?:(?:\s*,\s*{_NEG_KW_CORE})*\s*,?\s*(?:or|and|nor|/)\s*{_NEG_KW_CORE})?",
+    re.IGNORECASE,
+)
+
+
+def _blank(match: re.Match[str]) -> str:
+    return re.sub(r"[^\r\n]", "\0", match.group(0))
+
+
+def sanitize_prompt_for_triggers(text: str) -> str:
+    """Strip code spans, quotes, URLs, and negation clauses before trigger matching."""
+    out = text
+    pos = 0
+    while True:
+        m = _FENCE_RE.search(out, pos)
+        if m is None:
+            break
+        fence = m.group(1)
+        close_re = re.compile(rf"^ {{0,3}}{re.escape(fence[0])}{{{len(fence)},}}[ \t]*\r?$", re.MULTILINE)
+        cm = close_re.search(out, m.end())
+        end = cm.end() if cm is not None else len(out)
+        segment = out[m.start():end]
+        out = out[:m.start()] + re.sub(r"[^\r\n]", "\0", segment) + out[end:]
+        pos = end
+    for pat in (_INLINE_CODE_RE, _BLOCKQUOTE_RE, _DQUOTE_RE, _SQUOTE_RE, _URL_RE, _NEG_VERB_RE, _NEG_KW_RE):
+        out = pat.sub(_blank, out)
+    return out
+
+
+ULW_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}(?:ultrawork|ulw){BR}", re.IGNORECASE)
+MASS_ULW_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}{_MASS_CORE}{BR}", re.IGNORECASE)
+ULW_LOOP_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}{_ULW_OR_MASS}[\s_-]*loop{BR}", re.IGNORECASE)
+ULW_PLAN_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}{_ULW_OR_MASS}[\s_-]*plan{BR}", re.IGNORECASE)
+ULW_EXEC_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}{_ULW_OR_MASS}[\s_-]*exec(?:ute)?{BR}", re.IGNORECASE)
+ULW_RESEARCH_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}{_ULW_OR_MASS}[\s_-]*research{BR}", re.IGNORECASE)
+
+
+def strip_compound_ulw(cleaned: str) -> str:
+    """Blank compound `ulw-*` / `mass-ulw` spans so bare `ULW_RE` does not double-fire."""
+    out = cleaned
+    for pat in (ULW_RESEARCH_RE, ULW_PLAN_RE, ULW_EXEC_RE, ULW_LOOP_RE, MASS_ULW_RE):
+        out = pat.sub(_blank, out)
+    return out
+HYPERPLAN_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}hyper[\s_-]*plan{BR}", re.IGNORECASE)
+TEAMMODE_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}team[\s_-]*mode{BR}", re.IGNORECASE)
+REVIEW_WORK_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}review[\s_-]*work{BR}", re.IGNORECASE)
+VISUAL_QA_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}visual[\s_-]*qa{BR}", re.IGNORECASE)
+WEB_READER_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}web[\s_-]*reader{BR}", re.IGNORECASE)
+MEMORY_PALACE_RE: Final[re.Pattern[str]] = re.compile(
+    rf"(?:{BL}memory[\s_-]*palace{BR}|{BL}메모리\s*팰리스{BR})", re.IGNORECASE
+)
+BROWSER_RE: Final[re.Pattern[str]] = re.compile(
+    rf"(?:{BL}(?:omowright|browser[\s_-]*skill|bsk){BR}|{BL}(?:오모라이트|브라우저\s*스킬){BR})", re.IGNORECASE
+)
+OMO_RELAY_RE: Final[re.Pattern[str]] = re.compile(
+    rf"{BL}(?:omo[\s_-]*relay|bunshin|machine[\s_-]*mesh|"
+    r"(?:my|our)\s+fleets?(?=\s*(?:$|[,.;:!?)]|(?:and|or|now|then|today|please|is|are|up|down|via|with|from|to|on|in|for)\b))|"
+    r"fleet[\s-]+(?:machines?|devices?|hosts?(?!\s+(?:a|an|the)\b)|nodes?|box(?:es)?)|"
+    rf"(?:my|our)\s+other\s+(?:machines?|devices?|computers?|hosts?|boxes)(?!\s+learning)){BR}",
+    re.IGNORECASE,
+)
+VISUALIZE_RE: Final[re.Pattern[str]] = re.compile(
+    rf"{BL}(?:visualize|show_html_page|desktop_html_preview){BR}", re.IGNORECASE
+)
+CROSS_AGENT_RE: Final[re.Pattern[str]] = re.compile(
+    rf"(?:{BL}(?:cross[\s_-]*agent|codex-worker|codex-reviewer|claude-worker|claude-architect|claude-reviewer|codex|claude){BR}"
+    rf"|{BL}(?:코덱스|클로드){BR})",
+    re.IGNORECASE,
+)
+
+SLASH_CMD_RE: Final[re.Pattern[str]] = re.compile(r"^\s*/(?:skill:)?([a-z][a-z0-9-]{1,40})(?:\s+(.*))?$", re.IGNORECASE)
+
+HIGHLIGHT_SLASH: Final[frozenset[str]] = frozenset({
+    "dream", "reflect", "facts", "kibitzer", "palace", "memory", "people", "agreements", "side-panel-diff", "dag", "doctor", "remote", "team",
+})
+KEYWORD_TTL_SECONDS: Final[int] = 1800
+
+
+def py_cmd(script_name: str, args: str = "") -> str:
+    """Format an OS-appropriate isolated UTF-8 Python invocation for an `omo-native` script."""
+    suffix = f" {args}" if args else ""
+    if IS_WIN:
+        return f'python -X utf8 -I "%USERPROFILE%\\.gemini\\config\\plugins\\omo-native\\scripts\\{script_name}"{suffix}'
+    return f"python3 -X utf8 -I ~/.gemini/config/plugins/omo-native/scripts/{script_name}{suffix}"
+
+
+SLASH_COMMAND_ROUTES: Final[dict[str, str]] = {
+    "memory": "Call `omo-bundle_omo-memory` (`omo_memory_status`, `omo_memory_read`, `omo_memory_search`) to inspect live memfs.",
+    "remember": "Call `omo-bundle_omo-memory` `omo_memory_record_fact` or `omo_memory` to commit durable facts (never secrets).",
+    "memfs": "Inspect or edit git-backed memfs blocks via `omo-bundle_omo-memory` (`omo_memory`, `omo_memory_read`, `omo_memory_status`).",
+    "memory-repository": "Inspect memfs repo layout and sync status via `omo-bundle_omo-memory` (`omo_memory_status`).",
+    "recompile": "Call `omo_memory_prepare_run(persona='kibitzer')` then `invoke_subagent(TypeName='kibitzer')` with `personaContext`, applying edits via `omo-bundle_omo-memory`.",
+    "people": "Inspect or update people graph notes via `omo-bundle_omo-memory` (`omo_memory_people`, `omo_memory_record_fact`).",
+    "agreements": "Call `omo_memory_record_agreement` or run `omo_memory_prepare_run(persona='facts')` -> `invoke_subagent(TypeName='facts')` with `personaContext`.",
+    "init": "Initialize memfs (`omo_memory(command='init')`) or project `AGENTS.md` (`init-deep` skill).",
+    "dream": "Call `omo-bundle_omo-memory` `omo_memory_prepare_run(persona='dream')`, then `invoke_subagent(TypeName='dream')` passing `personaContext` + run tool bindings (`omo_memory*`).",
+    "reflect": "Call `omo-bundle_omo-memory` `omo_memory_prepare_run(persona='reflection')`, then `invoke_subagent(TypeName='reflection')` passing `personaContext`.",
+    "sleeptime": "Call `omo_memory_prepare_run(persona='dream')` -> `invoke_subagent(TypeName='dream')` (and `reflection`) with `personaContext`.",
+    "facts": "Call `omo_memory_prepare_run(persona='facts')`, then `invoke_subagent(TypeName='facts')` passing `personaContext` so extracted items commit via `omo_memory_record_fact` / `omo_memory_record_agreement`.",
+    "kibitzer": "Call `omo_memory_prepare_run(persona='kibitzer')`, then `invoke_subagent(TypeName='kibitzer')` passing `personaContext` (strictly read-only).",
+    "search": "Search memfs (`omo_memory_search`), past transcripts (`omo-native_sessions` `sessions_search`), or codebase (`rg` / `omo-bundle_ast-grep`).",
+    "doctor": f"Run `{py_cmd('doctor.py')}` and `{py_cmd('omo_sync.py', '--check')}` to diagnose OmO Native adapters and fleet health.",
+    "tasks": "Inspect active background tasks (`manage_task(Action='list')`, `manage_subagents(Action='list')`) and `.omo/` ledgers via `omo_ledger.py`.",
+    "task-kill": "Terminate background tasks/subagents via `manage_task(Action='kill', ...)` or `manage_subagents(Action='kill', ...)`.",
+    "dag": f"Inspect or run dependency DAGs via `run_workflow` and `{py_cmd('dag_store.py')}` (`agy-dag` skill).",
+    "computer": "Drive desktop automation/capture via `omo-native_computer` MCP (`computer-use` skill; stop path is user-only).",
+    "remote": "List/run across connected `hc` fleet machines via `omo-native_relay` MCP (`relay_list_machines`, `relay_shell`, `relay_fanout`).",
+    "palace": f"Render self-contained HTML Memory Palace via `{py_cmd('palace_diff_render.py', '--mode palace --open')}` (uses `omo-native_visualize` lint/open).",
+    "side-panel-diff": f"Render self-contained HTML diff viewer via `{py_cmd('palace_diff_render.py', '--mode diff --open')}` (uses `omo-native_visualize` lint/open).",
+    "feedback": f"Run `{py_cmd('doctor.py')}` and inspect logs under `~/.gemini/antigravity-cli/log/` (OmO cloud feedback endpoint excluded by policy).",
+    "bug": f"Run `{py_cmd('doctor.py')}` and collect reproducible surface logs under `~/.gemini/antigravity-cli/log/`.",
+}
+
+ROUTED_SLASH_NAMES: Final[frozenset[str]] = frozenset(SLASH_COMMAND_ROUTES.keys()) | frozenset(
+    {"reload", "help", "clear", "plugin", "goal", "swarm", "artifact", "compact", "model"}
+)
