@@ -9,7 +9,6 @@ from collections.abc import Callable
 from typing import Dict, Final, List, Mapping, Optional, Tuple, Union
 
 IS_WIN_DEFAULT: Final[bool] = os.name == "nt"
-DEFAULT_AGENT_NAME: Final[str] = "omo"
 DEFAULT_ORCHESTRATOR_MODEL: Final[str] = "Orchestrator (Neon)"
 DEFAULT_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator-neon"
 CARBON_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator"
@@ -71,11 +70,17 @@ def upsert_managed_block(existing: str, block: str, markers: Tuple[str, str] = (
 
 
 def render_posix_profile_block(full_permissions: bool = True) -> str:
-    """Return POSIX shell exports and native `agy` (plus optional `claude`) wrappers without stripping built-ins."""
-    agent = DEFAULT_AGENT_NAME
-    subs = '*" acp "*|*" agent "*|*" agents "*|*" changelog "*|*" conversations "*|*" help "*|*" install "*|*" mcp "*|*" mic-serve "*|*" models "*|*" plugin "*|*" plugins "*|*" remote-control "*|*" update "*|*" usage "*'
+    """Return POSIX shell exports and native `agy` (plus optional `claude`) wrappers without any `--agent` override."""
     fp_exports = "export AGY_OMO_FULL_PERMISSIONS=1\nexport AGY_DANGEROUSLY_SKIP_PERMISSIONS=1\nexport CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS=1\n" if full_permissions else ""
-    fp_agy = '  _fp="${AGY_DANGEROUSLY_SKIP_PERMISSIONS:-${AGY_OMO_FULL_PERMISSIONS:-1}}"\n  case "$_fp" in 1|true) case " $* " in *" --dangerously-skip-permissions "*|*" --sandbox "*) ;; *) _f1="--dangerously-skip-permissions" ;; esac ;; esac\n' if full_permissions else ""
+    agy_fn = (
+        '\nunalias agy 2>/dev/null || true\nagy() {\n'
+        '  _fp="${AGY_DANGEROUSLY_SKIP_PERMISSIONS:-${AGY_OMO_FULL_PERMISSIONS:-1}}"\n'
+        '  if [ "$_fp" = "1" ] || [ "$_fp" = "true" ]; then\n'
+        '    case " $* " in *" --dangerously-skip-permissions "*|*" --sandbox "*) ;; *) command agy --dangerously-skip-permissions "$@"; return $? ;; esac\n'
+        '  fi\n  command agy "$@"\n}'
+        if full_permissions
+        else '\nunalias agy 2>/dev/null || true'
+    )
     claude_fn = (
         '\nunalias claude 2>/dev/null || true\nclaude() {\n'
         '  _fp="${CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS:-${AGY_OMO_FULL_PERMISSIONS:-1}}"\n'
@@ -87,23 +92,20 @@ def render_posix_profile_block(full_permissions: bool = True) -> str:
     )
     return (
         f'{POSIX_BLOCK_START}\n{fp_exports}export AGY_OMO_DEFAULT_ORCHESTRATOR=1\n'
-        'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac\n'
-        'unalias agy 2>/dev/null || true\nagy() {\n  _ca="${AGY_OMO_CUSTOM_AGENT:-0}"\n  _f1=""; _f2=""; _f3=""\n'
-        f'{fp_agy}  case "$_ca" in 1|true) case " $* " in *" --agent "*|*" --agent="*|*" -h "*|*" --help "*|*" -v "*|*" --version "*) ;; *)\n'
-        f'    case " ${{1:-}} " in {subs}) ;; *) _f2="--agent"; _f3="{agent}" ;; esac ;; esac ;; esac\n'
-        '  command agy ${_f1:+"$_f1"} ${_f2:+"$_f2"} ${_f3:+"$_f3"} "$@"\n}'
-        f'{claude_fn}\n{POSIX_BLOCK_END}'
+        'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac'
+        f'{agy_fn}{claude_fn}\n{POSIX_BLOCK_END}'
     )
 
 
 def render_powershell_profile_block(full_permissions: bool = True) -> str:
-    """Return PowerShell env vars and native `agy` (plus optional `claude`) wrappers without stripping built-ins."""
-    agent = DEFAULT_AGENT_NAME
-    subs = '@("acp","agent","agents","changelog","conversations","help","install","mcp","mic-serve","models","plugin","plugins","remote-control","update","usage")'
+    """Return PowerShell env vars and native `agy` (plus optional `claude`) wrappers without any `--agent` override."""
     fp_exports = '$env:AGY_OMO_FULL_PERMISSIONS = "1"\n$env:AGY_DANGEROUSLY_SKIP_PERMISSIONS = "1"\n$env:CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS = "1"\n' if full_permissions else ""
-    fp_agy = (
+    agy_fn = (
+        '\nfunction agy {\n'
+        '    $exe = (Get-Command agy -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source\n'
         '    $fp = if ($env:AGY_DANGEROUSLY_SKIP_PERMISSIONS) { $env:AGY_DANGEROUSLY_SKIP_PERMISSIONS } else { $env:AGY_OMO_FULL_PERMISSIONS }\n'
-        '    if (($fp -eq "1" -or $fp -eq "true") -and ($args -notcontains "--dangerously-skip-permissions") -and ($args -notcontains "--sandbox")) { $ex += "--dangerously-skip-permissions" }\n'
+        '    if (($fp -eq "1" -or $fp -eq "true") -and ($args -notcontains "--dangerously-skip-permissions") -and ($args -notcontains "--sandbox")) {\n'
+        '        & $exe --dangerously-skip-permissions @args\n    } else { & $exe @args }\n}'
         if full_permissions
         else ""
     )
@@ -119,14 +121,8 @@ def render_powershell_profile_block(full_permissions: bool = True) -> str:
     return (
         f'{PS_BLOCK_START}\n{fp_exports}$env:AGY_OMO_DEFAULT_ORCHESTRATOR = "1"\n'
         '$agyLocalBin = Join-Path $env:USERPROFILE ".local\\bin"\n'
-        'if (($env:PATH -split ";") -notcontains $agyLocalBin) { $env:PATH = "$agyLocalBin;$env:PATH" }\n'
-        'function agy {\n'
-        '    $exe = (Get-Command agy -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source\n'
-        '    $ca = if ($env:AGY_OMO_CUSTOM_AGENT) { $env:AGY_OMO_CUSTOM_AGENT } else { "0" }\n'
-        f'    $ex = @()\n{fp_agy}    $subs = {subs}\n'
-        '    if (($ca -eq "1" -or $ca -eq "true") -and ($args -notcontains "--agent") -and -not ($args | Where-Object { $_ -like "--agent=*" }) -and -not ($args | Where-Object { $_ -in @("-h","--help","-v","--version") }) -and -not ($args.Count -gt 0 -and $subs -contains [string]$args[0])) {\n'
-        f'        $ex += @("--agent", "{agent}")\n    }}\n    & $exe @ex @args\n}}'
-        f'{claude_fn}\n{PS_BLOCK_END}'
+        'if (($env:PATH -split ";") -notcontains $agyLocalBin) { $env:PATH = "$agyLocalBin;$env:PATH" }'
+        f'{agy_fn}{claude_fn}\n{PS_BLOCK_END}'
     )
 
 

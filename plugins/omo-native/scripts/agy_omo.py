@@ -226,7 +226,7 @@ def main() -> int:
     p_start = sub.add_parser("start", help="Check omo.dev/agents and launch agy (default).")
     p_start.add_argument("--no-update-check", action="store_true")
     p_start.add_argument("--auto-update", action="store_true")
-    p_start.add_argument("--omo", "--omo-orchestrator", dest="omo_agent", action="store_true", help="Opt into explicit `--agent omo` custom profile (default runs native agy harness enhanced by OmO).")
+    p_start.add_argument("--omo", "--omo-orchestrator", dest="omo_agent", action="store_true", help="Legacy compatibility alias (native agy harness already runs OmO enhancements without `--agent`).")
     p_start.add_argument("--carbon", action="store_true", help="Launch agy on Orchestrator (Carbon) frontier planner tier.")
     p_start.add_argument("--safe", action="store_true", help="Do not pass `--dangerously-skip-permissions` automatically.")
     sub.add_parser("status", help="Show omo-ai sync status, usable agents, and OmO 5.1.99 routing.")
@@ -254,10 +254,9 @@ def main() -> int:
             extra = ["--model", fp.CARBON_ORCHESTRATOR_MODEL_ID, *extra]
             has_model = True
         if getattr(args, "omo_agent", False):
+            sys.stderr.write("[agy-omo] Note: native agy harness already enables all OmO enhancements without `--agent omo`.\n")
             if not has_model:
                 extra = ["--model", fp.DEFAULT_ORCHESTRATOR_MODEL_ID, *extra]
-            if "--agent" not in extra:
-                extra = ["--agent", fp.DEFAULT_AGENT_NAME, *extra]
         start_kw = {
             "no_update_check": getattr(args, "no_update_check", False),
             "auto_update": getattr(args, "auto_update", False),

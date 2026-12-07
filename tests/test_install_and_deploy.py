@@ -246,9 +246,10 @@ def test_copy_plugin_tree_prunes_orphans_and_stale_skills(tmp_path: Path) -> Non
     nat_src = tmp_path / "nat_src"
     nat_dst = tmp_path / "nat_dst"
     (nat_src / "agents").mkdir(parents=True)
-    (nat_src / "agents" / "omo.md").write_text("---\nname: omo\n---\n", encoding="utf-8")
+    (nat_src / "agents" / "deep-worker.md").write_text("---\nname: deep-worker\n---\n", encoding="utf-8")
     (nat_dst / "agents").mkdir(parents=True)
     (nat_dst / "agents" / "omo-orchestrator.md").write_text("---\nname: omo-orchestrator\n---\n", encoding="utf-8")
+    (nat_dst / "agents" / "omo.md").write_text("---\nname: omo\n---\n", encoding="utf-8")
     (nat_dst / "scripts").mkdir(parents=True)
     (nat_dst / "scripts" / "ultimate_browser.py").write_text("# old dispatcher", encoding="utf-8")
     (nat_dst / "skills" / "ultimate-browser").mkdir(parents=True)
@@ -256,5 +257,6 @@ def test_copy_plugin_tree_prunes_orphans_and_stale_skills(tmp_path: Path) -> Non
     installer._copy_plugin_tree(str(nat_src), str(nat_dst), pname="omo-native")
     assert not (nat_dst / "scripts" / "ultimate_browser.py").exists()
     assert not (nat_dst / "skills" / "ultimate-browser" / "SKILL.md").exists()
-    assert (nat_dst / "agents" / "omo.md").is_file()
+    assert (nat_dst / "agents" / "deep-worker.md").is_file()
+    assert not (nat_dst / "agents" / "omo.md").exists()
     assert not (nat_dst / "agents" / "omo-orchestrator.md").exists()

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Deterministic compiler & auditor mapping OmO 5.1.99 agents to native `agy` agents.
 
-Compiles 22 OmO-derived agents alongside 10 hand-authored specialists
-(32 native `agy` agents total) and validates all 32 agent frontmatters against
-the verified Antigravity CLI tool registry (`VALID_AGY_TOOLS`).
+Compiles 21 OmO-derived subagents alongside 10 hand-authored specialists
+(31 native `agy` subagents total, zero custom `mainAgent` overrides) and
+validates all 31 frontmatters against the Antigravity CLI tool registry
+(`VALID_AGY_TOOLS`).
 """
 from __future__ import annotations
 
@@ -34,9 +35,6 @@ from agent_frontmatter import (  # noqa: E402, F401
 from omo_agent_specs import (  # noqa: E402, F401
     AGENT_SPECS,
     AGY_NATIVE_BINDINGS_PREAMBLE,
-    ORCHESTRATOR_BODY,
-    ORCHESTRATOR_DESC,
-    ORCHESTRATOR_TOOLS,
     PERSONA_SPECS,
 )
 from omo_catalog_data import (  # noqa: E402
@@ -86,10 +84,7 @@ def _compile_all_agents(omo_root: str) -> Tuple[Dict[str, str], List[str]]:
     task_extracted, task_warnings = extract_from_omo_task(os.path.join(ext_dir, "omo-task.js"), var_candidates)
     persona_extracted, persona_warnings = extract_personas(ext_dir, PERSONA_SPECS)
 
-    orch_spec = AgentRenderSpec(
-        "omo", ORCHESTRATOR_DESC, "inherit", True, False, ORCHESTRATOR_TOOLS, ORCHESTRATOR_BODY
-    )
-    rendered: Dict[str, str] = {"omo": render_agent_markdown(orch_spec)}
+    rendered: Dict[str, str] = {}
 
     for name in CURATED_AGENT_NAMES:
         spec = AGENT_SPECS[name]
@@ -135,7 +130,7 @@ def _installed_omo_version(root: str) -> Optional[str]:
 
 
 def sync_agents(agents_dir: Optional[str] = None, omo_root: Optional[str] = None) -> SyncReport:
-    """Compile and write all 22 OmO-derived native `agy` agents and update `.synced-omo-agents.json`."""
+    """Compile and write all 21 OmO-derived native `agy` subagents and update `.synced-omo-agents.json`."""
     target_dir = os.path.abspath(agents_dir or os.path.join(PLUGIN_ROOT, "agents"))
     root = omo_ai_root(omo_root)
     os.makedirs(target_dir, exist_ok=True)
@@ -195,7 +190,7 @@ def sync_agents(agents_dir: Optional[str] = None, omo_root: Optional[str] = None
 
 
 def audit_agents(agents_dir: Optional[str] = None, omo_root: Optional[str] = None) -> AuditReport:
-    """Validate all 32 expected native agents exist, match OmO source, and obey tool contracts."""
+    """Validate all 31 expected native subagents exist, match OmO source, and obey tool contracts."""
     target_dir = os.path.abspath(agents_dir or os.path.join(PLUGIN_ROOT, "agents"))
     root = omo_ai_root(omo_root)
     compiled, warnings = _compile_all_agents(root)

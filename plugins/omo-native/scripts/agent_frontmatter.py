@@ -233,13 +233,12 @@ def audit_agent_markdown(name: str, md_text: str) -> FrontmatterAudit:
     if fm.get("inheritCustomizations") is not True:
         errors.append(f"{name}: inheritCustomizations must be true")
 
-    is_orch = name == "omo"
-    if fm.get("mainAgent") is not is_orch or fm.get("subagent") is is_orch:
-        errors.append(f"{name}: invalid mainAgent/subagent pairing")
+    if fm.get("mainAgent") is not False or fm.get("subagent") is not True:
+        errors.append(f"{name}: omo-native agents must be pure subagents (mainAgent: false, subagent: true)")
     if not body.strip():
         errors.append(f"{name}: empty agent prompt body")
 
     tools = _audit_tools_list(name, fm, errors)
-    if not is_orch and tools and "finish" not in tools:
+    if tools and "finish" not in tools:
         errors.append(f"{name}: subagent must declare 'finish' tool for run_workflow compatibility")
     return {"name": name, "ok": not errors, "errors": errors, "tools": tools, "model": model}

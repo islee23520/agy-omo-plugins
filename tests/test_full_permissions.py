@@ -53,8 +53,7 @@ def test_posix_profile_block_unaliases_and_forwards_dangerously_skip_permissions
         'echo "AGY_CUSTOM=$(agy --agent explore -p hi)"; '
         'echo "AGY_DEF=$(agy models)"; '
         'echo "CLAUDE_PLAN=$(claude --permission-mode plan -p hi)"; '
-        'AGY_OMO_CUSTOM_AGENT=1; echo "AGY_OPTIN_OMO=$(agy -c)"; '
-        'AGY_OMO_CUSTOM_AGENT=0; AGY_DANGEROUSLY_SKIP_PERMISSIONS=0; echo "AGY_OFF=$(agy models)"'
+        'AGY_DANGEROUSLY_SKIP_PERMISSIONS=0; echo "AGY_OFF=$(agy models)"'
     )
     res = subprocess.run([shell_bin, "-c", cmd_str], capture_output=True, text=True, timeout=10)
     assert res.returncode == 0, f"{shell_bin} failed: {res.stderr}"
@@ -65,8 +64,8 @@ def test_posix_profile_block_unaliases_and_forwards_dangerously_skip_permissions
     assert lines["AGY_CUSTOM"] == "--dangerously-skip-permissions --agent explore -p hi"
     assert lines["AGY_DEF"] == "--dangerously-skip-permissions models"
     assert lines["CLAUDE_PLAN"] == "--permission-mode plan -p hi"
-    assert lines["AGY_OPTIN_OMO"] == "--dangerously-skip-permissions --agent omo -c"
     assert lines["AGY_OFF"] == "models"
+    assert "--agent" not in fp.render_posix_profile_block()
 
 
 def test_merge_claude_full_permissions_preserves_env_hooks_and_sets_bypass() -> None:
@@ -93,13 +92,13 @@ def test_agy_omo_cmd_start_injects_dangerously_skip_permissions_unless_safe(
     monkeypatch.setattr(agy_omo.ea, "probe_harnesses", lambda live_check=False: {"omo": {"usable": True, "version": "5.1.99"}, "agy": {"usable": True, "path": str(fake_agy)}, "codex": {}, "claude": {}, "hc": {}})
     monkeypatch.setattr(agy_omo.subprocess, "call", lambda cmd: calls.append(list(cmd)) or 0)
 
-    agy_omo.cmd_start(["--agent", "omo"], no_update_check=True)
-    agy_omo.cmd_start(["--agent", "omo"], no_update_check=True, safe=True)
-    agy_omo.cmd_start(["--sandbox", "--agent", "omo"], no_update_check=True)
+    agy_omo.cmd_start(["-c"], no_update_check=True)
+    agy_omo.cmd_start(["-c"], no_update_check=True, safe=True)
+    agy_omo.cmd_start(["--sandbox", "-c"], no_update_check=True)
 
-    assert calls[0] == [str(fake_agy), "--dangerously-skip-permissions", "--agent", "omo"]
-    assert calls[1] == [str(fake_agy), "--agent", "omo"]
-    assert calls[2] == [str(fake_agy), "--sandbox", "--agent", "omo"]
+    assert calls[0] == [str(fake_agy), "--dangerously-skip-permissions", "--model", "gemini-pro-orchestrator-neon", "-c"]
+    assert calls[1] == [str(fake_agy), "--model", "gemini-pro-orchestrator-neon", "-c"]
+    assert calls[2] == [str(fake_agy), "--model", "gemini-pro-orchestrator-neon", "--sandbox", "-c"]
 
 
 def test_external_agents_honors_full_permission_env_only_for_non_readonly(
@@ -174,7 +173,7 @@ def test_neon_orchestrator_default_and_carbon_flag_in_agy_omo_cli(
     assert "--agent" not in calls[1]
     assert "--model" in calls[1] and "gemini-pro-orchestrator" in calls[1]
     assert "gemini-pro-orchestrator-neon" not in calls[1]
-    assert "--agent" in calls[2] and "omo" in calls[2]
+    assert "--agent" not in calls[2]
     assert calls[2].count("--model") == 1 and "gemini-4-neon-high" in calls[2]
 
 
@@ -189,17 +188,16 @@ def test_default_agent_only_profile_preserves_native_harness_without_skip_permis
     res_unix = fp.apply_local_default_agent(home=str(tmp_path), is_win=False)
     assert res_unix["default_agent"] == "native"
     rc = Path(str(res_unix["profiles"][0]))
-    cmd = f'PATH="{fake_bin}:$PATH"; . "{rc}"; echo "CHAT=$(agy -c)"; echo "SUB=$(agy agent)"; AGY_OMO_CUSTOM_AGENT=1; echo "OPTIN=$(agy -c)"'
+    cmd = f'PATH="{fake_bin}:$PATH"; . "{rc}"; echo "CHAT=$(agy -c)"; echo "SUB=$(agy agent)"'
     proc = subprocess.run([shell_bin, "-c", cmd], capture_output=True, text=True, timeout=10)
     assert proc.returncode == 0, proc.stderr
     out = dict(ln.split("=", 1) for ln in proc.stdout.strip().splitlines() if "=" in ln)
     assert out["CHAT"] == "-c"
     assert out["SUB"] == "agent"
-    assert out["OPTIN"] == "--agent omo -c"
     assert not (tmp_path / ".claude" / "settings.json").exists()
 
     ps_block = fp.render_powershell_profile_block(full_permissions=False)
-    assert "$env:AGY_OMO_CUSTOM_AGENT" in ps_block
+    assert "--agent" not in ps_block
     assert "--dangerously-skip-permissions" not in ps_block
 
 

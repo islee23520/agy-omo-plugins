@@ -78,11 +78,13 @@ def test_harness_catalog_classifies_omo_ai_without_gaps(tmp_path: Path) -> None:
     assert catalog["ok"] is True
     assert catalog["extensions"]["unclassified"] == []
     assert catalog["runtimes"]["unclassified"] == []
-    assert catalog["agents"]["expected_total"] == 32
+    assert catalog["agents"]["expected_total"] == 31
+    assert catalog["agents"]["orchestrator"] == []
+    assert "omo" not in catalog["agents"]["all"]
     assert "multimodal-looker" in catalog["agents"]["all"]
 
 
-def test_sync_and_audit_all_32_agents_and_reject_invalid_tools(tmp_path: Path) -> None:
+def test_sync_and_audit_all_31_subagents_and_reject_invalid_tools(tmp_path: Path) -> None:
     root = _active_omo_root(tmp_path)
     agents_dir = tmp_path / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
@@ -96,12 +98,13 @@ def test_sync_and_audit_all_32_agents_and_reject_invalid_tools(tmp_path: Path) -
         (agents_dir / f"{hand}.md").write_text((real_agents_dir / f"{hand}.md").read_text(encoding="utf-8"), encoding="utf-8")
 
     (agents_dir / "omo-orchestrator.md").write_text("---\nname: omo-orchestrator\n---\nlegacy\n", encoding="utf-8")
+    (agents_dir / "omo.md").write_text("---\nname: omo\n---\nlegacy\n", encoding="utf-8")
 
     res = omo_agents_sync.sync_agents(agents_dir=str(agents_dir), omo_root=root)
     assert res["ok"] is True
-    assert res["agents_synced"] == 22
-    assert res["total_agents"] == 32
-    assert (agents_dir / "omo.md").is_file()
+    assert res["agents_synced"] == 21
+    assert res["total_agents"] == 31
+    assert not (agents_dir / "omo.md").exists()
     assert not (agents_dir / "omo-orchestrator.md").exists()
     assert (tmp_path / omo_agents_sync.MANIFEST_FILENAME).is_file()
 
@@ -111,17 +114,20 @@ def test_sync_and_audit_all_32_agents_and_reject_invalid_tools(tmp_path: Path) -
     assert audit["drifted_agents"] == []
     assert audit["frontmatter_errors"] == []
 
-    # Legacy agent file lingering on disk must fail audit
-    (agents_dir / "omo-orchestrator.md").write_text("---\nname: omo-orchestrator\n---\n", encoding="utf-8")
-    stale_audit = omo_agents_sync.audit_agents(agents_dir=str(agents_dir), omo_root=root)
-    assert stale_audit["ok"] is False
-    assert any("omo-orchestrator" in w for w in stale_audit["warnings"])
-    os.unlink(agents_dir / "omo-orchestrator.md")
+    # Legacy custom mainAgent files lingering on disk must fail audit
+    for legacy_name in ("omo-orchestrator", "omo"):
+        (agents_dir / f"{legacy_name}.md").write_text(f"---\nname: {legacy_name}\n---\n", encoding="utf-8")
+        stale_audit = omo_agents_sync.audit_agents(agents_dir=str(agents_dir), omo_root=root)
+        assert stale_audit["ok"] is False
+        assert any(legacy_name in w for w in stale_audit["warnings"])
+        os.unlink(agents_dir / f"{legacy_name}.md")
 
-    # Pin exact tools and verify all 32 agents avoid rejected MCP bridge / legacy IDE names
+    # Pin exact tools and verify all 31 pure subagents avoid rejected MCP bridge / legacy IDE names and mainAgent overrides
     for name in omo_harness_catalog.all_expected_native_agents():
         txt = (agents_dir / f"{name}.md").read_text(encoding="utf-8")
         fm, _body = agent_frontmatter.parse_agent_markdown(txt)
+        assert fm["mainAgent"] is False
+        assert fm["subagent"] is True
         tools = fm["tools"]
         assert isinstance(tools, list)
         assert set(tools) <= agent_frontmatter.VALID_AGY_TOOLS

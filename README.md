@@ -1,6 +1,6 @@
 # agy-omo-plugins
 
-A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi-agent orchestration philosophy natively into **Google Antigravity (`agy`)** — enhancing Antigravity's built-in harness without bypassing or restricting native capabilities, combining `omo-native` (`v2.6.0`), hookless `omo-bundle` (`v1.1.0`), 14 `herdr-core` (`hc`) templates, the `agy-omo` CLI wrapper, and a cross-platform `statusline.py`.
+A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi-agent orchestration philosophy natively into **Google Antigravity (`agy`)** — enhancing Antigravity's built-in harness without bypassing or restricting native capabilities, combining `omo-native` (`v2.6.1`), hookless `omo-bundle` (`v1.1.0`), 14 `herdr-core` (`hc`) templates, the `agy-omo` CLI wrapper, and a cross-platform `statusline.py`.
 
 > **Prerequisite & License Note — Requires Local `omo.dev` (`omo-ai`)**
 > This repository is an **independent companion adapter** distributed under the MIT License and does **not** redistribute proprietary `omo.dev` (`omo-ai`) prompts, skills, or runtime binaries.
@@ -13,7 +13,7 @@ A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi
 - [3. Usage Guide & Day-to-Day Workflows](#3-usage-guide--day-to-day-workflows)
 - [4. Prompt Keywords, Rainbow Modes & Slash Commands](#4-prompt-keywords-rainbow-modes--slash-commands)
 - [5. Skills Catalog (36 Skills)](#5-skills-catalog-36-skills)
-- [6. Agents & Cognitive Tiering (32 Native Agents)](#6-agents--cognitive-tiering-32-native-agents)
+- [6. Agents & Cognitive Tiering (31 Native Subagents)](#6-agents--cognitive-tiering-31-native-subagents)
 - [7. MCP Servers & Core Subsystems](#7-mcp-servers--core-subsystems)
 - [8. Repository Structure](#8-repository-structure)
 - [9. Testing & Validation](#9-testing--validation)
@@ -26,7 +26,7 @@ A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi
 
 1. **Native-First Harness Enhancement (Never Bypass or Restrict Built-ins)**
    - Plain `agy` (and `agy-omo`) launches **Antigravity's native built-in harness** on **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`) — keeping 100% of native tools (`swarm`, `exit_plan_mode`, `run_workflow`, `schedule`), built-in subagents (`self`, `research`, `image-generator`, hidden `teamwork`), and native slash commands (`/teamwork`, `/swarm`, `/boost`, `/goal`, `/plan`, `/grill-me`, `/run-workflow`, `/browser`, `/automation`, `/generative_ui`, `/diff`, `/tasks`) completely intact, while `omo-native` + `omo-bundle` enhance it with OmO rules, 31 specialized subagents, compiled skills, lifecycle hooks, `memfs`, and 11 MCP servers.
-   - **Automatic Native Substrate Attachment**: Whenever an OmO skill is invoked (via `/<skill>`, `$<skill>`, natural keyword, or `<skills>`), `native_substrate.py`, `skill_resolver.py`, `prompt_router.py`, and `skill_compiler.py` (`v2.2.0`) automatically attach and co-mount the paired Antigravity native harness & builtin skill (`~/.gemini/antigravity-cli/builtin/.../SKILL.md`) — so `teammode`/`hyperplan`/`refactor` attach onto `teamwork` + `native_swarm_coordination`, `mass-ulw`/`agy-dag`/`init-deep` attach onto `run-workflow`, `frontend`/`visualize` attach onto `generative_ui` + `document_deliverables`, `coding-agent-sessions` attaches onto `conversations`, `ulw`/`ulw-loop` attach onto `/goal`, `ulw-plan` attaches onto `/plan` & `/grill-me`, `debugging` attaches onto `/boost`, and `browser`/`visual-qa` attach onto `/browser`. *(Explicit `--agent omo` / `agy-omo --omo` remains available as an opt-in custom profile.)*
+   - **Automatic Native Substrate Attachment**: Whenever an OmO skill is invoked (via `/<skill>`, `$<skill>`, natural keyword, or `<skills>`), `native_substrate.py`, `skill_resolver.py`, `prompt_router.py`, and `skill_compiler.py` (`v2.2.0`) automatically attach and co-mount the paired Antigravity native harness & builtin skill (`~/.gemini/antigravity-cli/builtin/.../SKILL.md`) — so `teammode`/`hyperplan`/`refactor` attach onto `teamwork` + `native_swarm_coordination`, `mass-ulw`/`agy-dag`/`init-deep` attach onto `run-workflow`, `frontend`/`visualize` attach onto `generative_ui` + `document_deliverables`, `coding-agent-sessions` attaches onto `conversations`, `ulw`/`ulw-loop` attach onto `/goal`, `ulw-plan` attaches onto `/plan` & `/grill-me`, `debugging` attaches onto `/boost`, and `browser`/`visual-qa` attach onto `/browser`. *(Zero custom `mainAgent` overrides exist, eliminating any conflict with native built-ins.)*
 
 2. **Cognitive Tiering & Model-Matching Discipline**
    - Expensive frontier intelligence is spent *only* where judgment actually matters, mirroring OmO's official model-matching guide and your `~/.omo/omo.jsonc`:
@@ -55,7 +55,7 @@ A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi
 ## 2. One-Line Install
 
 > **Permissions & Native Harness Note**
-> Installing configures **`Orchestrator (Neon)`** in Antigravity `settings.json`, enables built-in `swarm` alongside `omo-native` and `omo-bundle`, and keeps plain `agy`, `agy-omo`, and `hc` templates on **Antigravity's native built-in harness** (preserving `swarm`, `exit_plan_mode`, `research`, `image-generator`, and `teamwork`; set `AGY_OMO_CUSTOM_AGENT=1` or pass `--agent omo` / `agy-omo --omo` only if you specifically want the custom `omo` agent profile). In addition, `install.sh` / `install.ps1` enables `--with-full-permissions` (`AGY_OMO_FULL_PERMISSIONS=1`, `AGY_DANGEROUSLY_SKIP_PERMISSIONS=1`, `CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS=1`, `~/.claude/settings.json` `bypassPermissions`, `agy` `always-proceed`); pass `--no-full-permissions` (`install.sh`) or `-NoFullPermissions` (`install.ps1`) to configure the default native model/profile without full-permissions.
+> Installing configures **`Orchestrator (Neon)`** in Antigravity `settings.json`, enables built-in `swarm` alongside `omo-native` and `omo-bundle`, and runs plain `agy`, `agy-omo`, and `hc` templates directly on **Antigravity's native built-in harness** with zero custom `mainAgent` overrides (preserving `swarm`, `exit_plan_mode`, `self`, `research`, `image-generator`, and `teamwork` while loading all OmO rules, hooks, 31 subagents, skills, and 11 MCP servers). In addition, `install.sh` / `install.ps1` enables `--with-full-permissions` (`AGY_OMO_FULL_PERMISSIONS=1`, `AGY_DANGEROUSLY_SKIP_PERMISSIONS=1`, `CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS=1`, `~/.claude/settings.json` `bypassPermissions`, `agy` `always-proceed`); pass `--no-full-permissions` (`install.sh`) or `-NoFullPermissions` (`install.ps1`) to configure the default native model/profile without full-permissions.
 
 ### macOS / Linux
 
@@ -83,7 +83,6 @@ After installation, just run `agy` as usual — Antigravity's native harness run
 agy                        # Native agy harness on Orchestrator (Neon) enhanced by OmO
 agy-omo                    # Same, plus startup OmO update check + harness probe
 agy-omo --carbon           # Escalate session model to Gemini 4 Carbon (High)
-agy-omo --omo              # Opt into explicit custom `--agent omo` profile
 agy-omo --safe             # Launch without --dangerously-skip-permissions
 ```
 
@@ -112,8 +111,8 @@ Just type naturally — `omo-native`'s `PreInvocation` hook detects OmO keywords
 
 ```bash
 agy-omo status                    # Show omo-ai sync audit, usable CLIs, and category routing
-agy-omo harness                   # Inspect OmO subsystem classification & 32 native agents audit
-agy-omo sync-agents               # Recompile all 32 native agy agents from local omo-ai
+agy-omo harness                   # Inspect OmO subsystem classification & 31 native subagents audit
+agy-omo sync-agents               # Recompile all 21 OmO-derived native agy subagents from local omo-ai
 agy-omo probe --live              # Live readiness check for codex, claude, agy 3P Claude, and hc
 agy-omo route                     # Print host-resolved OmO category/model routing table
 agy-omo config astra status       # Inspect ~/.omo/omo.jsonc Astra policy (restrained | off)
@@ -208,13 +207,13 @@ All 20 compiled skills carry Antigravity native tool-adapter bindings and stay u
 
 ---
 
-## 6. Agents & Cognitive Tiering (32 Native Agents)
+## 6. Agents & Cognitive Tiering (31 Native Subagents)
 
-`omo-native` ships **11 tracked agents** and compiles **21 OmO agents** locally from `omo-ai` (32 total, all audited by `agy-omo harness`):
+`omo-native` ships **10 tracked subagents** and compiles **21 OmO subagents** locally from `omo-ai` (31 pure subagents total, zero custom `mainAgent` overrides, all audited by `agy-omo harness`):
 
 | Cognitive Tier | Native `agy` Model | Agents / Categories | Auxiliary Cross-Harness Primary (`omo-native_agents`) |
 |---|---|---|---|
-| **Default Orchestrator** | `Orchestrator (Neon)` (`gemini-pro-orchestrator-neon`) | Native `agy` harness *(opt-in `--agent omo`)* | Top-level coordinator preserving native `swarm`/`exit_plan_mode`/`research`/`teamwork` (never spawned as routine `hc` worker) |
+| **Default Orchestrator** | `Orchestrator (Neon)` (`gemini-pro-orchestrator-neon`) | Native `agy` harness *(zero custom `mainAgent`)* | Top-level coordinator preserving native `swarm`/`exit_plan_mode`/`self`/`research`/`image-generator`/`teamwork` (never spawned as routine `hc` worker) |
 | **Frontier (`pro` / Carbon)** | `gemini-4-carbon-high` | `visual-engineering` *(AGY guide-first)*; `ultrabrain`, `deep-high`, `plan-reviewer`, `gate-reviewer`, `omo-native-gate-reviewer`; `architect`, `plan-consultant` *(Claude guide-first)* | `visual-engineering` → native `agy`; `architect`/`plan-consultant` → `claude` Opus (fallback `agy` 3P Claude); 4 GPT-Astra targets → `codex` Astra (capped at concurrency 1; rerouted when Astra is `off`) |
 | **Balanced Everyday (`inherit` / Neon)** | `gemini-4-neon-medium` | `deep-low`, `deep-worker`, `unspecified-low`, `unspecified-high`, `artistry` *(Claude guide-first)*, `omo-native-code-reviewer`, `dream` | `artistry`/`unspecified-high`/`omo-native-code-reviewer`/`dream` → `claude` Opus; `deep-low`/`unspecified-low` → `codex` Sol (`claude` Sonnet fallback) |
 | **Agile / QA / Media (`flash` / Hydrogen)** | `gemini-4-hydrogen-high` / `medium` / `neon-medium` | `writing` *(AGY guide-first)*, `multimodal-looker` *(AGY guide-first context-firewall media distiller)*, `quick`, `quick-worker`, `librarian`, `qa-executor`, `omo-native-qa-executor`, `reflection` | `writing`/`multimodal-looker` → native `agy`; `quick`/`librarian` → `codex` Luna (`claude` Haiku); `qa-executor` → `codex` Sol; `reflection` → `claude` Sonnet |
@@ -254,7 +253,7 @@ All Python stdio MCP servers enforce UTF-8 stdio (`configure_stdio()` + `-X utf8
 |---|---|
 | `install.sh` / `install.ps1` | macOS/Linux & Windows one-line bootstrap installers |
 | `install.py` | Core installer: syncs `omo-ai`, compiles skills/agents, deploys templates, `statusline.py`, `agy-omo`, and permissions |
-| `plugins/omo-native/` (`v2.6.0`) | 32 native `agy` agents (31 subagents + optional `--agent omo`; 11 tracked + 21 compiled locally), 15 native skills, 8 MCP servers, 5 lifecycle hooks, native-first keyword/`/<skill>`/slash-command router, and multi-host `hc` fleet deployer |
+| `plugins/omo-native/` (`v2.6.1`) | 31 pure native `agy` subagents (10 tracked + 21 compiled locally; zero custom `mainAgent`), 15 native skills, 8 MCP servers, 5 lifecycle hooks, native-first keyword/`/<skill>`/slash-command router with `native_substrate.py`, and multi-host `hc` fleet deployer |
 | `plugins/omo-bundle/` (`v1.1.0`) | Hookless (`hooks.json: {}`) container: `browser` + 20 compiled `< 24 KB` OmO skills via `skill_compiler.py`, plus `bsk` (`omowright`), `ast-grep`, and `omo-memory` MCP servers |
 | `templates/herdr-core/` | 14 standardized `hc` interactive templates (`agy*`, `codex-*`, `claude*`; all Claude templates include `--dangerously-skip-permissions`) |
 | `statusline/statusline.py` | Cross-platform Antigravity CLI status line with 24-bit ANSI rainbow mode highlight (`Python 3.8.2+`, no `jq` required) |

@@ -6,7 +6,7 @@ import os
 import shutil
 from typing import Final, Set, Tuple
 
-STALE_AGENT_FILES: Final[Tuple[str, ...]] = ("omo-orchestrator.md",)
+STALE_AGENT_FILES: Final[Tuple[str, ...]] = ("omo-orchestrator.md", "omo.md")
 
 STALE_SKILL_NAMES: Final[Tuple[str, ...]] = (
     "ultimate-browsing",

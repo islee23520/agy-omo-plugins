@@ -87,7 +87,7 @@ def normalize_agent_alias(name: str) -> str:
 
 
 def all_expected_native_agents() -> List[str]:
-    """Return sorted list of all 32 expected native `agy` agents for `omo-native`."""
+    """Return sorted list of all 31 expected native `agy` subagents for `omo-native`."""
     return sorted(
         set(ORCHESTRATOR_AGENT_NAMES)
         | set(CURATED_AGENT_NAMES)
