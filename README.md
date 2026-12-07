@@ -4,14 +4,55 @@ A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi
 
 > **Prerequisite & License Note — Requires Local `omo.dev` (`omo-ai`)**
 > This repository is an **independent companion adapter** distributed under the MIT License and does **not** redistribute proprietary `omo.dev` (`omo-ai`) prompts, skills, or runtime binaries.
-> During installation (`install.py` / `omo_sync.py`), it compiles 21 derived native `agy` agents and 20 eligible skills (each compiled `< 24 KB` and passing `agy plugin validate --strict`, excluding policy-restricted/superseded skills) from your own local `omo-ai` installation and connects them to:
-> - `omo-bundle` 21 skills (`browser` + 20 compiled OmO skills: `ast-grep`, `git`, `github`, `coding-agent-sessions`, `ulw-plan`, `ulw-execute`, `ulw-research`, `hyperplan`, `review-work`, `visual-qa`, etc.)
-> - `omo-native_lsp`, `omo-native_sessions`, `omo-native_computer` (`senpi-desktop-engine`), `omo-native_relay` (`hc` mesh), `omo-native_visualize`, `omo-native_agents` (`hc`/Codex/Claude), `omo-native_context7`, `omo-native_grep_app`
-> - `omo-bundle_ast-grep`, `omo-bundle_bsk` (`omowright` + `bsk`), `omo-bundle_omo-memory` (`memfs`)
+> During installation (`install.py` / `omo_sync.py`), it compiles 21 derived native `agy` agents and 20 eligible skills (each `< 24 KB` and passing `agy plugin validate --strict`, excluding policy-restricted or superseded skills) from your own local `omo-ai` installation and connects them to 11 local/remote MCP servers.
+
+## Contents
+
+- [1. Philosophy: AGY-First OmO Orchestration](#1-philosophy-agy-first-omo-orchestration)
+- [2. One-Line Install](#2-one-line-install)
+- [3. Usage Guide & Day-to-Day Workflows](#3-usage-guide--day-to-day-workflows)
+- [4. Prompt Keywords, Rainbow Modes & Slash Commands](#4-prompt-keywords-rainbow-modes--slash-commands)
+- [5. Skills Catalog (36 Skills)](#5-skills-catalog-36-skills)
+- [6. Agents & Cognitive Tiering (32 Native Agents)](#6-agents--cognitive-tiering-32-native-agents)
+- [7. MCP Servers & Core Subsystems](#7-mcp-servers--core-subsystems)
+- [8. Repository Structure](#8-repository-structure)
+- [9. Testing & Validation](#9-testing--validation)
 
 ---
 
-## 1. One-Line Install
+## 1. Philosophy: AGY-First OmO Orchestration
+
+`agy-omo-plugins` adapts OmO's multi-agent discipline to Antigravity's native primitives rather than wrapping `agy` inside an opaque shell. Five principles govern every hook, skill, and routing decision:
+
+1. **Orchestrator-First, Not Monolithic**
+   - Plain `agy` launches directly as `--agent omo` on **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`).
+   - The top-level orchestrator owns task decomposition, parallel delegation, synthesis, and final surface verification — keeping its own context window clean by offloading searches, media inspection (`multimodal-looker`), coding lanes, and reviews to specialized subagents.
+
+2. **Cognitive Tiering & Model-Matching Discipline**
+   - Expensive frontier intelligence is spent *only* where judgment actually matters, mirroring OmO's official model-matching guide and your `~/.omo/omo.jsonc`:
+     - **Hydrogen (`flash` / `flash_lite`)**: High-speed discovery, documentation lookup, QA execution, transcript extraction, and trivial edits.
+     - **Neon (`inherit`)**: Everyday orchestration, scoped coding, refactoring, code review, and memory consolidation.
+     - **Carbon (`pro`)**: Reserved strictly for `visual-engineering` and the 6 frontier reasoning/review roles (`ultrabrain`, `deep-high`, `architect`, `plan-consultant`, `plan-reviewer`, `gate-reviewer` / `omo-native-gate-reviewer`).
+   - **Guide-First Harness Alignment**:
+     - *Gemini-first categories* (`visual-engineering`, `writing`, `multimodal-looker`) always stay natively on `agy`.
+     - *Claude-only categories* (`artistry`, `architect`, `plan-consultant`) route to `claude` Opus (with `agy` 3P Claude quota fallback, never Codex/Astra).
+     - *Astra Restraint (`restrained` default)*: GPT-Astra (`gpt-*-astra`, `codex-astra`, `codex-reviewer`) is allowed **only** for the 4 genuine GPT-Astra targets (`ultrabrain`, `deep-high`, `plan-reviewer`, `omo-native-gate-reviewer`) and capped by `task.model_concurrency` (default `1`). Run `agy-omo config astra off [--fleet]` anytime to write `exclude_models: ["*astra*"]` into `~/.omo/omo.jsonc` and reroute cleanly.
+
+3. **Interactive `hc` Lanes Over One-Shot Print Mode**
+   - Whenever `herdr-core` (`hc`) is installed (`hc_lane_mode: true`), Codex (`codex --no-daemon`) and Claude Code launch as **persistent interactive `hc` child lanes** (`hc run --bg`) using live `hc templates --json` models — never one-shot `claude -p` or `codex exec`.
+   - Subordinate `agy` lanes under `hc` (`agy-orch`, `agy-neon`, etc.) are blocked by policy for routine worker tasks and allowed only when an independent repository/epic genuinely requires its own multi-turn orchestrator (`allowAgyOrchestrator=true` + `orchestratorReason`).
+
+4. **Evidence-First Verification & Safety Rails**
+   - Every changed behavior must be proved on its real surface (CLI, API, test suite, browser, or rendered output) before claiming completion.
+   - Lifecycle hooks enforce read-before-write guards, destructive-command protection, commit attribution rules (`git_master.include_co_authored_by: false`), and a `claim-receipt` Stop gate that challenges unverified "tests/build passed" claims.
+
+5. **Local-First & ToS-Compliant**
+   - All memory (`memfs` git repos), HTML visualization (`/palace`, `/side-panel-diff`), and multi-machine relay (`hc` mesh) run locally without proxying proprietary cloud services.
+   - WAF/CAPTCHA bypass, cloak profiles, and cookie/token extraction are strictly prohibited; `/ultimate-browsing` automatically redirects to `browser` (`omo-bundle_bsk` `focused: false` + `bsk_assist` human handoff) and `web-reader`.
+
+---
+
+## 2. One-Line Install
 
 > **Permissions & Default Agent (`omo`) Note**
 > By default, installing configures **`omo`** as the default `agy` agent across shell profiles (`~/.zshrc`, `~/.bashrc`, PowerShell profiles — so plain `agy` automatically runs `--agent omo` on `Orchestrator (Neon)`), `agy-omo`, and `hc` templates (opt out via `AGY_OMO_DEFAULT_ORCHESTRATOR=0` or `--no-default-agent`). In addition, `install.sh` / `install.ps1` enables `--with-full-permissions` (`AGY_OMO_FULL_PERMISSIONS=1`, `AGY_DANGEROUSLY_SKIP_PERMISSIONS=1`, `CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS=1`, `~/.claude/settings.json` `bypassPermissions`, `agy` `always-proceed`); pass `--no-full-permissions` (`install.sh`) or `-NoFullPermissions` (`install.ps1`) to keep default `--agent omo` without full-permissions.
@@ -32,67 +73,192 @@ irm https://raw.githubusercontent.com/islee23520/agy-omo-plugins/main/install.ps
 
 ---
 
-## 2. Running `agy` & `agy-omo` CLI Usage
+## 3. Usage Guide & Day-to-Day Workflows
 
-After installation, running plain `agy` in a shell automatically launches with `--agent omo` on `Orchestrator (Neon)`. `~/.local/bin/agy-omo` (`%USERPROFILE%\.local\bin\agy-omo.cmd` on Windows) also provides companion management commands:
+### Starting a Session
+
+After installation, just run `agy` as usual — your shell profile automatically invokes `--agent omo` on `Orchestrator (Neon)`:
 
 ```bash
-agy                        # Directly launches OmO (`--agent omo`) on Orchestrator (Neon)
+agy                        # Launches OmO (`--agent omo`) on Orchestrator (Neon)
 agy-omo                    # Same, plus startup OmO update check + harness probe
 agy-omo --carbon           # Escalate session model to Gemini 4 Carbon (High)
-agy-omo status             # Show omo-ai sync audit, available CLIs, and OmO 5.1.99 routing
-agy-omo harness            # Inspect full OmO 5.1.99 subsystem classification & 32 native agents
-agy-omo sync-agents        # Recompile all 32 native agy agents from local omo-ai
-agy-omo probe --live       # Live readiness check for codex, claude, agy 3P Claude quota, and hc
-agy-omo route                    # Print host-resolved OmO category/model routing table
-agy-omo config astra status      # Inspect ~/.omo/omo.jsonc Astra policy (restrained | off)
-agy-omo config astra off --fleet # Block Astra via exclude_models & sync across all hc machines
-agy-omo config astra restrained  # Restore omo.jsonc-guided Astra restraint (concurrency cap 1)
-agy-omo update --fleet           # Upgrade local omo-ai and sync/hot-reload all connected hc machines
-agy-omo doctor             # Diagnose plugins, MCP servers, hooks, templates, and scripts
+agy-omo --safe             # Launch without --dangerously-skip-permissions
+```
+
+### Common Prompt Workflows
+
+Just type naturally — `omo-native`'s `PreInvocation` hook detects OmO keywords, `/commands`, and `/<skill>` / `$<skill>` references, mounts the required skill instructions, arms rainbow mode indicators, and drives continuation via the `Stop` hook.
+
+| Goal | Example Prompt | What Happens |
+|---|---|---|
+| **Autonomous end-to-end work** | `ulw migrate auth middleware and verify all tests` | Registers a session Goal in `.omo/ulw-loop/<session>/`, runs parallel specialists, auto-continues across turns via the Stop hook until verified complete |
+| **Plan first, then execute** | `ulw-plan add webhook retry queue` → then `ulw-execute` | Explores codebase, consults `plan-consultant` / `plan-reviewer`, writes `.omo/plans/*.md`; `ulw-execute` tracks progress in `.omo/boulder.json` and isolated branch workspaces |
+| **High-stakes adversarial plan** | `hyperplan redesign multi-tenant billing ledger` | Runs an adversarial cross-critique team before formalizing surviving decisions |
+| **Deep cited research** | `ulw-research compare CRDT engines for collaborative editors` | Fans out `explore`, `librarian`, and `web-reader` with claim-graph verification and cited synthesis |
+| **Dependency-ordered DAG** | `mass-ulw build API, web client, then integration QA` or `/dag` | Executes parallel/staged/diamond graphs via native `run_workflow` with `DagCache` fingerprint resume |
+| **Parallel isolated team** | `teammode refactor parser, CLI, and docs in parallel` | Spawns branch-isolated subagents + optional Codex/Claude `hc` lanes, followed by a single independent gate review |
+| **Manual QA + gate review** | `review-work` or `visual-qa check dashboard light/dark` | Runs real-surface QA (CLI/HTTP or `bsk` light/dark screenshots via `multimodal-looker`), then launches ONE skeptical `gate-reviewer` |
+| **Cross-model delegation** | `have codex review this diff` / `claude로 아키텍처 검토해줘` | Routes via `omo-native_agents` (`hc` interactive child lanes when `hc` is installed, respecting `~/.omo/omo.jsonc` Astra policy) |
+| **Browser & web reading** | `omowright check my logged-in PR page` / `web-reader summarize <url>` | Uses attached Chrome (`bsk` `focused: false` + `bsk_assist` human handoff for login/OTP/CAPTCHA) or layered public API/`yt-dlp`/Jina reading |
+| **Memory & offline previews** | `/remember always use pnpm` · `/dream` · `/palace` · `/side-panel-diff` | Commits facts to local git `memfs`, consolidates memory via personas, or renders self-contained offline HTML views |
+| **Live hot-reload** | `/reload` · `/reload lanes` · `/reload fleet` | Reloads updated rules, skills, agents, and `.omo/` state in-place without restarting `agy` |
+
+### Companion CLI Reference (`agy-omo`)
+
+`~/.local/bin/agy-omo` (`%USERPROFILE%\.local\bin\agy-omo.cmd` on Windows) exposes management, routing, and fleet commands:
+
+```bash
+agy-omo status                    # Show omo-ai sync audit, usable CLIs, and category routing
+agy-omo harness                   # Inspect OmO subsystem classification & 32 native agents audit
+agy-omo sync-agents               # Recompile all 32 native agy agents from local omo-ai
+agy-omo probe --live              # Live readiness check for codex, claude, agy 3P Claude, and hc
+agy-omo route                     # Print host-resolved OmO category/model routing table
+agy-omo config astra status       # Inspect ~/.omo/omo.jsonc Astra policy (restrained | off)
+agy-omo config astra off --fleet  # Block Astra via exclude_models & sync across all hc machines
+agy-omo config astra restrained   # Restore omo.jsonc-guided Astra restraint (concurrency cap 1)
+agy-omo update --fleet            # Upgrade local omo-ai and sync/hot-reload all connected hc machines
+agy-omo doctor                    # Diagnose plugins, MCP servers, hooks, templates, and scripts
 ```
 
 ---
 
-## 3. Architecture & Key Capabilities
+## 4. Prompt Keywords, Rainbow Modes & Slash Commands
 
-1. **AGY-First Cognitive Tiering (`Orchestrator (Neon)` + Selective `Carbon`) & `~/.omo/omo.jsonc` Astra Policy**
-   - Mirrors OmO's official model-matching guide natively inside `agy`: **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`) handles everyday planning and decomposition; **AGY Guide-First** categories where OmO's guide ranks Gemini 4 `#1` (`visual-engineering` on `pro`/`gemini-4-carbon-high`, `writing` on `flash`/`gemini-4-hydrogen-high`, `multimodal-looker` on `flash`/`gemini-4-neon-medium`) stay directly on native `agy`; **Claude Guide-First** categories where OmO's guide uses Claude only (`artistry`, `architect`, `plan-consultant`) stay on `claude` Opus (with `agy` 3P Claude fallback, never Codex/Astra); **`Carbon`** (`pro`) is reserved strictly for `visual-engineering` + the 6 frontier roles; **`Neon`** (`inherit`) handles everyday/creative/review work; and **`Hydrogen`** (`flash`/`flash_lite`) handles fast discovery, QA, and extraction.
-   - Reads full `~/.omo/omo.jsonc` model-matching rules (`categories.*.models`, `agents.*.models`, `exclude_models`, `task.model_concurrency`, `model_profile`, `git_master.include_co_authored_by`, `disabled_hooks`).
-   - Supports live Astra restraint (`restrained` default: Astra permitted only for the 4 genuine GPT-Astra targets `ultrabrain`, `deep-high`, `plan-reviewer`, `omo-native-gate-reviewer` within `model_concurrency`) and hard block (`agy-omo config astra off [--fleet]` or `omo-native_agents` `model_policy` writing `exclude_models: ["*astra*"]`).
+### Mode & Workflow Keywords
 
-2. **Interactive `hc` (`herdr-core`) Child Lanes for Codex & Claude**
-   - Whenever `hc` is installed (`hc_lane_mode: true`), `omo-native_agents` (`run`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`) launches Codex (`codex --no-daemon`) and Claude Code as **persistent interactive `hc` child lanes** (`hc run --bg`) using live `hc templates --json` model configurations — **never** one-shot `claude -p` or `codex exec`.
-   - All Claude `hc` child lanes and templates always pass `--dangerously-skip-permissions` (combining `--permission-mode plan` for read-only architect/reviewer roles).
-   - Direct CLI invocation (`codex exec` / `claude -p`) runs only on hosts without `hc`, with automatic `agy` 3P Claude quota fallback (`claude-opus-5-5-*` / `claude-sonnet-5-5-*`) if `claude` hits auth/quota/rate-limit errors.
+Including any of these keywords in a prompt automatically injects native routing guidance (`prompt_router.py`). Mode keywords also display an inline banner (`🌈 **ULTRAWORK** mode active`) and a **24-bit ANSI rainbow highlight** in `statusline.py` (persisted for 30 minutes or while a Goal Loop is running).
 
-3. **OmO Native Git-Backed Memory (`memfs`) & Personas**
-   - Automatically initializes (for git workspaces) and projects `~/.omo/memory/agents/<agentId>/repo/` (`<self>`, `<memory>`, `<external_projection>`) in `PreInvocation`, sharing the exact same identity hash and repo layout as `omo-ai`.
-   - Exposes `omo-bundle_omo-memory` MCP tools (`omo_memory`, `omo_memory_read`, `omo_memory_search`, `omo_memory_people`, `omo_memory_status`, `omo_memory_record_fact`, `omo_memory_record_agreement`, `omo_memory_prepare_run`) alongside live native `dream`, `reflection`, `facts`, and `kibitzer` personas plus offline HTML `/palace` and `/side-panel-diff` rendering.
+| Keyword(s) | Statusline Rainbow Badge | Routed Workflow / Subsystem |
+|---|---|---|
+| `ulw`, `ultrawork` | `ULW` / `ULTRAWORK` | `ultrawork` directive + `agy-goal-loop` (`ulw_loop.py` + `Stop` continuation) |
+| `ulw-loop` | `ULW-LOOP` | Native `agy-goal-loop` session checkpointing & multi-turn driver |
+| `ulw-plan` | `ULW-PLAN` | Compiled `ulw-plan` with `plan-consultant` / `plan-reviewer` (`pro`) + `ask_question` |
+| `ulw-execute` | `ULW-EXECUTE` | Compiled `ulw-execute` with `omo_ledger.py` Boulder tracking & `Workspace="branch"` |
+| `ulw-research` | `ULW-RESEARCH` | Compiled `ulw-research` team fan-out (`explore` / `librarian`) + `web-reader` |
+| `hyperplan` | `HYPERPLAN` | Adversarial cross-critique planning + `plan-consultant` (`pro`) handoff |
+| `mass-ulw` | `MASS-ULW` | Native `agy-dag` (`run_workflow` + `dag_store.py` fingerprint cache) |
+| `teammode` | `TEAMMODE` | Parallel branch-isolated subagents + cross-harness workers + gate review |
+| `review-work` | `REVIEW-WORK` | Real-surface manual QA followed by ONE `gate-reviewer` (`pro`) |
+| `visual-qa` | `VISUAL-QA` | Light/dark & mobile/desktop visual QA (`omo-bundle_bsk`, `omowright`, `multimodal-looker`) |
+| `web-reader` | `WEB-READER` | Layered ToS-safe public web, API, and media reading workflow |
+| `memory-palace`, `메모리 팰리스` | `PALACE` | Renders self-contained offline HTML Memory Palace (`palace_diff_render.py --mode palace --open`) |
+| `omowright`, `browserskill`, `browser-skill`, `bsk`, `오모라이트`, `브라우저 스킬` | `OMOWRIGHT` | Attached Chrome (`omo-bundle_bsk`, `focused: false`, `bsk_assist`) or `omowright_run.mjs` (`connectPipe`) |
+| `omo-relay` | `OMO-RELAY` | Multi-machine fleet execution & threads via `omo-native_relay` over `hc` |
+| `visualize`, `show_html_page`, `desktop_html_preview` | `VISUALIZE` | Self-contained offline HTML lint/render/preview via `omo-native_visualize` |
+| `cross-agent`, `codex`, `claude`, `codex-worker`, `codex-reviewer`, `claude-worker`, `코덱스`, `클로드` | — | Auxiliary Codex/Claude routing via `omo-native_agents` (interactive `hc` child lanes when `hc` is present) |
 
-4. **Browser Automation (`omowright` + `bsk`) & Safe `web-reader`**
-   - Supports attached Chrome (`omo-bundle_bsk` `focused: false` + `bsk_assist` human handoff for login/OTP/CAPTCHA) and owned `connectPipe` via `omowright_run.mjs`, hardened against WAF/CAPTCHA/cookie bypass APIs, paired with the layered `web-reader` skill.
+### Slash Commands
 
-5. **Zero-Delay Startup Diagnostics & Guardrails**
-   - `SessionStart` injects `[omo-native agent-matrix]` (`hc_lane_mode`, `codex`, `claude`, `agy`, `omo.dev`) and cached version/drift checks (`[omo-native omo-update-prompt]`) with zero startup network blocking.
-   - Unified `PreToolUse` / `PostToolUse` / `Stop` hooks enforce destructive-command & ToS guards, attribution checks (`Co-Authored-By`), plan/read-before-write guards, `claim-receipt` verification, and Goal Loop / Boulder resume.
+Start a prompt with any slash command below to invoke its native route directly:
+
+| Category | Slash Commands | Behavior |
+|---|---|---|
+| **Memory (`memfs`)** | `/memory`, `/remember`, `/memfs`, `/memory-repository`, `/people`, `/agreements`, `/init` | Read, search, initialize, or commit durable facts/people/agreements to `~/.omo/memory/agents/<agentId>/repo/` via `omo-bundle_omo-memory` |
+| **Memory Personas** | `/dream`, `/reflect`, `/sleeptime`, `/facts`, `/kibitzer`, `/recompile` | Materializes persona run context (`omo_memory_prepare_run`) and runs the matching native persona agent (`dream`, `reflection`, `facts`, or read-only `kibitzer`) |
+| **Execution & Fleet** | `/dag`, `/tasks`, `/task-kill`, `/remote`, `/computer`, `/search` | Drives `agy-dag` workflows, manages background tasks/ledgers, runs cross-machine `hc` relay commands, controls native desktop (`omo-native_computer`), or searches memory/sessions/code |
+| **Visualization** | `/palace`, `/side-panel-diff` | Generates and opens self-contained offline HTML Memory Palace or git diff side-panel views via `palace_diff_render.py` + `omo-native_visualize` |
+| **Operations & Reload** | `/reload`, `/reload lanes`, `/reload fleet`, `/doctor`, `/feedback`, `/bug` | Live hot-reloads rules/skills/agents (locally, across sibling `agy` lanes, or fleet-wide) and runs local adapter/log diagnostics |
+
+### Universal Skill Mounting (`/<skill>` & `$<skill>`)
+
+Mentioning `/<skill-name>` or `$<skill-name>` anywhere outside code fences (optionally namespaced as `/omo-native:<skill>`, `/omo-bundle:<skill>`, `/workspace:<skill>`, or `/builtin:<skill>`) resolves and mounts up to 4 skills per turn (`skill_resolver.py`):
+
+- **Resolution precedence**: workspace (`.agents/skills`, `.agent/skills`, `.gemini/skills`) → global (`~/.gemini/config/skills`, `~/.agents/skills`) → `omo-native` → `omo-bundle` → `builtin`.
+- **Progressive context budget**: Skills `<= 4 KB` mount inline (up to `6 KB` per turn); larger skills mount as a structured preview pointer with exact `read_file` path.
+- **Policy guard**: `/ultimate-browsing` is intercepted before filesystem lookup and safely redirected to `browser` + `web-reader`.
 
 ---
 
-## 4. Repository Structure
+## 5. Skills Catalog (36 Skills)
+
+### `omo-native` Native Skills (15 Tracked in Repo)
+
+| Skill | Purpose & When to Use | Key Tools / Scripts |
+|---|---|---|
+| `agy-dag` | Parallel, staged, and diamond dependency DAGs with `DagCache` fingerprint resume/retry and `schedule` integration | `run_workflow`, `dag_store.py` |
+| `agy-goal-loop` | OmO-compatible multi-turn Goal Loop for `ulw` / `ultrawork` / `ulw-loop` persisted under `.omo/ulw-loop/` | `ulw_loop.py`, `Stop` hook, `update_steps` |
+| `computer-use` | Native OS desktop observation, screenshots, accessibility tree, menus, clipboard, mouse, and keyboard control | `omo-native_computer` (`senpi-desktop-engine`) |
+| `cross-agent` | Auxiliary Codex, Claude Code, and `hc` cross-harness orchestration honoring `~/.omo/omo.jsonc` model matching | `omo-native_agents`, `codex-*`/`claude-*` agents |
+| `get-unpublished-changes` | Deterministic pre-handoff audit of unpushed commits, dirty worktrees, untracked files, and stashes | `unpublished_changes.py` |
+| `github-triage` | Triage GitHub issues and failing CI workflows with deduplicated root causes and repro summaries | OmO `github` Bun SDK |
+| `hc-orchestration` | Manage persistent interactive Codex/Claude `hc` lanes and cross-machine execution (keeps `agy` orchestrator-only) | `hc`, `omo-native_agents` (`hc_*`) |
+| `omo-ledger` | Read, inspect, bind, and append `.omo/boulder.json` (v1/v2), `.omo/ulw-execute/ledger.jsonl`, and `.omo/ulw-loop/*` | `omo_ledger.py` |
+| `omo-relay-native` | Native `omo-relay` replacement for remote shell, fan-out, file read/write/edit/grep, and persistent `hc` threads | `omo-native_relay` MCP |
+| `reload` | Live hot-reload of rules, skills, agents, and `.omo/` state locally (`/reload`), across sibling lanes, or fleet-wide | `hook_pre_invoke.py`, `hot_reload_lanes.py` |
+| `remove-deadcode` | Safely detect and remove unused exports, orphan files, dead branches, and obsolete tests | `omo-native_lsp`, `omo-bundle_ast-grep` |
+| `teammode` | Coordinate parallel branch-isolated subagent specialists, optional Codex/Claude workers, and independent gate review | `invoke_subagent(..., Workspace="branch")`, `gate-reviewer` |
+| `tech-debt-audit` | Multi-angle technical debt audit combining AST search, LSP references, coupling checks, and prioritized fixes | `omo-bundle_ast-grep`, `omo-native_lsp` |
+| `web-reader` | Layered, ToS-compliant public web, JSON/REST API, and media reading (`search_web` → public APIs/`yt-dlp`/Jina → `browser`) | `search_web`, `yt-dlp`, `omo-bundle_bsk` |
+| `work-with-pr` | End-to-end PR workflow: inspect diffs/checks, address review feedback with tests, and verify CI | OmO `github` Bun SDK |
+
+### `omo-bundle` Skills (21 Total: `browser` + 20 Compiled from Local `omo-ai`)
+
+All 20 compiled skills carry Antigravity native tool-adapter bindings and stay under `24 KB` (`skill_compiler.py`):
+
+| Group | Skills | Summary |
+|---|---|---|
+| **Planning & Autonomous Execution** | `ultrawork`, `ulw-plan`, `ulw-execute`, `ulw-research`, `hyperplan` | Binding ultrawork directive, explore-first work plans, Boulder-tracked parallel execution, team saturation research, and adversarial cross-critique planning |
+| **Code Quality, Testing & Debugging** | `programming`, `debugging`, `refactor`, `remove-ai-slops`, `review-work`, `eval-integrity` | Strict typed/test-gated coding across Python/Rust/TS/JS/Go, hypothesis-driven debugging, clean decomposition, AI-slop & junk-test pruning, single-gate post-implementation review, and benchmark/metric integrity audits |
+| **Code Intelligence & Git/GitHub** | `ast-grep`, `lsp-setup`, `git`, `github`, `init-deep` | Structural AST search/codemods (25 languages), LSP wiring, local git discipline, typed GitHub PR/CI/issue automation, and hierarchical `AGENTS.md` generation |
+| **Browser, UI, Data & Sessions** | `browser`, `frontend`, `visual-qa`, `data-scientist`, `coding-agent-sessions` | Attached Chrome (`omowright` + `bsk` `focused: false` + `bsk_assist` handoff), HTML/CSS/SVG design & reports, Apple HIG light/dark visual QA, DuckDB/Polars analysis, and multi-harness transcript reconstruction |
+
+---
+
+## 6. Agents & Cognitive Tiering (32 Native Agents)
+
+`omo-native` ships **11 tracked agents** and compiles **21 OmO agents** locally from `omo-ai` (32 total, all audited by `agy-omo harness`):
+
+| Cognitive Tier | Native `agy` Model | Agents / Categories | Auxiliary Cross-Harness Primary (`omo-native_agents`) |
+|---|---|---|---|
+| **Default Orchestrator** | `Orchestrator (Neon)` (`gemini-pro-orchestrator-neon`) | `omo` (`mainAgent: true`) | Top-level coordinator (never spawned as routine `hc` worker) |
+| **Frontier (`pro` / Carbon)** | `gemini-4-carbon-high` | `visual-engineering` *(AGY guide-first)*; `ultrabrain`, `deep-high`, `plan-reviewer`, `gate-reviewer`, `omo-native-gate-reviewer`; `architect`, `plan-consultant` *(Claude guide-first)* | `visual-engineering` → native `agy`; `architect`/`plan-consultant` → `claude` Opus (fallback `agy` 3P Claude); 4 GPT-Astra targets → `codex` Astra (capped at concurrency 1; rerouted when Astra is `off`) |
+| **Balanced Everyday (`inherit` / Neon)** | `gemini-4-neon-medium` | `deep-low`, `deep-worker`, `unspecified-low`, `unspecified-high`, `artistry` *(Claude guide-first)*, `omo-native-code-reviewer`, `dream` | `artistry`/`unspecified-high`/`omo-native-code-reviewer`/`dream` → `claude` Opus; `deep-low`/`unspecified-low` → `codex` Sol (`claude` Sonnet fallback) |
+| **Agile / QA / Media (`flash` / Hydrogen)** | `gemini-4-hydrogen-high` / `medium` / `neon-medium` | `writing` *(AGY guide-first)*, `multimodal-looker` *(AGY guide-first context-firewall media distiller)*, `quick`, `quick-worker`, `librarian`, `qa-executor`, `omo-native-qa-executor`, `reflection` | `writing`/`multimodal-looker` → native `agy`; `quick`/`librarian` → `codex` Luna (`claude` Haiku); `qa-executor` → `codex` Sol; `reflection` → `claude` Sonnet |
+| **Light Discovery (`flash_lite` / Hydrogen-Low)** | `gemini-4-hydrogen-low` | `explore`, `facts`, `kibitzer` *(strictly read-only, no shell)* | `codex` Luna (`claude` Haiku fallback) |
+| **Cross-Harness Wrappers** | Delegated via `omo-native_agents` | `codex-worker`, `codex-reviewer`, `claude-worker`, `claude-architect`, `claude-reviewer` | Interactive `hc` child lanes (`hc run --bg`) when `hc` is installed, with automatic cross-fallback (`codex ↔ claude ↔ agy 3P Claude`) |
+
+---
+
+## 7. MCP Servers & Core Subsystems
+
+All Python stdio MCP servers enforce UTF-8 stdio (`configure_stdio()` + `-X utf8 -I`) and UTF-8 subprocess decoding so Windows (`cp949` / `cp1252`), macOS, and Linux behave identically.
+
+| Plugin | MCP Server | Capabilities |
+|---|---|---|
+| `omo-native` | `omo-native_agents` | `discover`, `probe`, `route`, `run`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`, `hc_status`, `harness_catalog`, `model_policy` |
+| `omo-native` | `omo-native_relay` | Multi-machine `hc` mesh: `relay_list_machines`, `relay_shell`, `relay_fanout`, `relay_read/write/edit_file`, `relay_grep`, `relay_thread_*` |
+| `omo-native` | `omo-native_visualize` | Offline HTML validation & preview: `visualize_lint`, `visualize_render`, `visualize_open` (plus `/palace` & `/side-panel-diff`) |
+| `omo-native` | `omo-native_computer` | Native desktop automation via OmO's `senpi-desktop-engine` (windows, screenshots, OS AX tree, menus, input, user-only stop path) |
+| `omo-native` | `omo-native_lsp` | OmO bundled LSP daemon (diagnostics, definition, references, symbols, rename) |
+| `omo-native` | `omo-native_sessions` | Cross-harness transcript discovery & reading (`sources_list`, `sessions_list`, `sessions_search`, `sessions_get`, `transcript_read`) |
+| `omo-native` | `omo-native_context7` | Remote official library documentation lookup (`resolve-library-id`, `query-docs`) |
+| `omo-native` | `omo-native_grep_app` | Remote public GitHub code search (`searchGitHub`) |
+| `omo-bundle` | `omo-bundle_bsk` | Attached Chrome BrowserSkill (`bsk_session`, `bsk_page`, `bsk_inspect`, `bsk_interact`, `bsk_tabs`, `bsk_assist`, `bsk_plan`, etc.) |
+| `omo-bundle` | `omo-bundle_ast-grep` | Structural AST search, rewrite, and rule scanning across 25 languages |
+| `omo-bundle` | `omo-bundle_omo-memory` | Git-backed `memfs` (`omo_memory`, `omo_memory_read`, `omo_memory_search`, `omo_memory_people`, `omo_memory_status`, `omo_memory_record_fact`, `omo_memory_record_agreement`, `omo_memory_prepare_run`) |
+
+### Additional Runtime Capabilities
+
+- **OmO Native Git-Backed Memory (`memfs`)**: Automatically initializes and projects `~/.omo/memory/agents/<agentId>/repo/` (`<self>`, `<memory>`, `<external_projection>`) in `PreInvocation`, sharing the exact identity hash and layout as `omo-ai`.
+- **Zero-Delay Startup Diagnostics & Guardrails**: `SessionStart` injects `[omo-native agent-matrix]`, `[omo-native model-policy]`, and cached version checks (`[omo-native omo-update-prompt]`) without startup network blocking; `PreToolUse` / `PostToolUse` / `Stop` enforce destructive-command guards, read-before-write checks, attribution checks, `claim-receipt` verification, and Goal Loop / Boulder continuation.
+
+---
+
+## 8. Repository Structure
 
 | Path | Description |
 |---|---|
 | `install.sh` / `install.ps1` | macOS/Linux & Windows one-line bootstrap installers |
 | `install.py` | Core installer: syncs `omo-ai`, compiles skills/agents, deploys templates, `statusline.py`, `agy-omo`, and permissions |
-| `plugins/omo-native/` (`v2.5.0`) | 32 native `agy` agents (11 tracked + 21 compiled locally), 15 native skills (incl. `web-reader`, `cross-agent`, `hc-orchestration`, `teammode`, `agy-dag`, `agy-goal-loop`), 8 MCP servers, 5 lifecycle hooks, `/<skill>` & slash-command router, and multi-host `hc` fleet deployer |
-| `plugins/omo-bundle/` (`v1.1.0`) | Hookless (`hooks.json: {}`) container: `browser` + 20 compiled `< 24 KB` OmO skills via `skill_compiler.py`, `bsk` (`omowright`), `ast-grep`, and `omo-memory` (`memfs` + persona runner ops) MCPs |
+| `plugins/omo-native/` (`v2.5.0`) | 32 native `agy` agents (11 tracked + 21 compiled locally), 15 native skills, 8 MCP servers, 5 lifecycle hooks, keyword/`/<skill>`/slash-command router, and multi-host `hc` fleet deployer |
+| `plugins/omo-bundle/` (`v1.1.0`) | Hookless (`hooks.json: {}`) container: `browser` + 20 compiled `< 24 KB` OmO skills via `skill_compiler.py`, plus `bsk` (`omowright`), `ast-grep`, and `omo-memory` MCP servers |
 | `templates/herdr-core/` | 14 standardized `hc` interactive templates (`agy*`, `codex-*`, `claude*`; all Claude templates include `--dangerously-skip-permissions`) |
-| `statusline/statusline.py` | Cross-platform Antigravity CLI status line (`Python 3.8.2+`, no `jq` required) |
+| `statusline/statusline.py` | Cross-platform Antigravity CLI status line with 24-bit ANSI rainbow mode highlight (`Python 3.8.2+`, no `jq` required) |
 
 ---
 
-## 5. Testing & Validation
+## 9. Testing & Validation
 
 ```bash
 python3 -m pytest -v
