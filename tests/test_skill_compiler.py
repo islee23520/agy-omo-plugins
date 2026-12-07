@@ -58,7 +58,7 @@ def test_sync_links_compiles_skills_sanitizes_refs_and_prunes_stale(
     skills_src.mkdir(parents=True, exist_ok=True)
     (omo_root / "package.json").write_text(json.dumps({"version": "5.1.99"}), encoding="utf-8")
 
-    for sk in ("git", "programming", "ultimate-browsing", "mass-ulw", "ulw-loop", "omo-relay", "visualize"):
+    for sk in ("git", "programming", "ultimate-browsing", "ultimate-browser", "mass-ulw", "ulw-loop", "omo-relay", "visualize"):
         sdir = skills_src / sk
         (sdir / "references").mkdir(parents=True)
         (sdir / "scripts").mkdir(parents=True)
@@ -71,6 +71,7 @@ def test_sync_links_compiles_skills_sanitizes_refs_and_prunes_stale(
 
     bundle_skills = tmp_path / "skills"
     (bundle_skills / "ultimate-browsing").mkdir(parents=True)
+    (bundle_skills / "ultimate-browser").mkdir(parents=True)
     (bundle_skills / "git").symlink_to(skills_src / "git")
     manifest = tmp_path / ".linked-omo-skills.json"
 
@@ -82,6 +83,7 @@ def test_sync_links_compiles_skills_sanitizes_refs_and_prunes_stale(
     res = link_omo_skills.sync_links()
     assert res["linked"] == 2
     assert not (bundle_skills / "ultimate-browsing").exists()
+    assert not (bundle_skills / "ultimate-browser").exists()
     assert not (bundle_skills / "mass-ulw").exists()
     assert not (bundle_skills / "git").is_symlink()
     assert (bundle_skills / "git" / "SKILL.md").is_file()
@@ -135,8 +137,8 @@ def test_prompt_router_routes_all_adapter_workflows() -> None:
         ("run visual-qa", "visual-qa"),
         ("use web-reader", "web-reader"),
         ("launch omowright", "browser"),
-        ("use ultimate-browser", "ultimate-browser"),
-        ("use ultimate-browsing", "ultimate-browser"),
+        ("use ultimate-browser", "Original upstream execution is disabled"),
+        ("use ultimate-browsing", "Original upstream execution is disabled"),
     ):
         msg = prompt_router.route_prompt(phrase, "conv-1")
         assert msg is not None and expected_skill in msg

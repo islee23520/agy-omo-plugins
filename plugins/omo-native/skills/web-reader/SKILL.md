@@ -11,6 +11,10 @@ description: >-
 
 Use the cheapest, cleanest, ToS-compliant layer that answers the user's question without touching browser stealth or credential extraction.
 
+## Permitted Access
+
+Use only access and automation permitted by the target service and the user's authorization. A public URL is not by itself permission to scrape, download, or redistribute its content. Use media extractors and third-party readers only where those actions are permitted; never send private/authenticated URLs or credentials to a third-party reader. Stop on explicit access denial, 403/429, login/paywall, or anti-bot challenges. Honor published retry guidance for rate limits; do not rotate identities, spoof fingerprints, change endpoints, or delegate to another agent to evade restrictions. These boundaries apply equally to AGY and child workers; do not load the original `ultimate-browsing` skill as an alternate route.
+
 ## Decision Ladder (Follow in Order)
 
 ### Layer 0 — Instant Search & Code/Docs Lookups

@@ -12,7 +12,7 @@ A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi
 - [2. One-Line Install](#2-one-line-install)
 - [3. Usage Guide & Day-to-Day Workflows](#3-usage-guide--day-to-day-workflows)
 - [4. Prompt Keywords, Rainbow Modes & Slash Commands](#4-prompt-keywords-rainbow-modes--slash-commands)
-- [5. Skills Catalog (37 Skills)](#5-skills-catalog-37-skills)
+- [5. Skills Catalog (36 Skills)](#5-skills-catalog-36-skills)
 - [6. Agents & Cognitive Tiering (32 Native Agents)](#6-agents--cognitive-tiering-32-native-agents)
 - [7. MCP Servers & Core Subsystems](#7-mcp-servers--core-subsystems)
 - [8. Repository Structure](#8-repository-structure)
@@ -48,7 +48,7 @@ A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi
 
 5. **Local-First & ToS-Compliant**
    - All memory (`memfs` git repos), HTML visualization (`/palace`, `/side-panel-diff`), and multi-machine relay (`hc` mesh) run locally without proxying proprietary cloud services.
-   - AGY keeps its ToS-safe browser runtime and never executes upstream `ultimate-browsing` itself. `/ultimate-browser` (alias `/ultimate-browsing`) delegates first to an available Codex/Claude interactive `hc` lane; without a usable lane, AGY uses `browser` (`focused: false` + `bsk_assist`) or `web-reader`.
+   - `/ultimate-browser` and `/ultimate-browsing` redirect to `browser` (`focused: false` + `bsk_assist`) or `web-reader` for permitted access. Original upstream execution is disabled in both AGY and delegated workers. Access denials and anti-bot gates stop automation; login/OTP/CAPTCHA needs human handoff. This routing does not certify compliance with every target site's terms.
 
 ---
 
@@ -100,7 +100,7 @@ Just type naturally — `omo-native`'s `PreInvocation` hook detects OmO keywords
 | **Parallel isolated team** | `teammode refactor parser, CLI, and docs in parallel` | Spawns branch-isolated subagents + optional Codex/Claude `hc` lanes, followed by a single independent gate review |
 | **Manual QA + gate review** | `review-work` or `visual-qa check dashboard light/dark` | Runs real-surface QA (CLI/HTTP or `bsk` light/dark screenshots via `multimodal-looker`), then launches ONE skeptical `gate-reviewer` |
 | **Cross-model delegation** | `have codex review this diff` / `claude로 아키텍처 검토해줘` | Routes via `omo-native_agents` (`hc` interactive child lanes when `hc` is installed, respecting `~/.omo/omo.jsonc` Astra policy) |
-| **Delegated Ultimate Browsing** | `/ultimate-browser read <url>` or `/ultimate-browsing read <url>` | Delegates to a Codex/Claude interactive `hc` worker using the unchanged local upstream skill; if unavailable, keeps AGY on ToS-safe browser/web-reader routes |
+| **Browser compatibility aliases** | `/ultimate-browser read <url>` or `/ultimate-browsing read <url>` | Uses permitted `browser` / `web-reader` access; stops at access denials and uses human handoff for challenges. Original upstream execution and bypass delegation are disabled |
 | **Browser & web reading** | `omowright check my logged-in PR page` / `web-reader summarize <url>` | Uses attached Chrome (`bsk` `focused: false` + `bsk_assist` human handoff for login/OTP/CAPTCHA) or layered public API/`yt-dlp`/Jina reading |
 | **Memory & offline previews** | `/remember always use pnpm` · `/dream` · `/palace` · `/side-panel-diff` | Commits facts to local git `memfs`, consolidates memory via personas, or renders self-contained offline HTML views |
 | **Live hot-reload** | `/reload` · `/reload lanes` · `/reload fleet` | Reloads updated rules, skills, agents, and `.omo/` state in-place without restarting `agy` |
@@ -167,13 +167,13 @@ Mentioning `/<skill-name>`, `/skill:<skill-name>`, or `$<skill-name>` anywhere o
 
 - **Resolution precedence**: workspace (`.agents/skills`, `.agent/skills`, `.gemini/skills`) → global (`~/.gemini/config/skills`, `~/.agents/skills`) → `omo-native` → `omo-bundle` → `builtin`.
 - **Progressive context budget**: Skills `<= 4 KB` mount inline (up to `6 KB` per turn); larger skills mount as a structured preview pointer with exact `read_file` path.
-- **Delegated Ultimate Browsing**: `/ultimate-browser`, `/ultimate-browsing`, and their `$` / namespaced forms resolve to the native `ultimate-browser` router before filesystem lookup. The router delegates via `ultimate_browser.py` to an available Codex/Claude `hc` lane (`execution_mode="hc"`, `fallback="none"`). Only that worker reads the unchanged original skill in local `omo-ai`. AGY uses its ToS-safe `browser` / `web-reader` path when delegation is unavailable; a pending lane is continued instead of duplicated.
+- **Browser compatibility aliases**: `/ultimate-browser`, `/ultimate-browsing`, and their `$` / namespaced forms redirect before filesystem lookup to the supported `browser` / `web-reader` workflow. The upstream skill is excluded from sync, and the previous `ultimate_browser.py` dispatcher has been removed. Neither AGY nor `hc` workers may run the original bypass workflow. Site permissions still apply; stop at access denials and use `bsk_assist` for human login/OTP/CAPTCHA handling.
 
 ---
 
-## 5. Skills Catalog (37 Skills)
+## 5. Skills Catalog (36 Skills)
 
-### `omo-native` Native Skills (16 Tracked in Repo)
+### `omo-native` Native Skills (15 Tracked in Repo)
 
 | Skill | Purpose & When to Use | Key Tools / Scripts |
 |---|---|---|
@@ -190,7 +190,6 @@ Mentioning `/<skill-name>`, `/skill:<skill-name>`, or `$<skill-name>` anywhere o
 | `remove-deadcode` | Safely detect and remove unused exports, orphan files, dead branches, and obsolete tests | `omo-native_lsp`, `omo-bundle_ast-grep` |
 | `teammode` | Coordinate parallel branch-isolated subagent specialists, optional Codex/Claude workers, and independent gate review | `invoke_subagent(..., Workspace="branch")`, `gate-reviewer` |
 | `tech-debt-audit` | Multi-angle technical debt audit combining AST search, LSP references, coupling checks, and prioritized fixes | `omo-bundle_ast-grep`, `omo-native_lsp` |
-| `ultimate-browser` | Delegate Ultimate Browsing to an available Codex/Claude `hc` child lane; preserve ToS-safe AGY fallback | `ultimate_browser.py`, unchanged local `omo-ai` upstream skill |
 | `web-reader` | Layered, ToS-compliant public web, JSON/REST API, and media reading (`search_web` → public APIs/`yt-dlp`/Jina → `browser`) | `search_web`, `yt-dlp`, `omo-bundle_bsk` |
 | `work-with-pr` | End-to-end PR workflow: inspect diffs/checks, address review feedback with tests, and verify CI | OmO `github` Bun SDK |
 
@@ -253,7 +252,7 @@ All Python stdio MCP servers enforce UTF-8 stdio (`configure_stdio()` + `-X utf8
 |---|---|
 | `install.sh` / `install.ps1` | macOS/Linux & Windows one-line bootstrap installers |
 | `install.py` | Core installer: syncs `omo-ai`, compiles skills/agents, deploys templates, `statusline.py`, `agy-omo`, and permissions |
-| `plugins/omo-native/` (`v2.5.0`) | 32 native `agy` agents (11 tracked + 21 compiled locally), 16 native skills, 8 MCP servers, 5 lifecycle hooks, keyword/`/<skill>`/slash-command router, and multi-host `hc` fleet deployer |
+| `plugins/omo-native/` (`v2.5.0`) | 32 native `agy` agents (11 tracked + 21 compiled locally), 15 native skills, 8 MCP servers, 5 lifecycle hooks, keyword/`/<skill>`/slash-command router, and multi-host `hc` fleet deployer |
 | `plugins/omo-bundle/` (`v1.1.0`) | Hookless (`hooks.json: {}`) container: `browser` + 20 compiled `< 24 KB` OmO skills via `skill_compiler.py`, plus `bsk` (`omowright`), `ast-grep`, and `omo-memory` MCP servers |
 | `templates/herdr-core/` | 14 standardized `hc` interactive templates (`agy*`, `codex-*`, `claude*`; all Claude templates include `--dangerously-skip-permissions`) |
 | `statusline/statusline.py` | Cross-platform Antigravity CLI status line with 24-bit ANSI rainbow mode highlight (`Python 3.8.2+`, no `jq` required) |

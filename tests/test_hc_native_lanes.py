@@ -159,29 +159,3 @@ def test_external_agents_mcp_exposes_hc_lifecycle_roundtrip(
     assert {"hc_launch", "hc_wait", "hc_send", "hc_kill", "hc_status"}.issubset(tool_names)
     for idx in (2, 3, 4):
         assert replies[idx]["result"]["isError"] is False
-
-
-@pytest.mark.parametrize("harness", ["codex", "claude"])
-def test_ultimate_browser_uses_interactive_hc_worker_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harness: str
-) -> None:
-    import ultimate_browser
-
-    _bin_dir, log_path = _setup_fake_bins(tmp_path, monkeypatch)
-    monkeypatch.delenv("OMO_DISABLE_HC_LANES", raising=False)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "stub-key")
-    source = tmp_path / "omo-ai/plugin/skills/ultimate-browsing/SKILL.md"
-    source.parent.mkdir(parents=True)
-    source.write_text("ORIGINAL_SKILL", encoding="utf-8")
-    monkeypatch.setenv("OMO_AI_ROOT", str(tmp_path / "omo-ai"))
-    result = ultimate_browser.delegate("Read https://example.com", cwd=str(tmp_path), harness=harness)
-    assert result["ok"] is True
-    assert result["executionMode"] == "hc-lane"
-    assert result["harness"] == harness
-    assert result["laneAddress"] == "t7"
-    calls = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
-    launches = [call for call in calls if call[0] == "run"]
-    assert len(launches) == 1
-    assert "--bg" in launches[0]
-    assert any(str(source) in arg and "Read https://example.com" in arg for arg in launches[0])
-    assert not any(arg.startswith("agy") for arg in launches[0])

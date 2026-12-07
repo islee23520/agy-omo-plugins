@@ -7,6 +7,10 @@ description: "Drives the user's Chrome browser via BrowserSkill (omowright attac
 
 This skill adapts OmO's bundled `browser` skill (`~/.bun/install/global/node_modules/omo-ai/plugin/skills/browser/`) for Antigravity (`agy`).
 
+## Access Boundaries
+
+Use only site-permitted automation within the user's authorization. Stop at explicit access denials, WAF/anti-bot gates, paywalls, and rate-limit responses; use `bsk_assist` for human login/OTP/CAPTCHA handling. Do not use cloak/fingerprint evasion, automated CAPTCHA solving, credential extraction/injection, identity rotation, or the original `ultimate-browsing` engine. Do not delegate those actions to another agent or `hc` lane. An owned browser is for permitted public/local QA, not a fallback around denied access.
+
 ## Choose the Engine First
 
 | Need | Engine | How to run in `agy` |

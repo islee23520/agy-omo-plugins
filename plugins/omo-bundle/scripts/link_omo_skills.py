@@ -41,6 +41,7 @@ EXCLUDED: Final[frozenset[str]] = frozenset({
     "give-me-tips",
     "onboarding",
     "ultimate-browsing",
+    "ultimate-browser",
     "mass-ulw",
     "ulw-loop",
     "omo-relay",
@@ -49,6 +50,7 @@ EXCLUDED: Final[frozenset[str]] = frozenset({
 })
 LEGACY_STALE_SKILLS: Final[Tuple[str, ...]] = (
     "ultimate-browsing",
+    "ultimate-browser",
     "give-me-tips",
     "onboarding",
     "mass-ulw",

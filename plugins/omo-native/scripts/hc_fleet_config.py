@@ -29,6 +29,7 @@ LEGACY_BUNDLE_DUPES: Final[List[str]] = [
     "skills/omo-relay",
     "skills/visualize",
     "skills/ultimate-browsing",
+    "skills/ultimate-browser",
     "skills/give-me-tips",
     "skills/onboarding",
     "skills/x-search",

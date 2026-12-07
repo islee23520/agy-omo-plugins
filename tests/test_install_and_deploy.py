@@ -233,12 +233,14 @@ def test_copy_plugin_tree_prunes_orphans_and_stale_skills(tmp_path: Path) -> Non
     (dst / "scripts").mkdir(parents=True)
     (dst / "scripts" / "deleted_old.py").write_text("# stale\n", encoding="utf-8")
     (dst / "skills" / "ultimate-browsing").mkdir(parents=True)
+    (dst / "skills" / "ultimate-browser").mkdir(parents=True)
     (dst / "skills" / "git").mkdir(parents=True)
 
     installer._copy_plugin_tree(str(src), str(dst), pname="omo-bundle")
     assert (dst / "scripts" / "keep.py").is_file()
     assert not (dst / "scripts" / "deleted_old.py").exists()
     assert not (dst / "skills" / "ultimate-browsing").exists()
+    assert not (dst / "skills" / "ultimate-browser").exists()
     assert (dst / "skills" / "git").is_dir()
 
     nat_src = tmp_path / "nat_src"
@@ -247,6 +249,12 @@ def test_copy_plugin_tree_prunes_orphans_and_stale_skills(tmp_path: Path) -> Non
     (nat_src / "agents" / "omo.md").write_text("---\nname: omo\n---\n", encoding="utf-8")
     (nat_dst / "agents").mkdir(parents=True)
     (nat_dst / "agents" / "omo-orchestrator.md").write_text("---\nname: omo-orchestrator\n---\n", encoding="utf-8")
+    (nat_dst / "scripts").mkdir(parents=True)
+    (nat_dst / "scripts" / "ultimate_browser.py").write_text("# old dispatcher", encoding="utf-8")
+    (nat_dst / "skills" / "ultimate-browser").mkdir(parents=True)
+    (nat_dst / "skills" / "ultimate-browser" / "SKILL.md").write_text("# old delegation", encoding="utf-8")
     installer._copy_plugin_tree(str(nat_src), str(nat_dst), pname="omo-native")
+    assert not (nat_dst / "scripts" / "ultimate_browser.py").exists()
+    assert not (nat_dst / "skills" / "ultimate-browser" / "SKILL.md").exists()
     assert (nat_dst / "agents" / "omo.md").is_file()
     assert not (nat_dst / "agents" / "omo-orchestrator.md").exists()

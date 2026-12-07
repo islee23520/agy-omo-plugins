@@ -10,6 +10,7 @@ STALE_AGENT_FILES: Final[Tuple[str, ...]] = ("omo-orchestrator.md",)
 
 STALE_SKILL_NAMES: Final[Tuple[str, ...]] = (
     "ultimate-browsing",
+    "ultimate-browser",
     "give-me-tips",
     "onboarding",
     "mass-ulw",

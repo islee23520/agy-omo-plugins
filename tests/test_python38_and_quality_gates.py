@@ -52,7 +52,6 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/prompt_router_data.py",
     "plugins/omo-native/scripts/prompt_router.py",
     "plugins/omo-native/scripts/skill_resolver.py",
-    "plugins/omo-native/scripts/ultimate_browser.py",
     "plugins/omo-native/scripts/hook_pre_invoke.py",
     "plugins/omo-native/scripts/omo_config.py",
     "plugins/omo-native/scripts/omo_memory_bridge.py",

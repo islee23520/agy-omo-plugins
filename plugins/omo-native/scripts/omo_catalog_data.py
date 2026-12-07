@@ -80,7 +80,7 @@ SKILL_CLASSIFICATION: Final[Dict[str, CatalogEntry]] = {
     "onboarding": _e("cloud_only_classified", "agy-omo status / doctor", "OmO TUI onboarding"),
     "give-me-tips": _e("cloud_only_classified", "agy-omo doctor / harness", "OmO TUI tips"),
     "x-search": _e("cloud_only_classified", "search_web", "Conditional xAI X/Twitter search"),
-    "ultimate-browsing": _e("policy_restricted", "ultimate-browser router + ultimate_browser.py -> Codex/Claude hc lane", "Unchanged upstream skill runs only in delegated workers; AGY keeps ToS-safe fallback"),
+    "ultimate-browsing": _e("policy_restricted", "browser + bsk_assist + web-reader", "Original upstream execution and bypass delegation are disabled; aliases use permitted access only"),
 }
 
 CURATED_AGENT_NAMES: Final[Tuple[str, ...]] = (
@@ -129,7 +129,7 @@ POLICY_OVERRIDES: Final[Tuple[PolicyOverride, ...]] = (
     {
         "name": "ultimate-browsing",
         "policy": "policy_restricted",
-        "reason": "AGY uses the ultimate-browser delegation router; upstream execution stays in Codex/Claude hc lanes. Without a lane, use ToS-safe browser/web-reader.",
+        "reason": "Original upstream execution is disabled in AGY and delegated workers. Both aliases use browser/web-reader with access-denial stop and human handoff.",
     },
     {
         "name": "no-subordinate-agy-under-hc",

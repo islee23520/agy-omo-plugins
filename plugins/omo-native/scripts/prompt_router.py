@@ -88,7 +88,7 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
     if MEMORY_PALACE_RE.search(cleaned):
         matched.append(f"- `memory-palace`: Render self-contained HTML Memory Palace via `{_py_cmd('palace_diff_render.py', '--mode palace --open')}`.")
     if ULTIMATE_BROWSER_RE.search(cleaned):
-        matched.append("- `ultimate-browser`: Read the native router skill; delegate via `ultimate_browser.py` to an available Codex/Claude hc lane. If unavailable, keep AGY on ToS-safe browser/web-reader routes.")
+        matched.append("- `ultimate-browser` / `ultimate-browsing`: Use `browser` + `bsk_assist` or `web-reader` for permitted access. Original upstream execution is disabled in AGY and hc workers; stop at access denials, anti-bot gates, or CAPTCHA.")
     if BROWSER_RE.search(cleaned):
         matched.append("- `browser`: Use `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff) or `omowright_run.mjs` (`connectBrowserSkill`/`connectPipe`).")
     if MASS_ULW_RE.search(cleaned):

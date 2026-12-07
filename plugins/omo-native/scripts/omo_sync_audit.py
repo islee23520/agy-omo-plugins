@@ -31,6 +31,7 @@ EXCLUDED_SKILLS: Final[frozenset[str]] = frozenset({
     "give-me-tips",
     "onboarding",
     "ultimate-browsing",
+    "ultimate-browser",
     "mass-ulw",
     "ulw-loop",
     "omo-relay",
