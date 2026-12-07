@@ -138,12 +138,13 @@ def _lookup_skill(ns: str, name: str, roots: List[str]) -> Optional[SkillMatch]:
 
 
 def _policy_redirect(name: str, roots: List[str]) -> Optional[Tuple[str, Optional[SkillMatch]]]:
-    if name == "ultimate-browsing":
-        browser_match = _lookup_skill("omo-bundle", "browser", roots)
+    if name in ("ultimate-browser", "ultimate-browsing"):
+        browser_match = _lookup_skill("omo-native", "ultimate-browser", roots)
         notice = (
-            "[omo-native policy-redirect] `/ultimate-browsing` is disabled (WAF/CAPTCHA bypass and cloak profiles are prohibited). "
-            "Redirected safely to `browser` (`omo-bundle_bsk` `focused: false` + `bsk_assist` human handoff); "
-            "for layered public web/API/media reading, also use the native `web-reader` skill."
+            "[omo-native delegation-route] Use the native `ultimate-browser` router. "
+            "Delegate to an available Codex/Claude hc child lane using `ultimate_browser.py`; "
+            "the worker reads the unchanged local upstream skill. AGY keeps its ToS-safe "
+            "browser/web-reader path when delegation is unavailable."
         )
         return notice, browser_match
     return None

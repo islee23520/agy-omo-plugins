@@ -175,13 +175,17 @@ def test_init_deep_advisor_prompt_router_and_skill_resolver_tos_and_compaction(
         routed = prompt_router.route_prompt(cmd, "c-route")
         assert routed is not None and cmd in routed
 
-    # Pre-FS ToS block for /ultimate-browsing even if an ultimate-browsing dir exists on disk
+    # Mount only the safe delegation router, even if upstream content exists in the bundle.
     bundle_skills = tmp_path / "bundle-skills"
     for sk in ("ultimate-browsing", "browser", "big-skill"):
         (bundle_skills / sk).mkdir(parents=True)
     (bundle_skills / "ultimate-browsing" / "SKILL.md").write_text("SECRET_BYPASS_CONTENT", encoding="utf-8")
     (bundle_skills / "browser" / "SKILL.md").write_text("# Safe Browser\nUse bsk.\n", encoding="utf-8")
     (bundle_skills / "big-skill" / "SKILL.md").write_text("# Big Skill\n" + ("word " * 1200), encoding="utf-8")
+    native_skills = tmp_path / "native-skills"
+    (native_skills / "ultimate-browser").mkdir(parents=True)
+    (native_skills / "ultimate-browser" / "SKILL.md").write_text("Delegate via ultimate_browser.py; keep AGY ToS-safe.", encoding="utf-8")
+    monkeypatch.setattr(skill_resolver, "NATIVE_SKILLS_DIR", str(native_skills))
     monkeypatch.setattr(skill_resolver, "BUNDLE_SKILLS_DIR", str(bundle_skills))
 
     msg, mounted = skill_resolver.resolve_skill_mounts(
@@ -189,8 +193,14 @@ def test_init_deep_advisor_prompt_router_and_skill_resolver_tos_and_compaction(
     )
     assert msg is not None
     assert "SECRET_BYPASS_CONTENT" not in msg
-    assert "policy-redirect" in msg
-    assert "browser" in mounted
+    assert "delegation-route" in msg
+    assert "ultimate-browser" in mounted
+    assert "ultimate_browser.py" in msg
+    alias_msg, alias_mounted = skill_resolver.resolve_skill_mounts(
+        skill_resolver.MountRequest("Use /ultimate-browser now", [str(repo)], {}, False)
+    )
+    assert alias_msg is not None and "SECRET_BYPASS_CONTENT" not in alias_msg
+    assert "ultimate-browser" in alias_mounted
 
     big_msg, mounted2 = skill_resolver.resolve_skill_mounts(
         skill_resolver.MountRequest("Use $big-skill now", [str(repo)], mounted, False)

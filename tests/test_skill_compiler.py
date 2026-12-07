@@ -135,6 +135,8 @@ def test_prompt_router_routes_all_adapter_workflows() -> None:
         ("run visual-qa", "visual-qa"),
         ("use web-reader", "web-reader"),
         ("launch omowright", "browser"),
+        ("use ultimate-browser", "ultimate-browser"),
+        ("use ultimate-browsing", "ultimate-browser"),
     ):
         msg = prompt_router.route_prompt(phrase, "conv-1")
         assert msg is not None and expected_skill in msg

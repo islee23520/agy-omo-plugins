@@ -71,7 +71,7 @@ Every `omo-ai` extension, runtime, skill, and agent is audited (`agy-omo harness
 - **Safety**: Invoke only unmodified official CLIs (`hc run --bg`, `codex --no-daemon`, `claude`, and `codex exec`/`claude -p` only on non-`hc` hosts); never extract/inject OAuth tokens or proxy consumer credentials.
 
 ## ToS & Safety Overrides
-- **Never use `ultimate-browsing`**, `connectCloakProfile()`, `extract_cookies.py`, or any WAF/anti-bot/CAPTCHA bypass. For sites requiring the user's login, use `omo-bundle_bsk` (`focused: false`) and `bsk_assist` human handoff for login/OTP/CAPTCHA.
+- **Ultimate Browsing**: Use the native `ultimate-browser` router (`/ultimate-browsing` alias). Delegate to an available Codex/Claude `hc` child lane via `ultimate_browser.py` (no AGY/direct-mode fallback). Only the worker reads the unchanged upstream skill and follows its own policies. If delegation is unavailable, keep AGY on ToS-safe `browser` / `web-reader`; AGY must not run the upstream engine, cloak, cookie extraction, or CAPTCHA bypass itself.
 - **Never extract passwords, cookies, or tokens** from a page, and never clear the user's browser profile data. Always stop browser sessions when done.
 - **Use native `omo-native_relay` & `omo-native_visualize` instead of OmO-cloud/desktop RPCs**: Never require `OMO_BUNSHIN_TS_SDK_ROOT`, OmO cloud device-account sync, or OmO Desktop-only `show_html_page` / `desktop_html_preview` RPCs; use `omo-native_relay` over `hc` and `omo-native_visualize` locally.
 - Do not add `Co-Authored-By` trailers to git commits unless explicitly requested. Base all completion claims strictly on observed tool/command outputs.

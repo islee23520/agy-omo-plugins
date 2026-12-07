@@ -3,6 +3,7 @@
 ## Browser Automation (`omowright` + Chrome BrowserSkill)
 - For interactive browser tasks, signed-in sites, open tabs, extension popups, or web QA, read and follow the `browser` skill.
 - Use the `omo-bundle_bsk` MCP server (`bsk_session`, `bsk_page`, `bsk_inspect`, `bsk_interact`, `bsk_tabs`, etc.) for attached Chrome BrowserSkill control, or run `omowright_run.mjs` for full `omowright` JS API (`connectBrowserSkill`, `connectPipe`). Never use `connectCloakProfile()` or any WAF/anti-bot/CAPTCHA bypass.
+- `ultimate-browser` / `ultimate-browsing` requests use the native `ultimate-browser` router: prefer a Codex/Claude `hc` child lane running the unchanged upstream skill; if unavailable, stay on ToS-safe `browser` / `web-reader` in AGY. Do not run the upstream workflow in AGY.
 - Anything needing the user's logged-in session must use the attached BrowserSkill engine (`focused: false`); never silently fall back to a headless browser when the attached browser is missing.
 - Never extract passwords, cookies, or tokens from a page, and never clear the user's browser profile data. Always close/stop sessions when done.
 

@@ -84,6 +84,9 @@ WEB_READER_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}web[\s_-]*reader{BR}",
 MEMORY_PALACE_RE: Final[re.Pattern[str]] = re.compile(
     rf"(?:{BL}memory[\s_-]*palace{BR}|{BL}메모리\s*팰리스{BR})", re.IGNORECASE
 )
+ULTIMATE_BROWSER_RE: Final[re.Pattern[str]] = re.compile(
+    rf"{BL}ultimate[\s_-]*brows(?:er|ing){BR}", re.IGNORECASE
+)
 BROWSER_RE: Final[re.Pattern[str]] = re.compile(
     rf"(?:{BL}(?:omowright|browser[\s_-]*skill|bsk){BR}|{BL}(?:오모라이트|브라우저\s*스킬){BR})", re.IGNORECASE
 )
