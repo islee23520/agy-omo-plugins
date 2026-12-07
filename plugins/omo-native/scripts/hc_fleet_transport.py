@@ -134,5 +134,9 @@ def render_for_os(rel_path: str, os_kind: str) -> bytes:
     with open(os.path.join(PLUGIN_ROOT, rel_path), encoding="utf-8") as f:
         text = f.read()
     if os_kind == "windows":
-        text = text.replace('"python3"', '"python"').replace("python3 -I ", "python -I ")
+        text = (
+            text.replace('"python3"', '"python"')
+            .replace("python3 -X utf8 -I ", "python -X utf8 -I ")
+            .replace("python3 -I ", "python -I ")
+        )
     return text.encode("utf-8")

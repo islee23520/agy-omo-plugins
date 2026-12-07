@@ -136,8 +136,8 @@ def _format_diff_lines(diff_text: str) -> str:
 
 def build_diff_html(cwd: str) -> str:
     """Build self-contained HTML side-panel diff view from `git status` and `git diff HEAD`."""
-    status_proc = subprocess.run(["git", "-C", cwd, "status", "--short"], capture_output=True, text=True, timeout=15)
-    diff_proc = subprocess.run(["git", "-C", cwd, "diff", "HEAD"], capture_output=True, text=True, timeout=15)
+    status_proc = subprocess.run(["git", "-C", cwd, "status", "--short"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
+    diff_proc = subprocess.run(["git", "-C", cwd, "diff", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
     status_txt = (status_proc.stdout or "").strip() or "(working tree clean)"
     diff_txt = diff_proc.stdout or ""
     status_card = f"<section class=\"card\"><h2>Git Status</h2><pre>{_safe_text(status_txt)}</pre></section>"

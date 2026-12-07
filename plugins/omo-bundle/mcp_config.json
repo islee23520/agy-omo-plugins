@@ -3,6 +3,8 @@
     "bsk": {
       "command": "python3",
       "args": [
+        "-X",
+        "utf8",
         "-I",
         "${PLUGIN_ROOT}/scripts/bsk_mcp.py"
       ]
@@ -10,6 +12,8 @@
     "ast-grep": {
       "command": "python3",
       "args": [
+        "-X",
+        "utf8",
         "-I",
         "${PLUGIN_ROOT}/scripts/ast_grep_mcp.py"
       ]
@@ -17,6 +21,8 @@
     "omo-memory": {
       "command": "python3",
       "args": [
+        "-X",
+        "utf8",
         "-I",
         "${PLUGIN_ROOT}/scripts/omo_memory_mcp.py"
       ]

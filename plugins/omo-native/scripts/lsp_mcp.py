@@ -39,6 +39,12 @@ def find_cli():
 
 
 def serve_fallback(reason):
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    import hook_state
+
+    hook_state.configure_stdio()
     for raw in sys.stdin:
         raw = raw.strip()
         if not raw:

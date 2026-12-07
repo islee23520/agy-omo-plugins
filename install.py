@@ -169,7 +169,7 @@ def install_cli_shim() -> str:
     if IS_WIN:
         dst = os.path.join(bin_dir, "agy-omo.cmd")
         with open(dst, "w", encoding="utf-8") as f:
-            f.write('@echo off\r\npython -I "%USERPROFILE%\\.gemini\\config\\plugins\\omo-native\\scripts\\agy_omo.py" %*\r\n')
+            f.write('@echo off\r\npython -X utf8 -I "%USERPROFILE%\\.gemini\\config\\plugins\\omo-native\\scripts\\agy_omo.py" %*\r\n')
         return dst
     dst = os.path.join(bin_dir, "agy-omo")
     with open(dst, "w", encoding="utf-8") as f:
@@ -245,13 +245,25 @@ def main() -> int:
 
     sync_script = os.path.join(PLUGINS_DIR, "omo-native", "scripts", "omo_sync.py")
     sync_flag = "--upgrade" if args.upgrade_omo else "--sync"
-    sync_res = subprocess.run([sys.executable, "-I", sync_script, sync_flag], capture_output=True, text=True)
+    sync_res = subprocess.run(
+        [sys.executable, "-X", "utf8", "-I", sync_script, sync_flag],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     if sync_res.returncode != 0:
         sys.stderr.write(sync_res.stderr or sync_res.stdout)
         return sync_res.returncode
 
     doctor_script = os.path.join(PLUGINS_DIR, "omo-native", "scripts", "doctor.py")
-    doc_res = subprocess.run([sys.executable, "-I", doctor_script], capture_output=True, text=True)
+    doc_res = subprocess.run(
+        [sys.executable, "-X", "utf8", "-I", doctor_script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     usable = probe_usable_agents()
     summary_parts = [f"{k}={'OK' if (usable.get(k) or {}).get('usable') else (usable.get(k) or {}).get('reason', 'off')}" for k in ("omo", "codex", "claude", "agy", "hc")]
     sys.stderr.write("[agy-omo] Usable tools: " + " | ".join(summary_parts) + "\n")

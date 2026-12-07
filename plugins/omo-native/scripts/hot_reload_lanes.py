@@ -45,7 +45,7 @@ class HotReloadError(Exception):
 
 
 def _run_hc(args: List[str], timeout: int = 15) -> subprocess.CompletedProcess:
-    return subprocess.run(["hc"] + args, capture_output=True, text=True, timeout=timeout)
+    return subprocess.run(["hc"] + args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
 
 
 def _ancestor_pids() -> Set[int]:

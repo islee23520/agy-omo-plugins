@@ -18,6 +18,7 @@ SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import hook_state  # noqa: E402
 from engine_installer import (  # noqa: E402, F401
     DEFAULT_VERSION,
     IS_WIN,
@@ -60,6 +61,7 @@ class McpResult(TypedDict, total=False):
 
 def serve_fallback(reason: str) -> None:
     """Serve a minimal MCP fallback when `senpi-desktop-engine` is missing."""
+    hook_state.configure_stdio()
     for raw in sys.stdin:
         raw = raw.strip()
         if not raw:
@@ -105,6 +107,7 @@ def serve_fallback(reason: str) -> None:
 
 def main() -> None:
     """CLI entrypoint for launching or installing `senpi-desktop-engine`."""
+    hook_state.configure_stdio()
     parser = argparse.ArgumentParser(description="OmO senpi-desktop-engine MCP launcher.")
     parser.add_argument("--install", action="store_true", help="Download and SHA-256 verify senpi-desktop-engine.")
     parser.add_argument("--if-outdated", action="store_true", help="With --install, skip download if version matches.")

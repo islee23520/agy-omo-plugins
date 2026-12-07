@@ -75,11 +75,20 @@ def test_copy_plugin_tree_rewrites_windows_python_fresh_and_existing(
     assert "python -I hook.py" in (dst / "hooks.json").read_text(encoding="utf-8")
     assert '"python"' in (dst / "mcp_config.json").read_text(encoding="utf-8")
 
-    (src / "hooks.json").write_text('{"command": "python3 -I hook_v2.py"}', encoding="utf-8")
+    (src / "hooks.json").write_text('{"command": "python3 -X utf8 -I hook_v2.py"}', encoding="utf-8")
     installer._copy_plugin_tree(str(src), str(dst))
-    assert "python -I hook_v2.py" in (dst / "hooks.json").read_text(encoding="utf-8")
+    assert "python -X utf8 -I hook_v2.py" in (dst / "hooks.json").read_text(encoding="utf-8")
     assert not (dst / "__pycache__").exists()
     assert not (dst / ".linked-omo-skills.json").exists()
+
+    for cfg_path in (
+        REPO_ROOT / "plugins" / "omo-native" / "mcp_config.json",
+        REPO_ROOT / "plugins" / "omo-bundle" / "mcp_config.json",
+    ):
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        for srv in cfg["mcpServers"].values():
+            if srv.get("command") == "python3":
+                assert srv["args"][:3] == ["-X", "utf8", "-I"]
 
 
 def test_deploy_collect_plugin_files_matches_install_tree_and_syncs_bundle(tmp_path: Path) -> None:

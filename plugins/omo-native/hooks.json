@@ -3,7 +3,7 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "python3 -I ./scripts/hook_session_start.py",
+        "command": "python3 -X utf8 -I ./scripts/hook_session_start.py",
         "timeout": 8
       }
     ]
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I ./scripts/hook_pre_tool.py",
+            "command": "python3 -X utf8 -I ./scripts/hook_pre_tool.py",
             "timeout": 5
           }
         ]
@@ -29,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I ./scripts/hook_post_tool.py",
+            "command": "python3 -X utf8 -I ./scripts/hook_post_tool.py",
             "timeout": 5
           }
         ]
@@ -40,7 +40,7 @@
     "PreInvocation": [
       {
         "type": "command",
-        "command": "python3 -I ./scripts/hook_pre_invoke.py",
+        "command": "python3 -X utf8 -I ./scripts/hook_pre_invoke.py",
         "timeout": 5
       }
     ]
@@ -49,7 +49,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "python3 -I ./scripts/hook_stop.py",
+        "command": "python3 -X utf8 -I ./scripts/hook_stop.py",
         "timeout": 5
       }
     ]

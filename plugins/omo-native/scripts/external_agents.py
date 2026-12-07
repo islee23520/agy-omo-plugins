@@ -25,6 +25,7 @@ import full_permissions as fp  # noqa: E402
 import harness_probe  # noqa: E402
 import hc_lane_runner  # noqa: E402
 import hc_lanes  # noqa: E402
+import hook_state  # noqa: E402
 import omo_model_policy as mp  # noqa: E402
 from agent_cache import parse_codex_jsonl as _parse_codex_jsonl, parse_json_result as _parse_json_result  # noqa: E402
 from agent_routing import (  # noqa: E402
@@ -83,7 +84,17 @@ def _run_codex(bin_path: str, work_dir: str, prompt: str, read_only: bool, unsaf
             last_msg_file = Path(raw_path)
             mode_flags = ["--sandbox", "read-only"] if read_only else (["--dangerously-bypass-approvals-and-sandbox"] if unsafe else ["--sandbox", "workspace-write"])
             cmd = [bin_path, "exec", "--skip-git-repo-check", "--json", "-o", raw_path, "-C", work_dir, *mode_flags, *(["-m", model] if model else []), *(["-c", f'model_reasoning_effort="{effort}"'] if effort else []), "-"]
-        proc = subprocess.run(cmd, input=prompt, cwd=work_dir, capture_output=True, text=True, timeout=int(timeout_seconds), env=env)
+        proc = subprocess.run(
+            cmd,
+            input=prompt,
+            cwd=work_dir,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=int(timeout_seconds),
+            env=env,
+        )
         sid, jsonl_msg = _parse_codex_jsonl(proc.stdout)
         file_msg = last_msg_file.read_text(encoding="utf-8", errors="ignore").strip() if (last_msg_file and last_msg_file.is_file()) else ""
         return proc.returncode, sid, file_msg or jsonl_msg or (proc.stdout or "").strip() or (proc.stderr or "").strip(), (proc.stderr or "").strip()
@@ -111,7 +122,17 @@ def _exec_harness(selected: str, bin_path: str, work_dir: str, prompt: str, read
         cmd.extend(["--effort", effort])
     if resume_id:
         cmd.extend(["--resume", resume_id])
-    proc = subprocess.run(cmd, input=stdin_text, cwd=work_dir, capture_output=True, text=True, timeout=int(timeout_seconds), env=env)
+    proc = subprocess.run(
+        cmd,
+        input=stdin_text,
+        cwd=work_dir,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=int(timeout_seconds),
+        env=env,
+    )
     sid, output_text = _parse_json_result(proc.stdout)
     return proc.returncode, sid, output_text or (proc.stderr or "").strip(), (proc.stderr or "").strip()
 
@@ -202,6 +223,7 @@ def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = ""
 
 
 def main() -> int:
+    hook_state.configure_stdio()
     parser = argparse.ArgumentParser(description="Cross-harness agent discovery and execution CLI.")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("discover").add_argument("--remote", action="store_true")

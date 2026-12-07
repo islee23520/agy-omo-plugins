@@ -71,7 +71,7 @@ def hc_templates_catalog(hc_bin: Optional[str] = None) -> List[HcTemplateInfo]:
     """Read live `hc templates --json` (or local template files) with parsed harness/model metadata."""
     if hc_bin:
         try:
-            proc = subprocess.run([hc_bin, "templates", "--json"], capture_output=True, text=True, timeout=5, env=_extended_env())
+            proc = subprocess.run([hc_bin, "templates", "--json"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, env=_extended_env())
             if proc.returncode == 0 and proc.stdout.strip():
                 items = (json.loads(proc.stdout) or {}).get("templates") or []
                 if isinstance(items, list):
@@ -132,7 +132,7 @@ def build_interactive_argv(selected: str, model: Optional[str], effort: Optional
 
 def _run_hc_json(hc_bin: str, args: List[str], timeout: int) -> Tuple[int, Dict[str, object], str]:  # noqa: OBJECT_OK
     try:
-        proc = subprocess.run([hc_bin, *args], capture_output=True, text=True, timeout=timeout, env=_extended_env())
+        proc = subprocess.run([hc_bin, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=_extended_env())
     except (OSError, subprocess.SubprocessError) as exc:
         return 1, {"ok": False, "error": str(exc)}, str(exc)
     raw = (proc.stdout or "").strip()
@@ -199,7 +199,7 @@ def _hc_read_screen(hc_bin: str, address: str, lines: int = 200) -> str:
             if isinstance(val, str) and val.strip():
                 return val.strip()
     if rc == 0 or raw:
-        plain = subprocess.run([hc_bin, "read", "--lines", str(int(lines)), address], capture_output=True, text=True, timeout=15, env=_extended_env())
+        plain = subprocess.run([hc_bin, "read", "--lines", str(int(lines)), address], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, env=_extended_env())
         return (plain.stdout or raw).strip()
     return ""
 

@@ -38,7 +38,18 @@ def find_cli():
     return None
 
 
+def _configure_stdio():
+    for stream_name in ("stdin", "stdout", "stderr"):
+        stream = getattr(sys, stream_name, None)
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, AttributeError) as exc:
+                sys.stderr.write(f"ast-grep stdio reconfigure skipped ({stream_name}): {exc}\n")
+
+
 def serve_fallback(reason):
+    _configure_stdio()
     for raw in sys.stdin:
         raw = raw.strip()
         if not raw:

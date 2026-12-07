@@ -23,6 +23,7 @@ SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import hook_state  # noqa: E402
 from engine_installer import InstallResult  # noqa: E402
 from omo_agents_sync import SyncReport  # noqa: E402
 from omo_sync_audit import (  # noqa: E402, F401
@@ -216,7 +217,15 @@ def run_upgrade(force: bool = False) -> SyncCommandResult:
     bun_rc = 0
     if need_upgrade:
         env = dict(os.environ, PATH=os.path.dirname(bun_bin) + os.pathsep + os.environ.get("PATH", ""))
-        res = subprocess.run([bun_bin, "add", "-g", "omo-ai@latest"], env=env, capture_output=True, text=True, timeout=180)
+        res = subprocess.run(
+            [bun_bin, "add", "-g", "omo-ai@latest"],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=180,
+        )
         bun_rc = res.returncode
         if bun_rc != 0:
             err_detail = (res.stdout + "\n" + res.stderr).strip()
@@ -241,6 +250,7 @@ def run_check(offline: bool = False) -> SyncCommandResult:
 
 
 def main() -> int:
+    hook_state.configure_stdio()
     parser = argparse.ArgumentParser(description="Check, sync, and upgrade omo-ai and its adapters.")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--check", action="store_true", help="Inspect versions and adapter contracts (default).")

@@ -14,6 +14,7 @@ if SCRIPT_DIR not in sys.path:
 import external_agents as ea  # noqa: E402
 import external_agents_mcp_tools as mcp_tools  # noqa: E402
 import hc_lane_runner  # noqa: E402
+import hook_state  # noqa: E402
 import omo_agents_sync  # noqa: E402
 import omo_harness_catalog  # noqa: E402
 import omo_model_policy as mp  # noqa: E402
@@ -144,6 +145,7 @@ def _sync_omo_config_fleet() -> list[dict[str, object]]:  # noqa: OBJECT_OK
 
 def main() -> None:
     """Serve JSON-RPC 2.0 MCP requests over stdio."""
+    hook_state.configure_stdio()
     for raw in sys.stdin:
         raw = raw.strip()
         if not raw:
@@ -181,7 +183,7 @@ def main() -> None:
             sys.stdout.flush()
             continue
 
-        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": res}, ensure_ascii=False) + "\n")
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": res}) + "\n")
         sys.stdout.flush()
 
 

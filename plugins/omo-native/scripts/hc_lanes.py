@@ -26,12 +26,7 @@ def _template_uses_astra(template: str, hc_bin: str | None) -> bool:
 
 
 def _is_remote_unix(hc_bin: str, machine: str) -> bool:
-    u = subprocess.run(
-        [hc_bin, "exec", "--on", machine, "--timeout", "10", "uname", "-s"],
-        capture_output=True,
-        text=True,
-        timeout=12,
-    )
+    u = subprocess.run([hc_bin, "exec", "--on", machine, "--timeout", "10", "uname", "-s"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=12)
     return u.returncode == 0 and any(k in u.stdout.lower() for k in ("darwin", "linux"))
 
 
@@ -43,9 +38,7 @@ def _probe_remote_harnesses(hc_bin: str, machine: str) -> tuple[str, dict[str, s
                 'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; '
                 'echo "codex=$(command -v codex || true)|claude=$(command -v claude || true)|agy=$(command -v agy || true)"',
             ],
-            capture_output=True,
-            text=True,
-            timeout=12,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=12,
         )
         parsed: dict[str, str | None] = {}
         for part in (p.stdout or "").strip().split("|"):
@@ -55,13 +48,8 @@ def _probe_remote_harnesses(hc_bin: str, machine: str) -> tuple[str, dict[str, s
         return "unix", parsed
 
     p = subprocess.run(
-        [
-            hc_bin, "exec", "--on", machine, "--timeout", "10", "cmd", "/c",
-            "where codex 2>nul & echo --- & where claude 2>nul & echo --- & where agy 2>nul",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=12,
+        [hc_bin, "exec", "--on", machine, "--timeout", "10", "cmd", "/c", "where codex 2>nul & echo --- & where claude 2>nul & echo --- & where agy 2>nul"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=12,
     )
     secs = (p.stdout or "").split("---")
     parsed_win: dict[str, str | None] = {}
@@ -75,7 +63,7 @@ def _probe_remote_harnesses(hc_bin: str, machine: str) -> tuple[str, dict[str, s
 def _probe_remote_machines(hc_bin: str) -> list[dict[str, object]]:  # noqa: OBJECT_OK
     remotes: list[dict[str, object]] = []  # noqa: OBJECT_OK
     try:
-        res = subprocess.run([hc_bin, "machine", "ls", "--json"], capture_output=True, text=True, timeout=10)
+        res = subprocess.run([hc_bin, "machine", "ls", "--json"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
         if res.returncode != 0:
             return remotes
         machines = (json.loads(res.stdout) or {}).get("machines") or []
@@ -136,7 +124,7 @@ def _run_remote(
         hc_cmd = [hc_bin, "exec", "--on", machine, "--stdin", "--timeout", hc_timeout, "cmd", "/c", "python", "-I", script_path] + remote_args
 
     t0 = time.monotonic()
-    res = subprocess.run(hc_cmd, input=prompt, capture_output=True, text=True, timeout=int(timeout_seconds) + 20)
+    res = subprocess.run(hc_cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=int(timeout_seconds) + 20)
     elapsed_ms = int((time.monotonic() - t0) * 1000)
     out_raw = (res.stdout or "").strip()
     try:
@@ -203,7 +191,7 @@ def hc_launch(
     if machine and machine != "local":
         cmd.extend(["--on", machine])
     cmd.extend([template, prompt])
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=20, env=_extended_env())
+    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, env=_extended_env())
     raw = (res.stdout or "").strip()
     try:
         parsed = json.loads(raw)
@@ -220,14 +208,14 @@ def hc_status(address: str | None = None, lines: int = 60) -> dict[str, object]:
     hc_bin = find_binary("hc")
     if not hc_bin:
         return {"ok": False, "error": "hc binary not found."}
-    ls_res = subprocess.run([hc_bin, "ls", "--json"], capture_output=True, text=True, timeout=15, env=_extended_env())
+    ls_res = subprocess.run([hc_bin, "ls", "--json"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, env=_extended_env())
     if ls_res.returncode != 0:
         return {"ok": False, "error": (ls_res.stderr or ls_res.stdout or "").strip()}
     data = json.loads(ls_res.stdout)
     out: dict[str, object] = {"ok": True, "terminals": data.get("terminals") or [], "machines": data.get("machines") or []}  # noqa: OBJECT_OK
     if address:
-        get_res = subprocess.run([hc_bin, "get", address], capture_output=True, text=True, timeout=10, env=_extended_env())
-        read_res = subprocess.run([hc_bin, "read", "--lines", str(int(lines)), address], capture_output=True, text=True, timeout=10, env=_extended_env())
+        get_res = subprocess.run([hc_bin, "get", address], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, env=_extended_env())
+        read_res = subprocess.run([hc_bin, "read", "--lines", str(int(lines)), address], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, env=_extended_env())
         try:
             out["detail"] = json.loads(get_res.stdout)
         except json.JSONDecodeError:

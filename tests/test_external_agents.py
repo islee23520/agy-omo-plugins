@@ -298,3 +298,42 @@ def test_exec_harness_agy_uses_plan_mode_and_ndjson_stdin_and_agy_first_gemini(
     monkeypatch.setenv("OMO_CONFIG_PATH", str(tmp_path / "missing-omo.jsonc"))
     assert ea.resolve_route(category="visual-engineering", probe=probe)["harness"] == "agy"
     assert ea.resolve_route(category="writing", probe=probe)["harness"] == "agy"
+
+
+def test_external_agents_mcp_survives_cp949_stdio_for_tools_list_and_unicode_calls(tmp_path: Path) -> None:
+    """Reproduces Windows Korean cp949 stdio under `python -I` where em-dash in tools/list crashed ListTools."""
+    harness_code = (
+        "import io, sys\n"
+        f"sys.path.insert(0, {str(SCRIPTS_DIR)!r})\n"
+        "sys.stdin = io.TextIOWrapper(sys.stdin.buffer, encoding='cp949', errors='strict')\n"
+        "sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='cp949', errors='strict')\n"
+        "sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='cp949', errors='strict')\n"
+        "import external_agents_mcp\n"
+        "external_agents_mcp.main()\n"
+    )
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "hc_launch", "arguments": {"template": "agy-orch", "prompt": "한국어 테스트 — 확인"}},
+        },
+    ]
+    stdin_bytes = ("\n".join(json.dumps(r, ensure_ascii=False) for r in requests) + "\n").encode("utf-8")
+    proc = subprocess.run(
+        [sys.executable, "-I", "-c", harness_code],
+        input=stdin_bytes,
+        env=dict(os.environ, HOME=str(tmp_path)),
+        capture_output=True,
+        timeout=15,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+    responses = [json.loads(line) for line in proc.stdout.decode("utf-8").strip().splitlines() if line.strip()]
+    assert [r["id"] for r in responses] == [1, 2, 3]
+    tools = {t["name"]: t for t in responses[1]["result"]["tools"]}
+    assert {"discover", "probe", "route", "run", "hc_launch", "hc_status", "model_policy"}.issubset(tools)
+    assert "\u2014" in tools["run"]["description"]
+    blocked = json.loads(responses[2]["result"]["content"][0]["text"])
+    assert blocked["policy"] == "no-subordinate-agy-under-hc"

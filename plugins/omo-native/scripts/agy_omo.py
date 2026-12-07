@@ -20,6 +20,7 @@ if SCRIPT_DIR not in sys.path:
 
 import external_agents as ea  # noqa: E402
 import full_permissions as fp  # noqa: E402
+import hook_state  # noqa: E402
 import omo_agents_sync  # noqa: E402
 import omo_harness_catalog  # noqa: E402
 import omo_model_policy as mp  # noqa: E402
@@ -195,7 +196,13 @@ def cmd_update(fleet: bool = False, pull_repo: bool = False) -> int:
     out: dict[str, object] = {"local": omo_sync.run_upgrade()}  # noqa: OBJECT_OK
     if fleet:
         fleet_script = os.path.join(SCRIPT_DIR, "deploy_hc_fleet.py")
-        fres = subprocess.run([sys.executable, "-I", fleet_script, "--upgrade-omo", "--hot-reload-lanes"], capture_output=True, text=True)
+        fres = subprocess.run(
+            [sys.executable, "-X", "utf8", "-I", fleet_script, "--upgrade-omo", "--hot-reload-lanes"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
         out["fleet_rc"] = fres.returncode
         try:
             out["fleet"] = json.loads(fres.stdout)
@@ -206,6 +213,7 @@ def cmd_update(fleet: bool = False, pull_repo: bool = False) -> int:
 
 
 def main() -> int:
+    hook_state.configure_stdio()
     argv = sys.argv[1:]
     known = {"start", "status", "doctor", "probe", "route", "config", "harness", "sync-agents", "update", "-h", "--help"}
     start_flags = ("--no-update-check", "--auto-update", "--omo", "--omo-orchestrator", "--carbon", "--safe")

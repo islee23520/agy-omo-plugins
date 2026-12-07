@@ -98,7 +98,11 @@ def render_bundle_os_file(bundle_root: str, rel_path: str, os_kind: str) -> Opti
     with open(src, encoding="utf-8") as f:
         text = f.read()
     if os_kind == "windows":
-        text = text.replace('"python3"', '"python"').replace("python3 -I ", "python -I ")
+        text = (
+            text.replace('"python3"', '"python"')
+            .replace("python3 -X utf8 -I ", "python -X utf8 -I ")
+            .replace("python3 -I ", "python -I ")
+        )
     return text.encode("utf-8")
 
 
@@ -120,7 +124,7 @@ def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLi
     """Install OS-specific `agy-omo` wrapper shim and cross-platform `statusline.py`."""
     sl_py_bytes = _resolve_statusline_bytes("statusline.py")
     if os_kind == "windows":
-        cmd_shim = '@echo off\r\npython -I "%USERPROFILE%\\.gemini\\config\\plugins\\omo-native\\scripts\\agy_omo.py" %*\r\n'.encode("utf-8")
+        cmd_shim = '@echo off\r\npython -X utf8 -I "%USERPROFILE%\\.gemini\\config\\plugins\\omo-native\\scripts\\agy_omo.py" %*\r\n'.encode("utf-8")
         remote_write(name, ".local/bin/agy-omo.cmd", cmd_shim)
         if sl_py_bytes is not None:
             remote_write(name, ".gemini/antigravity-cli/statusline.py", sl_py_bytes)

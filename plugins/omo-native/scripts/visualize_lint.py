@@ -38,7 +38,15 @@ def run_draft_guard(html_path: str, text: str) -> Tuple[bool, List[FindingObj], 
     dg_script = draft_guard_script()
     if bun_bin and dg_script:
         try:
-            proc = subprocess.run([bun_bin, dg_script, "--json", html_path], capture_output=True, text=True, timeout=20, env=_extended_env())
+            proc = subprocess.run(
+                [bun_bin, dg_script, "--json", html_path],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=20,
+                env=_extended_env(),
+            )
             raw = (proc.stdout or "").strip()
             findings = json.loads(raw) if raw.startswith("[") else []
             if not isinstance(findings, list):

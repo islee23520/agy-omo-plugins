@@ -13,6 +13,7 @@ SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import hook_state  # noqa: E402
 from harness_probe import HOME, IS_WIN, _extended_env, find_binary  # noqa: E402
 from visualize_lint import lint_html  # noqa: E402, F401
 from visualize_lint import run_draft_guard as _run_draft_guard  # noqa: E402, F401
@@ -83,7 +84,15 @@ def _attempt_screenshots(html_path: str) -> Dict[str, Union[bool, str, List[str]
         "} finally { await s.stop(); }"
     )
     try:
-        proc = subprocess.run([bun_bin, omowright, "eval", js], capture_output=True, text=True, timeout=30, env=_extended_env())
+        proc = subprocess.run(
+            [bun_bin, omowright, "eval", js],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            env=_extended_env(),
+        )
         if proc.returncode == 0 and proc.stdout.strip():
             parsed = json.loads(proc.stdout.strip().splitlines()[-1])
             if isinstance(parsed, dict) and parsed.get("captured"):
@@ -163,6 +172,7 @@ def _handle_call(name: str, args: Dict[str, object]) -> Tuple[bool, Dict[str, ob
 
 def main() -> None:
     """Serve JSON-RPC 2.0 MCP requests over stdio."""
+    hook_state.configure_stdio()
     for raw in sys.stdin:
         raw = raw.strip()
         if not raw:
@@ -191,7 +201,7 @@ def main() -> None:
             sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}}) + "\n")
             sys.stdout.flush()
             continue
-        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": res}, ensure_ascii=False) + "\n")
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": res}) + "\n")
         sys.stdout.flush()
 
 

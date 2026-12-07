@@ -151,3 +151,46 @@ def test_relay_run_shell_handles_non_utf8_bytes_without_crashing() -> None:
     assert res["kind"] == "fulfilled"
     assert res["value"]["exitCode"] == 0
     assert "ok:" in res["value"]["stdout"]
+
+
+@pytest.mark.parametrize(
+    ("module_name", "call_req"),
+    [
+        (
+            "relay_mcp",
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "relay_thread_create", "arguments": {"template": "agy-orch", "prompt": "한글 — 테스트"}}},
+        ),
+        (
+            "visualize_mcp",
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "visualize_lint", "arguments": {"path": "/nonexistent/한글—보고서.html"}}},
+        ),
+    ],
+)
+def test_relay_and_visualize_mcp_survive_cp949_stdio_with_unicode(
+    tmp_path: Path, module_name: str, call_req: dict[str, object]  # noqa: OBJECT_OK
+) -> None:
+    harness_code = (
+        "import io, sys\n"
+        f"sys.path.insert(0, {str(SCRIPTS_DIR)!r})\n"
+        "sys.stdin = io.TextIOWrapper(sys.stdin.buffer, encoding='cp949', errors='strict')\n"
+        "sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='cp949', errors='strict')\n"
+        "sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='cp949', errors='strict')\n"
+        f"import {module_name}\n"
+        f"{module_name}.main()\n"
+    )
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        call_req,
+    ]
+    stdin_bytes = ("\n".join(json.dumps(r, ensure_ascii=False) for r in requests) + "\n").encode("utf-8")
+    proc = subprocess.run(
+        [sys.executable, "-I", "-c", harness_code],
+        input=stdin_bytes,
+        env=dict(os.environ, HOME=str(tmp_path)),
+        capture_output=True,
+        timeout=15,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+    responses = [json.loads(line) for line in proc.stdout.decode("utf-8").strip().splitlines() if line.strip()]
+    assert [r["id"] for r in responses] == [1, 2, 3]

@@ -122,7 +122,15 @@ def _agy_auth_ready() -> bool:
 
 def _probe_version(bin_path: str) -> str | None:
     try:
-        res = subprocess.run([bin_path, "--version"], capture_output=True, text=True, timeout=3, env=_extended_env())
+        res = subprocess.run(
+            [bin_path, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=3,
+            env=_extended_env(),
+        )
         out = (res.stdout or res.stderr or "").strip().splitlines()
         return out[0][:120] if out else None
     except (OSError, subprocess.SubprocessError):
@@ -131,7 +139,15 @@ def _probe_version(bin_path: str) -> str | None:
 
 def _probe_agy_claude3p_models(agy_bin: str) -> list[str]:
     try:
-        res = subprocess.run([agy_bin, "models"], capture_output=True, text=True, timeout=10, env=_extended_env())
+        res = subprocess.run(
+            [agy_bin, "models"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            env=_extended_env(),
+        )
     except (OSError, subprocess.SubprocessError):
         return []
     models = []

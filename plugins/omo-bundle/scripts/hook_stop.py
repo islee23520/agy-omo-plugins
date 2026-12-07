@@ -101,6 +101,13 @@ def evaluate_stop_payload(payload: Dict[str, Union[str, int, bool, List[str]]]) 
 
 
 def main() -> None:
+    for stream_name in ("stdin", "stdout", "stderr"):
+        stream = getattr(sys, stream_name, None)
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, AttributeError) as exc:
+                sys.stderr.write(f"warning: reconfigure {stream_name}: {exc}\n")
     try:
         payload = json.load(sys.stdin)
         out = evaluate_stop_payload(payload) if isinstance(payload, dict) else {}

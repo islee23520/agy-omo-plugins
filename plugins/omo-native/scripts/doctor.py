@@ -163,6 +163,12 @@ def _probe_omo_modules(scripts_dir: str, agents_dir: str) -> Dict[str, Union[Opt
 
 def main() -> int:
     """Emit JSON diagnostics covering plugins, MCP servers, adapters, and CLI binaries."""
+    scripts_dir = os.path.join(PLUGIN_ROOT, "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import hook_state
+
+    hook_state.configure_stdio()
     plugin = read_json(os.path.join(PLUGIN_ROOT, "plugin.json")) or {}
     mcp = read_json(os.path.join(PLUGIN_ROOT, "mcp_config.json")) or {}
     bundle_mcp = read_json(os.path.join(OMO_BUNDLE_ROOT, "mcp_config.json")) or {}

@@ -11,6 +11,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import hook_state  # noqa: E402
 import relay_core as relay  # noqa: E402
 
 
@@ -268,6 +269,7 @@ def _handle_call(name: str, args: dict[str, object]) -> tuple[bool, dict[str, ob
 
 def main() -> None:
     """Serve JSON-RPC 2.0 MCP requests over stdio."""
+    hook_state.configure_stdio()
     for raw in sys.stdin:
         raw = raw.strip()
         if not raw:
@@ -305,7 +307,7 @@ def main() -> None:
             sys.stdout.flush()
             continue
 
-        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": res}, ensure_ascii=False) + "\n")
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": res}) + "\n")
         sys.stdout.flush()
 
 

@@ -199,7 +199,14 @@ def check_astra_concurrency(hc_bin: Optional[str], path: Optional[str] = None) -
     if not hc_bin:
         return True, 0, cap
     try:
-        res = subprocess.run([hc_bin, "ls", "--json"], capture_output=True, text=True, timeout=8)
+        res = subprocess.run(
+            [hc_bin, "ls", "--json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+        )
         if res.returncode != 0 or not res.stdout.strip():
             return True, 0, cap
         terms = (json.loads(res.stdout) or {}).get("terminals") or []

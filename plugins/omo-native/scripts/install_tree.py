@@ -67,7 +67,12 @@ def copy_plugin_tree(src_dir: str, dst_dir: str, is_win: bool = False, pname: st
             dst_file = os.path.join(target_root, fn)
             if is_win and rel_root == "." and fn in ("hooks.json", "mcp_config.json"):
                 with open(src_file, encoding="utf-8") as f:
-                    txt = f.read().replace('"python3"', '"python"').replace("python3 -I ", "python -I ")
+                    txt = (
+                        f.read()
+                        .replace('"python3"', '"python"')
+                        .replace("python3 -X utf8 -I ", "python -X utf8 -I ")
+                        .replace("python3 -I ", "python -I ")
+                    )
                 with open(dst_file, "w", encoding="utf-8") as f:
                     f.write(txt)
             else:
