@@ -12,12 +12,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from typing import Callable, Dict, Final, List, Optional, Tuple
-
-if sys.version_info >= (3, 8):
-    from typing import TypedDict
-else:  # pragma: no cover
-    from typing_extensions import TypedDict
+from typing import Callable, Dict, Final, List, Optional, Tuple, TypedDict
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
@@ -85,6 +80,12 @@ def _detect_pkg_method(path_str: str, real_str: str, default_method: str, is_cla
                     return "pacman"
         except OSError:
             return "pacman"
+    if os.name == "nt" and path_str.lower().endswith((".cmd", ".bat")):
+        try:
+            with open(path_str, "r", encoding="utf-8", errors="replace") as f:
+                combined = f"{combined}\n{f.read(1024).lower().replace(chr(92), '/')}"
+        except OSError as exc:
+            sys.stderr.write(f"[omo-native] warning: failed to read {path_str}: {exc}\n")
     for method, needles in (
         ("homebrew", ("homebrew", "cellar", "caskroom")),
         ("bun", (".bun",)),

@@ -106,10 +106,13 @@ def git_run(repo: str, args: list, timeout: int = 15, input_text: str | None = N
     env["GIT_TERMINAL_PROMPT"] = "0"
     if extra_env:
         env.update(extra_env)
+    kwargs = {}
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
     return subprocess.run(
         ["git", "-C", repo, "-c", "core.quotepath=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0", *args],
         input=input_text.encode("utf-8") if input_text is not None else None,
-        capture_output=True, timeout=timeout, env=env,
+        capture_output=True, timeout=timeout, env=env, **kwargs,
     )
 
 

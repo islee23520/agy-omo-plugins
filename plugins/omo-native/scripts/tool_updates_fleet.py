@@ -57,9 +57,19 @@ def _find_npm() -> Optional[str]:
 
 
 def _run_cmd(cmd: List[str], timeout: int = 180) -> Tuple[int, str]:
+    env = harness_probe._extended_env()
+    if os.name == "nt" and len(cmd) >= 2 and cmd[1] == "update":
+        # Prefer Windows bsdtar (System32\tar.exe) over Git\usr\bin GNU tar during self-updates.
+        sys32 = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32")
+        sys32_norm = os.path.normcase(os.path.normpath(sys32))
+        parts = [
+            p for p in env.get("PATH", "").split(os.pathsep)
+            if p and os.path.normcase(os.path.normpath(p)) != sys32_norm
+        ]
+        env["PATH"] = os.pathsep.join([sys32, *parts])
     res = subprocess.run(
         cmd,
-        env=harness_probe._extended_env(),
+        env=env,
         capture_output=True,
         text=True,
         encoding="utf-8",

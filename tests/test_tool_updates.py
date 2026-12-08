@@ -13,6 +13,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "plugins" / "omo-native" 
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import harness_probe  # noqa: E402
 import hook_session_start as hss  # noqa: E402
 import omo_sync  # noqa: E402
 import tool_updates  # noqa: E402
@@ -184,3 +185,66 @@ def test_fleet_upgrade_command_dispatch(monkeypatch: pytest.MonkeyPatch) -> None
     assert res["status"] == "upgraded"
     assert res["before"] == "2.1.337"
     assert res["after"] == "2.1.339"
+
+
+def test_detect_pkg_method_windows_cmd_shim(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    shim = tmp_path / "codex.cmd"
+    shim.write_text('@echo off\ncall "C:\\nvm4w\\nodejs\\codex.cmd" %*\n', encoding="utf-8")
+    monkeypatch.setattr(tool_updates.os, "name", "nt")
+    assert tool_updates._detect_pkg_method(str(shim), str(shim), "standalone", False) == "npm"
+
+
+def test_find_binary_windows_honors_path_order_and_pathext(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    user_bin = tmp_path / "user_bin"
+    extra_dir = tmp_path / "extra_dir"
+    user_bin.mkdir()
+    extra_dir.mkdir()
+    cmd_shim = user_bin / "codex.cmd"
+    cmd_shim.write_text("@echo off\n", encoding="utf-8")
+
+    monkeypatch.setattr(harness_probe, "IS_WIN", True)
+    monkeypatch.setattr(harness_probe, "_extra_bin_dirs", lambda: [str(extra_dir)])
+    monkeypatch.setenv("PATH", str(user_bin))
+
+    ext_env = harness_probe._extended_env()
+    assert ext_env["PATH"].split(harness_probe.os.pathsep) == [str(user_bin), str(extra_dir)]
+
+    which_calls: list[str] = []
+
+    def fake_which(name: str, path: str | None = None) -> str | None:
+        which_calls.append(name)
+        if name == "codex" and path and path.startswith(str(user_bin)):
+            return str(cmd_shim)
+        return None
+
+    monkeypatch.setattr(harness_probe.shutil, "which", fake_which)
+    assert harness_probe.find_binary("codex") == str(cmd_shim)
+    assert which_calls == ["codex"]
+
+
+def test_run_cmd_windows_update_prefers_system32_tar(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ntpath
+
+    monkeypatch.setattr(tool_updates_fleet.os, "name", "nt")
+    monkeypatch.setattr(tool_updates_fleet.os, "path", ntpath)
+    monkeypatch.setattr(tool_updates_fleet.os, "pathsep", ";")
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
+    monkeypatch.setattr(
+        harness_probe,
+        "_extended_env",
+        lambda: {"PATH": r"C:\Program Files\Git\usr\bin;C:\Windows\System32"},
+    )
+    captured_paths: list[str] = []
+
+    def fake_run(cmd: list[str], **kwargs: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        env = kwargs["env"]
+        assert isinstance(env, dict)
+        captured_paths.append(env["PATH"])
+        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(tool_updates_fleet.subprocess, "run", fake_run)
+    rc, _ = tool_updates_fleet._run_cmd([r"C:\dummy\codex.exe", "update"])
+    assert rc == 0
+    parts = captured_paths[0].split(tool_updates_fleet.os.pathsep)
+    assert parts[0] == r"C:\Windows\System32"
+    assert parts.index(r"C:\Windows\System32") < parts.index(r"C:\Program Files\Git\usr\bin")

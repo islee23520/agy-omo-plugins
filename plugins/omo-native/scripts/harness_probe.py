@@ -52,15 +52,28 @@ def _extra_bin_dirs() -> list[str]:
 
 
 def _extended_env() -> dict[str, str]:
-    dirs = [d for d in _extra_bin_dirs() if os.path.isdir(d)]
     cur_path = os.environ.get("PATH", "")
-    return dict(os.environ, PATH=os.pathsep.join(dirs + ([cur_path] if cur_path else [])))
+    cur_parts = [p for p in cur_path.split(os.pathsep) if p] if cur_path else []
+    seen = {os.path.normcase(os.path.normpath(p)) if IS_WIN else os.path.normpath(p) for p in cur_parts}
+    extra = []
+    for d in _extra_bin_dirs():
+        if os.path.isdir(d):
+            norm = os.path.normcase(os.path.normpath(d)) if IS_WIN else os.path.normpath(d)
+            if norm not in seen:
+                seen.add(norm)
+                extra.append(d)
+    return dict(os.environ, PATH=os.pathsep.join(cur_parts + extra))
 
 
 def find_binary(name: str) -> str | None:
     """Locate an executable on the extended PATH or standard OS locations."""
-    exts = [".exe", ".cmd", ".bat", ""] if IS_WIN else [""]
     env = _extended_env()
+    if IS_WIN:
+        # Honor PATH directory precedence and PATHEXT so shims earlier in PATH beat later stale .exe installs.
+        found = shutil.which(name, path=env["PATH"])
+        if found:
+            return found
+    exts = [".exe", ".cmd", ".bat", ""] if IS_WIN else [""]
     for ext in exts:
         found = shutil.which(name + ext, path=env["PATH"])
         if found:
