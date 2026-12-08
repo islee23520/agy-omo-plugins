@@ -25,6 +25,7 @@ import omo_agents_sync  # noqa: E402
 import omo_harness_catalog  # noqa: E402
 import omo_model_policy as mp  # noqa: E402
 import omo_sync  # noqa: E402
+import tool_updates  # noqa: E402
 
 IS_WIN: Final[bool] = os.name == "nt"
 AGY_SUBCOMMANDS: Final[frozenset[str]] = frozenset({
@@ -66,14 +67,17 @@ def _print_banner(harnesses: dict[str, dict[str, object]], update_info: dict[str
         f"hc={hc_state if hc.get('usable') else 'off'}",
     ]
     sys.stderr.write("[agy-omo] " + " | ".join(parts) + "\n")
-    if update_info and update_info.get("update_available"):
-        sys.stderr.write(f"[agy-omo] omo-ai update available: {update_info.get('installed')} -> {update_info.get('latest')}\n")
+    if update_info:
+        import tool_updates_fleet
+
+        for line in tool_updates_fleet.banner_update_lines(update_info):
+            sys.stderr.write(line)
 
 
 def _check_update(timeout: float = 2.0) -> dict[str, object]:  # noqa: OBJECT_OK
-    installed = omo_sync.get_installed_omo_version()
-    latest = omo_sync.fetch_latest_npm_version(timeout=timeout)
-    return {"installed": installed, "latest": latest, "update_available": bool(latest and installed != latest)}
+    rep = tool_updates.check_all(timeout=timeout)
+    omo_entry = rep["tools"].get("omo-ai") or {}
+    return {"installed": omo_entry.get("installed"), "latest": omo_entry.get("latest"), "update_available": bool(omo_entry.get("update_available")), "tools": rep["tools"], "outdated": rep["outdated"]}
 
 
 def cmd_start(extra_args: list[str], no_update_check: bool = False, auto_update: bool = False, safe: bool = False) -> int:
@@ -149,7 +153,7 @@ def cmd_config(target: str = "status", value: str | None = None, fleet: bool = F
 
 def cmd_status() -> int:
     """Print `omo-ai` sync state, local agent readiness, model policy, and OmO routing."""
-    out = {"omo_sync": omo_sync.run_check(offline=False), "harnesses": ea.probe_harnesses(live_check=False), "hc_orchestration": ea.hc_lanes.hc_orchestration_status(ea.find_binary("hc")), "model_policy": mp.get_astra_policy(), "routing": ea.routing_table()}
+    out = {"omo_sync": omo_sync.run_check(offline=False), "tool_updates": tool_updates.check_all(timeout=2.0), "harnesses": ea.probe_harnesses(live_check=False), "hc_orchestration": ea.hc_lanes.hc_orchestration_status(ea.find_binary("hc")), "model_policy": mp.get_astra_policy(), "routing": ea.routing_table()}
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return 0
 

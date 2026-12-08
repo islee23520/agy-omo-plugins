@@ -73,9 +73,9 @@ Every `omo-ai` extension, runtime, skill, and agent is audited (`agy-omo harness
     - **`restrained` (default)**: GPT Astra (`gpt-*-astra`, `codex-astra`, `codex-reviewer`) is allowed **ONLY** for the 4 genuine GPT-Astra targets in OmO's guide + `~/.omo/omo.jsonc` (`ultrabrain`, `deep-high`, `plan-reviewer`, `omo-native-gate-reviewer`/`gate-reviewer`) and enforced at `task.model_concurrency` (`<= 1` active Astra `hc` lane). Claude-only guide categories (`artistry`, `architect`, `plan-consultant`), Gemini-first categories, and all non-Astra/ad-hoc calls stay strictly off Astra.
     - **`off` (hard block)**: Running `agy-omo config astra off [--fleet]` (or `omo-native_agents` `model_policy`, or `OMO_DISABLE_ASTRA=1`) writes `exclude_models: ["*astra*"]` into `~/.omo/omo.jsonc`, blocking all Astra routes and Astra `hc` templates and automatically rerouting to Claude (`opus`/`sonnet`) / Agy 3P Claude / Codex Sol. Restore guided mode anytime via `agy-omo config astra restrained [--fleet]`.
   - **Cross-Fallback (`codex ↔ claude` + `agy` 3P Claude Quota)**: On hosts without `codex`, `fallback="cross"` automatically routes to `claude`; when `claude` CLI is unavailable, `fallback="cross"` automatically falls back to **`agy -p` using Antigravity's 3P Claude quota** (`claude-opus-5-5-*` / `claude-sonnet-5-5-*`).
-- **Startup Agent Matrix & Interactive OmO Update Hook**:
-  - `SessionStart` injects `[omo-native agent-matrix]` with detected usability (`codex`, `claude`, `agy` 3P Claude, `hc`, `omo.dev`).
-  - Whenever `SessionStart` injects `[omo-native omo-update-prompt]` or `[omo-native omo-required]` in an interactive session, ask the user via `ask_question` before proceeding whether to auto-update `omo-ai` (local / fleet / skip).
+- **Startup Agent Matrix & Interactive Tool Update Hook**:
+  - `SessionStart` injects `[omo-native agent-matrix]` with detected usability (`codex`, `claude`, `agy` 3P Claude, `hc`, `omo.dev`), plus `[omo-native tool-versions]` checking `omo-ai`, `claude`, and `codex` against cached/live upstream versions.
+  - Whenever `SessionStart` injects `[omo-native tool-updates-prompt]`, `[omo-native omo-update-prompt]`, or `[omo-native omo-required]` in an interactive session, ask the user via `ask_question` before proceeding whether to auto-update (`local` / `hc` fleet / skip).
 - **Safety**: Invoke only unmodified official CLIs (`hc run --bg`, `codex --no-daemon`, `claude`, and `codex exec`/`claude -p` only on non-`hc` hosts); never extract/inject OAuth tokens or proxy consumer credentials.
 
 ## ToS & Safety Overrides

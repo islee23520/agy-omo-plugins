@@ -11,7 +11,7 @@ import json
 import os
 import subprocess
 import sys
-from typing import Final, List, Optional
+from typing import Final, List, Optional, Tuple
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT: Final[str] = os.path.dirname(SCRIPT_DIR)
@@ -120,7 +120,18 @@ def _build_agent_matrix_message() -> str:
     )
 
 
-def _run_omo_startup_check() -> str:
+def _run_tool_updates_check() -> Tuple[str, bool]:
+    try:
+        import tool_updates
+
+        report = tool_updates.check_all(timeout=2.0)
+        return tool_updates.format_session_start_message(report, _script_cmd)
+    except (ImportError, OSError, subprocess.SubprocessError, ValueError) as exc:
+        sys.stderr.write(f"[omo-native] tool updates check skipped: {exc}\n")
+        return "", False
+
+
+def _run_omo_startup_check(skip_omo_upgrade_prompt: bool = False) -> str:
     try:
         import omo_sync
 
@@ -148,7 +159,7 @@ def _run_omo_startup_check() -> str:
         )
 
     alerts: List[str] = []
-    needs_upgrade = bool(latest_ver and installed_ver != latest_ver)
+    needs_upgrade = False if skip_omo_upgrade_prompt else bool(latest_ver and installed_ver != latest_ver)
     if needs_upgrade:
         alerts.append(f"`omo-ai` update available ({installed_ver} -> {latest_ver})")
     if not audit.get("engine_matches_omo"):
@@ -223,10 +234,15 @@ def main() -> None:
         if advisor_msg:
             messages.append(advisor_msg)
 
-    for builder in (_build_agent_matrix_message, _run_omo_startup_check):
-        msg = builder()
-        if msg:
-            messages.append(msg)
+    matrix_msg = _build_agent_matrix_message()
+    if matrix_msg:
+        messages.append(matrix_msg)
+    updates_msg, covers_omo = _run_tool_updates_check()
+    if updates_msg:
+        messages.append(updates_msg)
+    omo_msg = _run_omo_startup_check(skip_omo_upgrade_prompt=covers_omo)
+    if omo_msg:
+        messages.append(omo_msg)
 
     if not messages:
         print("{}")
