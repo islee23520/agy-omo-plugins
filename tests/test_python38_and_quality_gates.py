@@ -50,6 +50,7 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/surface_guards.py",
     "plugins/omo-native/scripts/hook_pre_tool.py",
     "plugins/omo-native/scripts/hook_post_tool.py",
+    "plugins/omo-native/scripts/claim_cmd_classify.py",
     "plugins/omo-native/scripts/claim_receipt.py",
     "plugins/omo-native/scripts/hook_stop.py",
     "plugins/omo-native/scripts/init_deep_advisor.py",

@@ -69,7 +69,7 @@ curl -fsSL https://raw.githubusercontent.com/islee23520/agy-omo-plugins/main/ins
 irm https://raw.githubusercontent.com/islee23520/agy-omo-plugins/main/install.ps1 | iex
 ```
 
-*(From a local clone: `python3 install.py --install-omo --with-hc-templates --with-statusline --install-cli --with-full-permissions`, using `python` on Windows.)*
+*(From a local clone: `python3 install.py --install-omo --with-hc-templates --with-statusline --install-cli --with-full-permissions`, using `python` on Windows. When `hc` is installed, `install.py`, `omo_sync.py --upgrade`, and `tool_updates.py --upgrade` automatically deploy/sync across all connected `hc` fleet hosts by default; pass `--no-fleet` or `--local-only` to opt out.)*
 
 ---
 
@@ -116,9 +116,9 @@ agy-omo sync-agents               # Recompile all 21 OmO-derived native agy suba
 agy-omo probe --live              # Live readiness check for codex, claude, agy 3P Claude, and hc
 agy-omo route                     # Print host-resolved OmO category/model routing table
 agy-omo config astra status       # Inspect ~/.omo/omo.jsonc Astra policy (restrained | off)
-agy-omo config astra off --fleet  # Block Astra via exclude_models & sync across all hc machines
-agy-omo config astra restrained   # Restore omo.jsonc-guided Astra restraint (concurrency cap 1)
-agy-omo update --fleet            # Upgrade local omo-ai and sync/hot-reload all connected hc machines
+agy-omo config astra off          # Block Astra via exclude_models & auto-sync across connected hc machines (use --no-fleet for local only)
+agy-omo config astra restrained   # Restore omo.jsonc-guided Astra restraint & auto-sync across hc (use --no-fleet for local only)
+agy-omo update                    # Upgrade local omo-ai & auto-deploy/hot-reload all connected hc machines (use --no-fleet / --local-only to skip fleet)
 agy-omo doctor                    # Diagnose plugins, MCP servers, hooks, templates, and scripts
 ```
 

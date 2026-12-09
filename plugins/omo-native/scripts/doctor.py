@@ -53,6 +53,7 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "shell_parse",
     "shell_safety",
     "surface_guards",
+    "claim_cmd_classify",
     "claim_receipt",
     "init_deep_advisor",
     "native_substrate",
