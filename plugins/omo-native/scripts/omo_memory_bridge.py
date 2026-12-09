@@ -4,22 +4,19 @@ from __future__ import annotations
 
 import datetime
 import os
-import re
 import sys
 import tempfile
 from typing import Dict, Final, List, Optional, Tuple, Union
 
+import omo_comment_checker as cc
 import omo_config
 
 HOME: Final[str] = os.path.expanduser("~")
-CODE_EXTS: Final[frozenset[str]] = frozenset({
-    ".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go", ".rs",
-    ".java", ".kt", ".swift", ".c", ".cpp", ".h", ".cs", ".rb", ".sh",
-})
-AI_SLOP_COMMENT: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(?://|#)\s*(?:Step\s+\d+:|Initialize\s+\w+|Set\s+up\s+\w+|Return\s+the\s+result|Check\s+if\s+|Loop\s+through\s+|Define\s+(?:the|a)\s+|Import\s+(?:required|necessary)\s+|Helper\s+function\s+to\s+)",
-    re.IGNORECASE,
-)
+CODE_EXTS = cc.CODE_EXTS
+AI_SLOP_COMMENT = cc.AI_SLOP_COMMENT
+COMMENT_DIRECTIVE_RE = cc.COMMENT_DIRECTIVE_RE
+_find_comment_checker_bin = cc.find_comment_checker_bin
+_run_comment_checker_bin = cc.run_comment_checker_bin
 
 
 def _bundle_scripts_dir() -> str:
@@ -121,7 +118,7 @@ def collect_memory_turn_signals(cwd: str, conv_id: str, prompt_text: str, state:
     if libs is None:
         return []
     mem_core, mem_recall = libs
-    cfg, _ = omo_config.load_omo_config()
+    cfg, _ = omo_config.load_omo_config(cwd=cwd)
     mcfg = cfg.get("memory") if isinstance(cfg.get("memory"), dict) else {}
     if mcfg.get("enabled") is False:
         return []
@@ -134,7 +131,7 @@ def collect_memory_turn_signals(cwd: str, conv_id: str, prompt_text: str, state:
         out: List[str] = []
 
         rcfg = mcfg.get("recall") if isinstance(mcfg.get("recall"), dict) else {}
-        if rcfg.get("enabled", True) is not False and not omo_config.is_hook_disabled("kibitzer-recall"):
+        if rcfg.get("enabled", True) is not False and not omo_config.is_hook_disabled("kibitzer-recall", cwd=cwd):
             out.extend(mem_recall.collect_recalled_memories(identity, conv_id, prompt_text, max_items=2))
 
         if state.get("agreementsAlertKey") != mem_key or compacted:
@@ -177,28 +174,15 @@ def collect_memory_turn_signals(cwd: str, conv_id: str, prompt_text: str, state:
         return []
 
 
-def check_ai_slop_comments(files: List[str]) -> Optional[str]:
-    """Detect redundant narrating comments in recently edited code files."""
-    code_files = [f for f in files if os.path.isfile(f) and os.path.splitext(f)[1].lower() in CODE_EXTS]
-    if not code_files:
-        return None
-    findings: List[str] = []
-    for fpath in code_files[:6]:
-        try:
-            with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
-                for idx, line in enumerate(f, 1):
-                    if idx > 400 or len(findings) >= 5:
-                        break
-                    if AI_SLOP_COMMENT.search(line):
-                        findings.append(f"{os.path.basename(fpath)}:{idx}: {line.strip()[:80]}")
-        except OSError:
-            continue
-        if len(findings) >= 5:
-            break
-    if findings:
-        return (
-            "[omo-native comment-checker] Detected redundant narrating comment(s) in edited file(s):\n- "
-            + "\n- ".join(findings)
-            + "\nRemove comments that merely restate obvious code."
-        )
-    return None
+def check_ai_slop_comments(
+    files: List[str], old_text: Optional[str] = None, new_text: Optional[str] = None
+) -> Optional[str]:
+    """Detect redundant narrating comments in recently edited code files (binary-first, regex fallback)."""
+    return cc.check_ai_slop_comments(files, old_text=old_text, new_text=new_text, find_bin=_find_comment_checker_bin)
+
+
+def check_ai_slop_comments_once(
+    conv_id: str, target: str, old_text: Optional[str] = None, new_text: Optional[str] = None
+) -> Optional[str]:
+    """Run `check_ai_slop_comments` at most once per file per user turn (matching OmO `comment-checker`)."""
+    return cc.check_ai_slop_comments_once(conv_id, target, old_text=old_text, new_text=new_text, find_bin=_find_comment_checker_bin)

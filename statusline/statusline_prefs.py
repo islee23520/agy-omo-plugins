@@ -28,10 +28,18 @@ CYCLE_MODES: Tuple[str, ...] = ("bars", "detail", "compact", "off")
 VALID_WINDOWS: Tuple[str, ...] = ("weekly", "all", "5h")
 CYCLE_WINDOWS: Tuple[str, ...] = ("weekly", "all", "5h")
 BOOL_PREF_KEYS: Tuple[str, ...] = (
-    "show_gemini", "show_3p", "show_codex", "show_claude", "show_agents",
+    "show_gemini", "show_3p", "show_codex", "show_claude", "show_other_agents", "show_agents",
+    "show_copilot", "show_gemini_cli", "show_cursor", "show_opencode", "show_amp",
     "show_cost", "show_reset", "show_ctx", "show_tok", "show_omo", "show_mem",
 )
-TOGGLE_KEYS: Tuple[str, ...] = ("quota", "window", "gemini", "3p", "codex", "claude", "agents", "cost", "reset", "omo", "mem", "ctx", "tok")
+TOGGLE_KEYS: Tuple[str, ...] = (
+    "quota", "window", "gemini", "3p", "codex", "claude", "other", "agents",
+    "copilot", "gcli", "cursor", "opencode", "amp", "cost", "reset", "omo", "mem", "ctx", "tok",
+)
+PREF_ALIASES: Dict[str, str] = {
+    "other": "show_other_agents", "other_agents": "show_other_agents", "other-agents": "show_other_agents",
+    "gcli": "show_gemini_cli", "gemini-cli": "show_gemini_cli", "cursor-agent": "show_cursor",
+}
 
 PrefVal = Union[str, bool, int]
 PrefsMap = Dict[str, PrefVal]
@@ -42,9 +50,18 @@ JsonMap = Dict[str, JsonVal]
 DEFAULTS: PrefsMap = {
     "quota_mode": "bars", "quota_window": "weekly", "bar_width": 0,
     "show_gemini": True, "show_3p": True, "show_codex": True, "show_claude": True,
-    "show_agents": True, "show_cost": True, "show_reset": True,
-    "show_ctx": False, "show_tok": False, "show_omo": True, "show_mem": True,
+    "show_other_agents": True, "show_agents": True,
+    "show_copilot": True, "show_gemini_cli": True, "show_cursor": True, "show_opencode": True, "show_amp": True,
+    "show_cost": True, "show_reset": True, "show_ctx": False, "show_tok": False, "show_omo": True, "show_mem": True,
 }
+
+
+def resolve_bool_field(key: str) -> str:
+    """Resolve a short toggle/setting name or alias to its canonical `show_*` key."""
+    k = key.strip().lower()
+    if k in PREF_ALIASES:
+        return PREF_ALIASES[k]
+    return k if k in BOOL_PREF_KEYS else (f"show_{k}" if f"show_{k}" in BOOL_PREF_KEYS else "")
 
 
 def no_color() -> bool:

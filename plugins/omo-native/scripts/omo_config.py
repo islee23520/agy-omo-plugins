@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal Python 3.8 stdlib `~/.omo/omo.jsonc` configuration reader."""
+"""Minimal Python 3.8 stdlib `~/.omo/omo.jsonc` + project `.omo/omo.jsonc` reader."""
 from __future__ import annotations
 
 import json
@@ -38,17 +38,13 @@ def config_path(override: Optional[str] = None) -> str:
     if override and override.strip():
         return os.path.expanduser(override.strip())
     env_p = os.environ.get("OMO_CONFIG_PATH", "").strip()
-    if env_p:
-        return os.path.expanduser(env_p)
-    return os.path.join(os.path.expanduser("~"), *DEFAULT_CONFIG_REL)
+    return os.path.expanduser(env_p) if env_p else os.path.join(os.path.expanduser("~"), *DEFAULT_CONFIG_REL)
 
 
 def strip_jsonc(raw: str) -> str:
     """Strip `//` line comments, `/* */` block comments, and trailing commas safely."""
     out: List[str] = []
-    i = 0
-    n = len(raw)
-    in_str = False
+    i, n, in_str = 0, len(raw), False
     while i < n:
         ch = raw[i]
         if in_str:
@@ -57,32 +53,19 @@ def strip_jsonc(raw: str) -> str:
                 out.append(raw[i + 1])
                 i += 2
                 continue
-            if ch == '"':
-                in_str = False
-            i += 1
-            continue
-        if ch == '"':
+            in_str = ch != '"'
+        elif ch == '"':
             in_str = True
             out.append(ch)
-            i += 1
+        elif ch == "/" and i + 1 < n and raw[i + 1] in ("/", "*"):
+            end = raw.find("\n" if raw[i + 1] == "/" else "*/", i + 2)
+            i = n if end == -1 else (end if raw[i + 1] == "/" else end + 2)
             continue
-        if ch == "/" and i + 1 < n and raw[i + 1] == "/":
-            nl = raw.find("\n", i + 2)
-            i = n if nl == -1 else nl
-            continue
-        if ch == "/" and i + 1 < n and raw[i + 1] == "*":
-            end = raw.find("*/", i + 2)
-            i = n if end == -1 else end + 2
-            continue
-        out.append(ch)
+        else:
+            out.append(ch)
         i += 1
-
-    # Remove trailing commas before `}` or `]` outside strings.
-    cleaned: List[str] = []
-    text = "".join(out)
+    text, cleaned, j, in_s = "".join(out), [], 0, False
     m = len(text)
-    in_s = False
-    j = 0
     while j < m:
         ch = text[j]
         if in_s:
@@ -91,30 +74,54 @@ def strip_jsonc(raw: str) -> str:
                 cleaned.append(text[j + 1])
                 j += 2
                 continue
-            if ch == '"':
-                in_s = False
-            j += 1
-            continue
-        if ch == '"':
+            in_s = ch != '"'
+        elif ch == '"':
             in_s = True
             cleaned.append(ch)
-            j += 1
-            continue
-        if ch == ",":
+        elif ch == ",":
             k = j + 1
             while k < m and text[k].isspace():
                 k += 1
             if k < m and text[k] in ("}", "]"):
                 j += 1
                 continue
-        cleaned.append(ch)
+            cleaned.append(ch)
+        else:
+            cleaned.append(ch)
         j += 1
     return "".join(cleaned)
 
 
-def load_omo_config(path: Optional[str] = None) -> Tuple[ConfigMap, Optional[str]]:
-    """Load and parse `omo.jsonc`, returning `(config_dict, warning_or_none)`."""
-    target = config_path(path)
+def _find_project_config(cwd: Optional[str]) -> Optional[str]:
+    if not cwd or not os.path.isdir(cwd):
+        return None
+    cur, home_real = os.path.abspath(cwd), os.path.normcase(os.path.realpath(os.path.expanduser("~")))
+    for _ in range(8):
+        if os.path.normcase(os.path.realpath(cur)) == home_real:
+            break
+        for name in ("omo.jsonc", "omo.json"):
+            cand = os.path.join(cur, ".omo", name)
+            if os.path.isfile(cand):
+                return cand
+        parent = os.path.dirname(cur)
+        if os.path.exists(os.path.join(cur, ".git")) or parent == cur:
+            break
+        cur = parent
+    return None
+
+
+def _deep_merge(base: ConfigMap, over: ConfigMap) -> ConfigMap:
+    merged: ConfigMap = dict(base)
+    for k, v in over.items():
+        prev = merged.get(k)
+        merged[k] = _deep_merge(prev, v) if (isinstance(v, dict) and isinstance(prev, dict)) else v
+    b_ex, o_ex = base.get("exclude_models"), over.get("exclude_models")
+    if isinstance(b_ex, list) and isinstance(o_ex, list):
+        merged["exclude_models"] = list(dict.fromkeys(x.strip() for x in (*b_ex, *o_ex) if isinstance(x, str) and x.strip()))
+    return merged
+
+
+def _load_single_config(target: str) -> Tuple[ConfigMap, Optional[str]]:
     if not os.path.isfile(target):
         return {}, None
     try:
@@ -126,7 +133,27 @@ def load_omo_config(path: Optional[str] = None) -> Tuple[ConfigMap, Optional[str
         return (parsed, None) if isinstance(parsed, dict) else ({}, f"Invalid JSON root in {target}")
     except (OSError, json.JSONDecodeError) as exc:
         sys.stderr.write(f"omo_config warning ({target}): {exc}\n")
-        return {}, str(exc)
+        return {}, f"{target}: {exc}"
+
+
+def load_omo_config(path: Optional[str] = None, cwd: Optional[str] = None) -> Tuple[ConfigMap, Optional[str]]:
+    """Load global `omo.jsonc` and merge optional project `.omo/omo.jsonc` overlay."""
+    target = config_path(path)
+    explicit = bool(path) or bool(os.environ.get("OMO_CONFIG_PATH", "").strip())
+    if not explicit and not os.path.isfile(target):
+        alt = os.path.join(os.path.expanduser("~"), ".omo", "omo.json")
+        if os.path.isfile(alt):
+            target = alt
+    cfg, warn = _load_single_config(target)
+    if not explicit:
+        proj_path = _find_project_config(cwd)
+        if proj_path and os.path.normcase(os.path.realpath(proj_path)) != os.path.normcase(os.path.realpath(target)):
+            p_cfg, p_warn = _load_single_config(proj_path)
+            if p_cfg:
+                cfg = _deep_merge(cfg, p_cfg)
+            if p_warn:
+                warn = f"{warn}; {p_warn}" if warn else p_warn
+    return cfg, warn
 
 
 def _parse_model_item(item: object) -> Optional[ModelEntry]:  # noqa: OBJECT_OK
@@ -144,8 +171,7 @@ def _parse_model_item(item: object) -> Optional[ModelEntry]:  # noqa: OBJECT_OK
         if not isinstance(m, str) or not m.strip():
             return None
         r = item.get("reasoning") or item.get("reasoning_effort") or item.get("variant")
-        eff = r.strip().lower() if isinstance(r, str) and r.strip() else None
-        return {"model": m.strip(), "reasoning": eff}
+        return {"model": m.strip(), "reasoning": r.strip().lower() if isinstance(r, str) and r.strip() else None}
     return None
 
 
@@ -153,22 +179,18 @@ def extract_entry_models(entry: object) -> List[ModelEntry]:  # noqa: OBJECT_OK
     """Extract ordered `{model, reasoning}` entries from an `omo.jsonc` category/agent block."""
     if not isinstance(entry, dict):
         return []
-    out: List[ModelEntry] = []
     models = entry.get("models")
-    if isinstance(models, list):
-        for item in models:
-            parsed = _parse_model_item(item)
-            if parsed is not None:
-                out.append(parsed)
-    single = _parse_model_item(entry)
-    if single is not None and not out:
-        out.append(single)
+    out = [p for item in (models if isinstance(models, list) else []) for p in (_parse_model_item(item),) if p is not None]
+    if not out:
+        single = _parse_model_item(entry)
+        if single is not None:
+            out.append(single)
     return out
 
 
-def get_target_models(target: str, path: Optional[str] = None) -> List[ModelEntry]:
+def get_target_models(target: str, path: Optional[str] = None, cwd: Optional[str] = None) -> List[ModelEntry]:
     """Return ordered `{model, reasoning}` entries for an agent or category from `omo.jsonc`."""
-    cfg, _ = load_omo_config(path)
+    cfg, _ = load_omo_config(path, cwd=cwd)
     key = target.strip().lower()
     if not key:
         return []
@@ -190,43 +212,29 @@ def get_category_model_override(category: str, path: Optional[str] = None) -> Op
     return entries[0]["model"] if entries else None
 
 
-def get_exclude_models(path: Optional[str] = None) -> List[str]:
+def get_exclude_models(path: Optional[str] = None, cwd: Optional[str] = None) -> List[str]:
     """Return normalized `exclude_models` globs from `omo.jsonc` plus env overrides."""
-    cfg, _ = load_omo_config(path)
-    out: List[str] = []
+    cfg, _ = load_omo_config(path, cwd=cwd)
     raw = cfg.get("exclude_models")
-    if isinstance(raw, list):
-        for item in raw:
-            if isinstance(item, str) and item.strip() and item.strip() not in out:
-                out.append(item.strip())
-    env_ex = os.environ.get("OMO_EXCLUDE_MODELS", "").strip()
-    if env_ex:
-        for tok in env_ex.split(","):
-            s = tok.strip()
-            if s and s not in out:
-                out.append(s)
+    items = [x.strip() for x in (raw if isinstance(raw, list) else []) if isinstance(x, str) and x.strip()]
+    items.extend(tok.strip() for tok in os.environ.get("OMO_EXCLUDE_MODELS", "").split(",") if tok.strip())
     if os.environ.get("OMO_DISABLE_ASTRA", "").strip().lower() in ("1", "true", "yes", "on"):
-        if "*astra*" not in out:
-            out.append("*astra*")
-    return out
+        items.append("*astra*")
+    return list(dict.fromkeys(items))
 
 
-def get_include_co_authored_by(path: Optional[str] = None) -> bool:
+def get_include_co_authored_by(path: Optional[str] = None, cwd: Optional[str] = None) -> bool:
     """Return `git_master.include_co_authored_by` boolean (default `False`)."""
-    cfg, _ = load_omo_config(path)
+    cfg, _ = load_omo_config(path, cwd=cwd)
     gm = cfg.get("git_master")
-    if isinstance(gm, dict) and isinstance(gm.get("include_co_authored_by"), bool):
-        return bool(gm["include_co_authored_by"])
-    return False
+    return bool(gm["include_co_authored_by"]) if isinstance(gm, dict) and isinstance(gm.get("include_co_authored_by"), bool) else False
 
 
-def get_disabled_hooks(path: Optional[str] = None) -> List[str]:
+def get_disabled_hooks(path: Optional[str] = None, cwd: Optional[str] = None) -> List[str]:
     """Return normalized list of disabled hook identifiers from `disabled_hooks`."""
-    cfg, _ = load_omo_config(path)
+    cfg, _ = load_omo_config(path, cwd=cwd)
     dh = cfg.get("disabled_hooks")
-    if isinstance(dh, list):
-        return [str(x).strip() for x in dh if isinstance(x, str) and x.strip()]
-    return []
+    return [str(x).strip() for x in dh if isinstance(x, str) and x.strip()] if isinstance(dh, list) else []
 
 
 def _norm_hook_id(name: str) -> str:
@@ -237,36 +245,43 @@ def _norm_hook_id(name: str) -> str:
     return raw
 
 
-def is_hook_disabled(hook_id: str, path: Optional[str] = None) -> bool:
+def is_hook_disabled(hook_id: str, path: Optional[str] = None, cwd: Optional[str] = None) -> bool:
     """Return True when `hook_id` is listed in `omo.jsonc` `disabled_hooks`."""
     target = _norm_hook_id(hook_id)
-    if not target:
-        return False
-    return any(_norm_hook_id(item) == target for item in get_disabled_hooks(path))
+    return bool(target and any(_norm_hook_id(item) == target for item in get_disabled_hooks(path, cwd=cwd)))
 
 
-def is_keyword_disabled(keyword: str, path: Optional[str] = None) -> bool:
-    """Return True when `keyword` is excluded by `omo.jsonc` `keyword_detector` settings."""
-    key = keyword.strip().lower()
+def _list_has(val: object, key: str) -> bool:  # noqa: OBJECT_OK
+    return isinstance(val, list) and any(isinstance(x, str) and x.strip().lower() == key for x in val)
+
+
+def is_skill_disabled(skill_name: str, path: Optional[str] = None, cwd: Optional[str] = None) -> bool:
+    """Return True when `skill_name` is hidden by `disabled_skills` or excluded by `enabled_skills`."""
+    key = skill_name.strip().lower()
     if not key:
         return False
-    cfg, _ = load_omo_config(path)
+    cfg, _ = load_omo_config(path, cwd=cwd)
+    if _list_has(cfg.get("disabled_skills"), key):
+        return True
+    enabled = cfg.get("enabled_skills")
+    return isinstance(enabled, list) and not _list_has(enabled, key)
+
+
+def is_keyword_disabled(keyword: str, path: Optional[str] = None, cwd: Optional[str] = None) -> bool:
+    """Return True when `keyword` is excluded by `omo.jsonc` `keyword_detector` settings."""
+    key = keyword.strip().lower()
+    cfg, _ = load_omo_config(path, cwd=cwd)
     kd = cfg.get("keyword_detector")
-    if not isinstance(kd, dict):
+    if not key or not isinstance(kd, dict):
         return False
-    disabled = kd.get("disabled_keywords")
-    if isinstance(disabled, list) and any(isinstance(x, str) and x.strip().lower() == key for x in disabled):
+    if _list_has(kd.get("disabled_keywords"), key):
         return True
     enabled = kd.get("enabled_expansions")
-    if isinstance(enabled, list):
-        return not any(isinstance(x, str) and x.strip().lower() == key for x in enabled)
-    return False
+    return isinstance(enabled, list) and not _list_has(enabled, key)
 
 
-def is_github_cli_reminder_enabled(path: Optional[str] = None) -> bool:
+def is_github_cli_reminder_enabled(path: Optional[str] = None, cwd: Optional[str] = None) -> bool:
     """Return `github_cli_reminder.enabled` from `omo.jsonc` (default `True`)."""
-    cfg, _ = load_omo_config(path)
+    cfg, _ = load_omo_config(path, cwd=cwd)
     gcr = cfg.get("github_cli_reminder")
-    if isinstance(gcr, dict) and isinstance(gcr.get("enabled"), bool):
-        return bool(gcr["enabled"])
-    return True
+    return bool(gcr["enabled"]) if isinstance(gcr, dict) and isinstance(gcr.get("enabled"), bool) else True

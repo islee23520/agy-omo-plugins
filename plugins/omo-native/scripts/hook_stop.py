@@ -227,18 +227,19 @@ def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[
         return {}
 
     roots = resume.candidate_roots(payload)
+    first_root = roots[0] if roots else None
     res: Optional[Dict[str, str]] = None
     driver_yielded = False
     if roots:
-        if not omo_config.is_hook_disabled("boulder-driver"):
+        if not omo_config.is_hook_disabled("boulder-driver", cwd=first_root) and not omo_config.is_hook_disabled("ulw-execute-continuation", cwd=first_root):
             active_b, res = _check_boulder(roots, conv_id)
             driver_yielded = active_b and res is None
-        if res is None and not driver_yielded and not omo_config.is_hook_disabled("goal-driver"):
+        if res is None and not driver_yielded and not omo_config.is_hook_disabled("goal-driver", cwd=first_root) and not omo_config.is_hook_disabled("ulw-loop", cwd=first_root):
             active_g, res = _check_goal_loop(roots, conv_id)
             driver_yielded = active_g and res is None
-    if res is None and not driver_yielded and not omo_config.is_hook_disabled("todo-continuation"):
+    if res is None and not driver_yielded and not omo_config.is_hook_disabled("todo-continuation", cwd=first_root):
         res = _check_todo_continuation(conv_id, str(payload.get("transcriptPath") or ""))
-    if res is None and not omo_config.is_hook_disabled("claim-receipt"):
+    if res is None and not omo_config.is_hook_disabled("claim-receipt", cwd=first_root):
         cr = claim_receipt.check_stop_claim(payload)
         if cr is not None:
             return dict(cr)

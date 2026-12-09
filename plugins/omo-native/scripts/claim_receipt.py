@@ -9,7 +9,7 @@ from typing import Dict, Final, List, NamedTuple, Optional, Tuple, TypedDict, Un
 
 import hook_state
 import transcript_scan
-from claim_cmd_classify import classify_command  # noqa: F401
+from claim_cmd_classify import classify_command, is_lookup_command  # noqa: F401
 
 extract_assistant_prose = transcript_scan.extract_assistant_prose
 inspect_step_outcome = transcript_scan.inspect_step_outcome
@@ -30,13 +30,28 @@ ADMITTED_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 EXEMPT_CLAIM_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:\b(?:not|never|cannot|no\s+longer|fail(?:s|ed|ing|ures?)?|broken|red|would\s+pass|should\s+pass)\b|n't\b"
-    r"|않|못|아니|(?:^|\s)안\s|미(?:통과|완료|검증)|불통과|실패)",
+    r"(?:\b(?:not|never|cannot|no\s+longer|fail(?:s|ed|ing|ures?)?|broken|red)\b|n't\b"
+    r"|않|못|아니|(?:^|\s)안\s|미(?:통과|완료|구현|검증|반영)|불통과|실패(?:하|했|해|함|입니다|예요|중)|(?:에러|오류)가\s*(?:나|발생))",
+    re.IGNORECASE,
+)
+MIXED_FAIL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:(?<![0-9])[1-9]\d*\s*(?:failed|failures?|fail)\b|실패\s*:?\s*[1-9]|(?<![0-9])[1-9]\d*\s*(?:건|개)?\s*실패)",
+    re.IGNORECASE,
+)
+REPORTED_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\b(?:according\s+to|the\s+user\s+(?:said|reported|noted)|ci\s+(?:reported|showed)|reviewer\s+(?:said|noted)|reported\s+that)\b"
+    r"|(?:사용자|리뷰어|CI)가?\s*(?:말한|보고한|알려준))",
     re.IGNORECASE,
 )
 
 CLAIM_SATISFIERS: Final[Dict[str, Tuple[str, ...]]] = {
-    "test": ("test",), "typecheck": ("typecheck", "lsp"), "lint": ("lint",), "build": ("build",), "run": ("run", "test", "build"),
+    "test": ("test",),
+    "typecheck": ("typecheck", "lsp"),
+    "lint": ("lint",),
+    "build": ("build",),
+    "run": ("run", "test", "build"),
+    "exists": ("lookup", "test", "typecheck", "lint", "build", "run", "lsp"),
+    "done": ("test", "typecheck", "lint", "build", "run", "lsp"),
 }
 
 CLAIM_RULES: Final[Tuple[Tuple[str, re.Pattern[str]], ...]] = (
@@ -44,7 +59,8 @@ CLAIM_RULES: Final[Tuple[Tuple[str, re.Pattern[str]], ...]] = (
         r"(?:(?<![0-9])0\s*(?:failed|failures?|fail)\b|실패\s*:?\s*0(?![0-9])"
         r"|(?<![\w.])(\d+)\s*/\s*\1\s*(?:pass(?:ed|ing|es)?|통과)|\b[1-9]\d*\s+pass(?:ed|ing)?\b"
         r"|\b(?:tests?|suite|ci|checks)\b[^.\n]{0,30}?\b(?:pass(?:es|ed|ing)?|succeed(?:s|ed)?|green|ok)\b"
-        r"|테스트[^.\n]{0,20}?(?:모두\s*)?(?:통과|성공|패스)|(?:모두|전부|다)\s*통과|(?<![0-9])[1-9]\d*\s*(?:개|건)?\s*통과)",
+        r"|\b(?:should|will|would)\s+(?:now\s+|still\s+|all\s+)?pass\b"
+        r"|테스트[^.\n]{0,20}?(?:모두\s*)?(?:통과|성공|패스)|(?:모두|전부|다)\s*통과|통과(?:했|합니다|해요|함|됐|된다|될|할)|(?<![0-9])[1-9]\d*\s*(?:개|건)?\s*통과)",
         re.IGNORECASE,
     )),
     ("typecheck", re.compile(
@@ -65,12 +81,23 @@ CLAIM_RULES: Final[Tuple[Tuple[str, re.Pattern[str]], ...]] = (
         r"(?:\b(?:works|is\s+working|runs)\s+(?:as\s+expected|correctly|end\s+to\s+end|fine)\b|(?:정상(?:적으로)?|잘)\s*(?:동작|작동))",
         re.IGNORECASE,
     )),
+    ("exists", re.compile(
+        r"(?:\balready\s+(?:exists?|implemented|in\s+place|supported|wired\s+up|present)\b"
+        r"|이미\s*(?:있|존재|구현(?:되어|돼|됐|되었|했|해)|되어|돼|지원(?:되|돼|해|합)|반영(?:되|돼|됐|했)|들어))",
+        re.IGNORECASE,
+    )),
+    ("done", re.compile(
+        r"(?:^(?:done|completed|finished|fixed|implemented|verified|confirmed|all\s+set)\b"
+        r"|^(?:완료|끝|구현\s*완료|수정\s*완료|확인\s*완료)|완료(?:했|됐|되었|입니다|됨)|끝났(?:어요|습니다|다))",
+        re.IGNORECASE,
+    )),
 )
 
 
 class ClaimHit(NamedTuple):
     kind: str
     sentence: str
+    reported: bool = False
 
 
 class StopContinueDecision(TypedDict):
@@ -100,27 +127,35 @@ def extract_claims(prose: str) -> List[ClaimHit]:
     hits: List[ClaimHit] = []
     seen = set()
     for idx, s in enumerate(sents):
-        if len(s) < 6 or CONDITIONAL_RE.search(s):
+        if len(s) < 2 or CONDITIONAL_RE.search(s):
             continue
         window = " ".join(sents[max(0, idx - 1) : idx + 2])
         if ADMITTED_RE.search(window) or EXEMPT_CLAIM_RE.search(ZERO_FAIL_RE.sub("", s)):
             continue
+        has_fail = bool(MIXED_FAIL_RE.search(s))
+        is_reported = bool(REPORTED_RE.search(s))
         for kind, pat in CLAIM_RULES:
+            if has_fail and kind == "test":
+                continue
             if pat.search(s) and (kind, s[:80]) not in seen:
                 seen.add((kind, s[:80]))
-                hits.append(ClaimHit(kind, s[:180]))
+                hits.append(ClaimHit(kind, s[:180], is_reported))
     return hits
 
 
 def _evaluate_claim_status(
     claim: ClaimHit, receipts: List[hook_state.ReceiptRecord], transcript_path: str = ""
 ) -> Optional[str]:
-    if claim.kind == "run" and not any(r.get("kind") == "edit" and r.get("relevant") for r in receipts):
+    if claim.kind in ("run", "done") and not any(r.get("kind") == "edit" and r.get("relevant") for r in receipts):
         return None
     satisfiers = CLAIM_SATISFIERS.get(claim.kind, (claim.kind,))
     checks = [r for r in receipts if r.get("kind") == "check" and any(k in (r.get("categories") or []) for k in satisfiers)]
+    if claim.kind == "exists":
+        if any(not c.get("errored") for c in checks):
+            return None
+        return None if (claim.reported or any(r.get("kind") == "check" for r in receipts)) else "no supporting lookup/check observed in session"
     if not checks:
-        return "no supporting check observed in session"
+        return None if claim.reported else "no supporting check observed in session"
     latest = checks[-1]
     if latest.get("errored"):
         return f"latest {claim.kind} check failed (`{latest.get('command', '')}`)"

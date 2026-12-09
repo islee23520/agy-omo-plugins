@@ -12,6 +12,7 @@ from typing import Dict, Final, List, NamedTuple, Optional, Tuple, Union
 import claim_receipt
 import hook_state
 import omo_config
+import omo_config_audit
 import omo_memory_bridge as mem_bridge
 import omo_resume_render
 import omo_workspace_scan as ws_scan
@@ -23,10 +24,9 @@ READ_ONLY_ROLES: Final[frozenset[str]] = frozenset({"reviewer", "architect", "re
 READ_ONLY_HC_TEMPLATES: Final[frozenset[str]] = frozenset({"codex-reviewer", "claude-reviewer", "claude-architect"})
 MUTATING_AGENT_MCP_TOOLS: Final[frozenset[str]] = frozenset({"run", "hc_launch", "hc_wait", "hc_send"})
 ASYNC_LAUNCH_TOOLS: Final[frozenset[str]] = frozenset({"invoke_subagent", "mcp_omo-native_agents_hc_launch"})
-MCP_MUTATING_DIRECT: Final[frozenset[str]] = frozenset({
-    "mcp_omo-bundle_ast-grep_rewrite", "mcp_omo-bundle_ast-grep_scan", "mcp_omo-native_lsp_rename", "mcp_omo-native_lsp_format",
-    "mcp_omo-native_relay_relay_write_file", "mcp_omo-native_relay_relay_edit_file",
-})
+LOOKUP_TOOLS: Final[frozenset[str]] = frozenset({"grep_search", "find_by_name", "list_dir", "mcp_omo-bundle_ast-grep_search", "mcp_omo-native_lsp_symbols", "mcp_omo-native_lsp_references", "mcp_omo-native_lsp_definition", "mcp_omo-native_relay_relay_read_file", "mcp_omo-native_relay_relay_grep"})
+MCP_LOOKUP_CALLS: Final[frozenset[Tuple[str, str]]] = frozenset({("omo-bundle_ast-grep", "search"), ("omo-native_lsp", "symbols"), ("omo-native_lsp", "references"), ("omo-native_lsp", "definition"), ("omo-native_relay", "relay_read_file"), ("omo-native_relay", "relay_grep")})
+MCP_MUTATING_DIRECT: Final[frozenset[str]] = frozenset({"mcp_omo-bundle_ast-grep_rewrite", "mcp_omo-bundle_ast-grep_scan", "mcp_omo-native_lsp_rename", "mcp_omo-native_lsp_format", "mcp_omo-native_relay_relay_write_file", "mcp_omo-native_relay_relay_edit_file"})
 MCP_MUTATING_CALLS: Final[frozenset[Tuple[str, str]]] = frozenset({("omo-bundle_ast-grep", "rewrite"), ("omo-bundle_ast-grep", "scan"), ("omo-native_lsp", "rename"), ("omo-native_lsp", "format"), ("omo-native_relay", "relay_write_file"), ("omo-native_relay", "relay_edit_file")})
 CODE_IRRELEVANT_EXTS: Final[Tuple[str, ...]] = (".md", ".txt", ".log", ".jsonl", ".csv")
 
@@ -123,40 +123,20 @@ def check_write_existing_file(inp: HookToolInput) -> Optional[GuardDecision]:
     return {"decision": "deny", "reason": f"WriteExistingFileGuard: '{os.path.basename(target)}' already exists and has not been read in this session. Call `read_file` first or use `edit_file`."}
 
 
-def _validate_plan_markdown(conv_id: str, target: str) -> None:
-    tag = f"planfmt_{hook_state.path_hash16(target)}"
-    try:
-        with open(target, "r", encoding="utf-8", errors="replace") as f:
-            text = f.read()
-    except OSError:
-        return
-    issues: List[str] = []
-    if not re.search(r"^#\s+.+", text, re.MULTILINE):
-        issues.append("missing top-level `# Title` heading")
-    if "- [ ]" not in text and "- [x]" not in text:
-        issues.append("missing `- [ ]` task checkboxes")
-    if not re.search(r"(?:Verification|Acceptance|Success\s+[Cc]riteria|검증)", text, re.IGNORECASE):
-        issues.append("missing verification/success criteria section")
-    if issues:
-        hook_state.queue_advisory(conv_id, tag, f"[omo-native plan-validator] `{os.path.basename(target)}`: {'; '.join(issues)}.")
-    else:
-        hook_state.clear_advisories_for_tag(conv_id, tag)
-
-
-def check_git_commit_attribution(cmd: str) -> Optional[GuardDecision]:
+def check_git_commit_attribution(cmd: str, cwd: Optional[str] = None) -> Optional[GuardDecision]:
     """Block `Co-Authored-By:` trailers on actual `git commit` segments unless enabled in `omo.jsonc`."""
-    if not has_git_commit_co_authored_by(cmd) or omo_config.get_include_co_authored_by():
+    if not has_git_commit_co_authored_by(cmd) or omo_config.get_include_co_authored_by(cwd=cwd):
         return None
     return {"decision": "deny", "reason": "GitMasterAttributionGuard blocked `Co-Authored-By:` trailer in `git commit` (`include_co_authored_by: false`)."}
 
 
-def check_shell_command_policy(cmd: str) -> Optional[GuardDecision]:
+def check_shell_command_policy(cmd: str, cwd: Optional[str] = None) -> Optional[GuardDecision]:
     """Enforce DestructiveCommandGuard, ToSGuard, and GitMasterAttributionGuard on a shell command."""
     verdict = check_destructive_command(cmd)
     if verdict:
         return verdict
-    if not omo_config.is_hook_disabled("git-master-attribution"):
-        return check_git_commit_attribution(cmd)
+    if not omo_config.is_hook_disabled("git-master-attribution", cwd=cwd):
+        return check_git_commit_attribution(cmd, cwd=cwd)
     return None
 
 
@@ -174,11 +154,10 @@ def _is_mutating_agent_tool(inp: HookToolInput) -> bool:
     return role not in READ_ONLY_ROLES and cat not in READ_ONLY_SUBAGENTS and tmpl not in READ_ONLY_HC_TEMPLATES
 
 
-def _maybe_queue_gh_reminder(conv_id: str, cmd: str) -> None:
-    if not is_raw_gh_cli_command(cmd) or omo_config.is_hook_disabled("github-cli-reminder") or not omo_config.is_github_cli_reminder_enabled():
+def _maybe_queue_gh_reminder(conv_id: str, cmd: str, cwd: Optional[str] = None) -> None:
+    if not is_raw_gh_cli_command(cmd) or omo_config.is_hook_disabled("github-cli-reminder", cwd=cwd) or not omo_config.is_github_cli_reminder_enabled(cwd=cwd):
         return
-    prev = hook_state.read_turn_state(conv_id, "gh_reminded") or {}
-    if prev.get("reminded"):
+    if (hook_state.read_turn_state(conv_id, "gh_reminded") or {}).get("reminded"):
         return
     hook_state.write_turn_state(conv_id, "gh_reminded", {"reminded": True})
     hook_state.queue_advisory(conv_id, "github_cli", "[omo-native github-cli-reminder] Prefer OmO's bundled `github` skill (`~/.gemini/config/plugins/omo-bundle/skills/github/SKILL.md`) typed Bun SDK/CLI over raw `gh` CLI for PR/Issue/CI work.")
@@ -225,10 +204,18 @@ def process_post_tool(inp: HookToolInput) -> None:
         if target:
             hook_state.mark_read_flag(inp.conv_id, target)
             mem_bridge.track_memfs_file_read(inp.cwd, target)
+            hook_state.record_receipt(inp.conv_id, "check", {"command": tool, "categories": ["lookup"], "errored": False, "stepIdx": inp.step_idx})
+            if omo_config_audit.is_git_skill_path(target):
+                gm_dir = omo_config_audit.format_git_master_directives(cwd=inp.cwd)
+                if gm_dir:
+                    hook_state.queue_advisory(inp.conv_id, "git_master_attr", gm_dir)
+        return
+    if (tool in LOOKUP_TOOLS or (tool == "call_mcp_tool" and ((inp.args.get("ServerName") or "").strip(), (inp.args.get("ToolName") or "").strip()) in MCP_LOOKUP_CALLS)) and not inp.error:
+        hook_state.record_receipt(inp.conv_id, "check", {"command": tool, "categories": ["lookup"], "errored": False, "stepIdx": inp.step_idx})
         return
     if tool == "update_steps" and not inp.error:
         omo_resume_render.persist_active_todos(inp.conv_id, inp.args.get("steps_json") or "", inp.args.get("steps") or "", inp.cwd)
-        if not omo_config.is_hook_disabled("todo-fanout-reminder"):
+        if not omo_config.is_hook_disabled("todo-fanout-reminder", cwd=inp.cwd):
             armed = (hook_state.read_turn_state(inp.conv_id, "ultrawork_armed") or {}).get("armed")
             sent = (hook_state.read_turn_state(inp.conv_id, "todo_fanout_sent") or {}).get("sent")
             if armed and not sent:
@@ -249,10 +236,12 @@ def process_post_tool(inp: HookToolInput) -> None:
             if bg_task_id:
                 rec["bgTaskId"] = bg_task_id
             hook_state.record_receipt(inp.conv_id, "check", rec)
-        _maybe_queue_gh_reminder(inp.conv_id, cmd)
+        elif not inp.error and claim_receipt.is_lookup_command(cmd):
+            hook_state.record_receipt(inp.conv_id, "check", {"command": cmd[:120], "categories": ["lookup"], "errored": False, "stepIdx": inp.step_idx})
+        _maybe_queue_gh_reminder(inp.conv_id, cmd, cwd=inp.cwd)
         return
     if _is_mutating_agent_tool(inp):
-        if inp.error or omo_config.is_hook_disabled("subagent-guard"):
+        if inp.error or omo_config.is_hook_disabled("subagent-guard", cwd=inp.cwd):
             return
         is_async = tool in ASYNC_LAUNCH_TOOLS or (tool == "call_mcp_tool" and (inp.args.get("ToolName") or "").strip() == "hc_launch")
         verb = "launched; once it completes," if is_async else "finished;"
@@ -271,16 +260,18 @@ def process_post_tool(inp: HookToolInput) -> None:
         return
     tag = f"editerr_{hook_state.path_hash16(target)}"
     if inp.error:
-        if not omo_config.is_hook_disabled("edit-error-recovery"):
+        if not omo_config.is_hook_disabled("edit-error-recovery", cwd=inp.cwd):
             hook_state.queue_advisory(inp.conv_id, tag, f"[omo-native edit-recovery] `{os.path.basename(target)}` failed ({inp.error[:140]}). Call `read_file` to re-verify exact content before retrying.")
         return
     hook_state.clear_advisories_for_tag(inp.conv_id, tag)
     hook_state.mark_read_flag(inp.conv_id, target)
     relevant = _is_code_relevant_path(target, inp.artifact_dir)
     hook_state.record_receipt(inp.conv_id, "edit", {"path": target, "relevant": relevant, "stepIdx": inp.step_idx})
-    if relevant and not omo_config.is_hook_disabled("comment-checker"):
-        slop = mem_bridge.check_ai_slop_comments([target])
+    if relevant and not omo_config.is_hook_disabled("comment-checker", cwd=inp.cwd):
+        old_t = inp.args.get("Target") or inp.args.get("TargetContent")
+        new_t = inp.args.get("Replacement") or inp.args.get("ReplacementContent")
+        slop = mem_bridge.check_ai_slop_comments_once(inp.conv_id, target, old_text=old_t, new_text=new_t)
         if slop:
             hook_state.queue_advisory(inp.conv_id, f"slop_{hook_state.path_hash16(target)}", slop)
-    if re.search(r"[/\\]\.omo[/\\]plans[/\\][^/\\]+\.md$", target) and not omo_config.is_hook_disabled("plan-validator"):
-        _validate_plan_markdown(inp.conv_id, target)
+    if re.search(r"[/\\]\.omo[/\\]plans[/\\][^/\\]+\.md$", target) and not omo_config.is_hook_disabled("plan-validator", cwd=inp.cwd):
+        omo_config_audit.validate_plan_markdown(inp.conv_id, target)

@@ -140,29 +140,25 @@ def install_hc_templates() -> tuple[str, list[str]]:
 
 
 def install_statusline() -> str | None:
-    """Install cross-platform `statusline.py` and configure `settings.json`."""
-    src_py = os.path.join(REPO_ROOT, "statusline", "statusline.py")
-    if not os.path.isfile(src_py):
+    """Install cross-platform `statusline.py` (helpers first, entrypoint last) and configure `settings.json`."""
+    src_dir = os.path.join(REPO_ROOT, "statusline")
+    if not os.path.isfile(os.path.join(src_dir, "statusline.py")):
         return None
     os.makedirs(AGY_CLI_DIR, exist_ok=True)
-    for fn in ("statusline.py", "statusline_omo.py", "statusline_agents.py", "statusline_prefs.py", "statusline_ctl.py"):
-        src_f = os.path.join(REPO_ROOT, "statusline", fn)
+    for fn in (*install_tree.STATUSLINE_HELPER_FILES, "statusline.py", *(() if IS_WIN else ("statusline.sh",))):
+        src_f = os.path.join(src_dir, fn)
         if os.path.isfile(src_f):
-            shutil.copy2(src_f, os.path.join(AGY_CLI_DIR, fn))
-    dst_py = os.path.join(AGY_CLI_DIR, "statusline.py")
-    if not IS_WIN:
-        os.chmod(dst_py, 0o755)
-        src_sh = os.path.join(REPO_ROOT, "statusline", "statusline.sh")
-        if os.path.isfile(src_sh):
-            dst_sh = os.path.join(AGY_CLI_DIR, "statusline.sh")
-            shutil.copy2(src_sh, dst_sh)
-            os.chmod(dst_sh, 0o755)
+            dst_f = os.path.join(AGY_CLI_DIR, fn)
+            install_tree.atomic_copy2(src_f, dst_f)
+            if not IS_WIN and fn in ("statusline.py", "statusline.sh", "claude_statusline_bridge.py"):
+                os.chmod(dst_f, 0o755)
     sl_cfg = fp.statusline_config_for_os("windows" if IS_WIN else "unix")
     fp.update_json_file(os.path.join(AGY_CLI_DIR, "settings.json"), lambda obj: fp.merge_agy_statusline(obj, sl_cfg))
+    install_tree.wire_local_claude_statusline(HOME, AGY_CLI_DIR, IS_WIN)
     prefs_p = os.path.join(AGY_CLI_DIR, "statusline-prefs.json")
     if not os.path.isfile(prefs_p):
-        fp.update_json_file(prefs_p, lambda o: o or {"quota_mode": "bars", "quota_window": "weekly", "bar_width": 0, "show_gemini": True, "show_3p": True, "show_codex": True, "show_claude": True, "show_agents": True, "show_cost": True, "show_reset": True, "show_ctx": False, "show_tok": False, "show_omo": True, "show_mem": True})
-    return dst_py
+        fp.update_json_file(prefs_p, lambda o: o or {"quota_mode": "bars", "quota_window": "weekly", "bar_width": 0, "show_gemini": True, "show_3p": True, "show_codex": True, "show_claude": True, "show_other_agents": True, "show_agents": True, "show_copilot": True, "show_gemini_cli": True, "show_cursor": True, "show_opencode": True, "show_amp": True, "show_cost": True, "show_reset": True, "show_ctx": False, "show_tok": False, "show_omo": True, "show_mem": True})
+    return os.path.join(AGY_CLI_DIR, "statusline.py")
 
 
 def install_cli_shim() -> str:

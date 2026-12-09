@@ -15,14 +15,18 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
-import statusline_agents  # noqa: E402
-import statusline_omo  # noqa: E402
-import statusline_prefs  # noqa: E402
-from statusline_prefs import CYAN, DIM, ESC, GREEN, RED, RESET, YELLOW  # noqa: E402
+try:
+    import statusline_agents  # noqa: E402
+    import statusline_omo  # noqa: E402
+    import statusline_prefs  # noqa: E402
+    import statusline_quota_cache  # noqa: E402
+    from statusline_prefs import CYAN, DIM, ESC, GREEN, RED, RESET, YELLOW  # noqa: E402
+except (ImportError, SyntaxError, OSError):
+    if __name__ == "__main__":
+        sys.exit(0)
+    raise
 
-RAINBOW_RGB: Tuple[Tuple[int, int, int], ...] = (
-    (255, 85, 85), (255, 165, 65), (255, 235, 85), (85, 235, 130), (65, 220, 255), (105, 155, 255), (205, 120, 255),
-)
+RAINBOW_RGB: Tuple[Tuple[int, int, int], ...] = ((255, 85, 85), (255, 165, 65), (255, 235, 85), (85, 235, 130), (65, 220, 255), (105, 155, 255), (205, 120, 255))
 KEYWORD_TTL_SECONDS = 1800
 
 Number = Union[int, float]
@@ -253,13 +257,14 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
     show_reset = bool(prefs.get("show_reset", True))
     bw = statusline_prefs.bar_width_for(qmode, avail, override=bw_ov)
     q = data.get("quota")
+    q_dict = q if (isinstance(q, dict) and q) else (statusline_quota_cache.load_cached_agy_quota(time.time(), trigger_refresh=True) or {} if qmode != "off" else {})
     quota_chips = [] if qmode == "off" else _render_quota_chips(
-        q if isinstance(q, dict) else {}, bar_width=bw, window=qwin,
+        q_dict, bar_width=bw, window=qwin,
         show_gemini=bool(prefs.get("show_gemini", True)), show_3p=bool(prefs.get("show_3p", True)), show_reset=show_reset,
     )
     agent_chips = statusline_agents.render_agent_chips(
         bar_width=bw, window=qwin, show_codex=bool(prefs.get("show_codex", True)),
-        show_claude=bool(prefs.get("show_claude", True)), show_reset=show_reset,
+        show_claude=bool(prefs.get("show_claude", True)), show_reset=show_reset, prefs=prefs,
     ) if prefs.get("show_agents", True) else []
 
     if qmode == "detail":
@@ -278,17 +283,16 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
 
 def main() -> int:
     """Read status JSON from stdin and write the formatted statusline to stdout."""
-    if hasattr(sys.stdin, "reconfigure"):
-        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    for stream in (sys.stdin, sys.stdout):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
     try:
         payload = sys.stdin.read()
         data = json.loads(payload) if payload.strip() else None
         if data is not None:
             sys.stdout.write(render(data) + "\n")
-    except (OSError, json.JSONDecodeError, ValueError, BrokenPipeError):
+    except (OSError, json.JSONDecodeError, ValueError, BrokenPipeError, TypeError, AttributeError, ImportError):
         return 0
     return 0
 

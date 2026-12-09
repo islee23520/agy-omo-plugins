@@ -15,7 +15,7 @@ if _THIS_DIR not in sys.path:
 
 import statusline_prefs  # noqa: E402
 from statusline_prefs import (  # noqa: E402
-    BOOL_PREF_KEYS, CYCLE_MODES, CYCLE_WINDOWS, DEFAULTS, TOGGLE_KEYS,
+    CYCLE_MODES, CYCLE_WINDOWS, DEFAULTS, TOGGLE_KEYS,
     VALID_MODES, VALID_WINDOWS, JsonMap, PrefsMap,
 )
 
@@ -49,7 +49,7 @@ def _apply_one_kv(updated: PrefsMap, raw_k: str, raw_v: str) -> Optional[str]:
             return f"invalid bar_width {raw_v!r}; expected 0..12 or auto"
         updated["bar_width"] = n
     else:
-        field = k if k in BOOL_PREF_KEYS else (f"show_{k}" if f"show_{k}" in BOOL_PREF_KEYS else "")
+        field = statusline_prefs.resolve_bool_field(k)
         b = _parse_bool(v) if field else None
         if not field or b is None:
             return f"unknown setting {raw_k!r}" if not field else f"invalid boolean for {raw_k!r}: {raw_v!r}"
@@ -96,7 +96,7 @@ def apply_action(action: str, value: str = "") -> Tuple[bool, PrefsMap, str]:
             return _apply_set_pairs(prefs, f"quota_mode={'bars' if prefs.get('quota_mode') == 'off' else 'off'}")
         if val == "window":
             return apply_action("window", "cycle")
-        field = val if val in BOOL_PREF_KEYS else (f"show_{val}" if f"show_{val}" in BOOL_PREF_KEYS else "")
+        field = statusline_prefs.resolve_bool_field(val)
         if not field:
             return False, prefs, f"invalid toggle {value!r}; expected one of: {', '.join(TOGGLE_KEYS)}"
         prefs[field] = not bool(prefs.get(field, True))
@@ -128,24 +128,16 @@ def _sync_prefs_to_fleet() -> List[Dict[str, Union[str, bool]]]:
 
 
 def _preview_payload() -> JsonMap:
-    cols = shutil.get_terminal_size((120, 24)).columns
-    sample: JsonMap = {
-        "terminal_width": cols,
-        "quota": {"gemini-5h": {"remaining_fraction": 0.82, "reset_in_seconds": 11700}, "gemini-weekly": {"remaining_fraction": 0.46, "reset_in_seconds": 302400}, "3p-weekly": {"remaining_fraction": 0.88, "reset_in_seconds": 241200}},
-        "context_window": {"used_percentage": 42, "context_window_size": 1000000, "total_input_tokens": 73000, "total_output_tokens": 387000},
-    }
-    sp = statusline_prefs.snapshot_path()
-    if os.path.isfile(sp):
-        try:
-            with open(sp, "r", encoding="utf-8", errors="ignore") as f:
-                snap = json.load(f)
-            if isinstance(snap, dict) and isinstance(snap.get("quota"), dict) and snap["quota"]:
-                sample["quota"] = snap["quota"]
-                if isinstance(snap.get("context_window"), dict):
-                    sample["context_window"] = snap["context_window"]
-        except (OSError, ValueError, TypeError):
-            return sample
-    return sample
+    import statusline_quota_probes as qp  # noqa: PLC0415
+
+    return qp.preview_payload()
+
+
+def _refresh_all_data() -> Tuple[str, JsonMap]:
+    import statusline_quota_probes as qp  # noqa: PLC0415
+
+    ref = qp.refresh_all()
+    return f"refreshed (codex={'ok' if ref.get('codex') else 'skip'}, agy={'ok' if ref.get('agy') else 'skip'})", ref
 
 
 def _render_preview() -> str:
@@ -182,7 +174,7 @@ def _read_key() -> str:
 
 def _draw_screen(msg: str) -> None:
     p = statusline_prefs.load_prefs()
-    flags = " ".join(f"{k}={'on' if p[f'show_{k}'] else 'off'}" for k in ("gemini", "3p", "codex", "claude", "agents", "omo", "mem", "ctx", "tok", "cost", "reset"))
+    flags = " ".join(f"{k}={'on' if p[statusline_prefs.resolve_bool_field(k)] else 'off'}" for k in ("gemini", "3p", "codex", "claude", "other", "agents", "omo", "mem", "ctx", "tok", "cost", "reset"))
     bw_lbl = "auto" if not int(p.get("bar_width") or 0) else str(p.get("bar_width"))
     hdr = "\u001b[2J\u001b[H" if (sys.stdout.isatty() and not statusline_prefs.no_color()) else ""
     lines = [
@@ -190,8 +182,8 @@ def _draw_screen(msg: str) -> None:
         f"Mode: {p['quota_mode']}  |  Window: {p['quota_window']}  |  Bar: {bw_lbl}", f"Flags: {flags}", f"Last: {msg}",
         "─" * 72, _render_preview() or "(nothing enabled — press [1] bars or [r] reset)", "─" * 72,
         "[1] bars [2] compact [3] detail [4] off [tab/n] mode [w] window [b] bar",
-        "[g] gemini [p] 3p [x] codex [l] claude [a] agents [o] omo [m] mem",
-        "[c] ctx [t] tok [$] cost [d] reset-timer [f] fleet-sync [r] reset [q] quit",
+        "[g] gemini [p] 3p [x] codex [l] claude [e] other [a] agents [o] omo [m] mem",
+        "[c] ctx [t] tok [$] cost [d] reset-timer [u] refresh [f] fleet-sync [r] reset [q] quit",
     ]
     sys.stdout.write("\n".join(x for x in lines if x is not None) + "\n")
     sys.stdout.flush()
@@ -202,7 +194,7 @@ def run_interactive() -> int:
     keymap: Dict[str, Tuple[str, str]] = {
         "1": ("mode", "bars"), "2": ("mode", "compact"), "3": ("mode", "detail"), "4": ("mode", "off"),
         "w": ("window", "cycle"), "g": ("toggle", "gemini"), "p": ("toggle", "3p"), "x": ("toggle", "codex"),
-        "l": ("toggle", "claude"), "a": ("toggle", "agents"), "o": ("toggle", "omo"), "m": ("toggle", "mem"),
+        "l": ("toggle", "claude"), "e": ("toggle", "other"), "a": ("toggle", "agents"), "o": ("toggle", "omo"), "m": ("toggle", "mem"),
         "c": ("toggle", "ctx"), "t": ("toggle", "tok"), "$": ("toggle", "cost"), "d": ("toggle", "reset"), "r": ("reset", ""),
     }
     msg = "ready (updates running `agy` within ~300ms)"
@@ -220,6 +212,8 @@ def run_interactive() -> int:
             cur_b = int(statusline_prefs.load_prefs().get("bar_width") or 0)
             nxt_b = BAR_CYCLE[(BAR_CYCLE.index(cur_b) + 1) % len(BAR_CYCLE)] if cur_b in BAR_CYCLE else 0
             _, _, msg = apply_action("set", f"bar_width={nxt_b}")
+        elif low == "u":
+            msg, _ = _refresh_all_data()
         elif low == "f":
             res = _sync_prefs_to_fleet()
             ok_cnt = sum(1 for r in res if r.get("synced"))
@@ -238,14 +232,21 @@ def run_cli(argv: List[str]) -> int:
     no_fleet = "--no-fleet" in argv or "--local-only" in argv
     args = [a for a in argv if a not in ("--json", "--fleet", "--no-fleet", "--local-only")]
     act = "show"
+    ref_data: Optional[JsonMap] = None
     if not args:
         if not as_json and sys.stdin.isatty() and sys.stdout.isatty():
             return run_interactive()
         ok, prefs, msg = True, statusline_prefs.load_prefs(), "ok"
     else:
         raw_act = args[0].lower()
-        if raw_act == "sync":
-            act, ok, prefs, msg = "sync", True, statusline_prefs.load_prefs(), "fleet sync"
+        if raw_act == "refresh":
+            msg, ref_data = _refresh_all_data()
+            act, ok, prefs = "refresh", True, statusline_prefs.load_prefs()
+        elif raw_act == "sync":
+            prefs = statusline_prefs.load_prefs()
+            if not os.path.isfile(statusline_prefs.prefs_path()):
+                prefs = statusline_prefs.save_prefs(prefs)
+            act, ok, msg = "sync", True, "fleet sync"
         elif raw_act in VALID_MODES and len(args) == 1:
             act, ok, prefs, msg = "mode", *apply_action("mode", raw_act)
         elif raw_act in VALID_WINDOWS and len(args) == 1:
@@ -261,7 +262,10 @@ def run_cli(argv: List[str]) -> int:
     should_sync = ok and act in MUTATING_ACTS and (explicit_fleet or (not no_fleet and bool(shutil.which("hc")) and os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() != "1" and not os.environ.get("PYTEST_CURRENT_TEST", "").strip() and not os.environ.get("OMO_STATUSLINE_PREFS_PATH", "").strip()))
     fleet_res = _sync_prefs_to_fleet() if should_sync else []
     if as_json:
-        print(json.dumps({"ok": ok, "message": msg, "prefs_path": statusline_prefs.prefs_path(), "prefs": prefs, "fleet_sync": fleet_res}, indent=2, ensure_ascii=False))
+        out_obj: Dict[str, Union[bool, str, PrefsMap, JsonMap, List[Dict[str, Union[str, bool]]]]] = {"ok": ok, "message": msg, "prefs_path": statusline_prefs.prefs_path(), "prefs": prefs, "fleet_sync": fleet_res}
+        if ref_data is not None:
+            out_obj["refresh"] = ref_data
+        print(json.dumps(out_obj, indent=2, ensure_ascii=False))
         return 0 if ok else 1
     if not ok:
         sys.stderr.write(f"[agy-omo statusline] {msg}\n")

@@ -23,6 +23,7 @@ import claim_receipt  # noqa: E402
 import hook_state  # noqa: E402
 import hook_stop  # noqa: E402
 import omo_config  # noqa: E402
+import omo_config_audit  # noqa: E402
 import omo_memory_bridge as mem_bridge  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
 import prompt_router  # noqa: E402
@@ -131,6 +132,8 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
     if advisories:
         messages.extend(advisories)
 
+    roots = resume.candidate_roots(payload)
+    mem_cwd = str(payload.get("cwd") or (roots[0] if roots else os.path.expanduser("~")))
     cur_digest = resume.compute_bundle_digest(PLUGIN_ROOT)
     prev_digest = state.get("lastBundleDigest")
     prompt_hash = hashlib.sha256(last_input.encode("utf-8")).hexdigest()[:16] if last_input.strip() else ""
@@ -148,7 +151,7 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
             state["lastBundleDigest"] = cur_digest
         elif prev_digest != cur_digest:
             state["lastBundleDigest"] = cur_digest
-            if not omo_config.is_hook_disabled("hot-reload"):
+            if not omo_config.is_hook_disabled("hot-reload", cwd=mem_cwd):
                 rules_text = _read_rules()
                 messages.append(f"[omo-native hot-reload] Plugin bundle updated on disk ({prev_digest} -> {cur_digest}).")
                 if rules_text:
@@ -174,9 +177,7 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
         turn_key = f"{initial_steps if initial_steps is not None else ''}:{prompt_hash}"
         is_new_turn = (inv_num == 0 and state.get("lastTurnKey") != turn_key) if isinstance(inv_num, int) else (state.get("lastPromptHash") != prompt_hash)
 
-    roots = resume.candidate_roots(payload)
-    mem_cwd = str(payload.get("cwd") or (roots[0] if roots else os.path.expanduser("~")))
-    if not omo_config.is_hook_disabled("memfs-projection"):
+    if not omo_config.is_hook_disabled("memfs-projection", cwd=mem_cwd):
         mem_proj = mem_bridge.project_memfs(mem_cwd, state, compacted)
         if mem_proj:
             messages.append(mem_proj)
@@ -214,10 +215,14 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
         state["lastPromptHash"] = prompt_hash
         state["lastTurnKey"] = turn_key
         hook_stop.reset_turn_stop_state(conv_id)
-        for key in ("gh_reminded", "claim_flags"):
+        for key in ("gh_reminded", "claim_flags", "comment_checked"):
             hook_state.write_turn_state(conv_id, key, {})
-        if not omo_config.is_hook_disabled("skill-router"):
-            routed = prompt_router.route_prompt(last_input, conv_id)
+        if not resume_reason and roots:
+            contract_msg = omo_config_audit.format_active_contract_reminder(roots, conv_id, cwd=mem_cwd)
+            if contract_msg:
+                messages.append(contract_msg)
+        if not omo_config.is_hook_disabled("skill-router", cwd=mem_cwd):
+            routed = prompt_router.route_prompt(last_input, conv_id, cwd=mem_cwd)
             if routed:
                 messages.append(routed)
             kw_banner = prompt_router.sync_active_keywords(conv_id, mem_cwd, last_input, roots)

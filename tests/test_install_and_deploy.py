@@ -161,6 +161,10 @@ def test_windows_statusline_command_has_no_double_quotes(monkeypatch: pytest.Mon
     assert ".gemini/antigravity-cli/statusline_agents.py" in writes
     assert ".gemini/antigravity-cli/statusline_prefs.py" in writes
     assert ".gemini/antigravity-cli/statusline_ctl.py" in writes
+    assert ".gemini/antigravity-cli/statusline_quota_cache.py" in writes
+    assert ".gemini/antigravity-cli/statusline_quota_probes.py" in writes
+    assert ".gemini/antigravity-cli/statusline_other_agents.py" in writes
+    assert ".gemini/antigravity-cli/claude_statusline_bridge.py" in writes
 
 
 def test_unix_deploy_cli_shim_copies_statusline_py_without_jq(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -181,6 +185,10 @@ def test_unix_deploy_cli_shim_copies_statusline_py_without_jq(monkeypatch: pytes
     assert ".gemini/antigravity-cli/statusline_agents.py" in writes
     assert ".gemini/antigravity-cli/statusline_prefs.py" in writes
     assert ".gemini/antigravity-cli/statusline_ctl.py" in writes
+    assert ".gemini/antigravity-cli/statusline_quota_cache.py" in writes
+    assert ".gemini/antigravity-cli/statusline_quota_probes.py" in writes
+    assert ".gemini/antigravity-cli/statusline_other_agents.py" in writes
+    assert ".gemini/antigravity-cli/claude_statusline_bridge.py" in writes
 
 
 def test_install_statusline_writes_script_and_settings_on_win_and_unix(
@@ -200,9 +208,59 @@ def test_install_statusline_writes_script_and_settings_on_win_and_unix(
         assert (cli_dir / "statusline_agents.py").read_bytes() == (REPO_ROOT / "statusline" / "statusline_agents.py").read_bytes()
         assert (cli_dir / "statusline_prefs.py").read_bytes() == (REPO_ROOT / "statusline" / "statusline_prefs.py").read_bytes()
         assert (cli_dir / "statusline_ctl.py").read_bytes() == (REPO_ROOT / "statusline" / "statusline_ctl.py").read_bytes()
+        assert (cli_dir / "statusline_quota_cache.py").read_bytes() == (REPO_ROOT / "statusline" / "statusline_quota_cache.py").read_bytes()
+        assert (cli_dir / "statusline_quota_probes.py").read_bytes() == (REPO_ROOT / "statusline" / "statusline_quota_probes.py").read_bytes()
+        assert (cli_dir / "statusline_other_agents.py").read_bytes() == (REPO_ROOT / "statusline" / "statusline_other_agents.py").read_bytes()
+        assert (cli_dir / "claude_statusline_bridge.py").read_bytes() == (REPO_ROOT / "statusline" / "claude_statusline_bridge.py").read_bytes()
         settings = json.loads((cli_dir / "settings.json").read_text(encoding="utf-8"))
         assert settings["statusLine"]["command"] == expected_cmd
         assert settings["statusLine"]["enabled"] is True
+
+
+def test_claude_statusline_bridge_install_and_fleet_preserves_existing_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for is_win, expected_cmd in (
+        (True, r"python -X utf8 -I %USERPROFILE%\.gemini\antigravity-cli\claude_statusline_bridge.py"),
+        (False, "~/.gemini/antigravity-cli/claude_statusline_bridge.py"),
+    ):
+        fake_home = tmp_path / ("win_home" if is_win else "unix_home")
+        cli_dir = fake_home / ".gemini" / "antigravity-cli"
+        claude_settings = fake_home / ".claude" / "settings.json"
+        claude_settings.parent.mkdir(parents=True)
+        claude_settings.write_text(
+            json.dumps({"statusLine": {"type": "command", "command": "~/.claude/my-bar.sh", "padding": 2}}),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(installer, "IS_WIN", is_win)
+        monkeypatch.setattr(installer, "HOME", str(fake_home))
+        monkeypatch.setattr(installer, "AGY_CLI_DIR", str(cli_dir))
+
+        assert installer.install_statusline() == str(cli_dir / "statusline.py")
+        updated = json.loads(claude_settings.read_text(encoding="utf-8"))
+        assert updated["statusLine"] == {"type": "command", "command": expected_cmd, "padding": 2}
+        assert '"' not in updated["statusLine"]["command"]
+        chain = json.loads((cli_dir / "claude-statusline-chain.json").read_text(encoding="utf-8"))
+        assert chain == {"command": "~/.claude/my-bar.sh"}
+
+        # Idempotent second install keeps original user command chained (never self-chains)
+        assert installer.install_statusline() == str(cli_dir / "statusline.py")
+        assert json.loads((cli_dir / "claude-statusline-chain.json").read_text(encoding="utf-8")) == {"command": "~/.claude/my-bar.sh"}
+
+    # Remote fleet sync preserves existing remote user statusLine and skips malformed JSON safely
+    writes: dict[str, bytes] = {}
+    remote_files = {".claude/settings.json": json.dumps({"statusLine": {"type": "command", "command": "custom-sl"}}).encode("utf-8")}
+    monkeypatch.setattr(hc_fleet_config, "remote_read", lambda _m, rel: remote_files.get(rel))
+    monkeypatch.setattr(hc_fleet_config, "remote_write", lambda _m, rel, data: writes.__setitem__(rel, data))
+    assert hc_fleet_config.sync_claude_statusline_remote("win-box", "windows") is True
+    assert json.loads(writes[".gemini/antigravity-cli/claude-statusline-chain.json"]) == {"command": "custom-sl"}
+    rem_cfg = json.loads(writes[".claude/settings.json"])
+    assert rem_cfg["statusLine"]["command"] == r"python -X utf8 -I %USERPROFILE%\.gemini\antigravity-cli\claude_statusline_bridge.py"
+
+    writes.clear()
+    remote_files[".claude/settings.json"] = b"{broken json"
+    assert hc_fleet_config.sync_claude_statusline_remote("win-box", "windows") is False
+    assert ".claude/settings.json" not in writes
 
 
 def test_merge_json_remote_handles_utf8_bom(monkeypatch: pytest.MonkeyPatch) -> None:

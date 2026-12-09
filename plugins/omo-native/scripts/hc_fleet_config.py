@@ -2,10 +2,12 @@
 """Remote host cleanup, CLI shim/statusline deploy, and Antigravity settings merge."""
 from __future__ import annotations
 
+import json
 import os
 from typing import Final, List, Optional
 
 import full_permissions as fp
+import install_tree
 from full_permissions import JsonMap, StatusLineCfg
 from hc_fleet_transport import (
     HOME,
@@ -124,20 +126,43 @@ def prune_remote_orphans(machine: str, os_kind: str, expected_native: List[str],
     run_hc(["exec", "--on", machine, f'{py_cmd} -c "{one_liner}"'], timeout=20)
 
 
+def sync_claude_statusline_remote(name: str, os_kind: str) -> bool:
+    """Wire remote `.claude/settings.json` `statusLine` to our bridge, preserving any existing user command."""
+    raw = remote_read(name, ".claude/settings.json")
+    obj: dict[str, object] = {}  # noqa: OBJECT_OK
+    if raw is not None and raw.strip():
+        try:
+            loaded = json.loads(raw.decode("utf-8-sig", errors="replace"))
+        except ValueError:
+            return False
+        if not isinstance(loaded, dict):
+            return False
+        obj = loaded
+    updated, prev_cmd = install_tree.merge_claude_statusline_settings(obj, os_kind)
+    if prev_cmd:
+        chain_blob = (json.dumps({"command": prev_cmd}, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        remote_write(name, ".gemini/antigravity-cli/claude-statusline-chain.json", chain_blob)
+    new_blob = (json.dumps(updated, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    if raw != new_blob:
+        remote_write(name, ".claude/settings.json", new_blob)
+    return True
+
+
 def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLineCfg]:
-    """Install OS-specific `agy-omo` wrapper shim and cross-platform `statusline.py`."""
+    """Install OS-specific `agy-omo` wrapper shim and cross-platform `statusline.py` (helpers first)."""
     sl_py_bytes = _resolve_statusline_bytes("statusline.py")
-    sl_extras = {fn: _resolve_statusline_bytes(fn) for fn in ("statusline_omo.py", "statusline_agents.py", "statusline_prefs.py", "statusline_ctl.py")}
+    sl_extras = [(fn, _resolve_statusline_bytes(fn)) for fn in install_tree.STATUSLINE_HELPER_FILES]
     if os_kind == "windows":
         cmd_shim = '@echo off\r\npython -X utf8 -I "%USERPROFILE%\\.gemini\\config\\plugins\\omo-native\\scripts\\agy_omo.py" %*\r\n'.encode("utf-8")
         remote_write(name, ".local/bin/agy-omo.cmd", cmd_shim)
-        if sl_py_bytes is not None:
-            remote_write(name, ".gemini/antigravity-cli/statusline.py", sl_py_bytes)
-        elif remote_read(name, ".gemini/antigravity-cli/statusline.py") is None:
+        if sl_py_bytes is None and remote_read(name, ".gemini/antigravity-cli/statusline.py") is None:
             return None
-        for fname, blob in sl_extras.items():
+        for fname, blob in sl_extras:
             if blob is not None:
                 remote_write(name, f".gemini/antigravity-cli/{fname}", blob)
+        if sl_py_bytes is not None:
+            remote_write(name, ".gemini/antigravity-cli/statusline.py", sl_py_bytes)
+        sync_claude_statusline_remote(name, os_kind)
         if not os.environ.get("PYTEST_CURRENT_TEST", "").strip():
             sync_statusline_prefs_remote(name)
         return fp.statusline_config_for_os("windows")
@@ -145,12 +170,14 @@ def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLi
     sh_shim = '#!/usr/bin/env sh\nexec python3 -X utf8 -I "$HOME/.gemini/config/plugins/omo-native/scripts/agy_omo.py" "$@"\n'.encode("utf-8")
     remote_write(name, ".local/bin/agy-omo", sh_shim)
     chmod_targets = ['"$HOME/.local/bin/agy-omo"', '"$HOME/.gemini/config/plugins/omo-native/scripts/agy_omo.py"']
+    for fname, blob in sl_extras:
+        if blob is not None:
+            remote_write(name, f".gemini/antigravity-cli/{fname}", blob)
+            if fname == "claude_statusline_bridge.py":
+                chmod_targets.append('"$HOME/.gemini/antigravity-cli/claude_statusline_bridge.py"')
     if sl_py_bytes is not None:
         remote_write(name, ".gemini/antigravity-cli/statusline.py", sl_py_bytes)
         chmod_targets.append('"$HOME/.gemini/antigravity-cli/statusline.py"')
-    for fname, blob in sl_extras.items():
-        if blob is not None:
-            remote_write(name, f".gemini/antigravity-cli/{fname}", blob)
     sl_sh_bytes = _resolve_statusline_bytes("statusline.sh")
     if sl_sh_bytes is not None:
         remote_write(name, ".gemini/antigravity-cli/statusline.sh", sl_sh_bytes)
@@ -160,6 +187,7 @@ def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLi
         raise FleetDeployError(f"chmod statusline failed on {name}: {chmod_res.stderr.decode('utf-8', errors='replace').strip()}")
     if sl_py_bytes is None and remote_read(name, ".gemini/antigravity-cli/statusline.py") is None:
         return {"type": "command", "command": "~/.gemini/antigravity-cli/statusline.sh", "enabled": True, "stack_with_default": True}
+    sync_claude_statusline_remote(name, os_kind)
     if not os.environ.get("PYTEST_CURRENT_TEST", "").strip():
         sync_statusline_prefs_remote(name)
     return fp.statusline_config_for_os("unix")

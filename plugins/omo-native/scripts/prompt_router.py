@@ -27,6 +27,7 @@ from prompt_router_data import (  # noqa: F401
     MASS_ULW_RE,
     MEMORY_PALACE_RE,
     NATIVE_AGY_ENHANCEMENT_ROUTES,
+    NATURAL_PLAN_INTENT_RE,
     OMO_RELAY_RE,
     REVIEW_WORK_RE,
     ROUTED_SLASH_NAMES,
@@ -57,12 +58,13 @@ def _builtin_refs(skill_name: str) -> str:
     return f" [attach native skill: {', '.join(found)}]" if found else ""
 
 
-def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
+def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Optional[str]:
     """Build concise native routing guidance for a new user prompt, or `None`."""
     if not last_input or not last_input.strip():
         return None
     matched: List[str] = []
-    for cmd_name in extract_routed_slash_commands(last_input):
+    slashed = extract_routed_slash_commands(last_input)
+    for cmd_name in slashed:
         route = SLASH_COMMAND_ROUTES.get(cmd_name) or NATIVE_AGY_ENHANCEMENT_ROUTES.get(cmd_name)
         if route:
             matched.append(f"- `/{cmd_name}`: {route}")
@@ -72,7 +74,7 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
     loop_cmd = _py_cmd("ulw_loop.py")
     hc_default = bool(shutil.which("hc")) and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1"
     hc_hint = " Default workers/reviewers via interactive `hc` child lanes (`omo-native_agents` `run`/`hc_launch`)." if hc_default else ""
-    if ULW_RE.search(bare_ulw_text) and not omo_config.is_keyword_disabled("ultrawork"):
+    if ULW_RE.search(bare_ulw_text) and not omo_config.is_keyword_disabled("ultrawork", cwd=cwd) and not omo_config.is_hook_disabled("ultrawork", cwd=cwd):
         was_armed = bool((hook_state.read_turn_state(conv_id, "ultrawork_armed") or {}).get("armed"))
         hook_state.write_turn_state(conv_id, "ultrawork_armed", {"armed": True})
         if was_armed:
@@ -83,6 +85,8 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
                 f"{_builtin_refs('ultrawork')}, then layer `ultrawork` + `agy-goal-loop`.{hc_hint} "
                 f'Register durable Goal via `{loop_cmd} create-goals --session "{conv_id}" --brief "<task>" --when-to-stop "<observable condition>"`.'
             )
+    if omo_config.is_hook_disabled("skill-pointers", cwd=cwd):
+        return (f"[omo-native router] Active session `{conv_id}`:\n" + "\n".join(matched)) if matched else None
     if ULW_LOOP_RE.search(cleaned):
         hook_state.write_turn_state(conv_id, "ultrawork_armed", {"armed": True})
         matched.append(
@@ -90,10 +94,15 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
         )
     if ULW_PLAN_RE.search(cleaned):
         matched.append("- `ulw-plan`: Attach to native `/plan` & `/grill-me` (`ask_question` + reviewable Plan artifact) first, then layer `plan-consultant`/`plan-reviewer` (`Model=\"pro\"`) and `.omo/plans/` Boulder state.")
+    elif "plan" not in slashed and not HYPERPLAN_RE.search(cleaned) and NATURAL_PLAN_INTENT_RE.search(cleaned):
+        matched.append("- `plan` / `ulw-plan` pointer: User asked to plan before coding — use native `/plan` & `/grill-me` with `ulw-plan` (`plan-consultant`/`plan-reviewer`) if planning a multi-step implementation.")
     if ULW_EXEC_RE.search(cleaned):
         matched.append(f'- `ulw-execute`: Attach to native `swarm` / `run_workflow` + `Workspace="branch"|"share"`{_builtin_refs("ulw-execute")}, then layer `omo_ledger.py` Boulder tracking and `update_steps`.{hc_hint}')
     if ULW_RESEARCH_RE.search(cleaned):
-        matched.append(f'- `ulw-research`: Attach to built-in `research` + native `swarm` fan-out{_builtin_refs("ulw-research")}, then layer OmO `explore`/`librarian` + `web-reader` claim-graph verification.{hc_hint}')
+        matched.append(
+            f'- `ulw-research`: Attach to built-in `research` + native `swarm` fan-out{_builtin_refs("ulw-research")}, then layer OmO `explore`/`librarian` + `web-reader` claim-graph verification.{hc_hint}\n'
+            '  - Companion web skills: load `browser` (`~/.gemini/config/plugins/omo-bundle/skills/browser/SKILL.md`, `omo-bundle_bsk` `focused: false` + `bsk_assist`) and `web-reader` (`~/.gemini/config/plugins/omo-native/skills/web-reader/SKILL.md`) for web/signed-in lanes.'
+        )
     if HYPERPLAN_RE.search(cleaned):
         matched.append(f'- `hyperplan`: Attach cross-critique to native `swarm` board{_builtin_refs("hyperplan")} (or parallel `invoke_subagent`) + native Plan artifact, then hand off to `plan-consultant` (`Model="pro"`).{hc_hint}')
     if TEAMMODE_RE.search(cleaned):
@@ -146,14 +155,18 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
     return f"[omo-native router] Active session `{conv_id}`:\n" + "\n".join(matched)
 
 
-def extract_active_keywords(last_input: str) -> List[str]:
+def extract_active_keywords(last_input: str, cwd: Optional[str] = None) -> List[str]:
     """Return ordered unique uppercase OmO mode/skill keywords found in `last_input`."""
     if not last_input or not last_input.strip():
         return []
     cleaned = sanitize_prompt_for_triggers(last_input)
     bare_ulw_text = strip_compound_ulw(cleaned)
     found: List[str] = []
-    if ULW_RE.search(bare_ulw_text) and not omo_config.is_keyword_disabled("ultrawork"):
+    if (
+        ULW_RE.search(bare_ulw_text)
+        and not omo_config.is_keyword_disabled("ultrawork", cwd=cwd)
+        and not omo_config.is_hook_disabled("ultrawork", cwd=cwd)
+    ):
         found.append("ULTRAWORK" if re.search(rf"{BL}ultrawork{BR}", bare_ulw_text, re.IGNORECASE) else "ULW")
     for pat, label in (
         (MASS_ULW_RE, "MASS-ULW"), (ULW_LOOP_RE, "ULW-LOOP"), (ULW_PLAN_RE, "ULW-PLAN"),
@@ -197,7 +210,7 @@ def _has_running_goal_loop(conv_id: str, roots: List[str]) -> bool:
 
 def sync_active_keywords(conv_id: str, cwd: str, last_input: str, roots: List[str]) -> Optional[str]:
     """Persist active OmO keywords for statusline mode display and return inline banner if newly armed."""
-    kws = extract_active_keywords(last_input)
+    kws = extract_active_keywords(last_input, cwd=cwd)
     loop_state = _goal_loop_state(conv_id, roots)
     explicit_ulw = any(k in ("ULW", "ULTRAWORK", "ULW-LOOP") for k in kws)
     if loop_state == "stopped" and not explicit_ulw:

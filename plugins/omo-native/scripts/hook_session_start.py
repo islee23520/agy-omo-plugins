@@ -22,6 +22,7 @@ if SCRIPT_DIR not in sys.path:
 import hook_state  # noqa: E402
 import init_deep_advisor  # noqa: E402
 import omo_config  # noqa: E402
+import omo_config_audit  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
 import todo_resume  # noqa: E402
 
@@ -237,8 +238,12 @@ def main() -> None:
 
     messages: List[str] = []
     roots = resume.candidate_roots(payload)
+    first_root = roots[0] if roots else None
+    cfg_notice = omo_config_audit.format_startup_config_notice(cwd=first_root)
+    if cfg_notice:
+        messages.append(cfg_notice)
     if roots:
-        if not omo_config.is_hook_disabled("session-resume"):
+        if not omo_config.is_hook_disabled("session-resume", cwd=first_root):
             snapshot = resume.collect_resume_snapshot(roots, conv_id)
             resume_msg = resume.render_session_start_message(snapshot, conv_id)
             if resume_msg:
@@ -251,25 +256,25 @@ def main() -> None:
                     f"{prev_todos['count']} unfinished step(s) in `update_steps`:\n{items_txt}\n"
                     f"Run `agy-omo -r {prev_todos['convId']}` to resume that exact conversation, or continue those steps here if appropriate."
                 )
-        if not omo_config.is_hook_disabled("init-deep-advisor"):
+        if not omo_config.is_hook_disabled("init-deep-advisor", cwd=first_root):
             advisor_msg = init_deep_advisor.should_advise(roots)
             if advisor_msg:
                 messages.append(advisor_msg)
 
-    if not omo_config.is_hook_disabled("agent-matrix"):
+    if not omo_config.is_hook_disabled("agent-matrix", cwd=first_root):
         matrix_msg = _build_agent_matrix_message()
         if matrix_msg:
             messages.append(matrix_msg)
     covers_omo = False
-    if not omo_config.is_hook_disabled("tool-updates"):
+    if not omo_config.is_hook_disabled("tool-updates", cwd=first_root):
         updates_msg, covers_omo = _run_tool_updates_check()
         if updates_msg:
             messages.append(updates_msg)
-    if not omo_config.is_hook_disabled("plugin-auto-update"):
+    if not omo_config.is_hook_disabled("plugin-auto-update", cwd=first_root):
         plugin_msg = _run_plugin_self_update_check()
         if plugin_msg:
             messages.append(plugin_msg)
-    if not omo_config.is_hook_disabled("omo-update-check"):
+    if not omo_config.is_hook_disabled("omo-update-check", cwd=first_root):
         omo_msg = _run_omo_startup_check(skip_omo_upgrade_prompt=covers_omo)
         if omo_msg:
             messages.append(omo_msg)

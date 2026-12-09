@@ -108,6 +108,15 @@ CROSS_AGENT_RE: Final[re.Pattern[str]] = re.compile(
     rf"|{BL}(?:코덱스|클로드){BR})",
     re.IGNORECASE,
 )
+NATURAL_PLAN_INTENT_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\b(?:make|write|create|draw|draft|build)\s+(?:me\s+)?(?:a|an|the)?\s*(?:work|implementation|action)?\s*plan\b"
+    r"|\bplan\b[^.!?\n]{0,40}\bbefore\s+(?:you\s+)?(?:cod(?:e|ing)|implement|start|work)"
+    r"|\bbefore\s+(?:you\s+)?(?:cod(?:e|ing)|implement|start)\b[^.!?\n]{0,40}\bplan\b"
+    r"|\bplan\s+(?:it|this|that|the\s+work)\s+(?:out\s+)?first\b"
+    r"|계획(?:서)?(?:부터|을|를|\s)*\s*(?:먼저\s*)?(?:세워|세우|짜|작성해|수립해)"
+    r"|(?:먼저|우선)\s*계획(?:서)?(?:을|를)?\s*(?:세워|세우|짜|작성해|수립해))",
+    re.IGNORECASE,
+)
 
 SLASH_CMD_RE: Final[re.Pattern[str]] = re.compile(r"^\s*/(?:skill:)?([a-z][a-z0-9-]{1,40})(?:\s+(.*))?$", re.IGNORECASE)
 
@@ -153,8 +162,8 @@ SLASH_COMMAND_ROUTES: Final[dict[str, str]] = {
     "side-panel-diff": f"Complement native CLI `/diff` with a self-contained HTML diff viewer via `{py_cmd('palace_diff_render.py', '--mode diff --open')}` (uses `omo-native_visualize` lint/open).",
     "feedback": f"For local plugin diagnostics, run `{py_cmd('doctor.py')}` and inspect logs under `~/.gemini/antigravity-cli/log/` (native Antigravity `/feedback` panel remains unobstructed).",
     "bug": f"Run `{py_cmd('doctor.py')}` and collect reproducible surface logs under `~/.gemini/antigravity-cli/log/`.",
-    "sl": "Configure live statusline quota display (`mode` `bars`/`compact`/`detail`/`off`, `window` `weekly`/`all`/`5h`, `set <k=v>` including `bar_width`, `toggle` `gemini`/`3p`/`codex`/`claude`/`agents`/`cost`/`reset`/`omo`/`mem`/`ctx`/`tok`, and `sync --fleet`): if args were given, run `agy-omo statusline <args>` via `run_command`; otherwise offer an interactive `ask_question` picker and apply via `agy-omo statusline ...`.",
-    "quota-bar": "Configure live statusline quota bar layout (`mode`, `window` `weekly`/`all`/`5h`, `bar_width`, `set <k=v>`, toggles, and `sync --fleet`): run `agy-omo statusline <args>` if specified, or ask via `ask_question` and update `statusline-prefs.json` live via `agy-omo statusline`.",
+    "sl": "Configure live statusline quota display (`mode` `bars`/`compact`/`detail`/`off`, `window` `weekly`/`all`/`5h`, `refresh`, `set <k=v>` including `bar_width`, `toggle` `gemini`/`3p`/`codex`/`claude`/`other`/`copilot`/`gcli`/`cursor`/`opencode`/`amp`/`agents`/`cost`/`reset`/`omo`/`mem`/`ctx`/`tok`, and `sync --fleet`): if args were given, run `agy-omo statusline <args>` via `run_command`; otherwise offer an interactive `ask_question` picker and apply via `agy-omo statusline ...`.",
+    "quota-bar": "Configure live statusline quota bar layout (`mode`, `window` `weekly`/`all`/`5h`, `refresh`, `bar_width`, `set <k=v>`, toggles including `other`/`copilot`/`gcli`/`cursor`/`opencode`/`amp`, and `sync --fleet`): run `agy-omo statusline <args>` if specified, or ask via `ask_question` and update `statusline-prefs.json` live via `agy-omo statusline`.",
 }
 
 NATIVE_AGY_ENHANCEMENT_ROUTES: Final[dict[str, str]] = {

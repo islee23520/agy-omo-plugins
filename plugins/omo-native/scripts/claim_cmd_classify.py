@@ -19,6 +19,10 @@ NON_CHECK_CMDS: Final[frozenset[str]] = frozenset({
 })
 SHELL_CMDS: Final[frozenset[str]] = frozenset({"bash", "sh", "zsh"})
 PKG_RUNNERS: Final[frozenset[str]] = frozenset({"bun", "npm", "pnpm", "yarn", "make", "just", "task", "vp"})
+LOOKUP_CMDS: Final[frozenset[str]] = frozenset({"rg", "grep", "egrep", "cat", "head", "tail", "ls", "find", "fd", "sg", "ast-grep"})
+SSH_ARG_FLAGS: Final[frozenset[str]] = frozenset(list("BbcDEeFIiJLlmOoPpQRSWw"))
+HC_EXEC_ARG_FLAGS: Final[frozenset[str]] = frozenset({"--on", "-m", "--machine", "--cwd", "--timeout", "-t"})
+GH_CHECK_API_RE: Final[re.Pattern[str]] = re.compile(r"(?:check-runs|check-suites|/status(?:es)?\b)", re.IGNORECASE)
 
 
 def _strip_wrappers(tokens: List[str]) -> List[str]:
@@ -64,12 +68,42 @@ def _script_target_cat(name: str) -> Optional[str]:
     return None
 
 
+def _unwrap_ssh(args: List[str]) -> Optional[str]:
+    idx = 0
+    while idx < len(args) and strip_quotes(args[idx]).startswith("-"):
+        tok = strip_quotes(args[idx])
+        idx += 2 if (len(tok) == 2 and tok[1] in SSH_ARG_FLAGS) else 1
+    if idx >= len(args):
+        return None
+    rest = args[idx + 1 :]
+    if rest and strip_quotes(rest[0]) == "--":
+        rest = rest[1:]
+    return " ".join(strip_quotes(t) for t in rest) if rest else None
+
+
+def _unwrap_hc_exec(args: List[str]) -> Optional[str]:
+    if not args or strip_quotes(args[0]).lower() != "exec":
+        return None
+    idx = 1
+    while idx < len(args) and strip_quotes(args[idx]).startswith("-"):
+        tok = strip_quotes(args[idx]).lower()
+        idx += 2 if tok in HC_EXEC_ARG_FLAGS else 1
+    rest = args[idx:]
+    return " ".join(strip_quotes(t) for t in rest) if rest else None
+
+
 def _classify_segment(seg: List[str], depth: int = 0) -> List[str]:
     core = _strip_wrappers(seg)
     if not core:
         return []
     base = os.path.basename(strip_quotes(core[0])).lower()
     plain = [strip_quotes(t).lower() for t in core[1:]]
+    if base in ("ssh", "ssh.exe") and depth < 3:
+        inner = _unwrap_ssh(core[1:])
+        return classify_command(inner, _depth=depth + 1) if inner else []
+    if base in ("hc", "hc.exe") and depth < 3:
+        inner = _unwrap_hc_exec(core[1:])
+        return classify_command(inner, _depth=depth + 1) if inner else []
     if base in SHELL_CMDS:
         c_idx = next((i for i, t in enumerate(plain) if re.match(r"^-[a-z]*c$", t)), -1)
         if c_idx >= 0 and c_idx + 2 < len(core) and depth < 3:
@@ -87,7 +121,11 @@ def _classify_segment(seg: List[str], depth: int = 0) -> List[str]:
     sub = next((t for t in plain if not t.startswith("-")), "")
     if base in ("pytest", "vitest", "jest", "mocha", "unittest") or (base in ("playwright", "cargo", "go", "deno") and sub == "test"):
         return ["test"]
-    if base == "gh" and ((sub == "pr" and "checks" in plain) or (sub == "run" and any(x in plain for x in ("view", "watch")))):
+    if base in ("gh", "gh.exe") and (
+        (sub == "pr" and ("checks" in plain or ("view" in plain and any("statuscheckrollup" in t for t in plain))))
+        or (sub == "run" and any(x in plain for x in ("view", "watch")))
+        or (sub == "api" and any(GH_CHECK_API_RE.search(t) for t in plain))
+    ):
         return ["test"]
     if base == "tsc" and ("-b" in plain or "--build" in plain):
         return ["build"]
@@ -103,6 +141,17 @@ def _classify_segment(seg: List[str], depth: int = 0) -> List[str]:
         return ["lint"]
     if (base in ("build", "vite", "next") and (base == "build" or sub == "build")) or (base in ("cargo", "go") and sub == "build"):
         return ["build"]
+    if base == "vp":
+        if sub == "test":
+            return ["test"]
+        if sub == "check":
+            return ["typecheck", "lint"]
+        if sub == "lint":
+            return ["lint"]
+        if sub == "run":
+            pos = [t for t in plain if not t.startswith("-")]
+            cat = _script_target_cat(pos[1]) if len(pos) > 1 else None
+            return [cat] if cat else []
     if base in PKG_RUNNERS:
         pos = [t for t in plain if not t.startswith("-")]
         target = pos[1] if (pos and pos[0] == "run" and len(pos) > 1) else (pos[0] if pos else "")
@@ -111,6 +160,40 @@ def _classify_segment(seg: List[str], depth: int = 0) -> List[str]:
     if base in ("node", "deno", "tsx", "agy", "curl") or "/" in strip_quotes(core[0]):
         return ["run"]
     return []
+
+
+def is_lookup_command(cmd: str, _depth: int = 0) -> bool:
+    """Return True when `cmd` runs a codebase inspection/lookup command (`rg`, `grep`, `git grep`/`show`, etc.)."""
+    if not cmd or not cmd.strip() or _depth > 3:
+        return False
+    for seg in split_shell_segments(cmd):
+        core = _strip_wrappers(seg)
+        if not core:
+            continue
+        base = os.path.basename(strip_quotes(core[0])).lower()
+        if base in ("ssh", "ssh.exe") and _depth < 3:
+            inner = _unwrap_ssh(core[1:])
+            if inner and is_lookup_command(inner, _depth=_depth + 1):
+                return True
+            continue
+        if base in ("hc", "hc.exe") and _depth < 3:
+            inner = _unwrap_hc_exec(core[1:])
+            if inner and is_lookup_command(inner, _depth=_depth + 1):
+                return True
+            continue
+        if base in SHELL_CMDS and _depth < 3:
+            plain = [strip_quotes(t).lower() for t in core[1:]]
+            c_idx = next((i for i, t in enumerate(plain) if re.match(r"^-[a-z]*c$", t)), -1)
+            if c_idx >= 0 and c_idx + 2 < len(core) and is_lookup_command(strip_quotes(core[c_idx + 2]), _depth=_depth + 1):
+                return True
+            continue
+        if base in LOOKUP_CMDS:
+            return True
+        if base in ("git", "git.exe"):
+            plain = [strip_quotes(t).lower() for t in core[1:] if not strip_quotes(t).startswith("-")]
+            if plain and plain[0] in ("grep", "show", "ls-files"):
+                return True
+    return False
 
 
 def classify_command(cmd: str, _depth: int = 0) -> List[str]:

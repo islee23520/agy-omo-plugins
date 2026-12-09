@@ -26,15 +26,15 @@ def evaluate_pre_tool(raw_stdin: str) -> surface_guards.GuardDecision:
     inp = surface_guards.payload_to_tool_input(payload)
     if inp.tool_name in ("run_command", "shell_exec", "mcp_omo-native_relay_relay_shell", "mcp_omo-native_relay_relay_fanout"):
         cmd = inp.args.get("CommandLine") or inp.args.get("command") or ""
-        verdict = surface_guards.check_shell_command_policy(cmd)
+        verdict = surface_guards.check_shell_command_policy(cmd, cwd=inp.cwd)
         if verdict:
             return verdict
     elif inp.tool_name == "call_mcp_tool" and (inp.args.get("ServerName") or "").strip() == "omo-native_relay" and (inp.args.get("ToolName") or "").strip() in ("relay_shell", "relay_fanout"):
-        verdict = surface_guards.check_shell_command_policy(inp.args.get("mcp_command") or "")
+        verdict = surface_guards.check_shell_command_policy(inp.args.get("mcp_command") or "", cwd=inp.cwd)
         if verdict:
             return verdict
     elif inp.tool_name in ("write_file", "write_to_file"):
-        if not omo_config.is_hook_disabled("write-existing-file-guard"):
+        if not omo_config.is_hook_disabled("write-existing-file-guard", cwd=inp.cwd):
             verdict = surface_guards.check_write_existing_file(inp)
             if verdict:
                 return verdict

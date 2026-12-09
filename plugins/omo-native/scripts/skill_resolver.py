@@ -8,6 +8,8 @@ import re
 from typing import Dict, Final, List, NamedTuple, Optional, Tuple
 
 import native_substrate
+import omo_config
+import omo_config_audit
 from prompt_router import ROUTED_SLASH_NAMES, sanitize_prompt_for_triggers
 
 HOME: Final[str] = os.path.expanduser("~")
@@ -218,10 +220,17 @@ def resolve_skill_mounts(req: MountRequest) -> Tuple[Optional[str], Dict[str, st
     need_compat_header = False
     budget_left = TURN_INLINE_BUDGET_BYTES
     processed = 0
+    first_root = req.roots[0] if req.roots else None
 
     for ns, name in tokens:
         if processed >= MAX_SKILLS_PER_TURN:
             break
+        if omo_config.is_skill_disabled(name, cwd=first_root):
+            blocks.append(
+                f"[omo-native skill-disabled] `/{name}` is unavailable: the `{name}` skill is disabled by `disabled_skills` / `enabled_skills` in `omo.jsonc`."
+            )
+            processed += 1
+            continue
         redirect = _policy_redirect(name, req.roots)
         if redirect is not None:
             notice, fallback_match = redirect
@@ -252,6 +261,10 @@ def resolve_skill_mounts(req: MountRequest) -> Tuple[Optional[str], Dict[str, st
         rendered, spent = _render_skill_block(match, budget_left)
         budget_left -= spent
         blocks.append(rendered)
+        if match.name in ("git", "git-master"):
+            gm_dir = omo_config_audit.format_git_master_directives(cwd=first_root)
+            if gm_dir:
+                blocks.append(gm_dir)
         if match.tier == "omo-bundle" and match.name != "browser":
             need_compat_header = True
         processed += 1

@@ -57,6 +57,9 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/hook_stop.py",
     "plugins/omo-native/scripts/todo_resume.py",
     "plugins/omo-native/scripts/init_deep_advisor.py",
+    "plugins/omo-native/scripts/init_deep_drift.py",
+    "plugins/omo-native/scripts/omo_comment_checker.py",
+    "plugins/omo-native/scripts/omo_config_audit.py",
     "plugins/omo-native/scripts/native_substrate.py",
     "plugins/omo-native/scripts/hook_session_start.py",
     "plugins/omo-native/scripts/prompt_router_data.py",
@@ -89,6 +92,10 @@ V240_PYTHON_FILES = (
     "statusline/statusline_agents.py",
     "statusline/statusline_prefs.py",
     "statusline/statusline_ctl.py",
+    "statusline/statusline_quota_cache.py",
+    "statusline/statusline_quota_probes.py",
+    "statusline/statusline_other_agents.py",
+    "statusline/claude_statusline_bridge.py",
     "install.py",
     "plugins/omo-native/skills/get-unpublished-changes/scripts/unpublished_changes.py",
     "plugins/omo-bundle/scripts/omo_memory_ops.py",
@@ -105,7 +112,8 @@ V240_PYTHON_FILES = (
 def _all_plugin_scripts() -> list[Path]:
     return sorted(
         list((REPO_ROOT / "plugins").rglob("*.py"))
-        + [REPO_ROOT / "install.py", REPO_ROOT / "statusline" / "statusline.py", REPO_ROOT / "statusline" / "statusline_omo.py", REPO_ROOT / "statusline" / "statusline_agents.py", REPO_ROOT / "statusline" / "statusline_prefs.py", REPO_ROOT / "statusline" / "statusline_ctl.py"]
+        + [REPO_ROOT / "install.py"]
+        + list((REPO_ROOT / "statusline").glob("*.py"))
     )
 
 

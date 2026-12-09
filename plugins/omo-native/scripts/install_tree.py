@@ -7,6 +7,8 @@ import os
 import shutil
 import subprocess
 import sys
+import time
+import uuid
 from typing import Dict, Final, List, Optional, Set, Tuple
 
 STALE_AGENT_FILES: Final[Tuple[str, ...]] = ("omo-orchestrator.md", "omo.md")
@@ -22,6 +24,101 @@ STALE_SKILL_NAMES: Final[Tuple[str, ...]] = (
     "visualize",
     "x-search",
 )
+
+STATUSLINE_HELPER_FILES: Final[Tuple[str, ...]] = (
+    "statusline_prefs.py",
+    "statusline_quota_cache.py",
+    "statusline_quota_probes.py",
+    "statusline_other_agents.py",
+    "statusline_agents.py",
+    "statusline_omo.py",
+    "statusline_ctl.py",
+    "claude_statusline_bridge.py",
+)
+
+
+def claude_statusline_config_for_os(os_kind: str) -> Dict[str, str]:
+    """Return official Claude Code `statusLine` config pointing to our cross-platform bridge."""
+    cmd = (
+        r"python -X utf8 -I %USERPROFILE%\.gemini\antigravity-cli\claude_statusline_bridge.py"
+        if os_kind == "windows"
+        else "~/.gemini/antigravity-cli/claude_statusline_bridge.py"
+    )
+    return {"type": "command", "command": cmd}
+
+
+def merge_claude_statusline_settings(
+    obj: Dict[str, object], os_kind: str  # noqa: OBJECT_OK
+) -> Tuple[Dict[str, object], Optional[str]]:  # noqa: OBJECT_OK
+    """Merge official Claude Code `statusLine` bridge config, returning any prior user command to chain."""
+    prev_cmd: Optional[str] = None
+    existing = obj.get("statusLine")
+    new_cfg: Dict[str, object] = dict(claude_statusline_config_for_os(os_kind))  # noqa: OBJECT_OK
+    if isinstance(existing, dict):
+        old_cmd = str(existing.get("command") or "").strip()
+        if old_cmd and "claude_statusline_bridge.py" not in old_cmd:
+            prev_cmd = old_cmd
+        for opt in ("padding", "refreshInterval"):
+            if opt in existing:
+                new_cfg[opt] = existing[opt]
+    obj["statusLine"] = new_cfg
+    return obj, prev_cmd
+
+
+def wire_local_claude_statusline(home: str, agy_cli_dir: str, is_win: bool) -> bool:
+    """Wire `~/.claude/settings.json` `statusLine` locally while preserving any existing user command."""
+    try:
+        if os.path.commonpath([os.path.abspath(home), os.path.abspath(agy_cli_dir)]) != os.path.abspath(home):
+            return False
+    except ValueError:
+        return False
+    settings_path = os.path.join(home, ".claude", "settings.json")
+    obj: Dict[str, object] = {}  # noqa: OBJECT_OK
+    if os.path.isfile(settings_path):
+        try:
+            with open(settings_path, encoding="utf-8-sig") as f:
+                raw = f.read().strip()
+            if raw:
+                loaded = json.loads(raw)
+                if not isinstance(loaded, dict):
+                    return False
+                obj = loaded
+        except (OSError, ValueError):
+            return False
+    updated, prev_cmd = merge_claude_statusline_settings(obj, "windows" if is_win else "unix")
+    if prev_cmd:
+        chain_path = os.path.join(agy_cli_dir, "claude-statusline-chain.json")
+        os.makedirs(os.path.dirname(chain_path), exist_ok=True)
+        with open(chain_path, "w", encoding="utf-8") as cf:
+            json.dump({"command": prev_cmd}, cf, indent=2, ensure_ascii=False)
+            cf.write("\n")
+    os.makedirs(os.path.dirname(settings_path), exist_ok=True)
+    with open(settings_path, "w", encoding="utf-8") as sf:
+        json.dump(updated, sf, indent=2, ensure_ascii=False)
+        sf.write("\n")
+    return True
+
+
+def atomic_copy2(src: str, dst: str) -> None:
+    """Copy `src` to `dst` via a sibling temp file and atomic `os.replace` (with Windows lock retry)."""
+    tmp = f"{dst}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
+    try:
+        shutil.copy2(src, tmp)
+        for attempt in range(6):
+            try:
+                os.replace(tmp, dst)
+                return
+            except PermissionError:
+                if os.name != "nt" or attempt == 5:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+    except OSError:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError as exc:
+                sys.stderr.write(f"warning: failed to remove temp copy {tmp}: {exc}\n")
+        raise
 
 
 def prune_orphans(src_dir: str, dst_dir: str, pname: str) -> None:
