@@ -259,7 +259,7 @@ def render_agent_chips(
         elif cld_ok:
             chips.append(_format_claude_chip(cld_home, now, window, bar_width=bar_width, show_reset=show_reset))
 
-    if prefs is not None and bool(prefs.get("show_other_agents", False)):
+    if prefs is None or bool(prefs.get("show_other_agents", True)):
         chips.extend(statusline_other_agents.render_other_agent_chips(window=window, prefs=prefs))
 
     return [statusline_prefs.strip_ansi(c) for c in chips] if statusline_prefs.no_color() else chips

@@ -280,12 +280,7 @@ def test_other_installed_official_agents_detection_toggles_and_cache(
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.delenv("AMP_API_KEY", raising=False)
 
-    # Default keeps extra agents hidden; opt-in via `toggle other` reveals installed configured/setup agents
-    hidden = statusline.render({"terminal_width": 120, "quota": {}})
-    for name in ("copilot", "gcli", "cursor", "amp", "opencode"):
-        assert name not in hidden
-
-    assert statusline_ctl.run_cli(["toggle", "other"]) == 0
+    # Default shows all installed official agents; setting `other_agents=off` hides them cleanly
     rendered = statusline.render({"terminal_width": 120, "quota": {}})
     assert "copilot 7d 2s" in rendered
     assert "gcli 7d 45k" in rendered
@@ -307,7 +302,6 @@ def test_other_installed_official_agents_detection_toggles_and_cache(
 
     # Zero clipping even on narrow width when all agents enabled
     assert statusline_ctl.run_cli(["reset"]) == 0
-    assert statusline_ctl.run_cli(["set", "other_agents=on"]) == 0
     for width in (48, 80, 120):
         avail = max(32, width - 2)
         out = statusline.render({"terminal_width": width, "quota": {}})
