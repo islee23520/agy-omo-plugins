@@ -152,7 +152,10 @@ def test_pi_style_multiline_statusline_omo_indicators_and_cap(
     omo = repo / ".omo"
     (omo / "plans").mkdir(parents=True)
     (omo / "plans" / "work.md").write_text("- [x] Done\n- [ ] Pending A\n- [ ] Pending B\n", encoding="utf-8")
-    (omo / "boulder.json").write_text(json.dumps({"active_plan": ".omo/plans/work.md", "plan_name": "work", "status": "active"}), encoding="utf-8")
+    (omo / "boulder.json").write_text(
+        json.dumps({"active_plan": ".omo/plans/work.md", "plan_name": "seoul-charakuru-high-priority", "session_ids": ["agy:conv-pi"], "status": "active"}),
+        encoding="utf-8",
+    )
     (omo / "ulw-loop" / "conv-pi").mkdir(parents=True)
     (omo / "ulw-loop" / "conv-pi" / "goals.json").write_text(
         json.dumps({"driverStatus": "active", "goals": [{"id": "G001", "status": "in_progress", "title": "Ship OMO UI"}, {"id": "G002", "status": "pending", "title": "Deploy"}]}),
@@ -160,24 +163,55 @@ def test_pi_style_multiline_statusline_omo_indicators_and_cap(
     )
     (omo / "dags" / "runs").mkdir(parents=True)
     (omo / "dags" / "runs" / "build.json").write_text(
-        json.dumps({"key": "build", "nodes": {"n1": {"status": "completed"}, "n2": {"status": "running"}}}),
+        json.dumps({
+            "key": "build",
+            "name": "build",
+            "nodes": {
+                "n1": {"status": "completed", "route": "explore", "wave": 1, "started_at": "2026-12-09T09:00:00Z", "completed_at": "2026-12-09T09:00:12Z"},
+                "n2": {"status": "running", "route": "deep-worker", "wave": 2, "started_at": "2026-12-09T09:00:13Z"},
+                "n3": {"status": "pending", "route": "qa-executor", "wave": 2},
+            },
+        }),
         encoding="utf-8",
     )
 
     cid = "conv-pi"
     ck = hashlib.sha256(cid.encode("utf-8")).hexdigest()[:24]
     (surf / ck).mkdir()
+    (surf / ck / "active_keyword.json").write_text(json.dumps({"keywords": "ULTRAWORK", "ts": time.time()}), encoding="utf-8")
     (surf / ck / "active_todos.json").write_text(
         json.dumps({"incomplete_json": json.dumps([{"title": "Implement renderer", "status": "in_progress"}]), "incomplete_count": 1, "total": 2, "ts": time.time()}),
         encoding="utf-8",
     )
     (surf / ck / "resume_state.json").write_text(json.dumps({"memStepsSinceReflection": 4}), encoding="utf-8")
     (surf / "_hc_lanes.json").write_text(
-        json.dumps({"lanes": {"t1": {"lane_id": "t1", "template": "codex-sol", "machine": "local", "status": "running", "started_at": time.time() - 12, "ts": time.time()}}}),
+        json.dumps({"lanes": {
+            "t1": {"lane_id": "t1", "template": "codex-sol", "machine": "local", "status": "running", "started_at": time.time() - 12, "ts": time.time()},
+            "t2": {"lane_id": "t2", "template": "claude-worker", "machine": "local", "status": "running", "started_at": time.time() - 5, "ts": time.time()},
+        }}),
+        encoding="utf-8",
+    )
+    (surf / "_active_workflows.json").write_text(
+        json.dumps({"workflows": {cid: {"conv_id": cid, "name": "Nightly Audit", "phases": ["Discover", "Verify"], "status": "running", "started_at": time.time() - 4, "ts": time.time()}}}),
         encoding="utf-8",
     )
 
-    # MemFS git repo + Kibitzer ledger matching repo
+    # Isolated agent readiness + Codex rate_limits + Claude 5h logs
+    rpath = tmp_path / "readiness.json"
+    rpath.write_text(json.dumps({"harnesses": {"codex": {"usable": True}, "claude": {"usable": True}}, "cooldowns": {}}), encoding="utf-8")
+    cdx_home = tmp_path / "codex_home"
+    cdx_sess = cdx_home / "sessions" / "2026" / "12" / "09"
+    cdx_sess.mkdir(parents=True)
+    (cdx_sess / "rollout-1.jsonl").write_text(
+        json.dumps({"payload": {"rate_limits": {"primary": {"used_percent": 10.0, "window_minutes": 10080, "resets_at": time.time() + 7200}}}}) + "\n",
+        encoding="utf-8",
+    )
+    cld_home = tmp_path / "claude_home"
+    (cld_home / "projects" / "demo").mkdir(parents=True)
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(rpath))
+    monkeypatch.setenv("OMO_CODEX_HOME", str(cdx_home))
+    monkeypatch.setenv("OMO_CLAUDE_HOME", str(cld_home))
+
     sys.path.insert(0, str(REPO_ROOT / "plugins" / "omo-bundle" / "scripts"))
     import omo_memory_core  # noqa: PLC0415
 
@@ -203,21 +237,43 @@ def test_pi_style_multiline_statusline_omo_indicators_and_cap(
     rendered = statusline.render(payload)
     lines = rendered.splitlines()
     assert len(lines) >= 7
-    assert "⚡ ultraworking" in lines[1] and "G001 0/2" in lines[1]
-    assert "🪨 work 1/3" in lines[1] and "☑ 1/2" in lines[1]
-    assert "sub:3/4" in lines[1] and "hc:1" in lines[1] and "dag:1" in lines[1] and "bg:2" in lines[1]
-    assert "(+4)" in lines[1] and "kibitz:1" in lines[1]
-    assert "+2 more" in lines[-1]
+    assert "ULTRAWORK" in lines[0] and "codex 7d 90%" in lines[0] and "claude ready" in lines[0]
+    assert "ultraworking" not in rendered
+    assert "🪨" not in rendered and "📋" not in rendered and "☑" not in rendered
+    assert "⚡ G001 0/2" in lines[1] and "plan:seoul-charakuru-hig… 1/3" in lines[1]
+    assert "todo 1/2" in lines[1] and "sub 3" in lines[1] and "sub:3/4" not in lines[1]
+    assert "hc 2" in lines[1] and "dag 1" in lines[1] and "wf 1" in lines[1] and "bg 2" in lines[1]
+    assert "(+4)" not in lines[1] and "kibitz:1" in lines[1]
+    assert "▶ build running wave 2/2 · 1/3 done, 1 running" in rendered
+    assert "  ▶ n2 · deep-worker" in rendered
+    assert "  ◌ n3 · qa-executor · waiting" in rendered
+    assert "completed" not in rendered and "+6 more" in lines[-1]
 
-    # Isolated `-I` CLI execution imports statusline_omo from script directory cleanly
-    payload_cli = dict(payload, subagents=payload["subagents"][:2])
+    # When claude logs 120k tokens & reflection >= 15, subagents=0 running: show claude 5h 120k & (+18)
+    (surf / ck / "resume_state.json").write_text(json.dumps({"memStepsSinceReflection": 18}), encoding="utf-8")
+    (cld_home / "projects" / "demo" / "s.jsonl").write_text(
+        json.dumps({"message": {"usage": {"input_tokens": 100000, "output_tokens": 20000}}}) + "\n", encoding="utf-8"
+    )
+    idle_subs = dict(payload, subagents=[{"name": "explore-4", "role": "Check lint", "status": "completed"}])
+    idle_rendered = statusline.render(idle_subs)
+    assert "claude 5h 120k" in idle_rendered
+    assert "sub " not in idle_rendered and "(+18)" in idle_rendered
+    assert "▶ Nightly Audit running · Discover → Verify" in idle_rendered
+
+    # Active cooldown replaces quota with cd <dur>
+    rpath.write_text(json.dumps({"harnesses": {"codex": {"usable": True}}, "cooldowns": {"claude": {"until": time.time() + 600}}}), encoding="utf-8")
+    assert "claude cd 10m" in statusline.render(idle_subs)
+
+    # Another session does NOT inherit conv-pi's loop, bound boulder, workflow, or active todos
+    other = dict(payload, conversation_id="conv-other", subagents=[], task_count=0)
+    other_rendered = statusline.render(other)
+    assert "G001" not in other_rendered and "seoul-charakuru" not in other_rendered and "todo " not in other_rendered and "wf " not in other_rendered
+
     res = subprocess.run(
         [sys.executable, "-X", "utf8", "-I", str(STATUSLINE_DIR / "statusline.py")],
-        input=json.dumps(payload_cli),
-        env={**dict(__import__("os").environ), "OMO_SURFACE_BASE": str(surf), "OMO_MEMORY_HOME": str(mem_home), "NO_COLOR": "1"},
-        capture_output=True,
-        text=True,
-        timeout=10,
+        input=json.dumps(dict(payload, subagents=[])),
+        env={**dict(__import__("os").environ), "OMO_SURFACE_BASE": str(surf), "OMO_MEMORY_HOME": str(mem_home), "NO_COLOR": "1", "OMO_AGENT_READINESS_PATH": str(rpath), "OMO_CODEX_HOME": str(cdx_home), "OMO_CLAUDE_HOME": str(cld_home)},
+        capture_output=True, text=True, timeout=10,
     )
     assert res.returncode == 0
-    assert "ultraworking" in res.stdout and "dag:build 1/2" in res.stdout and "Implement renderer" in res.stdout
+    assert "⚡ G001 0/2" in res.stdout and "▶ build running" in res.stdout and "Nightly Audit" in res.stdout and "codex 7d 90%" in res.stdout

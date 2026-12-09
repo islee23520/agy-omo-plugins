@@ -95,4 +95,46 @@ def test_gitignored_omo_recognized_from_subdir_and_worktree(
     # Statusline renders gitignored .omo/ progress from subdir and worktree
     for probe in (subdir, wt):
         rendered = statusline.render({"terminal_width": 120, "cwd": str(probe), "context_window": {}})
-        assert "🪨 feat 1/2" in rendered and "dag:r1 0/1" in rendered
+        assert "plan:feat 1/2" in rendered and "▶ r1 running 0/1 done" in rendered
+
+
+def test_dag_live_running_state_and_run_workflow_tracking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import dag_store  # noqa: PLC0415
+    import hook_post_tool  # noqa: PLC0415
+    import hook_pre_tool  # noqa: PLC0415
+    import hook_state  # noqa: PLC0415
+
+    surf = tmp_path / "wf-surface"
+    monkeypatch.setattr(hook_state, "SURFACE_BASE", str(surf))
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "empty-mem"))
+
+    repo = tmp_path / "dag-repo"
+    (repo / ".git").mkdir(parents=True)
+    cache = dag_store.DagCache("live-dag", cwd=str(repo), name="Live Graph")
+    cache.declare_nodes({"step1": {"route": "explore", "wave": 1}, "step2": {"route": "deep-worker", "wave": 2}})
+    cache.mark_running("step1", route="explore", model="flash_lite", wave=1)
+    assert cache.summary()["counts"]["running"] == 1
+    cache.set("step1", "fp1", "ok", status="completed", route="explore", model="flash_lite", wave=1)
+    node1 = cache.summary()["nodes"]["step1"]
+    assert node1["started_at"] and node1["completed_at"] and node1["wave"] == 1
+
+    # PreToolUse(run_workflow) populates _active_workflows.json -> visible in statusline -> PostToolUse clears it
+    hook_pre_tool.evaluate_pre_tool(json.dumps({
+        "conversationId": "conv-wf",
+        "cwd": str(repo),
+        "toolCall": {"name": "run_workflow", "args": {"Description": "Audit Pipeline", "Script": 'phase("Map")\nphase("Verify")\n'}},
+    }))
+    rendered = statusline.render({"terminal_width": 120, "cwd": str(repo), "conversation_id": "conv-wf", "context_window": {}})
+    assert "wf 1" in rendered and "▶ Audit Pipeline running · Map → Verify" in rendered
+
+    hook_post_tool.handle_post_tool(json.dumps({
+        "conversationId": "conv-wf",
+        "cwd": str(repo),
+        "toolCall": {"name": "run_workflow", "args": {"Description": "Audit Pipeline"}},
+    }))
+    after = statusline.render({"terminal_width": 120, "cwd": str(repo), "conversation_id": "conv-wf", "context_window": {}})
+    assert "Audit Pipeline" not in after

@@ -15,6 +15,7 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
+import statusline_agents  # noqa: E402
 import statusline_omo  # noqa: E402
 
 ESC = "\u001b["
@@ -92,12 +93,7 @@ def pct_rem_color(p: Number) -> str:
 
 def bucket_label(k: str) -> str:
     """Map quota bucket keys to short display labels."""
-    return {
-        "gemini-5h": "G5h",
-        "gemini-weekly": "G7d",
-        "3p-5h": "3P5h",
-        "3p-weekly": "3P7d",
-    }.get(k, k)
+    return {"gemini-5h": "G5h", "gemini-weekly": "G7d", "3p-5h": "3P5h", "3p-weekly": "3P7d"}.get(k, k)
 
 
 def _as_num(v: Union[Scalar, List[Scalar], Dict[str, Scalar], BucketMap]) -> Optional[Number]:
@@ -260,10 +256,14 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
 
     kws = _load_active_keywords(data, max_items=1 if eff_width < 95 else 2)
     kw_part: Optional[str] = rainbow_text("✦ " + "·".join(kws)) if kws else None
+    agent_usage = statusline_agents.render_agent_usage(eff_width)
+    agent_l1 = agent_usage if (agent_usage and eff_width >= 105) else None
+    agent_l2 = agent_usage if (agent_usage and eff_width < 105) else None
 
-    parts = [p for p in (kw_part, ctx_part, tok_part, quota_part, cost_part) if p is not None]
+    parts = [p for p in (kw_part, ctx_part, tok_part, quota_part, agent_l1, cost_part) if p is not None]
     head = f" {DIM}│{RESET} ".join(parts)
-    extra = statusline_omo.render_omo_lines(data, eff_width)
+    has_ulw_kw = any(k in ("ULW", "ULTRAWORK", "ULW-LOOP") for k in kws)
+    extra = statusline_omo.render_omo_lines(data, eff_width, has_ulw_kw=has_ulw_kw, agent_usage=agent_l2)
     return "\n".join([head, *extra]) if extra else head
 
 
@@ -276,19 +276,10 @@ def main() -> int:
 
     try:
         payload = sys.stdin.read()
-    except OSError:
-        return 0
-    if not payload.strip():
-        return 0
-    try:
-        data = json.loads(payload)
-    except (json.JSONDecodeError, ValueError):
-        return 0
-
-    out = render(data)
-    try:
-        sys.stdout.write(out + "\n")
-    except BrokenPipeError:
+        data = json.loads(payload) if payload.strip() else None
+        if data is not None:
+            sys.stdout.write(render(data) + "\n")
+    except (OSError, json.JSONDecodeError, ValueError, BrokenPipeError):
         return 0
     return 0
 

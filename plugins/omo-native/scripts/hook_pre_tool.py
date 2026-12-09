@@ -38,6 +38,8 @@ def evaluate_pre_tool(raw_stdin: str) -> surface_guards.GuardDecision:
             verdict = surface_guards.check_write_existing_file(inp)
             if verdict:
                 return verdict
+    elif inp.tool_name == "run_workflow":
+        surface_guards.track_workflow_start(inp)
     return {"decision": "allow"}
 
 

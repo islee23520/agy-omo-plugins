@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from typing import Dict, Final, List, Optional, Set, Tuple, Union
 
 PLAN_CHECKED_RE: Final[re.Pattern[str]] = re.compile(r"^\s*[-*]\s+\[[xX]\]\s+", re.MULTILINE)
@@ -180,62 +181,90 @@ def _scan_loops(omo_dir: str) -> List[Dict[str, Union[str, int, bool]]]:
     return out
 
 
+def _read_head(path: str, limit: int = 16384) -> str:
+    if not path or not os.path.isfile(path):
+        return ""
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            return f.read(limit)
+    except OSError:
+        return ""
+
+
 def scan_omo_workspace(cwd: Optional[str] = None) -> ScanResult:
     """Scan `<root>/.omo/` directly (unaffected by `.gitignore`) and summarize all artifacts."""
     root = resolve_omo_root(cwd)
     omo_dir = os.path.join(root, ".omo")
-    exists = os.path.isdir(omo_dir)
     bp = os.path.join(omo_dir, "boulder.json")
     bdoc = _read_json(bp) if os.path.isfile(bp) else None
     works_n = len(bdoc["works"]) if (bdoc and isinstance(bdoc.get("works"), dict) and bdoc["works"]) else (1 if bdoc else 0)
 
-    plans: List[Dict[str, Union[str, int, bool]]] = []
-    pdir = os.path.join(omo_dir, "plans")
-    if os.path.isdir(pdir):
-        for fname in sorted(n for n in os.listdir(pdir) if n.endswith(".md")):
-            fpath = os.path.join(pdir, fname)
-            chk, unchk, tot = count_plan_checkboxes(fpath)
-            plans.append({"file": fname, "path": fpath, "checked": chk, "unchecked": unchk, "total": tot})
-
-    drafts: List[Dict[str, Union[str, int, bool]]] = []
-    ddir = os.path.join(omo_dir, "drafts")
-    if os.path.isdir(ddir):
-        for fname in sorted(n for n in os.listdir(ddir) if n.endswith(".md")):
-            try:
-                with open(os.path.join(ddir, fname), "r", encoding="utf-8", errors="ignore") as f:
-                    head = f.read(4096)
-            except OSError:
-                head = ""
-            drafts.append({"file": fname, "awaitingApproval": "status: awaiting-approval" in head})
-
-    notepads: List[str] = []
-    ndir = os.path.join(omo_dir, "notepads")
-    if os.path.isdir(ndir):
-        for rdir, _, files in sorted(os.walk(ndir)):
-            notepads.extend(os.path.relpath(os.path.join(rdir, f), omo_dir).replace("\\", "/") for f in sorted(files) if f.endswith(".md"))
-
+    pdir, ddir, ndir = os.path.join(omo_dir, "plans"), os.path.join(omo_dir, "drafts"), os.path.join(omo_dir, "notepads")
+    plans = [
+        {"file": fn, "path": os.path.join(pdir, fn), "checked": c, "unchecked": u, "total": t}
+        for fn in (sorted(n for n in os.listdir(pdir) if n.endswith(".md")) if os.path.isdir(pdir) else [])
+        for c, u, t in (count_plan_checkboxes(os.path.join(pdir, fn)),)
+    ]
+    drafts = [
+        {"file": fn, "awaitingApproval": "status: awaiting-approval" in _read_head(os.path.join(ddir, fn), 4096)}
+        for fn in (sorted(n for n in os.listdir(ddir) if n.endswith(".md")) if os.path.isdir(ddir) else [])
+    ]
+    notepads = [
+        os.path.relpath(os.path.join(rdir, f), omo_dir).replace("\\", "/")
+        for rdir, _, files in (sorted(os.walk(ndir)) if os.path.isdir(ndir) else ())
+        for f in sorted(files) if f.endswith(".md")
+    ]
     ev_dir = os.path.join(omo_dir, "evidence")
-    ev_count = sum(len(fs) for _, _, fs in os.walk(ev_dir)) if os.path.isdir(ev_dir) else 0
-    ex_lp = os.path.join(omo_dir, "ulw-execute", "ledger.jsonl")
-    ex_cnt = 0
-    if os.path.isfile(ex_lp):
-        try:
-            with open(ex_lp, "r", encoding="utf-8", errors="ignore") as f:
-                ex_cnt = sum(1 for ln in f if ln.strip())
-        except OSError:
-            ex_cnt = 0
-
+    ex_raw = _read_head(os.path.join(omo_dir, "ulw-execute", "ledger.jsonl"), 1048576)
     return {
-        "root": root,
-        "omoDir": omo_dir,
-        "exists": exists,
-        "gitignored": is_omo_gitignored(root),
+        "root": root, "omoDir": omo_dir, "exists": os.path.isdir(omo_dir), "gitignored": is_omo_gitignored(root),
         "boulder": {"exists": bool(bdoc), "path": bp, "works_count": works_n},
-        "plans": plans,
-        "ulwLoops": _scan_loops(omo_dir),
-        "dags": _scan_dags(omo_dir),
-        "drafts": drafts,
-        "notepads": notepads,
-        "evidenceCount": ev_count,
-        "executeLedgerEntries": ex_cnt,
+        "plans": plans, "ulwLoops": _scan_loops(omo_dir), "dags": _scan_dags(omo_dir),
+        "drafts": drafts, "notepads": notepads,
+        "evidenceCount": sum(len(fs) for _, _, fs in os.walk(ev_dir)) if os.path.isdir(ev_dir) else 0,
+        "executeLedgerEntries": sum(1 for ln in ex_raw.splitlines() if ln.strip()),
     }
+
+
+def track_workflow_start_from_args(surface_base: str, conv_id: str, args: Dict[str, str]) -> None:
+    """Parse `run_workflow` PreToolUse args and record active workflow phases cleanly."""
+    desc, sp = (args.get("Description") or "").strip(), (args.get("ScriptPath") or "").strip()
+    src = args.get("Script") or _read_head(sp, 16384)
+    phases = [m.strip()[:28] for m in re.findall(r"""\bphase\(\s*['"]([^'"]+)['"]""", src)]
+    update_workflow_state(surface_base, conv_id, desc or (os.path.basename(sp) if sp else "workflow"), phases=phases, status="running")
+
+
+def update_workflow_state(
+    surface_base: str, conv_id: str, name: str, phases: Optional[List[str]] = None, status: str = "running"
+) -> None:
+    """Record or clear an active native `run_workflow` run in `_active_workflows.json`."""
+    if not conv_id:
+        return
+    path = os.path.join(surface_base, "_active_workflows.json")
+    now = time.time()
+    doc = _read_json(path) or {}
+    raw_wfs = doc.get("workflows")
+    wfs: Dict[str, Dict[str, Union[str, float, List[str]]]] = (
+        {k: v for k, v in raw_wfs.items() if isinstance(v, dict) and (now - float(v.get("ts") or 0.0)) < 1800}
+        if isinstance(raw_wfs, dict)
+        else {}
+    )
+    if status in ("completed", "failed", "removed"):
+        wfs.pop(conv_id, None)
+    else:
+        wfs[conv_id] = {
+            "conv_id": conv_id,
+            "name": (name or "workflow")[:48],
+            "phases": [str(p)[:28] for p in (phases or [])[:6]],
+            "status": "running",
+            "started_at": now,
+            "ts": now,
+        }
+    try:
+        os.makedirs(surface_base, mode=0o700, exist_ok=True)
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"workflows": wfs}, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except OSError as exc:
+        sys.stderr.write(f"omo_workspace_scan workflow state skipped: {exc}\n")

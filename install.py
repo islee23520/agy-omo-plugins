@@ -148,11 +148,11 @@ def install_statusline() -> str | None:
     if not os.path.isfile(src_py):
         return None
     os.makedirs(AGY_CLI_DIR, exist_ok=True)
+    for fn in ("statusline.py", "statusline_omo.py", "statusline_agents.py"):
+        src_f = os.path.join(REPO_ROOT, "statusline", fn)
+        if os.path.isfile(src_f):
+            shutil.copy2(src_f, os.path.join(AGY_CLI_DIR, fn))
     dst_py = os.path.join(AGY_CLI_DIR, "statusline.py")
-    shutil.copy2(src_py, dst_py)
-    src_omo = os.path.join(REPO_ROOT, "statusline", "statusline_omo.py")
-    if os.path.isfile(src_omo):
-        shutil.copy2(src_omo, os.path.join(AGY_CLI_DIR, "statusline_omo.py"))
     if not IS_WIN:
         os.chmod(dst_py, 0o755)
         src_sh = os.path.join(REPO_ROOT, "statusline", "statusline.sh")

@@ -71,13 +71,7 @@ class DagCache:
             except (OSError, json.JSONDecodeError) as exc:
                 sys.stderr.write(f"dag_store cache init fallback ({self.path}): {exc}\n")
         now = _utc_now()
-        data = {
-            "key": self.key,
-            "name": self.name,
-            "created_at": now,
-            "updated_at": now,
-            "nodes": {},
-        }
+        data = {"key": self.key, "name": self.name, "created_at": now, "updated_at": now, "nodes": {}}
         _atomic_write_json(self.path, data)
         return data
 
@@ -97,12 +91,7 @@ class DagCache:
     @staticmethod
     def fingerprint(prompt, type_name="self", model="inherit", deps=None):
         """Return a deterministic SHA-256 prefix for a node definition."""
-        payload = {
-            "prompt": str(prompt or ""),
-            "type_name": str(type_name or "self"),
-            "model": str(model or "inherit"),
-            "deps": deps if deps is not None else [],
-        }
+        payload = {"prompt": str(prompt or ""), "type_name": str(type_name or "self"), "model": str(model or "inherit"), "deps": deps if deps is not None else []}
         raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
@@ -116,19 +105,51 @@ class DagCache:
             return True, entry.get("result")
         return False, None
 
-    def set(self, node_id, fingerprint, result, status="completed", error=None):
-        """Persist a node's execution outcome atomically."""
+    def declare_nodes(self, specs):
+        """Pre-register planned pending nodes without overwriting existing states."""
+        self._reload()
+        nodes, changed = self._data.setdefault("nodes", {}), False
+        items = specs.items() if isinstance(specs, dict) else ((s.get("id"), s) for s in specs if isinstance(s, dict))
+        for nid, meta in items:
+            if not nid or str(nid) in nodes:
+                continue
+            nodes[str(nid)] = {"status": "pending", "route": str(meta.get("route") or ""), "model": str(meta.get("model") or ""), "wave": meta.get("wave"), "created_at": _utc_now()}
+            changed = True
+        if changed:
+            self._save()
+
+    def mark_running(self, node_id, route="", model="", wave=None):
+        """Record a node as actively `running` with `started_at` timestamp."""
         self._reload()
         nodes = self._data.setdefault("nodes", {})
+        prev = nodes.get(str(node_id)) if isinstance(nodes.get(str(node_id)), dict) else {}
+        now = _utc_now()
         nodes[str(node_id)] = {
-            "status": str(status),
-            "fingerprint": str(fingerprint),
-            "result": result,
-            "error": error,
-            "updated_at": _utc_now(),
+            **prev, "status": "running", "route": str(route or prev.get("route") or ""),
+            "model": str(model or prev.get("model") or ""), "wave": prev.get("wave") if wave is None else wave,
+            "started_at": now, "updated_at": now,
         }
         self._save()
         return nodes[str(node_id)]
+
+    def set(self, node_id, fingerprint, result, status="completed", error=None, route=None, model=None, wave=None):
+        """Persist a node's execution outcome atomically."""
+        self._reload()
+        nodes = self._data.setdefault("nodes", {})
+        prev = nodes.get(str(node_id)) if isinstance(nodes.get(str(node_id)), dict) else {}
+        now = _utc_now()
+        entry = {
+            "status": str(status), "fingerprint": str(fingerprint), "result": result, "error": error,
+            "route": str(route if route is not None else prev.get("route") or ""),
+            "model": str(model if model is not None else prev.get("model") or ""),
+            "wave": prev.get("wave") if wave is None else wave,
+            "completed_at": now, "updated_at": now,
+        }
+        if prev.get("started_at"):
+            entry["started_at"] = prev["started_at"]
+        nodes[str(node_id)] = entry
+        self._save()
+        return entry
 
     def invalidate(self, node_ids=None, failed_only=False):
         """Remove cached entries matching `node_ids` and/or `failed_only`."""
@@ -151,21 +172,14 @@ class DagCache:
         """Return status counts and full node records for this run."""
         self._reload()
         nodes = self._data.get("nodes") or {}
-        counts = {"completed": 0, "failed": 0, "skipped": 0, "other": 0}
+        counts = {"completed": 0, "running": 0, "failed": 0, "skipped": 0, "other": 0}
         for entry in nodes.values():
             st = (entry or {}).get("status", "other")
-            if st in counts:
-                counts[st] += 1
-            else:
-                counts["other"] += 1
+            counts[st if st in counts else "other"] += 1
         return {
-            "key": self._data.get("key", self.key),
-            "name": self._data.get("name", self.name),
-            "path": self.path,
-            "created_at": self._data.get("created_at"),
-            "updated_at": self._data.get("updated_at"),
-            "counts": counts,
-            "nodes": nodes,
+            "key": self._data.get("key", self.key), "name": self._data.get("name", self.name),
+            "path": self.path, "created_at": self._data.get("created_at"),
+            "updated_at": self._data.get("updated_at"), "counts": counts, "nodes": nodes,
         }
 
 
@@ -181,16 +195,9 @@ def cmd_save(args):
         raise FileNotFoundError(f"Script not found: {src}")
     with open(src, "r", encoding="utf-8") as f:
         code = f.read()
-    script_dest = os.path.join(lib, f"{safe}.py")
-    meta_dest = os.path.join(lib, f"{safe}.json")
+    script_dest, meta_dest = os.path.join(lib, f"{safe}.py"), os.path.join(lib, f"{safe}.json")
     _atomic_write_text(script_dest, code)
-    meta = {
-        "name": args.name,
-        "safe_name": safe,
-        "description": args.description or "",
-        "script_path": script_dest,
-        "saved_at": _utc_now(),
-    }
+    meta = {"name": args.name, "safe_name": safe, "description": args.description or "", "script_path": script_dest, "saved_at": _utc_now()}
     _atomic_write_json(meta_dest, meta)
     return meta
 
@@ -250,25 +257,16 @@ def main():
         ("run-init", (("--key", True, None), ("--name", False, None), ("--cwd", False, None))),
         ("node-check", (("--key", True, None), ("--id", True, None), ("--fingerprint", True, None), ("--cwd", False, None))),
         ("status", (("--key", True, None), ("--cwd", False, None))),
+        ("node-set", (("--key", True, None), ("--id", True, None), ("--fingerprint", True, None), ("--result-json", False, "null"), ("--error", False, None), ("--cwd", False, None))),
     ):
         sp = sub.add_parser(cname)
         for flag, req, default in spec:
             sp.add_argument(flag, required=req, default=default)
-
-    p_set = sub.add_parser("node-set")
-    p_set.add_argument("--key", required=True)
-    p_set.add_argument("--id", required=True)
-    p_set.add_argument("--fingerprint", required=True)
-    p_set.add_argument("--status", required=True, choices=["completed", "failed", "skipped"])
-    p_set.add_argument("--result-json", default="null")
-    p_set.add_argument("--error", default=None)
-    p_set.add_argument("--cwd", default=None)
-
+        if cname == "node-set":
+            sp.add_argument("--status", required=True, choices=["completed", "failed", "skipped"])
     p_inv = sub.add_parser("invalidate")
-    p_inv.add_argument("--key", required=True)
-    p_inv.add_argument("--nodes", default=None)
-    p_inv.add_argument("--failed-only", action="store_true")
-    p_inv.add_argument("--cwd", default=None)
+    for f, k in (("--key", {"required": True}), ("--nodes", {"default": None}), ("--failed-only", {"action": "store_true"}), ("--cwd", {"default": None})):
+        p_inv.add_argument(f, **k)
 
     args = parser.parse_args()
     handlers = {

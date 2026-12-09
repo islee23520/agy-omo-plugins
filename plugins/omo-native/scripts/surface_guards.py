@@ -14,6 +14,7 @@ import hook_state
 import omo_config
 import omo_memory_bridge as mem_bridge
 import omo_resume_render
+import omo_workspace_scan as ws_scan
 import transcript_scan
 from shell_safety import GuardDecision, check_destructive_command, has_git_commit_co_authored_by, is_raw_gh_cli_command  # noqa: F401
 
@@ -26,10 +27,7 @@ MCP_MUTATING_DIRECT: Final[frozenset[str]] = frozenset({
     "mcp_omo-bundle_ast-grep_rewrite", "mcp_omo-bundle_ast-grep_scan", "mcp_omo-native_lsp_rename", "mcp_omo-native_lsp_format",
     "mcp_omo-native_relay_relay_write_file", "mcp_omo-native_relay_relay_edit_file",
 })
-MCP_MUTATING_CALLS: Final[frozenset[Tuple[str, str]]] = frozenset({
-    ("omo-bundle_ast-grep", "rewrite"), ("omo-bundle_ast-grep", "scan"), ("omo-native_lsp", "rename"), ("omo-native_lsp", "format"),
-    ("omo-native_relay", "relay_write_file"), ("omo-native_relay", "relay_edit_file"),
-})
+MCP_MUTATING_CALLS: Final[frozenset[Tuple[str, str]]] = frozenset({("omo-bundle_ast-grep", "rewrite"), ("omo-bundle_ast-grep", "scan"), ("omo-native_lsp", "rename"), ("omo-native_lsp", "format"), ("omo-native_relay", "relay_write_file"), ("omo-native_relay", "relay_edit_file")})
 CODE_IRRELEVANT_EXTS: Final[Tuple[str, ...]] = (".md", ".txt", ".log", ".jsonl", ".csv")
 
 
@@ -212,28 +210,32 @@ def _extract_mcp_mutating_edit_target(inp: HookToolInput) -> Optional[str]:
     return resolve_tool_path(raw_p, base_dir) if raw_p else f"mcp:{kind}"
 
 
+def track_workflow_start(inp: HookToolInput) -> None:
+    """Record active `run_workflow` metadata for statusline tree visualization."""
+    ws_scan.track_workflow_start_from_args(hook_state.SURFACE_BASE, inp.conv_id, inp.args)
+
+
 def process_post_tool(inp: HookToolInput) -> None:
     """Process `PostToolUse` guardrails and receipt recording (strictly `{}` output)."""
     tool = inp.tool_name
+    if tool == "run_workflow":
+        ws_scan.update_workflow_state(hook_state.SURFACE_BASE, inp.conv_id, "", status="completed")
     if tool in ("read_file", "view_file"):
-        if not inp.error:
-            raw_path = inp.args.get("Path") or inp.args.get("AbsolutePath") or inp.args.get("TargetFile") or inp.args.get("path") or ""
-            target = resolve_tool_path(raw_path, inp.cwd)
-            if target:
-                hook_state.mark_read_flag(inp.conv_id, target)
-                mem_bridge.track_memfs_file_read(inp.cwd, target)
+        target = resolve_tool_path(inp.args.get("Path") or inp.args.get("AbsolutePath") or inp.args.get("TargetFile") or inp.args.get("path") or "", inp.cwd) if not inp.error else ""
+        if target:
+            hook_state.mark_read_flag(inp.conv_id, target)
+            mem_bridge.track_memfs_file_read(inp.cwd, target)
         return
-    if tool == "update_steps":
-        if not inp.error:
-            omo_resume_render.persist_active_todos(inp.conv_id, inp.args.get("steps_json") or "", inp.args.get("steps") or "", inp.cwd)
-            if not omo_config.is_hook_disabled("todo-fanout-reminder"):
-                armed = (hook_state.read_turn_state(inp.conv_id, "ultrawork_armed") or {}).get("armed")
-                sent = (hook_state.read_turn_state(inp.conv_id, "todo_fanout_sent") or {}).get("sent")
-                if armed and not sent:
-                    hook_state.write_turn_state(inp.conv_id, "todo_fanout_sent", {"sent": True})
-                    hook_state.queue_advisory(inp.conv_id, "todo_fanout", "[omo-native todo-fanout-reminder] Ultrawork mode is active: (1) SIZE each step, (2) COMPUTE fan-out for disjoint parallel slices, (3) TELL the user your delegation decision, (4) KEEP `update_steps` fresh.")
-                elif "done" in (inp.args.get("steps") or "").lower():
-                    hook_state.queue_advisory(inp.conv_id, "todo_fanout", "[omo-native todo-fanout-reminder] Verify observed tool output on every completed step before final report.")
+    if tool == "update_steps" and not inp.error:
+        omo_resume_render.persist_active_todos(inp.conv_id, inp.args.get("steps_json") or "", inp.args.get("steps") or "", inp.cwd)
+        if not omo_config.is_hook_disabled("todo-fanout-reminder"):
+            armed = (hook_state.read_turn_state(inp.conv_id, "ultrawork_armed") or {}).get("armed")
+            sent = (hook_state.read_turn_state(inp.conv_id, "todo_fanout_sent") or {}).get("sent")
+            if armed and not sent:
+                hook_state.write_turn_state(inp.conv_id, "todo_fanout_sent", {"sent": True})
+                hook_state.queue_advisory(inp.conv_id, "todo_fanout", "[omo-native todo-fanout-reminder] Ultrawork mode is active: (1) SIZE each step, (2) COMPUTE fan-out for disjoint parallel slices, (3) TELL the user your delegation decision, (4) KEEP `update_steps` fresh.")
+            elif "done" in (inp.args.get("steps") or "").lower():
+                hook_state.queue_advisory(inp.conv_id, "todo_fanout", "[omo-native todo-fanout-reminder] Verify observed tool output on every completed step before final report.")
         return
     if tool == "mcp_omo-native_lsp_diagnostics" or (tool == "call_mcp_tool" and (inp.args.get("ServerName") or "").strip() == "omo-native_lsp" and (inp.args.get("ToolName") or "").strip() == "diagnostics"):
         hook_state.record_receipt(inp.conv_id, "check", {"command": "lsp_diagnostics", "categories": ["lsp", "typecheck"], "errored": bool(inp.error), "stepIdx": inp.step_idx})

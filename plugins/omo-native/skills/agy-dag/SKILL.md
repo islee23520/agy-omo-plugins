@@ -50,12 +50,13 @@ from dag_store import DagCache
 
 cache = DagCache(key="feature-x-phase1", cwd=WORKSPACES[0] if WORKSPACES else os.getcwd(), name="Feature X")
 
-async def cached_node(node_id, prompt, type_name, model="inherit", deps=None, workspace="inherit", schema=None):
+async def cached_node(node_id, prompt, type_name, model="inherit", deps=None, workspace="inherit", schema=None, wave=None):
     fp = DagCache.fingerprint(prompt, type_name=type_name, model=model, deps=deps)
     hit, cached = cache.get(node_id, fp)
     if hit:
         log(f"[cache hit] {node_id}")
         return cached
+    cache.mark_running(node_id, route=type_name, model=model, wave=wave)
     try:
         res = await agent(
             prompt,
@@ -65,10 +66,10 @@ async def cached_node(node_id, prompt, type_name, model="inherit", deps=None, wo
             model=model,
             workspace=workspace,
         )
-        cache.set(node_id, fp, res, status="completed")
+        cache.set(node_id, fp, res, status="completed", route=type_name, model=model, wave=wave)
         return res
     except Exception as exc:
-        cache.set(node_id, fp, None, status="failed", error=str(exc))
+        cache.set(node_id, fp, None, status="failed", error=str(exc), route=type_name, model=model, wave=wave)
         raise
 
 phase("Discover (parallel)")

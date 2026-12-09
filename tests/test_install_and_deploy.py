@@ -158,6 +158,7 @@ def test_windows_statusline_command_has_no_double_quotes(monkeypatch: pytest.Mon
     assert r"%USERPROFILE%\.gemini\antigravity-cli\statusline.py" in cmd
     assert ".gemini/antigravity-cli/statusline.py" in writes
     assert ".gemini/antigravity-cli/statusline_omo.py" in writes
+    assert ".gemini/antigravity-cli/statusline_agents.py" in writes
 
 
 def test_unix_deploy_cli_shim_copies_statusline_py_without_jq(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -175,6 +176,7 @@ def test_unix_deploy_cli_shim_copies_statusline_py_without_jq(monkeypatch: pytes
     assert cfg["command"] == "~/.gemini/antigravity-cli/statusline.py"
     assert ".gemini/antigravity-cli/statusline.py" in writes
     assert ".gemini/antigravity-cli/statusline_omo.py" in writes
+    assert ".gemini/antigravity-cli/statusline_agents.py" in writes
 
 
 def test_install_statusline_writes_script_and_settings_on_win_and_unix(
@@ -191,6 +193,7 @@ def test_install_statusline_writes_script_and_settings_on_win_and_unix(
         assert expected_dst.is_file()
         assert expected_dst.read_bytes() == (REPO_ROOT / "statusline" / "statusline.py").read_bytes()
         assert (cli_dir / "statusline_omo.py").read_bytes() == (REPO_ROOT / "statusline" / "statusline_omo.py").read_bytes()
+        assert (cli_dir / "statusline_agents.py").read_bytes() == (REPO_ROOT / "statusline" / "statusline_agents.py").read_bytes()
         settings = json.loads((cli_dir / "settings.json").read_text(encoding="utf-8"))
         assert settings["statusLine"]["command"] == expected_cmd
         assert settings["statusLine"]["enabled"] is True
