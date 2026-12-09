@@ -36,6 +36,7 @@ class ReceiptRecord(TypedDict, total=False):
     path: str
     relevant: bool
     errored: bool
+    bgTaskId: str
     stepIdx: int
     ts: float
 

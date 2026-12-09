@@ -20,15 +20,18 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import hook_state  # noqa: E402
+import omo_config  # noqa: E402
 import omo_memory_bridge as mem_bridge  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
 import prompt_router  # noqa: E402
 import skill_resolver  # noqa: E402
+import transcript_scan  # noqa: E402
 from harness_probe import find_binary  # noqa: E402
 
 RELOAD_RE: Final[re.Pattern[str]] = re.compile(r"^\s*/reload(?:\s+(.*))?$", re.IGNORECASE)
 RawVal = Union[str, int, bool, List[str], Dict[str, str]]
 InjectStep = Dict[str, Dict[str, Union[str, Dict[str, str]]]]
+_detect_compaction = transcript_scan.detect_compaction
 
 
 def _read_rules() -> str:
@@ -77,43 +80,23 @@ def _reload_mode(arg_text: Optional[str]) -> str:
     return "default"
 
 
-def _detect_compaction(transcript_path: str, state: Dict[str, RawVal]) -> bool:
-    if not transcript_path or not os.path.isfile(transcript_path):
-        return False
-    try:
-        size = os.path.getsize(transcript_path)
-        if size <= 0 or size == state.get("lastCompactMarkerSize"):
-            return False
-        start = max(0, size - 8192)
-        with open(transcript_path, "rb") as f:
-            f.seek(start)
-            tail = f.read().decode("utf-8", errors="ignore")
-        state["lastCompactMarkerSize"] = size
-        idx = max(tail.rfind("Context compacted"), tail.rfind("COMPACTION"))
-        if idx < 0:
-            return False
-        abs_pos = start + idx
-        if abs_pos > int(state.get("lastCompactPos") or -1):
-            state["lastCompactPos"] = abs_pos
-            return True
-    except OSError:
-        return False
-    return False
-
-
 def _handle_reload(
-    payload: Dict[str, RawVal], state: Dict[str, RawVal], info: Tuple[str, str, str]
+    payload: Dict[str, RawVal], state: Dict[str, RawVal], info: Tuple[str, str, str, Optional[int]]
 ) -> Tuple[bool, bool, Optional[str]]:
-    last_input, prompt_hash, cur_digest = info
+    last_input, prompt_hash, cur_digest, user_step = info
     m = RELOAD_RE.match(last_input) if last_input.strip() else None
     if not m:
         return False, False, None
     inv_num = payload.get("invocationNum")
-    turn_key = f"reload:{payload.get('initialNumSteps', '')}:{prompt_hash}"
-    same_turn = (
-        (isinstance(inv_num, int) and inv_num > 1 and state.get("lastReloadHash") == prompt_hash)
-        or (inv_num is None and state.get("lastReloadKey") == turn_key)
-    )
+    if user_step is not None:
+        turn_key = f"reload:u:{user_step}:{prompt_hash}"
+        same_turn = state.get("lastReloadKey") == turn_key
+    else:
+        turn_key = f"reload:{payload.get('initialNumSteps', '')}:{prompt_hash}"
+        same_turn = (
+            (isinstance(inv_num, int) and inv_num >= 1 and state.get("lastReloadHash") == prompt_hash)
+            or (inv_num is None and state.get("lastReloadKey") == turn_key)
+        )
     if same_turn:
         return True, False, None
     state["lastReloadKey"] = turn_key
@@ -152,7 +135,9 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
     initial_steps = int(raw_steps) if isinstance(raw_steps, int) else None
     prev_steps = state.get("lastInitialNumSteps")
 
-    handled_reload, fired_reload, reload_msg = _handle_reload(payload, state, (last_input, prompt_hash, cur_digest))
+    transcript_path = str(payload.get("transcriptPath") or "")
+    user_step = transcript_scan.latest_user_input_step(transcript_path) if last_input.strip() else None
+    handled_reload, fired_reload, reload_msg = _handle_reload(payload, state, (last_input, prompt_hash, cur_digest, user_step))
     if reload_msg:
         messages.append(reload_msg)
     elif not handled_reload:
@@ -160,14 +145,15 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
             state["lastBundleDigest"] = cur_digest
         elif prev_digest != cur_digest:
             state["lastBundleDigest"] = cur_digest
-            rules_text = _read_rules()
-            messages.append(f"[omo-native hot-reload] Plugin bundle updated on disk ({prev_digest} -> {cur_digest}).")
-            if rules_text:
-                messages.append(rules_text)
+            if not omo_config.is_hook_disabled("hot-reload"):
+                rules_text = _read_rules()
+                messages.append(f"[omo-native hot-reload] Plugin bundle updated on disk ({prev_digest} -> {cur_digest}).")
+                if rules_text:
+                    messages.append(rules_text)
 
     compacted = (
         (isinstance(prev_steps, int) and initial_steps is not None and initial_steps < prev_steps)
-        or _detect_compaction(str(payload.get("transcriptPath") or ""), state)
+        or _detect_compaction(transcript_path, state)
     )
     resumed = (not state.get("sessionStartInjected")) and initial_steps is not None and initial_steps > 0 and not state.get("resumedOnce")
     resume_reason = "compaction" if compacted else ("session-resume" if resumed else ("reload" if fired_reload else ""))
@@ -176,9 +162,10 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
 
     roots = resume.candidate_roots(payload)
     mem_cwd = str(payload.get("cwd") or (roots[0] if roots else os.path.expanduser("~")))
-    mem_proj = mem_bridge.project_memfs(mem_cwd, state, compacted)
-    if mem_proj:
-        messages.append(mem_proj)
+    if not omo_config.is_hook_disabled("memfs-projection"):
+        mem_proj = mem_bridge.project_memfs(mem_cwd, state, compacted)
+        if mem_proj:
+            messages.append(mem_proj)
     if resume_reason and roots:
         snapshot = resume.collect_resume_snapshot(roots, conv_id)
         state_msg = resume.render_compaction_resume_message(snapshot, conv_id, resume_reason)
@@ -192,22 +179,35 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
     if initial_steps is not None and initial_steps != prev_steps:
         state["lastInitialNumSteps"] = initial_steps
 
-    if last_input.strip() and not handled_reload and state.get("lastPromptHash") != prompt_hash:
-        state["lastPromptHash"] = prompt_hash
-        routed = prompt_router.route_prompt(last_input, conv_id)
-        if routed:
-            messages.append(routed)
-        kw_banner = prompt_router.sync_active_keywords(conv_id, mem_cwd, last_input, roots)
-        if kw_banner:
-            messages.append(kw_banner)
-        prev_mounted = state.get("mountedSkills")
-        mounted_map = dict(prev_mounted) if isinstance(prev_mounted, dict) else {}
-        mount_msg, updated_mounted = skill_resolver.resolve_skill_mounts(
-            skill_resolver.MountRequest(last_input, roots, mounted_map, compacted)
+    inv_num = payload.get("invocationNum")
+    if user_step is not None:
+        turn_key = f"u:{user_step}:{prompt_hash}"
+        is_new_turn = state.get("lastTurnKey") != turn_key
+    else:
+        turn_key = f"{initial_steps if initial_steps is not None else ''}:{prompt_hash}"
+        is_new_turn = (
+            (inv_num == 0 and state.get("lastTurnKey") != turn_key)
+            if isinstance(inv_num, int)
+            else (state.get("lastPromptHash") != prompt_hash)
         )
-        state["mountedSkills"] = updated_mounted
-        if mount_msg:
-            messages.append(mount_msg)
+    if last_input.strip() and not handled_reload and is_new_turn:
+        state["lastPromptHash"] = prompt_hash
+        state["lastTurnKey"] = turn_key
+        if not omo_config.is_hook_disabled("skill-router"):
+            routed = prompt_router.route_prompt(last_input, conv_id)
+            if routed:
+                messages.append(routed)
+            kw_banner = prompt_router.sync_active_keywords(conv_id, mem_cwd, last_input, roots)
+            if kw_banner:
+                messages.append(kw_banner)
+            prev_mounted = state.get("mountedSkills")
+            mounted_map = dict(prev_mounted) if isinstance(prev_mounted, dict) else {}
+            mount_msg, updated_mounted = skill_resolver.resolve_skill_mounts(
+                skill_resolver.MountRequest(last_input, roots, mounted_map, compacted)
+            )
+            state["mountedSkills"] = updated_mounted
+            if mount_msg:
+                messages.append(mount_msg)
     elif compacted and isinstance(state.get("mountedSkills"), dict):
         state["mountedSkills"] = {}
 

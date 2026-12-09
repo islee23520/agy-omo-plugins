@@ -2,12 +2,16 @@
 """Cross-platform stdio MCP launcher for OmO's bundled ast-grep MCP server."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
 
 HOME = os.path.expanduser("~")
 IS_WIN = os.name == "nt"
+VALID_TOOL_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+SAFE_NOTIFICATIONS = frozenset({"notifications/initialized"})
 
 
 def find_runtime():
@@ -90,6 +94,125 @@ def serve_fallback(reason):
         sys.stdout.flush()
 
 
+def _should_forward_client(raw_line):
+    stripped = raw_line.strip()
+    if not stripped:
+        return False
+    try:
+        obj = json.loads(stripped.decode("utf-8", errors="replace"))
+    except (ValueError, UnicodeDecodeError):
+        return True
+    if isinstance(obj, dict) and "id" not in obj and isinstance(obj.get("method"), str):
+        return obj["method"] in SAFE_NOTIFICATIONS
+    return True
+
+
+def _filter_server(raw_line):
+    stripped = raw_line.strip()
+    if not stripped or not stripped.startswith(b"{"):
+        return raw_line
+    try:
+        obj = json.loads(stripped.decode("utf-8", errors="replace"))
+    except (ValueError, UnicodeDecodeError):
+        return raw_line
+    if not isinstance(obj, dict):
+        return raw_line
+    if "id" in obj and obj.get("id") is None and "error" in obj:
+        return None
+    res = obj.get("result")
+    if isinstance(res, dict) and isinstance(res.get("tools"), list):
+        tools = res["tools"]
+        filtered = [
+            t
+            for t in tools
+            if isinstance(t, dict)
+            and isinstance(t.get("name"), str)
+            and VALID_TOOL_NAME_RE.match(t["name"])
+            and VALID_TOOL_NAME_RE.match(f"mcp_omo-bundle_ast-grep_{t['name']}")
+        ]
+        if len(filtered) != len(tools):
+            new_res = dict(res)
+            new_res["tools"] = filtered
+            new_obj = dict(obj)
+            new_obj["result"] = new_res
+            return (json.dumps(new_obj, ensure_ascii=False) + "\n").encode("utf-8")
+    return raw_line
+
+
+def _run_proxy(cmd, env):
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None, env=env)
+    assert proc.stdin is not None and proc.stdout is not None
+    child_in, child_out = proc.stdin, proc.stdout
+    in_fd, out_buf = sys.stdin.fileno(), sys.stdout.buffer
+
+    done = threading.Event()
+    stdin_eof = threading.Event()
+
+    def pump_in():
+        buf = b""
+        try:
+            while True:
+                chunk = os.read(in_fd, 65536)
+                if not chunk:
+                    if buf and _should_forward_client(buf):
+                        child_in.write(buf)
+                        child_in.flush()
+                    break
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    line += b"\n"
+                    if _should_forward_client(line):
+                        child_in.write(line)
+                        child_in.flush()
+        except (BrokenPipeError, OSError):
+            sys.stderr.flush()
+        finally:
+            try:
+                child_in.close()
+            except OSError:
+                sys.stderr.flush()
+            stdin_eof.set()
+            done.set()
+
+    def pump_out():
+        try:
+            while True:
+                line = child_out.readline()
+                if not line:
+                    break
+                out_line = _filter_server(line)
+                if out_line is not None:
+                    out_buf.write(out_line)
+                    out_buf.flush()
+        except (BrokenPipeError, OSError):
+            sys.stderr.flush()
+        finally:
+            done.set()
+
+    t_in = threading.Thread(target=pump_in, daemon=True)
+    t_out = threading.Thread(target=pump_out, daemon=True)
+    t_in.start()
+    t_out.start()
+    done.wait()
+    if stdin_eof.is_set():
+        t_out.join(timeout=3.0)
+    else:
+        try:
+            child_in.close()
+        except OSError:
+            sys.stderr.flush()
+    try:
+        return proc.wait(timeout=3.0)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        try:
+            return proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            return proc.wait()
+
+
 def main():
     runtime = find_runtime()
     cli = find_cli()
@@ -101,10 +224,7 @@ def main():
         extra_dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"])
     path_parts = [d for d in extra_dirs if os.path.isdir(d)] + [os.environ.get("PATH", "")]
     env = dict(os.environ, PATH=os.pathsep.join(p for p in path_parts if p))
-    if not IS_WIN:
-        os.execve(runtime, [runtime, cli, "mcp"], env)
-    rc = subprocess.call([runtime, cli, "mcp"], env=env)
-    sys.exit(rc)
+    sys.exit(_run_proxy([runtime, cli, "mcp"], env))
 
 
 if __name__ == "__main__":

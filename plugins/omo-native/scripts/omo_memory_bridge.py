@@ -42,9 +42,16 @@ def project_memfs(cwd: str, state: dict, compacted: bool) -> Optional[str]:
         identity = mem_core.resolve_identity(cwd=cwd or HOME)
         if not identity.get("exists"):
             auto_init = os.environ.get("OMO_MEMORY_AUTO_INIT", "1").strip() != "0"
-            in_tmp = os.path.abspath(cwd or HOME).startswith(os.path.abspath(tempfile.gettempdir()))
+            git_root = mem_core.find_git_root(cwd) if cwd else None
+            probe = os.path.realpath(git_root or cwd or HOME)
+            tmp_root = os.path.realpath(tempfile.gettempdir())
+            in_tmp = (
+                probe == tmp_root or probe.startswith(tmp_root + os.sep)
+                or probe in ("/tmp", "/private/tmp")
+                or probe.startswith(("/tmp/", "/private/tmp/"))
+            )
             has_custom_mem = bool(os.environ.get("OMO_MEMORY_HOME", "").strip())
-            if auto_init and cwd and os.path.exists(os.path.join(cwd, ".git")) and (has_custom_mem or not in_tmp):
+            if auto_init and git_root and (has_custom_mem or not in_tmp):
                 mem_core.init_repo(identity)
                 identity = mem_core.resolve_identity(cwd=cwd or HOME)
         if not identity.get("exists"):

@@ -15,11 +15,13 @@ else:  # pragma: no cover
     from typing_extensions import TypedDict
 
 import hook_state
-from shell_safety import split_shell_segments, strip_quotes
+import transcript_scan
+from shell_safety import extract_git_subcommand, split_shell_segments, strip_quotes
 
-TRANSCRIPT_TAIL_BYTES: Final[int] = 65536
-WRAPPERS: Final[frozenset[str]] = frozenset({"env", "sudo", "command", "nohup", "exec"})
+WRAPPERS: Final[frozenset[str]] = frozenset({"env", "sudo", "command", "nohup", "exec", "npx", "bunx"})
 LOOKUP_CMDS: Final[frozenset[str]] = frozenset({"ls", "dir", "cat", "head", "tail", "rg", "grep", "find", "pwd", "which", "echo"})
+extract_assistant_prose = transcript_scan.extract_assistant_prose
+inspect_step_outcome = transcript_scan.inspect_step_outcome
 
 EXEMPT_CLAIM_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:\b(?:not\s+verified|unverified|did\s+not\s+run|didn't\s+run|haven't\s+run|cannot\s+verify|failed|failing|would\s+pass|should\s+pass)\b"
@@ -85,6 +87,9 @@ def _strip_env(tokens: List[str]) -> List[str]:
         if low in WRAPPERS:
             idx += 1
             continue
+        if low in ("uv", "poetry") and idx + 1 < len(tokens) and strip_quotes(tokens[idx + 1]).lower() == "run":
+            idx += 2
+            continue
         if "=" in tokens[idx] and not tokens[idx].startswith("-"):
             idx += 1
             continue
@@ -104,19 +109,22 @@ def classify_command(cmd: str) -> List[str]:
         base = os.path.basename(strip_quotes(core[0])).lower()
         plain = [strip_quotes(t).lower() for t in core[1:]]
         joined = " ".join([base] + plain)
-        if base in LOOKUP_CMDS or (base == "git" and plain and plain[0] in ("status", "diff", "log", "branch", "show")):
+        git_sub = extract_git_subcommand(core[1:])[0] if base in ("git", "git.exe") else ""
+        if base in LOOKUP_CMDS or git_sub in ("status", "diff", "log", "branch", "show"):
             continue
         if base in ("pytest", "vitest", "jest", "mocha", "unittest") or any(
-            k in joined for k in ("pytest", "bun test", "npm test", "yarn test", "pnpm test", "go test", "cargo test")
+            k in joined for k in ("pytest", "unittest", "bun test", "npm test", "yarn test", "pnpm test", "go test", "cargo test")
         ):
             categories.append("test")
-        elif base in ("tsc", "tsgo", "mypy", "pyright", "basedpyright") or "cargo check" in joined:
+        elif base in ("tsc", "tsgo", "mypy", "pyright", "basedpyright") or any(
+            k in joined for k in ("cargo check", "bun check", "pnpm check", "yarn check", "run check", "-m mypy", "-m pyright", "-m basedpyright", "run typecheck", "pnpm typecheck", "yarn typecheck")
+        ):
             categories.append("typecheck")
         elif base in ("ruff", "eslint", "biome", "flake8", "clippy") or any(
-            k in joined for k in ("check-no-excuse-rules", "check-test-junk", "plugin validate")
+            k in joined for k in ("cargo clippy", "go vet", "check-no-excuse-rules", "check-test-junk", "plugin validate", "-m ruff", "-m flake8", "run lint", "pnpm lint", "yarn lint")
         ):
             categories.append("lint")
-        elif any(k in joined for k in ("run build", "cargo build", "vite build", "next build", "tsc -b")):
+        elif any(k in joined for k in ("run build", "cargo build", "go build", "-m build", "vite build", "next build", "tsc -b")):
             categories.append("build")
         else:
             categories.append("run")
@@ -150,64 +158,27 @@ def extract_claims(prose: str) -> List[ClaimHit]:
     return hits
 
 
-def extract_assistant_prose(payload: StopPayload) -> str:
-    """Return final assistant prose from `finalModelOutput` or `<=64 KB` tail of `transcriptPath`."""
-    direct = payload.get("finalModelOutput")
-    if isinstance(direct, str) and direct.strip():
-        return direct.strip()
-    tpath = str(payload.get("transcriptPath") or "")
-    if not tpath or not os.path.isfile(tpath):
-        return ""
-    try:
-        with open(tpath, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            size = f.tell()
-            f.seek(max(0, size - TRANSCRIPT_TAIL_BYTES))
-            tail = f.read().decode("utf-8", errors="replace")
-    except OSError:
-        return ""
-
-    lines = tail.splitlines()
-    for raw in reversed(lines):
-        raw_s = raw.strip()
-        if not raw_s.startswith("{"):
-            continue
-        try:
-            obj = json.loads(raw_s)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(obj, dict):
-            continue
-        typ = str(obj.get("type") or "")
-        src = str(obj.get("source") or "")
-        if typ == "USER_INPUT" or src == "USER":
-            break
-        if typ == "PLANNER_RESPONSE" and src == "MODEL":
-            content = str(obj.get("content") or "").strip()
-            if content:
-                return content
-    return ""
-
-
 def _evaluate_claim_status(
-    claim: ClaimHit, receipts: List[hook_state.ReceiptRecord]
+    claim: ClaimHit, receipts: List[hook_state.ReceiptRecord], transcript_path: str = ""
 ) -> Optional[str]:
-    checks = [
-        r
-        for r in receipts
-        if r.get("kind") == "check" and claim.kind in (r.get("categories") or [])
-    ]
+    checks = [r for r in receipts if r.get("kind") == "check" and claim.kind in (r.get("categories") or [])]
     if not checks:
         return "no supporting check observed in session"
     latest = checks[-1]
     if latest.get("errored"):
         return f"latest {claim.kind} check failed (`{latest.get('command', '')}`)"
+    bg_task_id = str(latest.get("bgTaskId") or "").strip()
+    step_raw = latest.get("stepIdx")
+    if bg_task_id:
+        outcome = transcript_scan.inspect_bg_task_outcome(transcript_path, bg_task_id)
+        if outcome:
+            return f"latest {claim.kind} check {outcome} (`{latest.get('command', '')}`)"
+    elif isinstance(step_raw, int) and step_raw > 0 and transcript_path:
+        outcome = inspect_step_outcome(transcript_path, step_raw)
+        if outcome:
+            return f"latest {claim.kind} check {outcome} (`{latest.get('command', '')}`)"
     latest_ts = float(latest.get("ts") or 0.0)
-    stale_edits = [
-        r
-        for r in receipts
-        if r.get("kind") == "edit" and r.get("relevant") and float(r.get("ts") or 0.0) > latest_ts
-    ]
+    stale_edits = [r for r in receipts if r.get("kind") == "edit" and r.get("relevant") and float(r.get("ts") or 0.0) > latest_ts]
     if stale_edits:
         return f"stale after edit ({len(stale_edits)} code edit(s) occurred after latest {claim.kind} check)"
     return None
@@ -215,8 +186,6 @@ def _evaluate_claim_status(
 
 def check_stop_claim(payload: StopPayload) -> Optional[StopContinueDecision]:
     """Verify pass claims on `NO_TOOL_CALL` stop; emit `<claim-receipt>` at most once per turn."""
-    if payload.get("continuationActive"):
-        return None
     if payload.get("terminationReason") not in ("NO_TOOL_CALL", None, ""):
         return None
     conv_id = str(payload.get("conversationId") or "").strip()
@@ -230,21 +199,37 @@ def check_stop_claim(payload: StopPayload) -> Optional[StopContinueDecision]:
     if not claims:
         return None
 
+    tpath = str(payload.get("transcriptPath") or "")
+    user_step = transcript_scan.latest_user_input_step(tpath)
+    exec_raw = payload.get("executionNum")
+    exec_num = int(exec_raw) if isinstance(exec_raw, int) else None
     prose_hash = hashlib.sha256(prose.encode("utf-8", errors="replace")).hexdigest()[:16]
     guard = hook_state.read_turn_state(conv_id, "claim_guard") or {}
-    if guard.get("lastFlaggedHash") == prose_hash:
-        return None
+    if user_step is not None:
+        if guard.get("lastFlaggedUserStep") == user_step:
+            return None
+    else:
+        if guard.get("lastFlaggedHash") == prose_hash:
+            return None
+        prev_exec = guard.get("lastFlaggedExecNum")
+        if payload.get("continuationActive") and isinstance(exec_num, int) and isinstance(prev_exec, int) and exec_num > prev_exec:
+            return None
 
     receipts = hook_state.load_receipts(conv_id)
     flagged: List[str] = []
     for claim in claims:
-        gap = _evaluate_claim_status(claim, receipts)
+        gap = _evaluate_claim_status(claim, receipts, tpath)
         if gap:
             flagged.append(f"- {json.dumps(claim.sentence, ensure_ascii=False)}: {gap}")
 
     if not flagged:
         return None
-    hook_state.write_turn_state(conv_id, "claim_guard", {"lastFlaggedHash": prose_hash})
+    guard_data: Dict[str, hook_state.JsonScalar] = {"lastFlaggedHash": prose_hash}
+    if user_step is not None:
+        guard_data["lastFlaggedUserStep"] = user_step
+    if exec_num is not None:
+        guard_data["lastFlaggedExecNum"] = exec_num
+    hook_state.write_turn_state(conv_id, "claim_guard", guard_data)
     reason = "\n".join(
         [
             "<claim-receipt>",

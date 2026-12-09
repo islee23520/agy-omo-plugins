@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import re
 import tempfile
 from typing import Dict, Final, List, NamedTuple, Optional, Tuple, Union
@@ -11,22 +12,22 @@ import claim_receipt
 import hook_state
 import omo_config
 import omo_memory_bridge as mem_bridge
-from shell_safety import GuardDecision, check_destructive_command  # noqa: F401
+import transcript_scan
+from shell_safety import GuardDecision, check_destructive_command, has_git_commit_co_authored_by, is_raw_gh_cli_command  # noqa: F401
 
-READ_ONLY_SUBAGENTS: Final[frozenset[str]] = frozenset({
-    "explore",
-    "librarian",
-    "research",
-    "facts",
-    "kibitzer",
-    "multimodal-looker",
-    "plan-consultant",
-    "plan-reviewer",
-})
+READ_ONLY_SUBAGENTS: Final[frozenset[str]] = frozenset({"explore", "librarian", "research", "facts", "kibitzer", "multimodal-looker", "plan-consultant", "plan-reviewer"})
 READ_ONLY_ROLES: Final[frozenset[str]] = frozenset({"reviewer", "architect", "researcher"})
 READ_ONLY_HC_TEMPLATES: Final[frozenset[str]] = frozenset({"codex-reviewer", "claude-reviewer", "claude-architect"})
 MUTATING_AGENT_MCP_TOOLS: Final[frozenset[str]] = frozenset({"run", "hc_launch", "hc_wait", "hc_send"})
-TRANSCRIPT_TAIL_BYTES: Final[int] = 262144
+ASYNC_LAUNCH_TOOLS: Final[frozenset[str]] = frozenset({"invoke_subagent", "mcp_omo-native_agents_hc_launch"})
+MCP_MUTATING_DIRECT: Final[frozenset[str]] = frozenset({
+    "mcp_omo-bundle_ast-grep_rewrite", "mcp_omo-bundle_ast-grep_scan", "mcp_omo-native_lsp_rename", "mcp_omo-native_lsp_format",
+    "mcp_omo-native_relay_relay_write_file", "mcp_omo-native_relay_relay_edit_file",
+})
+MCP_MUTATING_CALLS: Final[frozenset[Tuple[str, str]]] = frozenset({
+    ("omo-bundle_ast-grep", "rewrite"), ("omo-bundle_ast-grep", "scan"), ("omo-native_lsp", "rename"), ("omo-native_lsp", "format"),
+    ("omo-native_relay", "relay_write_file"), ("omo-native_relay", "relay_edit_file"),
+})
 CODE_IRRELEVANT_EXTS: Final[Tuple[str, ...]] = (".md", ".txt", ".log", ".jsonl", ".csv")
 
 
@@ -45,12 +46,7 @@ ToolArgsMap = Dict[str, Union[str, int, float, bool]]
 PayloadMap = Dict[str, Union[str, int, bool, List[str], ToolArgsMap]]
 
 
-def parse_hook_tool_input(
-    conv_id: str,
-    tool_name: str,
-    raw_args: ToolArgsMap,
-    meta: Tuple[str, str, str, str, int],
-) -> HookToolInput:
+def parse_hook_tool_input(conv_id: str, tool_name: str, raw_args: ToolArgsMap, meta: Tuple[str, str, str, str, int]) -> HookToolInput:
     """Normalize tool payload into an immutable `HookToolInput`."""
     cwd, transcript_path, artifact_dir, error, step_idx = meta
     args: Dict[str, str] = {str(k): str(v) for k, v in raw_args.items() if v is not None}
@@ -63,26 +59,22 @@ def payload_to_tool_input(payload: PayloadMap) -> HookToolInput:
     tool_name = str(tc.get("name") or "") if isinstance(tc, dict) else ""
     raw_args = tc.get("args") if isinstance(tc, dict) and isinstance(tc.get("args"), dict) else {}
     flat_args: ToolArgsMap = dict(raw_args)
+    if isinstance(raw_args.get("paths"), list) and raw_args["paths"]:
+        flat_args["paths_list"] = "\n".join(str(p) for p in raw_args["paths"] if str(p).strip())
     if tool_name == "call_mcp_tool" and isinstance(raw_args.get("Arguments"), dict):
         nested = raw_args.get("Arguments")
-        for key in ("category", "role", "template"):
+        for key in ("category", "role", "template", "command", "filePath", "path", "file_path", "uri", "workdir", "apply", "machine"):
             val = nested.get(key)
             if val is not None:
                 flat_args[f"mcp_{key}"] = str(val)
+        if isinstance(nested.get("paths"), list) and nested["paths"]:
+            flat_args["mcp_paths_list"] = "\n".join(str(p) for p in nested["paths"] if str(p).strip())
     ws = payload.get("workspacePaths")
     first_ws = str(ws[0]) if isinstance(ws, list) and ws else ""
     cwd = str(payload.get("cwd") or first_ws or os.getcwd())
-    transcript = str(payload.get("transcriptPath") or "")
-    artifact_dir = str(payload.get("artifactDirectoryPath") or "")
-    error = str(payload.get("error") or "")
     step_raw = payload.get("stepIdx")
-    step_idx = int(step_raw) if isinstance(step_raw, int) else 0
-    return parse_hook_tool_input(
-        str(payload.get("conversationId") or "default"),
-        tool_name,
-        flat_args,
-        (cwd, transcript, artifact_dir, error, step_idx),
-    )
+    meta = (cwd, str(payload.get("transcriptPath") or ""), str(payload.get("artifactDirectoryPath") or ""), str(payload.get("error") or ""), int(step_raw) if isinstance(step_raw, int) else 0)
+    return parse_hook_tool_input(str(payload.get("conversationId") or "default"), tool_name, flat_args, meta)
 
 
 def resolve_tool_path(raw_path: str, cwd: str) -> str:
@@ -102,45 +94,26 @@ def resolve_tool_path(raw_path: str, cwd: str) -> str:
 def _is_exempt_write_path(target: str, artifact_dir: str) -> bool:
     norm = os.path.normcase(os.path.realpath(target))
     tmp_root = os.path.normcase(os.path.realpath(tempfile.gettempdir()))
-    if norm.startswith(tmp_root + os.sep) or norm.startswith("/tmp/"):
-        return True
     sep = re.escape(os.sep)
-    if re.search(rf"{sep}\.omo{sep}", norm) or re.search(rf"{sep}brain{sep}", norm):
+    if norm.startswith((tmp_root + os.sep, "/tmp/")) or re.search(rf"{sep}(?:\.omo|brain){sep}", norm):
         return True
-    if artifact_dir:
-        art = os.path.normcase(os.path.realpath(artifact_dir))
-        if norm.startswith(art + os.sep) or norm == art:
-            return True
-    return False
+    art = os.path.normcase(os.path.realpath(artifact_dir)) if artifact_dir else ""
+    return bool(art and (norm == art or norm.startswith(art + os.sep)))
+
+
+def _is_code_relevant_path(target: str, artifact_dir: str) -> bool:
+    return not _is_exempt_write_path(target, artifact_dir) and not target.lower().endswith(CODE_IRRELEVANT_EXTS)
 
 
 def _transcript_has_prior_read(transcript_path: str, target: str, cwd: str) -> bool:
-    if not transcript_path or not os.path.isfile(transcript_path):
-        return False
-    norm_target = os.path.normcase(os.path.realpath(target))
-    try:
-        with open(transcript_path, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            size = f.tell()
-            f.seek(max(0, size - TRANSCRIPT_TAIL_BYTES))
-            tail = f.read().decode("utf-8", errors="replace")
-    except OSError:
-        return False
-
-    pattern = re.compile(
-        r'"name"\s*:\s*"(?:read_file|view_file)"[^}]{0,400}?"(?:Path|TargetFile|path)"\s*:\s*"((?:[^"\\]|\\.)+)"'
-    )
-    for m in pattern.finditer(tail):
-        raw = m.group(1).replace('\\"', '"').replace("\\\\", "\\")
-        resolved = resolve_tool_path(raw, cwd)
-        if resolved and os.path.normcase(os.path.realpath(resolved)) == norm_target:
-            return True
-    return False
+    return transcript_scan.transcript_has_prior_read(transcript_path, target, cwd, resolve_tool_path)
 
 
 def check_write_existing_file(inp: HookToolInput) -> Optional[GuardDecision]:
     """Deny `write_file` overwriting an existing non-empty workspace file without prior `read_file`."""
-    raw_path = inp.args.get("Path") or inp.args.get("TargetFile") or inp.args.get("path") or ""
+    if (inp.args.get("Append") or "").strip().lower() == "true":
+        return None
+    raw_path = inp.args.get("Path") or inp.args.get("AbsolutePath") or inp.args.get("TargetFile") or inp.args.get("path") or ""
     target = resolve_tool_path(raw_path, inp.cwd)
     if not target or not os.path.isfile(target) or os.path.getsize(target) == 0:
         return None
@@ -151,10 +124,7 @@ def check_write_existing_file(inp: HookToolInput) -> Optional[GuardDecision]:
     if _transcript_has_prior_read(inp.transcript_path, target, inp.cwd):
         hook_state.mark_read_flag(inp.conv_id, target)
         return None
-    return {
-        "decision": "deny",
-        "reason": f"WriteExistingFileGuard: '{os.path.basename(target)}' already exists and has not been read in this session. Call `read_file` first or use `edit_file`.",
-    }
+    return {"decision": "deny", "reason": f"WriteExistingFileGuard: '{os.path.basename(target)}' already exists and has not been read in this session. Call `read_file` first or use `edit_file`."}
 
 
 def _validate_plan_markdown(conv_id: str, target: str) -> None:
@@ -172,46 +142,36 @@ def _validate_plan_markdown(conv_id: str, target: str) -> None:
     if not re.search(r"(?:Verification|Acceptance|Success\s+[Cc]riteria|검증)", text, re.IGNORECASE):
         issues.append("missing verification/success criteria section")
     if issues:
-        hook_state.queue_advisory(
-            conv_id,
-            tag,
-            f"[omo-native plan-validator] `{os.path.basename(target)}`: {'; '.join(issues)}.",
-        )
+        hook_state.queue_advisory(conv_id, tag, f"[omo-native plan-validator] `{os.path.basename(target)}`: {'; '.join(issues)}.")
     else:
         hook_state.clear_advisories_for_tag(conv_id, tag)
 
 
 def check_git_commit_attribution(cmd: str) -> Optional[GuardDecision]:
-    """Block `Co-Authored-By:` trailers on `git commit` unless enabled in `omo.jsonc`."""
-    if not cmd or "co-authored-by:" not in cmd.lower():
+    """Block `Co-Authored-By:` trailers on actual `git commit` segments unless enabled in `omo.jsonc`."""
+    if not has_git_commit_co_authored_by(cmd) or omo_config.get_include_co_authored_by():
         return None
-    if not re.search(r"\bgit(?:\.exe)?\b[^\n;|&]*\bcommit\b", cmd, re.IGNORECASE):
-        return None
-    if omo_config.get_include_co_authored_by():
-        return None
-    return {
-        "decision": "deny",
-        "reason": "GitMasterAttributionGuard blocked `Co-Authored-By:` trailer in `git commit` (`include_co_authored_by: false`).",
-    }
+    return {"decision": "deny", "reason": "GitMasterAttributionGuard blocked `Co-Authored-By:` trailer in `git commit` (`include_co_authored_by: false`)."}
+
+
+def check_shell_command_policy(cmd: str) -> Optional[GuardDecision]:
+    """Enforce DestructiveCommandGuard, ToSGuard, and GitMasterAttributionGuard on a shell command."""
+    verdict = check_destructive_command(cmd)
+    if verdict:
+        return verdict
+    if not omo_config.is_hook_disabled("git-master-attribution"):
+        return check_git_commit_attribution(cmd)
+    return None
 
 
 def _is_mutating_agent_tool(inp: HookToolInput) -> bool:
     tool = inp.tool_name
     if tool in ("invoke_subagent", "run_workflow"):
-        agent_name = (inp.args.get("TypeName") or inp.args.get("category") or "").strip().lower()
-        return agent_name not in READ_ONLY_SUBAGENTS
-    prefix = ""
-    if tool in (
-        "mcp_omo-native_agents_run",
-        "mcp_omo-native_agents_hc_launch",
-        "mcp_omo-native_agents_hc_wait",
-        "mcp_omo-native_agents_hc_send",
-    ):
+        return (inp.args.get("TypeName") or inp.args.get("category") or "").strip().lower() not in READ_ONLY_SUBAGENTS
+    if tool in ("mcp_omo-native_agents_run", "mcp_omo-native_agents_hc_launch", "mcp_omo-native_agents_hc_wait", "mcp_omo-native_agents_hc_send"):
         prefix = ""
     elif tool == "call_mcp_tool":
-        if (inp.args.get("ServerName") or "").strip() != "omo-native_agents":
-            return False
-        if (inp.args.get("ToolName") or "").strip() not in MUTATING_AGENT_MCP_TOOLS:
+        if (inp.args.get("ServerName") or "").strip() != "omo-native_agents" or (inp.args.get("ToolName") or "").strip() not in MUTATING_AGENT_MCP_TOOLS:
             return False
         prefix = "mcp_"
     else:
@@ -222,61 +182,106 @@ def _is_mutating_agent_tool(inp: HookToolInput) -> bool:
     return role not in READ_ONLY_ROLES and cat not in READ_ONLY_SUBAGENTS and tmpl not in READ_ONLY_HC_TEMPLATES
 
 
+def _is_async_agent_launch(inp: HookToolInput) -> bool:
+    if inp.tool_name in ASYNC_LAUNCH_TOOLS:
+        return True
+    return inp.tool_name == "call_mcp_tool" and (inp.args.get("ToolName") or "").strip() == "hc_launch"
+
+
+def _maybe_queue_gh_reminder(conv_id: str, cmd: str) -> None:
+    if not is_raw_gh_cli_command(cmd) or omo_config.is_hook_disabled("github-cli-reminder"):
+        return
+    prev = hook_state.read_turn_state(conv_id, "gh_reminded") or {}
+    if prev.get("reminded"):
+        return
+    hook_state.write_turn_state(conv_id, "gh_reminded", {"reminded": True})
+    hook_state.queue_advisory(conv_id, "github_cli", "[omo-native github-cli-reminder] Prefer OmO's bundled `github` skill (`~/.gemini/config/plugins/omo-bundle/skills/github/SKILL.md`) typed Bun SDK/CLI over raw `gh` CLI for PR/Issue/CI work.")
+
+
+def _extract_mcp_mutating_edit_target(inp: HookToolInput) -> Optional[str]:
+    tool = inp.tool_name
+    if tool in MCP_MUTATING_DIRECT:
+        kind, prefix = tool, ""
+    elif tool == "call_mcp_tool":
+        srv, tname = (inp.args.get("ServerName") or "").strip(), (inp.args.get("ToolName") or "").strip()
+        if (srv, tname) not in MCP_MUTATING_CALLS:
+            return None
+        kind, prefix = f"{srv}:{tname}", "mcp_"
+    else:
+        return None
+    if ("rewrite" in kind or "scan" in kind) and (inp.args.get(f"{prefix}apply") or "").strip().lower() != "true":
+        return None
+    node = platform.node().lower()
+    if "relay_" in kind and (inp.args.get(f"{prefix}machine") or "local").strip().lower() not in ("", "local", "localhost", "here", node, node.split(".", 1)[0]):
+        return None
+    base_dir = inp.args.get(f"{prefix}workdir") or inp.cwd
+    paths_raw = [p for p in (inp.args.get(f"{prefix}paths_list") or "").splitlines() if p.strip()]
+    if paths_raw:
+        resolved = [resolve_tool_path(p[7:] if p.startswith("file://") else p, base_dir) for p in paths_raw]
+        return next((c for c in resolved if c and _is_code_relevant_path(c, inp.artifact_dir)), resolved[0] or f"mcp:{kind}")
+    raw_p = inp.args.get(f"{prefix}filePath") or inp.args.get(f"{prefix}path") or inp.args.get(f"{prefix}file_path") or inp.args.get(f"{prefix}uri") or ""
+    raw_p = raw_p[7:] if raw_p.startswith("file://") else raw_p
+    return resolve_tool_path(raw_p, base_dir) if raw_p else f"mcp:{kind}"
+
+
 def process_post_tool(inp: HookToolInput) -> None:
     """Process `PostToolUse` guardrails and receipt recording (strictly `{}` output)."""
     tool = inp.tool_name
-    if tool == "update_steps":
-        if not inp.error and "done" in (inp.args.get("steps") or "").lower():
-            hook_state.queue_advisory(
-                inp.conv_id,
-                "todo_fanout",
-                "[omo-native todo-fanout-reminder] Verify observed tool output on every completed step before final report.",
-            )
+    if tool in ("read_file", "view_file"):
+        if not inp.error:
+            raw_path = inp.args.get("Path") or inp.args.get("AbsolutePath") or inp.args.get("TargetFile") or inp.args.get("path") or ""
+            target = resolve_tool_path(raw_path, inp.cwd)
+            if target:
+                hook_state.mark_read_flag(inp.conv_id, target)
         return
-    if tool == "run_command":
+    if tool == "update_steps":
+        if not inp.error and "done" in (inp.args.get("steps") or "").lower() and not omo_config.is_hook_disabled("todo-fanout-reminder"):
+            hook_state.queue_advisory(inp.conv_id, "todo_fanout", "[omo-native todo-fanout-reminder] Verify observed tool output on every completed step before final report.")
+        return
+    if tool in ("run_command", "shell_exec"):
         cmd = inp.args.get("CommandLine") or inp.args.get("command") or ""
         kinds = claim_receipt.classify_command(cmd)
         if kinds:
-            hook_state.record_receipt(
-                inp.conv_id,
-                "check",
-                {"command": cmd[:180], "categories": kinds, "errored": bool(inp.error), "stepIdx": inp.step_idx},
-            )
+            step_err, bg_task_id = transcript_scan.inspect_step_state(inp.transcript_path, inp.step_idx)
+            rec: hook_state.ReceiptRecord = {"command": cmd[:180], "categories": kinds, "errored": bool(inp.error) or bool(step_err), "stepIdx": inp.step_idx}
+            if bg_task_id:
+                rec["bgTaskId"] = bg_task_id
+            hook_state.record_receipt(inp.conv_id, "check", rec)
+        _maybe_queue_gh_reminder(inp.conv_id, cmd)
         return
-
     if _is_mutating_agent_tool(inp):
-        if inp.error:
+        if inp.error or omo_config.is_hook_disabled("subagent-guard"):
             return
-        hook_state.queue_advisory(
-            inp.conv_id,
-            "subagent_verify",
-            "[omo-native subagent-guard] Subagent finished; inspect modified files and run relevant checks on disk before claiming completion.",
+        msg = (
+            "[omo-native subagent-guard] Subagent launched; once it completes, inspect modified files and run relevant checks on disk before claiming completion."
+            if _is_async_agent_launch(inp)
+            else "[omo-native subagent-guard] Subagent finished; inspect modified files and run relevant checks on disk before claiming completion."
         )
+        hook_state.queue_advisory(inp.conv_id, "subagent_verify", msg)
         return
-
+    mcp_target = _extract_mcp_mutating_edit_target(inp)
+    if mcp_target is not None:
+        if not inp.error:
+            rel = mcp_target.startswith("mcp:") or _is_code_relevant_path(mcp_target, inp.artifact_dir)
+            hook_state.record_receipt(inp.conv_id, "edit", {"path": mcp_target, "relevant": rel, "stepIdx": inp.step_idx})
+        return
     if tool not in ("write_file", "write_to_file", "edit_file", "replace_file_content", "multi_replace_file_content"):
         return
-
-    raw_path = inp.args.get("Path") or inp.args.get("TargetFile") or inp.args.get("path") or ""
-    target = resolve_tool_path(raw_path, inp.cwd)
+    target = resolve_tool_path(inp.args.get("Path") or inp.args.get("AbsolutePath") or inp.args.get("TargetFile") or inp.args.get("path") or "", inp.cwd)
     if not target:
         return
     tag = f"editerr_{hook_state.path_hash16(target)}"
     if inp.error:
-        hook_state.queue_advisory(
-            inp.conv_id,
-            tag,
-            f"[omo-native edit-recovery] `{os.path.basename(target)}` failed ({inp.error[:140]}). Call `read_file` to re-verify exact content before retrying.",
-        )
+        if not omo_config.is_hook_disabled("edit-error-recovery"):
+            hook_state.queue_advisory(inp.conv_id, tag, f"[omo-native edit-recovery] `{os.path.basename(target)}` failed ({inp.error[:140]}). Call `read_file` to re-verify exact content before retrying.")
         return
-
     hook_state.clear_advisories_for_tag(inp.conv_id, tag)
     hook_state.mark_read_flag(inp.conv_id, target)
-    relevant = not _is_exempt_write_path(target, inp.artifact_dir) and not target.lower().endswith(CODE_IRRELEVANT_EXTS)
+    relevant = _is_code_relevant_path(target, inp.artifact_dir)
     hook_state.record_receipt(inp.conv_id, "edit", {"path": target, "relevant": relevant, "stepIdx": inp.step_idx})
-    if relevant:
+    if relevant and not omo_config.is_hook_disabled("comment-checker"):
         slop = mem_bridge.check_ai_slop_comments([target])
         if slop:
             hook_state.queue_advisory(inp.conv_id, f"slop_{hook_state.path_hash16(target)}", slop)
-    if re.search(r"[/\\]\.omo[/\\]plans[/\\][^/\\]+\.md$", target):
+    if re.search(r"[/\\]\.omo[/\\]plans[/\\][^/\\]+\.md$", target) and not omo_config.is_hook_disabled("plan-validator"):
         _validate_plan_markdown(inp.conv_id, target)

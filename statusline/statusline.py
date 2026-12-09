@@ -108,14 +108,13 @@ def _render_ctx_and_tok(cw: BucketMap, width: Number) -> Tuple[str, Optional[str
     if used_pct is None and win > 0:
         used_pct = (in_tok + out_tok) * 100 / win
 
-    if win > 0 and used_pct is not None:
+    if used_pct is not None:
         pct_r = jround(used_pct * 10) / 10
         pct_r_str = str(int(pct_r)) if pct_r == int(pct_r) else str(pct_r)
-        used_approx = win * used_pct / 100
-        ctx_part = (
-            f"{CYAN}Ctx{RESET} {pct_used_color(used_pct)}{pct_r_str}%{RESET} "
-            f"{DIM}({fmt_tok(used_approx)}/{fmt_tok(win)}){RESET}"
-        )
+        ctx_part = f"{CYAN}Ctx{RESET} {pct_used_color(used_pct)}{pct_r_str}%{RESET}"
+        if win > 0:
+            used_approx = win * used_pct / 100
+            ctx_part += f" {DIM}({fmt_tok(used_approx)}/{fmt_tok(win)}){RESET}"
     else:
         ctx_part = f"{CYAN}Ctx{RESET} {DIM}--{RESET}"
 
@@ -205,24 +204,28 @@ def _read_kw_file(path: str, now: float) -> Tuple[float, List[str]]:
 def _load_active_keywords(data: PayloadMap, max_items: int = 2) -> List[str]:
     base = os.environ.get("OMO_SURFACE_BASE", "").strip() or os.path.join(tempfile.gettempdir(), "omo-native-surface")
     now = time.time()
-    cands: List[str] = []
+    conv_cands: List[str] = []
     for k in ("conversation_id", "conversationId", "session_id", "sessionId"):
         v = data.get(k)
         if isinstance(v, str) and v.strip():
             h = hashlib.sha256(v.strip().encode("utf-8", errors="replace")).hexdigest()[:24]
-            cands.append(os.path.join(base, h, "active_keyword.json"))
+            conv_cands.append(os.path.join(base, h, "active_keyword.json"))
+    best_ts, best_kws = 0.0, []
+    for path in conv_cands:
+        ts, kws = _read_kw_file(path, now)
+        if ts > best_ts:
+            best_ts, best_kws = ts, kws
+    if best_ts > 0.0:
+        return best_kws[:max_items]
     ws = data.get("workspace")
     ws_cwd = ws.get("current_dir") if isinstance(ws, dict) else None
     for v in (data.get("cwd"), ws_cwd):
         if isinstance(v, str) and v.strip():
             norm = os.path.normcase(os.path.realpath(v.strip()))
             ch = hashlib.sha256(norm.encode("utf-8", errors="replace")).hexdigest()[:12]
-            cands.append(os.path.join(base, "_cwd_keywords", f"{ch}.json"))
-    best_ts, best_kws = 0.0, []
-    for path in cands:
-        ts, kws = _read_kw_file(path, now)
-        if ts > best_ts:
-            best_ts, best_kws = ts, kws
+            ts, kws = _read_kw_file(os.path.join(base, "_cwd_keywords", f"{ch}.json"), now)
+            if ts > best_ts:
+                best_ts, best_kws = ts, kws
     return best_kws[:max_items]
 
 

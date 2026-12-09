@@ -11,7 +11,7 @@
   "omo-native-pre-tool": {
     "PreToolUse": [
       {
-        "matcher": "run_command|write_file|write_to_file",
+        "matcher": "run_command|shell_exec|write_file|write_to_file|mcp_omo-native_relay_relay_shell|mcp_omo-native_relay_relay_fanout|call_mcp_tool",
         "hooks": [
           {
             "type": "command",
@@ -25,7 +25,7 @@
   "omo-native-post-tool": {
     "PostToolUse": [
       {
-        "matcher": "run_command|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|invoke_subagent|run_workflow|mcp_omo-native_agents_run|mcp_omo-native_agents_hc_launch|mcp_omo-native_agents_hc_wait|mcp_omo-native_agents_hc_send|call_mcp_tool|update_steps",
+        "matcher": "run_command|shell_exec|read_file|view_file|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|invoke_subagent|run_workflow|mcp_omo-native_agents_run|mcp_omo-native_agents_hc_launch|mcp_omo-native_agents_hc_wait|mcp_omo-native_agents_hc_send|mcp_omo-bundle_ast-grep_rewrite|mcp_omo-bundle_ast-grep_scan|mcp_omo-native_lsp_rename|mcp_omo-native_lsp_format|mcp_omo-native_relay_relay_write_file|mcp_omo-native_relay_relay_edit_file|call_mcp_tool|update_steps",
         "hooks": [
           {
             "type": "command",

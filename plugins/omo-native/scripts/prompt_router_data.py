@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Final
+from typing import Final, List
 
 IS_WIN: Final[bool] = os.name == "nt"
 
@@ -147,6 +147,7 @@ SLASH_COMMAND_ROUTES: Final[dict[str, str]] = {
     "dag": f"Inspect or run dependency DAGs via native `run_workflow` + `{py_cmd('dag_store.py')}` (`agy-dag` skill).",
     "computer": "Drive desktop automation/capture via `omo-native_computer` MCP (`computer-use` skill; stop path is user-only).",
     "hc": "Default interactive `hc` orchestration: call `omo-native_agents` (`discover`, `route`, `run`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`) or `omo-native_relay` (`relay_list_machines`, `relay_shell`, `relay_fanout`) — see `hc-orchestration` skill.",
+    "team": 'Run `teammode` ON TOP OF Antigravity\'s native team harness: dispatch `invoke_subagent(TypeName="teamwork")` for multi-milestone/repo-scale adversarial teams, native `swarm` board (`@verifier`) for parallel slices, or interactive `hc` child lanes (`omo-native_agents`) + ONE `gate-reviewer`.',
     "remote": "List/run across connected `hc` fleet machines via `omo-native_relay` MCP (`relay_list_machines`, `relay_shell`, `relay_fanout`).",
     "palace": f"Render self-contained HTML Memory Palace via `{py_cmd('palace_diff_render.py', '--mode palace --open')}` (uses `omo-native_visualize` lint/open).",
     "side-panel-diff": f"Complement native CLI `/diff` with a self-contained HTML diff viewer via `{py_cmd('palace_diff_render.py', '--mode diff --open')}` (uses `omo-native_visualize` lint/open).",
@@ -177,3 +178,30 @@ NATIVE_AGY_SLASH_COMMANDS: Final[frozenset[str]] = frozenset({
 })
 
 ROUTED_SLASH_NAMES: Final[frozenset[str]] = frozenset(SLASH_COMMAND_ROUTES.keys()) | NATIVE_AGY_SLASH_COMMANDS
+ALL_ROUTED_COMMANDS: Final[frozenset[str]] = frozenset(SLASH_COMMAND_ROUTES.keys()) | frozenset(NATIVE_AGY_ENHANCEMENT_ROUTES.keys())
+_INLINE_SLASH_GROUP_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|(?<=[\s(\[{,;:!?]))((?:/(?:skill:)?[a-z][a-z0-9-]{1,40})+)(?=$|[\s)\]},.;:!?가-힣])",
+    re.IGNORECASE,
+)
+
+
+def extract_routed_slash_commands(text: str) -> List[str]:
+    """Extract leading, trailing, or glued known slash commands (e.g. `/boost`, `fix /boost/boost`) safely."""
+    if not text or not text.strip():
+        return []
+    found: List[str] = []
+    cmd_m = SLASH_CMD_RE.match(text)
+    if cmd_m:
+        lead = cmd_m.group(1).lower()
+        if lead in ALL_ROUTED_COMMANDS:
+            found.append(lead)
+    cleaned = sanitize_prompt_for_triggers(text)
+    for m in _INLINE_SLASH_GROUP_RE.finditer(cleaned):
+        raw_parts = [p for p in m.group(1).split("/") if p]
+        norm_parts = [p[6:].lower() if p.lower().startswith("skill:") else p.lower() for p in raw_parts]
+        # Require EVERY segment in a slash chain to be a known routed command so Unix paths (`/tmp/memory`) never match.
+        if norm_parts and all(p in ALL_ROUTED_COMMANDS for p in norm_parts):
+            for name in norm_parts:
+                if name not in found:
+                    found.append(name)
+    return found

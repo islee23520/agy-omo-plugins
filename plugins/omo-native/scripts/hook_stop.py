@@ -14,6 +14,7 @@ if SCRIPT_DIR not in sys.path:
 
 import claim_receipt  # noqa: E402
 import hook_state  # noqa: E402
+import omo_config  # noqa: E402
 
 UNCHECKED_RE: Final[re.Pattern[str]] = re.compile(r"^\s*[-*]\s*\[\s\]\s+", re.MULTILINE)
 DONE_STATUSES: Final[frozenset[str]] = frozenset({"completed", "done", "paused", "cancelled", "canceled"})
@@ -197,10 +198,11 @@ def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[
     roots = _candidate_roots(payload)
     res: Optional[Dict[str, str]] = None
     if roots:
-        res = _check_goal_loop(roots, conv_id)
-        if res is None:
+        if not omo_config.is_hook_disabled("goal-driver"):
+            res = _check_goal_loop(roots, conv_id)
+        if res is None and not omo_config.is_hook_disabled("boulder-driver"):
             res = _check_boulder(roots, conv_id)
-    if res is None:
+    if res is None and not omo_config.is_hook_disabled("claim-receipt"):
         cr = claim_receipt.check_stop_claim(payload)
         if cr is not None:
             return dict(cr)

@@ -25,7 +25,8 @@ CODE_EXTS: Final[frozenset[str]] = frozenset({
 })
 
 OVERLAPPING_SKILLS: Final[frozenset[str]] = frozenset({
-    "ultrawork", "mass-ulw", "ulw-loop", "omo-relay-native", "omo-native_visualize", "memory-discipline",
+    "ultrawork", "mass-ulw", "ulw-loop", "ulw-plan", "ulw-research",
+    "omo-relay-native", "omo-native_visualize", "memory-discipline",
 })
 
 KEYWORD_ROUTES: Final[Tuple[Tuple[re.Pattern[str], str, str], ...]] = (
@@ -124,17 +125,39 @@ def _detect_compaction(transcript_path: str, state: Dict[str, StateValue]) -> bo
         size = os.path.getsize(transcript_path)
         if size <= 0 or size == state.get("lastCompactMarkerSize"):
             return False
-        start = max(0, size - 8192)
+        start = max(0, size - 65536)
         with open(transcript_path, "rb") as f:
             f.seek(start)
-            tail = f.read().decode("utf-8", errors="ignore")
+            offset = start
+            if start > 0:
+                offset += len(f.readline())
+            raw_lines = f.readlines()
         state["lastCompactMarkerSize"] = size
-        idx = max(tail.rfind("Context compacted"), tail.rfind("COMPACTION"))
-        if idx < 0:
-            return False
-        abs_pos = start + idx
-        if abs_pos > int(state.get("lastCompactPos") or -1):
-            state["lastCompactPos"] = abs_pos
+        latest_step, latest_pos, plain_pos, saw_json = -1, -1, -1, False
+        for raw_bytes in raw_lines:
+            line_pos = offset
+            offset += len(raw_bytes)
+            s = raw_bytes.strip()
+            if s.startswith(b"{"):
+                try:
+                    obj = json.loads(s.decode("utf-8", errors="ignore"))
+                except json.JSONDecodeError:
+                    obj = None
+                if isinstance(obj, dict):
+                    saw_json = True
+                    if str(obj.get("type") or "").upper() in ("CHECKPOINT", "COMPACTION", "CONTEXT_COMPACTION"):
+                        sidx = obj.get("step_index")
+                        if isinstance(sidx, int) and sidx > latest_step:
+                            latest_step = sidx
+                        latest_pos = line_pos
+            elif b"Context compacted" in raw_bytes or b"COMPACTION" in raw_bytes:
+                plain_pos = line_pos
+        if latest_step >= 0 and latest_step > int(state.get("lastCompactStep") or -1):
+            state["lastCompactStep"] = latest_step
+            return True
+        eff_pos = latest_pos if saw_json else max(latest_pos, plain_pos)
+        if latest_step < 0 and eff_pos > int(state.get("lastCompactPos") or -1):
+            state["lastCompactPos"] = eff_pos
             return True
     except OSError:
         return False

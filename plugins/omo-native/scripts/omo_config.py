@@ -229,3 +229,19 @@ def get_disabled_hooks(path: Optional[str] = None) -> List[str]:
     if isinstance(dh, list):
         return [str(x).strip() for x in dh if isinstance(x, str) and x.strip()]
     return []
+
+
+def _norm_hook_id(name: str) -> str:
+    raw = name.strip().lower().replace("_", "-")
+    for prefix in ("omo-native-", "omo-bundle-", "omo-"):
+        if raw.startswith(prefix):
+            return raw[len(prefix) :]
+    return raw
+
+
+def is_hook_disabled(hook_id: str, path: Optional[str] = None) -> bool:
+    """Return True when `hook_id` is listed in `omo.jsonc` `disabled_hooks`."""
+    target = _norm_hook_id(hook_id)
+    if not target:
+        return False
+    return any(_norm_hook_id(item) == target for item in get_disabled_hooks(path))

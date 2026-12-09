@@ -173,7 +173,7 @@ def install_cli_shim() -> str:
         return dst
     dst = os.path.join(bin_dir, "agy-omo")
     with open(dst, "w", encoding="utf-8") as f:
-        f.write('#!/usr/bin/env sh\nexec python3 -I "$HOME/.gemini/config/plugins/omo-native/scripts/agy_omo.py" "$@"\n')
+        f.write('#!/usr/bin/env sh\nexec python3 -X utf8 -I "$HOME/.gemini/config/plugins/omo-native/scripts/agy_omo.py" "$@"\n')
     os.chmod(dst, 0o755)
     return dst
 

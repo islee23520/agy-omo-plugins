@@ -28,7 +28,7 @@ SKIP_DIRS: Final[frozenset[str]] = frozenset({
 def _find_git_root(path: str) -> Optional[str]:
     cur = os.path.abspath(path)
     for _ in range(8):
-        if os.path.isdir(os.path.join(cur, ".git")):
+        if os.path.exists(os.path.join(cur, ".git")):
             return cur
         parent = os.path.dirname(cur)
         if parent == cur:

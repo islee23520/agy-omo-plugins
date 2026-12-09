@@ -13,11 +13,8 @@ import time
 import unicodedata
 import uuid
 
-HOME = os.path.expanduser("~")
-IS_WIN = os.name == "nt"
-DEFAULT_MAX_SYSTEM_BYTES = 20000
-DEFAULT_MAX_EXT_BYTES = 4000
-MAX_READ_BYTES = 40000
+HOME, IS_WIN = os.path.expanduser("~"), os.name == "nt"
+DEFAULT_MAX_SYSTEM_BYTES, DEFAULT_MAX_EXT_BYTES, MAX_READ_BYTES = 20000, 4000, 40000
 
 SECRET_PATTERNS = [
     ("aws_access_key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
@@ -26,15 +23,7 @@ SECRET_PATTERNS = [
     ("api_key_token", re.compile(r"\b(?:sk|pk)-(?:proj-|ant-|live_|test_)?[A-Za-z0-9_-]{16,}\b")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")),
     ("auth_header", re.compile(r"\bAuthorization\s*:\s*Bearer\s+[A-Za-z0-9+/_.-]{8,}", re.IGNORECASE)),
-    (
-        "credential_assignment",
-        re.compile(
-            r"\b(?:api[_ -]?key|access[_ -]?key(?:[_ -]?id)?|secret(?:[_ -]?(?:key|access[_ -]?key))?"
-            r"|(?:access|refresh|auth|session|id)[_ -]?token|password|passwd|client[_ -]?secret)"
-            r"\b[\"']?\s*[:=]\s*[\"']?(?!\$\{)(?!process\.env\.)(?!os\.environ)(?!redacted\b)(?!placeholder\b)[^\s\"',;}{]{6,}",
-            re.IGNORECASE,
-        ),
-    ),
+    ("credential_assignment", re.compile(r"\b(?:api[_ -]?key|access[_ -]?key(?:[_ -]?id)?|secret(?:[_ -]?(?:key|access[_ -]?key))?|(?:access|refresh|auth|session|id)[_ -]?token|password|passwd|client[_ -]?secret)\b[\"']?\s*[:=]\s*[\"']?(?!\$\{)(?!process\.env\.)(?!os\.environ)(?!redacted\b)(?!placeholder\b)[^\s\"',;}{]{6,}", re.IGNORECASE)),
 ]
 
 
@@ -77,28 +66,81 @@ def compute_agent_ids(hash_source: str, slug_source: str) -> tuple[str, str]:
 
 def _identity_dict(agent_id: str, agents_root: str) -> dict:  # noqa: DICT_OK
     root = os.path.join(agents_root, agent_id)
-    repo = os.path.join(root, "repo")
-    runtime = os.path.join(root, "runtime")
+    repo, runtime = os.path.join(root, "repo"), os.path.join(root, "runtime")
     return {"agent_id": agent_id, "root": root, "repo": repo, "runtime": runtime, "locks": os.path.join(runtime, "locks"), "exists": os.path.isdir(os.path.join(repo, ".git"))}
 
 
+def find_git_root(path: str | None) -> str | None:
+    """Walk upward from `path` to locate the enclosing git root (`.git` dir or worktree file)."""
+    if not path or not str(path).strip():
+        return None
+    cur = os.path.abspath(os.path.expanduser(str(path)))
+    cur = os.path.dirname(cur) if os.path.isfile(cur) else cur
+    while True:
+        if os.path.exists(os.path.join(cur, ".git")):
+            return cur
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return None
+        cur = parent
+
+
+def _worktree_main_root(git_root: str) -> str | None:
+    dot_git = os.path.join(git_root, ".git")
+    if not os.path.isfile(dot_git):
+        return None
+    try:
+        with open(dot_git, "r", encoding="utf-8", errors="ignore") as f:
+            m = re.match(r"^gitdir:\s*(.+)$", f.readline().strip())
+        if not m:
+            return None
+        gdir = os.path.abspath(os.path.join(git_root, m.group(1).strip()))
+        with open(os.path.join(gdir, "commondir"), "r", encoding="utf-8", errors="ignore") as f:
+            common = os.path.abspath(os.path.join(gdir, f.readline().strip()))
+        return os.path.dirname(common) if os.path.basename(common) == ".git" else None
+    except OSError:
+        return None
+
+
+def _identity_for_path(target: str, agents_root: str, slug_src: str | None = None) -> dict:  # noqa: DICT_OK
+    uni_id, leg_id = compute_agent_ids(target, slug_src or os.path.basename(target) or "agent")
+    chosen = leg_id if (leg_id != uni_id and not os.path.exists(os.path.join(agents_root, uni_id)) and os.path.exists(os.path.join(agents_root, leg_id))) else uni_id
+    return _identity_dict(chosen, agents_root)
+
+
+def _existing_identity(target: str, agents_root: str) -> tuple[dict, bool]:  # noqa: DICT_OK
+    ident = _identity_for_path(target, agents_root)
+    if ident["exists"]:
+        return ident, True
+    real = os.path.realpath(target)
+    if real != target:
+        real_ident = _identity_for_path(real, agents_root)
+        if real_ident["exists"]:
+            return real_ident, True
+    return ident, False
+
+
 def resolve_identity(cwd: str | None = None, agent_id: str | None = None) -> dict:  # noqa: DICT_OK
-    mroot = memory_root()
-    agents_root = os.path.join(mroot, "agents")
+    agents_root = os.path.join(memory_root(), "agents")
     if agent_id and str(agent_id).strip():
         raw = str(agent_id).strip()
         if any(x in raw for x in ("/", "\\", "..", "\x00")):
             raise MemoryError(f"Invalid agent_id: {raw!r}")
         if os.path.isdir(os.path.join(agents_root, raw, "repo")) or re.match(r"^.+-[0-9a-f]{8}$", raw):
             return _identity_dict(raw, agents_root)
-        uni_id, leg_id = compute_agent_ids(raw, raw)
-        chosen = leg_id if (leg_id != uni_id and os.path.exists(os.path.join(agents_root, leg_id)) and not os.path.exists(os.path.join(agents_root, uni_id))) else uni_id
-        return _identity_dict(chosen, agents_root)
-
+        return _identity_for_path(raw, agents_root, raw)
     target = os.path.abspath(os.path.expanduser(cwd)) if cwd else os.path.abspath(HOME)
-    uni_id, leg_id = compute_agent_ids(target, os.path.basename(target) or "agent")
-    chosen = leg_id if (leg_id != uni_id and not os.path.exists(os.path.join(agents_root, uni_id)) and os.path.exists(os.path.join(agents_root, leg_id))) else uni_id
-    return _identity_dict(chosen, agents_root)
+    direct, found = _existing_identity(target, agents_root)
+    if found:
+        return direct
+    git_root = find_git_root(target)
+    if not git_root:
+        return direct
+    root_ident, found = _existing_identity(git_root, agents_root)
+    if found:
+        return root_ident
+    main_root = _worktree_main_root(git_root)
+    return _existing_identity(main_root, agents_root)[0] if main_root else root_ident
 
 
 def git_run(repo: str, args: list, timeout: int = 15, input_text: str | None = None, extra_env: dict | None = None):
@@ -212,12 +254,8 @@ class RepoWriteLock:
     """Cooperates with OmO's `runtime/locks/memory-write.lock`."""
 
     def __init__(self, locks_dir: str, purpose: str = "agy-memory-write", timeout_s: float = 3.0) -> None:
-        self.locks_dir = locks_dir
-        self.lock_path = os.path.join(locks_dir, "memory-write.lock")
-        self.purpose = purpose
-        self.timeout_s = timeout_s
-        self.nonce = uuid.uuid4().hex
-        self.acquired = False
+        self.locks_dir, self.lock_path = locks_dir, os.path.join(locks_dir, "memory-write.lock")
+        self.purpose, self.timeout_s, self.nonce, self.acquired = purpose, timeout_s, uuid.uuid4().hex, False
 
     def __enter__(self) -> RepoWriteLock:
         os.makedirs(self.locks_dir, mode=0o700, exist_ok=True)

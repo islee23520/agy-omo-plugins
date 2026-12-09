@@ -8,7 +8,7 @@ import re
 from typing import Dict, Final, List, NamedTuple, Optional, Tuple
 
 import native_substrate
-from prompt_router import ROUTED_SLASH_NAMES
+from prompt_router import ROUTED_SLASH_NAMES, sanitize_prompt_for_triggers
 
 HOME: Final[str] = os.path.expanduser("~")
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
@@ -35,12 +35,14 @@ SKILL_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
 )
 
 SKILL_ALIASES: Final[Dict[str, str]] = {
+    "ulw": "ultrawork",
     "mass-ulw": "agy-dag",
     "massulw": "agy-dag",
     "ulw-mass": "agy-dag",
     "ulwmass": "agy-dag",
     "mulw": "agy-dag",
     "meth": "agy-dag",
+    "dag": "agy-dag",
     "ulw-loop": "agy-goal-loop",
     "ulwloop": "agy-goal-loop",
     "ulwplan": "ulw-plan",
@@ -49,13 +51,17 @@ SKILL_ALIASES: Final[Dict[str, str]] = {
     "ulwexec": "ulw-execute",
     "ulwresearch": "ulw-research",
     "hyper-plan": "hyperplan",
+    "team": "teammode",
     "team-mode": "teammode",
+    "teamwork-mode": "teammode",
     "reviewwork": "review-work",
     "visualqa": "visual-qa",
     "webreader": "web-reader",
+    "computer": "computer-use",
     "omo-relay": "omo-relay-native",
     "omorelay": "omo-relay-native",
     "bunshin": "omo-relay-native",
+    "remote": "omo-relay-native",
     "hc": "hc-orchestration",
     "herdr": "hc-orchestration",
     "herdr-core": "hc-orchestration",
@@ -87,13 +93,8 @@ class MountRequest(NamedTuple):
     compacted: bool
 
 
-def _strip_code_spans(text: str) -> str:
-    stripped = re.sub(r"```[\s\S]*?```|~~~[\s\S]*?~~~", " ", text)
-    return re.sub(r"`[^`\n]+`", " ", stripped)
-
-
 def _extract_tokens(text: str) -> List[Tuple[str, str]]:
-    cleaned = _strip_code_spans(text)
+    cleaned = sanitize_prompt_for_triggers(text)
     out: List[Tuple[str, str]] = []
     seen = set()
     for m in SKILL_TOKEN_RE.finditer(cleaned):

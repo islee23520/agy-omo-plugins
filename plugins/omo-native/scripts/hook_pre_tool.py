@@ -12,6 +12,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import hook_state  # noqa: E402
+import omo_config  # noqa: E402
 import surface_guards  # noqa: E402
 
 
@@ -23,15 +24,20 @@ def evaluate_pre_tool(raw_stdin: str) -> surface_guards.GuardDecision:
     if not isinstance(payload, dict):
         return {"decision": "allow"}
     inp = surface_guards.payload_to_tool_input(payload)
-    if inp.tool_name == "run_command":
+    if inp.tool_name in ("run_command", "shell_exec", "mcp_omo-native_relay_relay_shell", "mcp_omo-native_relay_relay_fanout"):
         cmd = inp.args.get("CommandLine") or inp.args.get("command") or ""
-        verdict = surface_guards.check_destructive_command(cmd) or surface_guards.check_git_commit_attribution(cmd)
+        verdict = surface_guards.check_shell_command_policy(cmd)
+        if verdict:
+            return verdict
+    elif inp.tool_name == "call_mcp_tool" and (inp.args.get("ServerName") or "").strip() == "omo-native_relay" and (inp.args.get("ToolName") or "").strip() in ("relay_shell", "relay_fanout"):
+        verdict = surface_guards.check_shell_command_policy(inp.args.get("mcp_command") or "")
         if verdict:
             return verdict
     elif inp.tool_name in ("write_file", "write_to_file"):
-        verdict = surface_guards.check_write_existing_file(inp)
-        if verdict:
-            return verdict
+        if not omo_config.is_hook_disabled("write-existing-file-guard"):
+            verdict = surface_guards.check_write_existing_file(inp)
+            if verdict:
+                return verdict
     return {"decision": "allow"}
 
 

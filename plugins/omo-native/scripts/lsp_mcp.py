@@ -3,7 +3,6 @@
 import json
 import os
 import shutil
-import subprocess
 import sys
 
 HOME = os.path.expanduser("~")
@@ -101,9 +100,18 @@ def main():
         extra_dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"])
     path_parts = [d for d in extra_dirs if os.path.isdir(d)] + [os.environ.get("PATH", "")]
     env = dict(os.environ, PATH=os.pathsep.join(p for p in path_parts if p))
-    if not IS_WIN:
-        os.execve(runtime, [runtime, cli, "mcp"], env)
-    rc = subprocess.call([runtime, cli, "mcp"], env=env)
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    import mcp_stdio_proxy
+
+    rc = mcp_stdio_proxy.run_stdio_proxy(
+        [runtime, cli, "mcp"],
+        env=env,
+        drop_unknown_notifications=True,
+        drop_null_id_errors=True,
+        server_prefix="omo-native_lsp",
+    )
     sys.exit(rc)
 
 

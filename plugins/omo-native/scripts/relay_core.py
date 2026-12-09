@@ -18,6 +18,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import hc_fleet_transport as transport  # noqa: E402
+import surface_guards  # noqa: E402
 from harness_probe import _extended_env, find_binary  # noqa: E402
 from relay_threads import (  # noqa: E402, F401
     error_payload as _error_payload,
@@ -116,6 +117,9 @@ def run_shell(machine: str, command: str, cwd: str | None = None, timeout_second
     """Execute a shell command on `local` or an `hc` peer with structured OmO-relay outcome."""
     if not str(command or "").strip():
         return {"kind": "rejected", "machine": machine, "error": _error_payload("invalid_arguments", "Command must be non-empty.")}
+    verdict = surface_guards.check_shell_command_policy(str(command))
+    if verdict and verdict.get("decision") == "deny":
+        return {"kind": "rejected", "machine": machine, "error": _error_payload("policy_denied", str(verdict.get("reason") or "Blocked by safety guard."), "Remove destructive or ToS-prohibited command.")}
     t0 = time.monotonic()
     timeout_sec = max(1, min(600, int(timeout_seconds)))
     if _is_local_machine(machine):

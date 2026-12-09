@@ -40,6 +40,7 @@ from prompt_router_data import (  # noqa: F401
     VISUAL_QA_RE,
     VISUALIZE_RE,
     WEB_READER_RE,
+    extract_routed_slash_commands,
     py_cmd as _py_cmd,
     sanitize_prompt_for_triggers,
     strip_compound_ulw,
@@ -59,9 +60,7 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
     if not last_input or not last_input.strip():
         return None
     matched: List[str] = []
-    cmd_m = SLASH_CMD_RE.match(last_input)
-    if cmd_m:
-        cmd_name = cmd_m.group(1).lower()
+    for cmd_name in extract_routed_slash_commands(last_input):
         route = SLASH_COMMAND_ROUTES.get(cmd_name) or NATIVE_AGY_ENHANCEMENT_ROUTES.get(cmd_name)
         if route:
             matched.append(f"- `/{cmd_name}`: {route}")
@@ -157,9 +156,7 @@ def extract_active_keywords(last_input: str) -> List[str]:
     ):
         if pat.search(cleaned) and label not in found:
             found.append(label)
-    cmd_m = SLASH_CMD_RE.match(last_input)
-    if cmd_m:
-        cmd_name = cmd_m.group(1).lower()
+    for cmd_name in extract_routed_slash_commands(last_input):
         if cmd_name in HIGHLIGHT_SLASH and cmd_name.upper() not in found:
             found.append(cmd_name.upper())
     return found[:3]

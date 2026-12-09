@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 import sys
 from typing import Dict, Final, List
 
@@ -123,9 +122,14 @@ def main() -> None:
         serve_fallback(f"OmO senpi-desktop-engine is not installed on this machine. Install it via: {cmd_hint}")
         return
     cmd = [engine, "--enable-daemon", "--mcp"]
-    if not IS_WIN:
-        os.execv(engine, cmd)
-    sys.exit(subprocess.call(cmd))
+    import mcp_stdio_proxy
+
+    rc = mcp_stdio_proxy.run_stdio_proxy(
+        cmd,
+        drop_null_id_errors=True,
+        server_prefix="omo-native_computer",
+    )
+    sys.exit(rc)
 
 
 if __name__ == "__main__":

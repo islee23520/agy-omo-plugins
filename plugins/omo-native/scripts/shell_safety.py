@@ -12,20 +12,21 @@ if sys.version_info >= (3, 8):
 else:  # pragma: no cover
     from typing_extensions import TypedDict
 
-SHELL_WRAPPERS: Final[frozenset[str]] = frozenset({"env", "sudo", "command", "nohup", "exec"})
+from shell_parse import (  # noqa: F401
+    GIT_VALUE_FLAGS as _GIT_VALUE_FLAGS,
+    SHELL_WRAPPERS,
+    extract_git_subcommand,
+    split_shell_segments,
+    split_shell_segments_meta,
+    strip_env_wrappers as _strip_env_wrappers,
+    strip_quotes,
+    unwrap_shell_arg as _unwrap_shell_arg,
+)
+
 DB_CLIS: Final[frozenset[str]] = frozenset({"psql", "mysql", "sqlite3", "sqlcmd", "mongosh"})
-CATASTROPHIC_RM_TARGETS: Final[frozenset[str]] = frozenset({
-    "/",
-    "/*",
-    "~",
-    "~/",
-    "$HOME",
-    "${HOME}",
-    "%USERPROFILE%",
-    ".",
-    "..",
-    "\\",
-})
+CATASTROPHIC_RM_TARGETS: Final[frozenset[str]] = frozenset(
+    {"/", "/*", "~", "~/", "$HOME", "${HOME}", "%USERPROFILE%", ".", "..", "\\"}
+)
 
 
 class GuardDecision(TypedDict, total=False):
@@ -33,94 +34,12 @@ class GuardDecision(TypedDict, total=False):
     reason: str
 
 
-def strip_quotes(tok: str) -> str:
-    """Remove one matching pair of outer single or double quotes."""
-    if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ('"', "'"):
-        return tok[1:-1]
-    return tok
-
-
-def split_shell_segments(cmd: str) -> List[List[str]]:
-    """Split shell command into unquoted token lists per `;`/`&&`/`||`/`|` segment."""
-    segments: List[List[str]] = []
-    cur_seg: List[str] = []
-    cur_tok: List[str] = []
-    quote: Optional[str] = None
-    i = 0
-    n = len(cmd)
-
-    def flush_tok() -> None:
-        if cur_tok:
-            cur_seg.append("".join(cur_tok))
-            cur_tok.clear()
-
-    def flush_seg() -> None:
-        flush_tok()
-        if cur_seg:
-            segments.append(list(cur_seg))
-            cur_seg.clear()
-
-    while i < n:
-        ch = cmd[i]
-        if quote is not None:
-            cur_tok.append(ch)
-            if ch == "\\" and quote == '"' and i + 1 < n:
-                cur_tok.append(cmd[i + 1])
-                i += 2
-                continue
-            if ch == quote:
-                quote = None
-            i += 1
-            continue
-        if ch == "#" and not cur_tok:
-            nl = cmd.find("\n", i)
-            if nl == -1:
-                break
-            i = nl + 1
-            flush_seg()
-            continue
-        if ch in ("'", '"'):
-            quote = ch
-            cur_tok.append(ch)
-        elif ch == "\\" and i + 1 < n:
-            cur_tok.append(cmd[i + 1])
-            i += 1
-        elif ch in (";", "|", "&", "\n"):
-            if cmd[i : i + 2] in ("&&", "||"):
-                i += 1
-            flush_seg()
-        elif ch.isspace():
-            flush_tok()
-        else:
-            cur_tok.append(ch)
-        i += 1
-    flush_seg()
-    return segments
-
-
-def _strip_env_wrappers(tokens: List[str]) -> List[str]:
-    idx = 0
-    while idx < len(tokens):
-        low = strip_quotes(tokens[idx]).lower()
-        if os.path.basename(low) in SHELL_WRAPPERS:
-            idx += 1
-            continue
-        if "=" in tokens[idx] and not tokens[idx].startswith("-") and tokens[idx].split("=", 1)[0].replace("_", "").isalnum():
-            idx += 1
-            continue
-        break
-    return tokens[idx:]
-
-
 def _check_rm_segment(cmd_base: str, args: List[str]) -> Optional[GuardDecision]:
     plain = [strip_quotes(a) for a in args]
     if cmd_base in ("rm", "rm.exe"):
         flags = "".join(a for a in plain if a.startswith("-"))
-        has_rec = "r" in flags or "R" in flags or "--recursive" in plain
-        has_force = "f" in flags or "--force" in plain
-        targets = [a for a in plain if not a.startswith("-")]
-        if has_rec and has_force:
-            for tgt in targets:
+        if ("r" in flags or "R" in flags or "--recursive" in plain) and ("f" in flags or "--force" in plain):
+            for tgt in (a for a in plain if not a.startswith("-")):
                 norm = tgt.rstrip("/") or "/"
                 if norm in CATASTROPHIC_RM_TARGETS or re.match(r"^[a-zA-Z]:[/\\]?$", norm):
                     return {"decision": "deny", "reason": f"DestructiveCommandGuard blocked catastrophic `rm -rf {tgt}`."}
@@ -132,79 +51,138 @@ def _check_rm_segment(cmd_base: str, args: List[str]) -> Optional[GuardDecision]
 
 
 def _check_git_segment(args: List[str]) -> Optional[GuardDecision]:
-    plain = [strip_quotes(a) for a in args]
-    if not plain:
+    sub, rest = extract_git_subcommand(args)
+    if not sub:
         return None
-    sub = plain[0]
     if sub == "push":
-        has_force = any(a in ("-f", "--force") for a in plain)
-        has_lease = any(a.startswith("--force-with-lease") for a in plain)
+        has_force = any(a in ("-f", "--force") for a in rest)
+        has_lease = any(a.startswith("--force-with-lease") for a in rest)
         if has_force and not has_lease:
-            is_protected = any(a in ("main", "master") or a.endswith((":main", ":master")) for a in plain[1:])
+            is_protected = any(a in ("main", "master") or a.endswith((":main", ":master")) for a in rest)
             if is_protected:
                 return {"decision": "deny", "reason": "DestructiveCommandGuard blocked force-push to main/master."}
             return {"decision": "force_ask", "reason": "Force-push (`git push --force`) requires confirmation."}
-    elif sub == "reset" and "--hard" in plain:
+    elif sub == "reset" and "--hard" in rest:
         return {"decision": "force_ask", "reason": "`git reset --hard` discards uncommitted changes; confirm."}
-    elif sub == "clean" and any(a.startswith("-f") or "--force" in a for a in plain):
+    elif sub == "clean" and any(a.startswith("-f") or "--force" in a for a in rest):
         return {"decision": "force_ask", "reason": "`git clean -f` deletes untracked files; confirm."}
-    elif sub == "checkout" and "--" in plain and "." in plain:
+    elif sub == "checkout" and "--" in rest and "." in rest:
         return {"decision": "force_ask", "reason": "`git checkout -- .` discards working-tree edits; confirm."}
-    elif sub == "restore" and "." in plain:
+    elif sub == "restore" and "." in rest:
         return {"decision": "force_ask", "reason": "`git restore .` discards working-tree edits; confirm."}
-    elif sub == "branch" and "-D" in plain:
+    elif sub == "branch" and "-D" in rest:
         return {"decision": "force_ask", "reason": "`git branch -D` force-deletes a branch; confirm."}
     return None
 
 
 BENIGN_INSPECTORS: Final[frozenset[str]] = frozenset({"rg", "grep", "ag", "ack", "git", "pytest", "ruff"})
 TOS_SCRIPT_TOKENS: Final[Tuple[str, ...]] = ("extract_cookies.py",)
-TOS_BYPASS_API_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:connectCloakProfile|buildCloakBrowserArgs|findCloakBrowserPath|resolveCloakProfile|createCaptcha|injectCookies)\b"
-)
-TOS_INLINE_RUNNERS: Final[frozenset[str]] = frozenset(
-    {"bun", "bun.exe", "node", "node.exe", "python", "python3", "python.exe", "sh", "bash", "zsh", "pwsh", "powershell"}
-)
+TOS_UPSTREAM_RE: Final[re.Pattern[str]] = re.compile(r"[/\\]ultimate[-_]brows(?:ing|er)[/\\]", re.IGNORECASE)
+TOS_BYPASS_API_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:connectCloakProfile|buildCloakBrowserArgs|findCloakBrowserPath|resolveCloakProfile|createCaptcha|injectCookies)\b")
+TOS_INLINE_RUNNERS: Final[frozenset[str]] = frozenset({"bun", "bun.exe", "node", "node.exe", "python", "python3", "python.exe", "sh", "bash", "zsh", "pwsh", "powershell"})
+GH_REMIND_SUBCMDS: Final[frozenset[str]] = frozenset({"pr", "issue", "api", "run", "repo", "release", "workflow", "search", "secret", "ruleset"})
+_SHELL_C_FLAG_RE: Final[re.Pattern[str]] = re.compile(r"^-[a-z]*c[a-z]*$", re.IGNORECASE)
 
 
-def _check_tos_violation(base: str, args: List[str]) -> Optional[GuardDecision]:
+def is_raw_gh_cli_command(cmd: str) -> bool:
+    """Return True when `cmd` directly invokes GitHub CLI (`gh pr|issue|api|...`) rather than the `github` skill."""
+    if not cmd or "gh" not in cmd.lower():
+        return False
+    for seg in split_shell_segments(cmd):
+        core = _strip_env_wrappers(seg)
+        if len(core) < 2:
+            continue
+        base = os.path.basename(strip_quotes(core[0])).lower()
+        sub = strip_quotes(core[1]).lower()
+        if base in ("gh", "gh.exe") and sub in GH_REMIND_SUBCMDS:
+            return True
+    return False
+
+
+def _check_tos_violation(raw_cmd: str, base: str, args: List[str]) -> Optional[GuardDecision]:
     plain = [strip_quotes(a) for a in args]
     joined = " ".join(plain)
     if base in BENIGN_INSPECTORS or base.startswith("python") and ("-m" in plain and "pytest" in plain):
         return None
     for tok in TOS_SCRIPT_TOKENS:
-        if any(tok in p for p in ([base] + plain)):
+        if any(tok in p for p in ([raw_cmd, base] + plain)):
             return {"decision": "deny", "reason": f"ToSGuard blocked cookie extraction tool `{tok}`."}
-    if base in TOS_INLINE_RUNNERS and (
-        TOS_BYPASS_API_RE.search(joined) or ("omowright" in joined and "cloak" in joined.lower())
+    if TOS_UPSTREAM_RE.search(raw_cmd) or (
+        base in TOS_INLINE_RUNNERS
+        and (TOS_BYPASS_API_RE.search(joined) or TOS_UPSTREAM_RE.search(joined) or ("omowright" in joined and "cloak" in joined.lower()))
     ):
-        return {
-            "decision": "deny",
-            "reason": "ToSGuard blocked prohibited Cloak/CAPTCHA/cookie bypass invocation; use `omo-bundle_bsk` (`focused: false`) + `bsk_assist` human handoff.",
-        }
+        return {"decision": "deny", "reason": "ToSGuard blocked prohibited Cloak/CAPTCHA/cookie or upstream ultimate-browsing invocation; use `omo-bundle_bsk` (`focused: false`) + `bsk_assist` human handoff."}
     return None
+
+
+def _heredoc_has_co_authored_by(cmd_slice: str, rest: List[str]) -> bool:
+    delim = ""
+    for i, tok in enumerate(rest):
+        pos = tok.find("<<")
+        if pos >= 0:
+            raw = tok[pos + 2 :].lstrip("-")
+            delim = strip_quotes(raw) if raw else (strip_quotes(rest[i + 1]) if i + 1 < len(rest) else "")
+            if delim:
+                break
+    if not delim:
+        return False
+    m = re.search(rf"<<-?\s*['\"]?{re.escape(delim)}['\"]?[^\n]*\n([\s\S]*?)(?:\n[ \t]*{re.escape(delim)}(?:\s|$)|\Z)", cmd_slice)
+    return bool(m and "co-authored-by:" in m.group(1).lower())
+
+
+def _reads_stdin_commit_msg(rest: List[str]) -> bool:
+    for i, tok in enumerate(rest):
+        if tok in ("-F-", "--file=-") or (tok in ("-F", "--file") and i + 1 < len(rest) and rest[i + 1] == "-"):
+            return True
+    return False
+
+
+def has_git_commit_co_authored_by(cmd: str, depth: int = 0) -> bool:
+    """Return True only when an actual `git commit` segment (or nested shell `-c`) carries `Co-Authored-By:`."""
+    if not cmd or depth > 3 or "co-authored-by:" not in cmd.lower():
+        return False
+    pipe_has_cab = False
+    for seg, prev_op, seg_start in split_shell_segments_meta(cmd):
+        seg_has_cab = "co-authored-by:" in " ".join(seg).lower()
+        core = _strip_env_wrappers(seg)
+        if not core:
+            pipe_has_cab = (pipe_has_cab or seg_has_cab) if prev_op == "|" else seg_has_cab
+            continue
+        base = os.path.basename(strip_quotes(core[0])).lower()
+        args = core[1:]
+        if base in ("bash", "sh", "zsh") and depth < 3:
+            for i, a in enumerate(args):
+                if _SHELL_C_FLAG_RE.match(strip_quotes(a)) and i + 1 < len(args) and has_git_commit_co_authored_by(_unwrap_shell_arg(args[i + 1]), depth + 1):
+                    return True
+        if base in ("git", "git.exe"):
+            sub, rest = extract_git_subcommand(args)
+            if sub == "commit" and (
+                "co-authored-by:" in " ".join(rest).lower()
+                or _heredoc_has_co_authored_by(cmd[seg_start:], rest)
+                or (prev_op == "|" and pipe_has_cab and _reads_stdin_commit_msg(rest))
+            ):
+                return True
+        pipe_has_cab = (pipe_has_cab or seg_has_cab) if prev_op == "|" else seg_has_cab
+    return False
 
 
 def _check_segment(tokens: List[str], depth: int = 0) -> Optional[GuardDecision]:
     core = _strip_env_wrappers(tokens)
     if not core:
         return None
-    base = os.path.basename(strip_quotes(core[0])).lower()
+    raw_cmd = strip_quotes(core[0])
+    base = os.path.basename(raw_cmd).lower()
     args = core[1:]
 
     if base in ("bash", "sh", "zsh") and depth < 3:
         for i, a in enumerate(args):
-            if strip_quotes(a) in ("-c", "-lc") and i + 1 < len(args):
-                nested = check_destructive_command(strip_quotes(args[i + 1]), depth + 1)
+            if _SHELL_C_FLAG_RE.match(strip_quotes(a)) and i + 1 < len(args):
+                nested = check_destructive_command(_unwrap_shell_arg(args[i + 1]), depth + 1)
                 if nested:
                     return nested
-
-    tos_hit = _check_tos_violation(base, args)
-    if tos_hit:
-        return tos_hit
-    rm_hit = _check_rm_segment(base, args)
-    if rm_hit:
-        return rm_hit
+    for hit in (_check_tos_violation(raw_cmd, base, args), _check_rm_segment(base, args)):
+        if hit:
+            return hit
     if base.startswith("mkfs") or base in ("mke2fs", "format", "format.com"):
         return {"decision": "deny", "reason": f"DestructiveCommandGuard blocked disk format command `{base}`."}
     if base == "diskutil" and args and strip_quotes(args[0]).lower().startswith("erasedisk"):

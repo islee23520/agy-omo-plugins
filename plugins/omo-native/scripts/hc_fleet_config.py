@@ -136,7 +136,7 @@ def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLi
             return None
         return fp.statusline_config_for_os("windows")
 
-    sh_shim = '#!/usr/bin/env sh\nexec python3 -I "$HOME/.gemini/config/plugins/omo-native/scripts/agy_omo.py" "$@"\n'.encode("utf-8")
+    sh_shim = '#!/usr/bin/env sh\nexec python3 -X utf8 -I "$HOME/.gemini/config/plugins/omo-native/scripts/agy_omo.py" "$@"\n'.encode("utf-8")
     remote_write(name, ".local/bin/agy-omo", sh_shim)
     chmod_targets = ['"$HOME/.local/bin/agy-omo"', '"$HOME/.gemini/config/plugins/omo-native/scripts/agy_omo.py"']
     if sl_py_bytes is not None:

@@ -21,6 +21,7 @@ if SCRIPT_DIR not in sys.path:
 
 import hook_state  # noqa: E402
 import init_deep_advisor  # noqa: E402
+import omo_config  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
 
 
@@ -226,23 +227,29 @@ def main() -> None:
     messages: List[str] = []
     roots = resume.candidate_roots(payload)
     if roots:
-        snapshot = resume.collect_resume_snapshot(roots, conv_id)
-        resume_msg = resume.render_session_start_message(snapshot, conv_id)
-        if resume_msg:
-            messages.append(resume_msg)
-        advisor_msg = init_deep_advisor.should_advise(roots)
-        if advisor_msg:
-            messages.append(advisor_msg)
+        if not omo_config.is_hook_disabled("session-resume"):
+            snapshot = resume.collect_resume_snapshot(roots, conv_id)
+            resume_msg = resume.render_session_start_message(snapshot, conv_id)
+            if resume_msg:
+                messages.append(resume_msg)
+        if not omo_config.is_hook_disabled("init-deep-advisor"):
+            advisor_msg = init_deep_advisor.should_advise(roots)
+            if advisor_msg:
+                messages.append(advisor_msg)
 
-    matrix_msg = _build_agent_matrix_message()
-    if matrix_msg:
-        messages.append(matrix_msg)
-    updates_msg, covers_omo = _run_tool_updates_check()
-    if updates_msg:
-        messages.append(updates_msg)
-    omo_msg = _run_omo_startup_check(skip_omo_upgrade_prompt=covers_omo)
-    if omo_msg:
-        messages.append(omo_msg)
+    if not omo_config.is_hook_disabled("agent-matrix"):
+        matrix_msg = _build_agent_matrix_message()
+        if matrix_msg:
+            messages.append(matrix_msg)
+    covers_omo = False
+    if not omo_config.is_hook_disabled("tool-updates"):
+        updates_msg, covers_omo = _run_tool_updates_check()
+        if updates_msg:
+            messages.append(updates_msg)
+    if not omo_config.is_hook_disabled("omo-update-check"):
+        omo_msg = _run_omo_startup_check(skip_omo_upgrade_prompt=covers_omo)
+        if omo_msg:
+            messages.append(omo_msg)
 
     if not messages:
         print("{}")

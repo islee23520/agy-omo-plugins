@@ -20,6 +20,7 @@ from omo_memory_git import (  # noqa: E402, F401
     RepoWriteLock,
     check_no_secrets,
     compute_agent_ids,
+    find_git_root,
     git_commit_args as _git_commit_args,
     git_files_at_head as _git_files_at_head,
     git_run as _git,
