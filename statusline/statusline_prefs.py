@@ -50,7 +50,7 @@ JsonMap = Dict[str, JsonVal]
 DEFAULTS: PrefsMap = {
     "quota_mode": "bars", "quota_window": "weekly", "bar_width": 0,
     "show_gemini": True, "show_3p": True, "show_codex": True, "show_claude": True,
-    "show_other_agents": True, "show_agents": True,
+    "show_other_agents": False, "show_agents": True,
     "show_copilot": True, "show_gemini_cli": True, "show_cursor": True, "show_opencode": True, "show_amp": True,
     "show_cost": True, "show_reset": True, "show_ctx": False, "show_tok": False, "show_omo": True, "show_mem": True,
 }

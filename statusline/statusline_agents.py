@@ -195,7 +195,7 @@ def _read_claude_usage(claude_home: str, now: float, window_sec: float) -> Tuple
 
 
 def _format_claude_bridged(now: float, bar_width: int, window: str, show_reset: bool) -> Optional[str]:
-    rl = qc.load_cached_claude_rate_limits(now)
+    rl = qc.load_cached_claude_rate_limits(now, trigger_refresh=True)
     if not rl:
         return None
     want = (("five_hour", "5h"),) if window == "5h" else ((("five_hour", "5h"), ("seven_day", "7d")) if window == "all" else (("seven_day", "7d"),))
@@ -259,7 +259,7 @@ def render_agent_chips(
         elif cld_ok:
             chips.append(_format_claude_chip(cld_home, now, window, bar_width=bar_width, show_reset=show_reset))
 
-    if prefs is None or bool(prefs.get("show_other_agents", True)):
+    if prefs is not None and bool(prefs.get("show_other_agents", False)):
         chips.extend(statusline_other_agents.render_other_agent_chips(window=window, prefs=prefs))
 
     return [statusline_prefs.strip_ansi(c) for c in chips] if statusline_prefs.no_color() else chips

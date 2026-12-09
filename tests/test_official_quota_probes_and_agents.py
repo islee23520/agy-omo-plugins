@@ -280,6 +280,12 @@ def test_other_installed_official_agents_detection_toggles_and_cache(
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.delenv("AMP_API_KEY", raising=False)
 
+    # Default keeps extra agents hidden; opt-in via `toggle other` reveals installed configured/setup agents
+    hidden = statusline.render({"terminal_width": 120, "quota": {}})
+    for name in ("copilot", "gcli", "cursor", "amp", "opencode"):
+        assert name not in hidden
+
+    assert statusline_ctl.run_cli(["toggle", "other"]) == 0
     rendered = statusline.render({"terminal_width": 120, "quota": {}})
     assert "copilot 7d 2s" in rendered
     assert "gcli 7d 45k" in rendered
@@ -301,6 +307,7 @@ def test_other_installed_official_agents_detection_toggles_and_cache(
 
     # Zero clipping even on narrow width when all agents enabled
     assert statusline_ctl.run_cli(["reset"]) == 0
+    assert statusline_ctl.run_cli(["set", "other_agents=on"]) == 0
     for width in (48, 80, 120):
         avail = max(32, width - 2)
         out = statusline.render({"terminal_width": width, "quota": {}})
@@ -309,6 +316,40 @@ def test_other_installed_official_agents_detection_toggles_and_cache(
 
     # Direct detect_other_agents cache reuse check
     assert "copilot" in statusline_other_agents.detect_other_agents()
+
+
+def test_pull_claude_rate_limits_from_fleet_caches_freshest_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hc_fleet_transport  # noqa: PLC0415
+
+    cld_rl = tmp_path / "claude-rate-limits.json"
+    cld_home = tmp_path / "claude_home"
+    cld_home.mkdir()
+    (cld_home / ".credentials.json").write_text("{}", encoding="utf-8")
+    now = time.time()
+    fresher = {
+        "ts": now - 10,
+        "source": "claude-statusline",
+        "seven_day": {"used_percentage": 38.0, "resets_at": now + 172800},
+    }
+    monkeypatch.setenv("OMO_CLAUDE_RATE_LIMITS_PATH", str(cld_rl))
+    monkeypatch.setenv("OMO_CLAUDE_HOME", str(cld_home))
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setattr(hc_fleet_transport, "list_machines", lambda: [{"name": "windows", "state": "connected"}, {"name": "down", "state": "disconnected"}])
+    monkeypatch.setattr(
+        hc_fleet_transport,
+        "remote_read",
+        lambda name, rel: json.dumps(fresher).encode("utf-8") if (name == "windows" and rel.endswith("claude-rate-limits.json")) else None,
+    )
+
+    pulled = qp.pull_claude_rate_limits_from_fleet(write_cache=True)
+    assert pulled is not None and pulled["seven_day"]["used_percentage"] == 38.0
+    assert cld_rl.is_file()
+    out = statusline.render({"terminal_width": 120, "quota": {}})
+    assert "claude 7d 62%" in out
 
 
 def test_doctor_required_scripts_includes_round1_modules() -> None:

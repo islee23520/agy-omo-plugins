@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 from typing import Dict, List, Optional, Tuple, Union
@@ -232,11 +233,20 @@ def maybe_spawn_agy_refresh(now: float, ttl: float = AGY_TTL_SEC, cooldown: floa
     return _maybe_spawn_refresh(agy_usage_cache_path(), "--agy", now, ttl, cooldown)
 
 
-def load_cached_claude_rate_limits(now: float, max_age: float = CLAUDE_MAX_AGE_SEC) -> Optional[JsonMap]:
+def maybe_spawn_claude_fleet_refresh(now: float, ttl: float = 300.0, cooldown: float = 300.0) -> bool:
+    """Trigger a detached non-blocking `hc` fleet pull for bridged `claude-rate-limits.json`."""
+    return bool(shutil.which("hc")) and _maybe_spawn_refresh(claude_rate_limits_path(), "--claude-fleet", now, ttl, cooldown)
+
+
+def load_cached_claude_rate_limits(
+    now: float, max_age: float = CLAUDE_MAX_AGE_SEC, trigger_refresh: bool = False
+) -> Optional[JsonMap]:
     """Read bridged official Claude Code `statusLine` rate limits if fresh within `max_age`."""
     obj = read_json(claude_rate_limits_path())
     ts_raw = obj.get("ts") if obj else None
     ts = float(ts_raw) if _is_finite_num(ts_raw) else 0.0
+    if trigger_refresh and (not obj or ts <= 0.0 or (now - ts) > 300.0):
+        maybe_spawn_claude_fleet_refresh(now)
     if not obj or ts <= 0.0 or (now - ts) > max_age:
         return None
     out: JsonMap = {}

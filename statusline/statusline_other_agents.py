@@ -195,7 +195,7 @@ def _format_window_val(lbl: str, tok: int, sess: int) -> str:
 
 def render_other_agent_chips(window: str = "weekly", prefs: Optional[Mapping[str, Union[str, bool, int]]] = None) -> List[str]:
     """Render concise status/usage chips for installed official coding agents."""
-    if prefs is not None and not bool(prefs.get("show_other_agents", True)):
+    if prefs is not None and not bool(prefs.get("show_other_agents", False)):
         return []
     detected = detect_other_agents()
     if not detected:

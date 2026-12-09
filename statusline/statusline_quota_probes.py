@@ -207,11 +207,47 @@ def preview_payload() -> JsonMap:
     return sample
 
 
+def pull_claude_rate_limits_from_fleet(write_cache: bool = True) -> Optional[JsonMap]:
+    """Pull the freshest bridged `claude-rate-limits.json` from connected `hc` fleet machines (zero tokens)."""
+    for sdir in (os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "omo-native", "scripts"), os.path.join(os.path.dirname(_THIS_DIR), "plugins", "omo-native", "scripts")):
+        if os.path.isfile(os.path.join(sdir, "hc_fleet_transport.py")) and sdir not in sys.path:
+            sys.path.insert(0, sdir)
+    try:
+        import hc_fleet_transport  # noqa: PLC0415
+        machines = hc_fleet_transport.list_machines()
+    except (ImportError, OSError, ValueError, subprocess.SubprocessError):
+        return None
+    cpath = qc.claude_rate_limits_path()
+    cur = qc.read_json(cpath)
+    best_ts = float(cur["ts"]) if (cur and qc._is_finite_num(cur.get("ts"))) else 0.0
+    best_obj: Optional[JsonMap] = None
+    for m in machines:
+        name = str(m.get("name") or "")
+        if not name or m.get("state") != "connected":
+            continue
+        try:
+            raw = hc_fleet_transport.remote_read(name, ".gemini/antigravity-cli/cache/claude-rate-limits.json")
+            if not raw:
+                continue
+            obj = json.loads(raw.decode("utf-8", errors="ignore"))
+        except (OSError, ValueError, subprocess.SubprocessError, hc_fleet_transport.FleetDeployError):
+            continue
+        ts_raw = obj.get("ts") if isinstance(obj, dict) else None
+        if not isinstance(obj, dict) or not qc._is_finite_num(ts_raw) or float(ts_raw) <= best_ts:
+            continue
+        if any(isinstance(obj.get(k), dict) and qc._is_finite_num(obj[k].get("used_percentage")) for k in ("seven_day", "five_hour")):
+            best_ts, best_obj = float(ts_raw), obj
+    if best_obj and write_cache and cpath:
+        statusline_prefs._atomic_write_json(cpath, best_obj)
+    return best_obj
+
+
 def refresh_all(timeout: float = 15.0) -> JsonMap:
-    """Synchronously refresh official Codex (`app-server`) and Antigravity (`agy usage --json`) caches."""
+    """Synchronously refresh official Codex (`app-server`), Antigravity (`agy usage --json`), and fleet Claude caches."""
     cdx = probe_codex_rate_limits(timeout=min(timeout, 8.0), write_cache=True)
     agy = probe_agy_usage(timeout=timeout, write_cache=True)
-    return {"codex": bool(cdx), "agy": bool(agy), "codex_rate_limits": cdx, "agy_quota_buckets": sorted(agy.keys()) if agy else []}
+    cld = pull_claude_rate_limits_from_fleet(write_cache=True)
+    return {"codex": bool(cdx), "agy": bool(agy), "claude_fleet": bool(cld), "codex_rate_limits": cdx, "agy_quota_buckets": sorted(agy.keys()) if agy else []}
 
 
 def main(argv: List[str]) -> int:
@@ -225,6 +261,11 @@ def main(argv: List[str]) -> int:
         res = probe_agy_usage()
         if "--json" in argv:
             print(json.dumps({"ok": bool(res), "quota": res}, ensure_ascii=False))
+        return 0
+    if "--claude-fleet" in argv:
+        res = pull_claude_rate_limits_from_fleet()
+        if "--json" in argv:
+            print(json.dumps({"ok": bool(res), "rate_limits": res}, ensure_ascii=False))
         return 0
     out = refresh_all()
     if "--json" in argv:
