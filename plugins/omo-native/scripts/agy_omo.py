@@ -38,15 +38,10 @@ META_FLAGS: Final[frozenset[str]] = frozenset({"--version", "-v", "-h", "--help"
 
 
 def _should_default_orchestrator(args: list[str]) -> bool:
-    for a in args:
-        if a == "--agent" or str(a).startswith("--agent="):
-            return False
+    if any(a == "--agent" or str(a).startswith("--agent=") for a in args):
+        return False
     first_pos = next((a for a in args if not str(a).startswith("-")), None)
-    if first_pos in AGY_SUBCOMMANDS:
-        return False
-    if any(a in META_FLAGS for a in args):
-        return False
-    return True
+    return first_pos not in AGY_SUBCOMMANDS and not any(a in META_FLAGS for a in args)
 
 
 def _print_banner(harnesses: dict[str, dict[str, object]], update_info: dict[str, object] | None = None) -> None:  # noqa: OBJECT_OK
@@ -148,11 +143,7 @@ def cmd_config(target: str = "status", value: str | None = None, fleet: bool | N
             import hc_fleet_transport
             import hot_reload_lanes
 
-            out["fleet_config_sync"] = [
-                {"machine": str(m["name"]), "synced": hc_fleet_config.sync_omo_jsonc_remote(str(m["name"]))}
-                for m in hc_fleet_transport.list_machines()
-                if m.get("name") and m.get("state") == "connected"
-            ]
+            out["fleet_config_sync"] = [{"machine": str(m["name"]), "synced": hc_fleet_config.sync_omo_jsonc_remote(str(m["name"]))} for m in hc_fleet_transport.list_machines() if m.get("name") and m.get("state") == "connected"]
             out["hot_reload_lanes"] = hot_reload_lanes.hot_reload_lanes()
         print(json.dumps(out, indent=2, ensure_ascii=False))
         return 0
@@ -234,10 +225,26 @@ def _run_start_cmd(args: argparse.Namespace, rest: list[str]) -> int:
     return cmd_start(extra, **start_kw)
 
 
+def _cmd_statusline(rest: list[str]) -> int:
+    """Interactive statusline quota controller (`agy-omo statusline` / `agy-omo sl`)."""
+    repo_sl = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(SCRIPT_DIR))), "statusline")
+    for cand in (os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli"), repo_sl):
+        if os.path.isfile(os.path.join(cand, "statusline_ctl.py")):
+            if cand not in sys.path:
+                sys.path.insert(0, cand)
+            import statusline_ctl  # noqa: PLC0415
+
+            return statusline_ctl.run_cli(rest)
+    sys.stderr.write("[agy-omo] ERROR: statusline_ctl.py not found.\n")
+    return 1
+
+
 def main() -> int:
     hook_state.configure_stdio()
     argv = sys.argv[1:]
-    known = {"start", "status", "doctor", "probe", "route", "config", "harness", "sync-agents", "update", "-h", "--help"}
+    if argv and argv[0] in ("statusline", "sl"):
+        return _cmd_statusline(argv[1:])
+    known = {"start", "status", "statusline", "sl", "doctor", "probe", "route", "config", "harness", "sync-agents", "update", "-h", "--help"}
     start_flags = ("--no-update-check", "--auto-update", "--omo", "--omo-orchestrator", "--carbon", "--safe", "--no-auto-resume")
     if not argv or (argv[0] not in known and argv[0] not in start_flags):
         return cmd_start(argv)
@@ -250,7 +257,7 @@ def main() -> int:
     for fl in ("--no-update-check", "--auto-update", "--carbon", "--safe", "--no-auto-resume"):
         p_start.add_argument(fl, action="store_true")
     p_start.add_argument("--omo", "--omo-orchestrator", dest="omo_agent", action="store_true", help="Legacy compatibility alias.")
-    for name in ("status", "doctor", "harness", "sync-agents"):
+    for name in ("status", "statusline", "doctor", "harness", "sync-agents"):
         sub.add_parser(name)
     p_probe = sub.add_parser("probe", help="Probe usable harnesses (codex, claude, agy 3P Claude, hc, omo.dev).")
     p_probe.add_argument("--live", action="store_true")

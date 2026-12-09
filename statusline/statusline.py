@@ -17,14 +17,9 @@ if _THIS_DIR not in sys.path:
 
 import statusline_agents  # noqa: E402
 import statusline_omo  # noqa: E402
+import statusline_prefs  # noqa: E402
+from statusline_prefs import CYAN, DIM, ESC, GREEN, RED, RESET, YELLOW  # noqa: E402
 
-ESC = "\u001b["
-RESET = ESC + "0m"
-DIM = ESC + "2m"
-GREEN = ESC + "32m"
-YELLOW = ESC + "33m"
-RED = ESC + "31m"
-CYAN = ESC + "36m"
 RAINBOW_RGB: Tuple[Tuple[int, int, int], ...] = (
     (255, 85, 85), (255, 165, 65), (255, 235, 85), (85, 235, 130), (65, 220, 255), (105, 155, 255), (205, 120, 255),
 )
@@ -38,30 +33,21 @@ PayloadMap = Dict[str, Union[Scalar, List[Scalar], BucketMap]]
 
 def jround(val: Number) -> int:
     """Round halfway away from zero, matching jq/JS rounding."""
-    if val >= 0:
-        return int(math.floor(val + 0.5))
-    return -int(math.floor(-val + 0.5))
+    return int(math.floor(val + 0.5)) if val >= 0 else -int(math.floor(-val + 0.5))
 
 
 def fmt_tok(val: Number) -> str:
     """Format a token count compactly (e.g. `1.2M`, `45k`)."""
     if val >= 1000000:
         n = jround(val / 100000) / 10
-        s = str(int(n)) if n == int(n) else str(n)
-        return f"{s}M"
-    if val >= 1000:
-        return f"{jround(val / 1000)}k"
-    return str(jround(val))
+        return f"{int(n) if n == int(n) else n}M"
+    return f"{jround(val / 1000)}k" if val >= 1000 else str(jround(val))
 
 
 def fmt_usd(val: Number) -> str:
     """Format a USD dollar figure to two decimal places."""
     s = str(jround(val * 100))
-    if len(s) == 1:
-        return "0.0" + s
-    if len(s) == 2:
-        return "0." + s
-    return s[:-2] + "." + s[-2:]
+    return ("0.0" + s) if len(s) == 1 else (("0." + s) if len(s) == 2 else (s[:-2] + "." + s[-2:]))
 
 
 def fmt_dur(sec: Number) -> str:
@@ -75,20 +61,12 @@ def fmt_dur(sec: Number) -> str:
 
 def pct_used_color(p: Number) -> str:
     """Choose ANSI color for context-window usage percentage."""
-    if p >= 85:
-        return RED
-    if p >= 60:
-        return YELLOW
-    return GREEN
+    return RED if p >= 85 else (YELLOW if p >= 60 else GREEN)
 
 
 def pct_rem_color(p: Number) -> str:
     """Choose ANSI color for remaining quota percentage."""
-    if p < 20:
-        return RED
-    if p < 50:
-        return YELLOW
-    return GREEN
+    return RED if p < 20 else (YELLOW if p < 50 else GREEN)
 
 
 def bucket_label(k: str) -> str:
@@ -97,9 +75,7 @@ def bucket_label(k: str) -> str:
 
 
 def _as_num(v: Union[Scalar, List[Scalar], Dict[str, Scalar], BucketMap]) -> Optional[Number]:
-    if isinstance(v, (int, float)) and not isinstance(v, bool):
-        return v
-    return None
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
 def _render_ctx_and_tok(cw: BucketMap, width: Number) -> Tuple[str, Optional[str]]:
@@ -131,7 +107,7 @@ def _render_ctx_and_tok(cw: BucketMap, width: Number) -> Tuple[str, Optional[str
     return ctx_part, tok_part
 
 
-def _render_quota(qobj: BucketMap) -> Optional[str]:
+def _render_quota_chips(qobj: BucketMap, bar_width: int = 0) -> List[str]:
     has_gemini = any(k.startswith("gemini-") for k in qobj)
     base_order = ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"]
     ordered_keys = base_order + sorted(k for k in qobj if k not in base_order)
@@ -149,13 +125,14 @@ def _render_quota(qobj: BucketMap) -> Optional[str]:
             if k.startswith("3p-") and has_gemini and rem_frac >= 0.999 and (reset_time == "" or reset_time.startswith("1970")):
                 continue
             rem_pct = jround(rem_frac * 100)
+            bar = f" {statusline_prefs.render_bar(rem_pct, bar_width)}" if bar_width > 0 else ""
             ris = _as_num(b.get("reset_in_seconds"))
             rst = f" {DIM}{fmt_dur(ris)}{RESET}" if (ris is not None and ris > 0 and not reset_time.startswith("1970")) else ""
-            quota_items.append(f"{bucket_label(k)} {pct_rem_color(rem_pct)}{rem_pct}%{RESET}{rst}")
+            quota_items.append(f"{bucket_label(k)} {pct_rem_color(rem_pct)}{rem_pct}%{RESET}{bar}{rst}")
         elif rem_amt is not None:
             quota_items.append(f"{bucket_label(k)} {rem_amt}")
 
-    return " · ".join(quota_items) if quota_items else None
+    return quota_items
 
 
 def rainbow_text(text: str) -> str:
@@ -232,39 +209,59 @@ def _load_active_keywords(data: PayloadMap, max_items: int = 2) -> List[str]:
 
 
 def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
-    """Render an Antigravity CLI status payload dict into a formatted ANSI line."""
+    """Render an Antigravity CLI status payload dict into dynamic width-aware ANSI lines."""
     if not isinstance(data, dict):
         return ""
 
-    width = _as_num(data.get("terminal_width"))
-    eff_width: Number = 120 if width is None else width
-    cw = data.get("context_window")
-    ctx_part, tok_part = _render_ctx_and_tok(cw if isinstance(cw, dict) else {}, eff_width)
+    raw_w = _as_num(data.get("terminal_width"))
+    if raw_w is None:
+        try:
+            raw_w = int(os.environ.get("COLUMNS") or 120)
+        except ValueError:
+            raw_w = 120
+    eff_width: Number = max(32, raw_w)
+    avail = max(32, int(eff_width) - 2)
 
-    q = data.get("quota")
-    quota_part = _render_quota(q if isinstance(q, dict) else {})
+    prefs = statusline_prefs.load_prefs()
+    statusline_prefs.maybe_save_snapshot(data)
+
+    ctx_part: Optional[str] = None
+    tok_part: Optional[str] = None
+    if prefs.get("show_ctx") or prefs.get("show_tok"):
+        cw = data.get("context_window")
+        c_val, t_val = _render_ctx_and_tok(cw if isinstance(cw, dict) else {}, eff_width)
+        ctx_part = c_val if prefs.get("show_ctx") else None
+        tok_part = t_val if prefs.get("show_tok") else None
 
     cost = data.get("cost")
     cost_part: Optional[str] = None
-    if isinstance(cost, dict):
-        total_usd = _as_num(cost.get("total_usd"))
-        if total_usd is not None and total_usd > 0:
-            cost_part = f"${fmt_usd(total_usd)}"
-            sub_usd = _as_num(cost.get("subagent_usd"))
-            if sub_usd is not None and sub_usd > 0:
-                cost_part += f" {DIM}(sub ${fmt_usd(sub_usd)}){RESET}"
+    total_usd = _as_num(cost.get("total_usd")) if isinstance(cost, dict) else None
+    if isinstance(cost, dict) and total_usd is not None and total_usd > 0:
+        sub_usd = _as_num(cost.get("subagent_usd"))
+        cost_part = f"${fmt_usd(total_usd)}" + (f" {DIM}(sub ${fmt_usd(sub_usd)}){RESET}" if (sub_usd is not None and sub_usd > 0) else "")
 
-    kws = _load_active_keywords(data, max_items=1 if eff_width < 95 else 2)
+    kws = _load_active_keywords(data, max_items=1 if avail < 75 else 2)
     kw_part: Optional[str] = rainbow_text("✦ " + "·".join(kws)) if kws else None
-    agent_usage = statusline_agents.render_agent_usage(eff_width)
-    agent_l1 = agent_usage if (agent_usage and eff_width >= 105) else None
-    agent_l2 = agent_usage if (agent_usage and eff_width < 105) else None
 
-    parts = [p for p in (kw_part, ctx_part, tok_part, quota_part, agent_l1, cost_part) if p is not None]
-    head = f" {DIM}│{RESET} ".join(parts)
+    qmode = str(prefs.get("quota_mode") or "bars")
+    bw = statusline_prefs.bar_width_for(qmode, avail)
+    q = data.get("quota")
+    quota_chips = [] if qmode == "off" else _render_quota_chips(q if isinstance(q, dict) else {}, bar_width=bw)
+    agent_chips = statusline_agents.render_agent_chips(bar_width=bw) if prefs.get("show_agents", True) else []
+
+    if qmode == "detail":
+        top_items = [p for p in (kw_part, ctx_part, tok_part, cost_part) if p is not None]
+        head_lines = statusline_prefs.pack_sections([(top_items, statusline_prefs.PIPE_SEP)], avail) if top_items else []
+        if quota_chips or agent_chips:
+            head_lines.extend(statusline_prefs.pack_sections([([f"{CYAN}quota{RESET}"], statusline_prefs.PIPE_SEP), (quota_chips, statusline_prefs.DOT_SEP), (agent_chips, statusline_prefs.DOT_SEP), ([f"{DIM}/sl{RESET}"], statusline_prefs.PIPE_SEP)], avail))
+    else:
+        meta = [p for p in (kw_part, ctx_part, tok_part) if p is not None]
+        head_lines = statusline_prefs.pack_sections([(meta, statusline_prefs.PIPE_SEP), (quota_chips, statusline_prefs.DOT_SEP), (agent_chips, statusline_prefs.DOT_SEP), ([cost_part] if cost_part else [], statusline_prefs.PIPE_SEP)], avail)
+
     has_ulw_kw = any(k in ("ULW", "ULTRAWORK", "ULW-LOOP") for k in kws)
-    extra = statusline_omo.render_omo_lines(data, eff_width, has_ulw_kw=has_ulw_kw, agent_usage=agent_l2)
-    return "\n".join([head, *extra]) if extra else head
+    extra = statusline_omo.render_omo_lines(data, eff_width, has_ulw_kw=has_ulw_kw, show_mem=bool(prefs.get("show_mem", True))) if prefs.get("show_omo", True) else []
+    all_lines = [*head_lines, *extra]
+    return "\n".join([statusline_prefs.strip_ansi(ln) for ln in all_lines] if statusline_prefs.no_color() else all_lines)
 
 
 def main() -> int:

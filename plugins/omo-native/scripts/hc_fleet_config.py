@@ -127,8 +127,7 @@ def prune_remote_orphans(machine: str, os_kind: str, expected_native: List[str],
 def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLineCfg]:
     """Install OS-specific `agy-omo` wrapper shim and cross-platform `statusline.py`."""
     sl_py_bytes = _resolve_statusline_bytes("statusline.py")
-    sl_omo_bytes = _resolve_statusline_bytes("statusline_omo.py")
-    sl_ag_bytes = _resolve_statusline_bytes("statusline_agents.py")
+    sl_extras = {fn: _resolve_statusline_bytes(fn) for fn in ("statusline_omo.py", "statusline_agents.py", "statusline_prefs.py", "statusline_ctl.py")}
     if os_kind == "windows":
         cmd_shim = '@echo off\r\npython -X utf8 -I "%USERPROFILE%\\.gemini\\config\\plugins\\omo-native\\scripts\\agy_omo.py" %*\r\n'.encode("utf-8")
         remote_write(name, ".local/bin/agy-omo.cmd", cmd_shim)
@@ -136,7 +135,7 @@ def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLi
             remote_write(name, ".gemini/antigravity-cli/statusline.py", sl_py_bytes)
         elif remote_read(name, ".gemini/antigravity-cli/statusline.py") is None:
             return None
-        for fname, blob in (("statusline_omo.py", sl_omo_bytes), ("statusline_agents.py", sl_ag_bytes)):
+        for fname, blob in sl_extras.items():
             if blob is not None:
                 remote_write(name, f".gemini/antigravity-cli/{fname}", blob)
         return fp.statusline_config_for_os("windows")
@@ -147,10 +146,9 @@ def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLi
     if sl_py_bytes is not None:
         remote_write(name, ".gemini/antigravity-cli/statusline.py", sl_py_bytes)
         chmod_targets.append('"$HOME/.gemini/antigravity-cli/statusline.py"')
-    if sl_omo_bytes is not None:
-        remote_write(name, ".gemini/antigravity-cli/statusline_omo.py", sl_omo_bytes)
-    if sl_ag_bytes is not None:
-        remote_write(name, ".gemini/antigravity-cli/statusline_agents.py", sl_ag_bytes)
+    for fname, blob in sl_extras.items():
+        if blob is not None:
+            remote_write(name, f".gemini/antigravity-cli/{fname}", blob)
     sl_sh_bytes = _resolve_statusline_bytes("statusline.sh")
     if sl_sh_bytes is not None:
         remote_write(name, ".gemini/antigravity-cli/statusline.sh", sl_sh_bytes)

@@ -12,9 +12,10 @@ import time
 import unicodedata
 from typing import Dict, List, Optional, Tuple, Union
 
+import statusline_prefs
+
 ESC = "\u001b["
 RESET, DIM, GREEN, YELLOW, RED, CYAN, MAGENTA = ESC + "0m", ESC + "2m", ESC + "32m", ESC + "33m", ESC + "31m", ESC + "36m", ESC + "35m"
-ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 SPINNERS: Tuple[str, ...] = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 ADE: Dict[str, str] = {"running": "▶", "pending": "◌", "scheduled": "◔", "blocked": "⊟", "completed": "✓", "failed": "✗", "skipped": "⊘", "cancelled": "⊘", "paused": "⏸"}
 NODE_PRIO: Dict[str, int] = {"running": 0, "pending": 1, "scheduled": 1, "blocked": 1, "paused": 1, "failed": 2, "completed": 3, "skipped": 4, "cancelled": 4}
@@ -42,24 +43,6 @@ def _read_json(path: str) -> Optional[JsonMap]:
         return obj if isinstance(obj, dict) else None
     except (ValueError, TypeError):
         return None
-
-
-def _vis_trunc(text: str, width: int) -> str:
-    limit = max(24, int(width))
-    if len(ANSI_RE.sub("", text)) <= limit:
-        return text
-    out, vis, i, n = [], 0, 0, len(text)
-    while i < n and vis < limit - 1:
-        m = ANSI_RE.match(text, i) if text[i] == "\x1b" else None
-        if m:
-            out.append(m.group(0))
-            i = m.end()
-        else:
-            out.append(text[i])
-            vis += 1
-            i += 1
-    out.append("…" + (RESET if "\x1b[" in "".join(out) else ""))
-    return "".join(out)
 
 
 def _fmt_dur(sec: float, exact: bool = False) -> str:
@@ -121,7 +104,7 @@ def _memfs_ids(path_str: str) -> Tuple[str, str]:
     )
 
 
-def _memfs_chip(roots: List[str], conv_id: str, base: str) -> Optional[str]:
+def _memfs_chip(roots: List[str], conv_id: str, base: str, max_len: int = 16) -> Optional[str]:
     adir = os.path.join(os.environ.get("OMO_MEMORY_HOME", "").strip() or os.path.join(os.path.expanduser("~"), ".omo", "memory"), "agents")
     aid = next((sid for r in roots for cand in (r, os.path.realpath(r)) for sid in _memfs_ids(cand) if os.path.isdir(os.path.join(adir, sid, "repo", ".git"))), "") if roots and os.path.isdir(adir) else ""
     if not aid:
@@ -140,7 +123,7 @@ def _memfs_chip(roots: List[str], conv_id: str, base: str) -> Optional[str]:
         lg = _read_json(os.path.join(adir, aid, "runtime", "recall", "ledger", f"{sc}.json")) or {}
         kib_n = len(lg["surfaced"]) if isinstance(lg.get("surfaced"), dict) else 0
     extra = (f" (+{steps})" if steps >= 15 else "") + (f" kibitz:{kib_n}" if kib_n > 0 else "")
-    return f"{MAGENTA}mem:{_short(aid.rsplit('-', 1)[0], 16)}{RESET} {_fmt_dur(time.time() - mt)}{DIM}{extra}{RESET}"
+    return f"{MAGENTA}mem:{_short(aid.rsplit('-', 1)[0], max_len)}{RESET} {_fmt_dur(time.time() - mt)}{DIM}{extra}{RESET}"
 
 
 def _active_loop(roots: List[str], conv_id: str) -> Optional[Tuple[str, int, int, str, int]]:
@@ -162,7 +145,7 @@ def _active_loop(roots: List[str], conv_id: str) -> Optional[Tuple[str, int, int
     return None
 
 
-def _active_plan(roots: List[str], conv_id: str) -> Optional[str]:
+def _active_plan(roots: List[str], conv_id: str, max_len: int = 20) -> Optional[str]:
     for r in roots:
         b = _read_json(os.path.join(r, ".omo", "boulder.json"))
         if b:
@@ -176,13 +159,13 @@ def _active_plan(roots: List[str], conv_id: str) -> Optional[str]:
                     txt = _read_text(ap if os.path.isabs(ap) else os.path.join(r, ap))
                     chk, unchk = len(CHK_ON_RE.findall(txt)), len(CHK_OFF_RE.findall(txt))
                     if unchk > 0:
-                        return f"{CYAN}plan:{_short(str(ent.get('plan_name') or os.path.basename(ap)), 20)}{RESET} {chk}/{chk + unchk}"
+                        return f"{CYAN}plan:{_short(str(ent.get('plan_name') or os.path.basename(ap)), max_len)}{RESET} {chk}/{chk + unchk}"
         pdir = os.path.join(r, ".omo", "plans")
         for fn in (sorted(n for n in os.listdir(pdir) if n.endswith(".md")) if os.path.isdir(pdir) else []):
             txt = _read_text(os.path.join(pdir, fn))
             chk, unchk = len(CHK_ON_RE.findall(txt)), len(CHK_OFF_RE.findall(txt))
             if unchk > 0:
-                return f"{CYAN}plan:{_short(fn[:-3], 20)}{RESET} {chk}/{chk + unchk}"
+                return f"{CYAN}plan:{_short(fn[:-3], max_len)}{RESET} {chk}/{chk + unchk}"
     return None
 
 
@@ -245,28 +228,31 @@ def _dag_rows(roots: List[str], now: float) -> Tuple[int, List[str]]:
     return len(dags), rows
 
 
-def render_omo_lines(data: JsonMap, width: Union[int, float] = 120, has_ulw_kw: bool = False, agent_usage: Optional[str] = None) -> List[str]:
+def render_omo_lines(data: JsonMap, width: Union[int, float] = 120, has_ulw_kw: bool = False, show_mem: bool = True) -> List[str]:
     """Render native `omo.dev`-style footer strip and indented workflow/DAG progress tree."""
     now = time.time()
+    avail = max(32, int(width) - 2)
     spin = SPINNERS[int(now * 4) % len(SPINNERS)]
     working = str(data.get("agent_state") or "").lower() in ("working", "tool_use", "reviewing")
     base = os.environ.get("OMO_SURFACE_BASE", "").strip() or os.path.join(tempfile.gettempdir(), "omo-native-surface")
     cid, roots = _conv_id(data), _find_roots(data)
-    loop, plan, todos = _active_loop(roots, cid), _active_plan(roots, cid), _load_todos(base, cid, roots)
+    loop = _active_loop(roots, cid)
+    plan = _active_plan(roots, cid, max_len=min(20, max(10, avail // 5)))
+    todos = _load_todos(base, cid, roots)
     dag_cnt, dag_rows = _dag_rows(roots, now)
     hdoc, wdoc = _read_json(os.path.join(base, "_hc_lanes.json")), _read_json(os.path.join(base, "_active_workflows.json"))
     hc_lanes = [v for v in (hdoc.get("lanes") if hdoc and isinstance(hdoc.get("lanes"), dict) else {}).values() if isinstance(v, dict) and v.get("status") == "running" and (now - float(v.get("ts") or 0)) < 1800]
     wfs = [v for v in (wdoc.get("workflows") if wdoc and isinstance(wdoc.get("workflows"), dict) else {}).values() if isinstance(v, dict) and v.get("status") == "running" and (now - float(v.get("ts") or 0)) < 1800 and (not cid or v.get("conv_id") == cid)]
     subs = [s for s in (data.get("subagents") or []) if isinstance(s, dict) and str(s.get("status") or "").lower() == "running"] if isinstance(data.get("subagents"), list) else []
     task_n = int(data.get("task_count") or 0) if isinstance(data.get("task_count"), int) else 0
-    mem = _memfs_chip(roots, cid, base)
+    mem = _memfs_chip(roots, cid, base, max_len=min(16, max(8, avail // 6))) if show_mem else None
 
     chips = []
     if loop:
         lp = f"{YELLOW}{spin + ' ' if working else ''}⚡{RESET}"
         lbl = f"{lp} {loop[0]}" if has_ulw_kw else f"{lp} ultraworking {DIM}·{RESET} {loop[0]}"
         chips.append(f"{lbl} {GREEN}{loop[1]}/{loop[2]}{RESET}" + (f" {YELLOW}stale {loop[4]}{RESET}" if loop[4] > 0 else ""))
-    for val in (plan, f"todo {CYAN}{todos[0]}/{todos[1]}{RESET}" if todos else None, f"sub {YELLOW}{len(subs)}{RESET}" if subs else None, f"hc {YELLOW}{len(hc_lanes)}{RESET}" if hc_lanes else None, f"dag {CYAN}{dag_cnt}{RESET}" if dag_cnt else None, f"wf {YELLOW}{len(wfs)}{RESET}" if wfs else None, f"bg {CYAN}{task_n}{RESET}" if task_n > 0 else None, agent_usage, mem):
+    for val in (plan, f"todo {CYAN}{todos[0]}/{todos[1]}{RESET}" if todos else None, f"sub {YELLOW}{len(subs)}{RESET}" if subs else None, f"hc {YELLOW}{len(hc_lanes)}{RESET}" if hc_lanes else None, f"dag {CYAN}{dag_cnt}{RESET}" if dag_cnt else None, f"wf {YELLOW}{len(wfs)}{RESET}" if wfs else None, f"bg {CYAN}{task_n}{RESET}" if task_n > 0 else None, mem):
         if val:
             chips.append(val)
     if not chips:
@@ -276,11 +262,13 @@ def render_omo_lines(data: JsonMap, width: Union[int, float] = 120, has_ulw_kw: 
     rows.extend(f"{YELLOW}{ADE['running']}{RESET} {_short(str(wf.get('name') or 'workflow'), 24)} {YELLOW}running{RESET}" + (f" {DIM}·{RESET} {_short(' → '.join(str(p) for p in (wf.get('phases') or [])[:4]), 30)}" if wf.get("phases") else "") + f" {DIM}·{RESET} {_fmt_dur(now - float(wf.get('started_at') or now), exact=True)}" for wf in wfs[:2])
     rows.extend(f"{YELLOW}{spin}{RESET} {_short(str(s.get('name') or 'subagent'), 16)} {DIM}·{RESET} {_short(str(s.get('role') or 'running'), 24)}" for s in subs)
     rows.extend(f"{YELLOW}{spin}{RESET} {ln.get('template', 'hc')}@{ln.get('machine', 'local')} {DIM}·{RESET} {_short(str(ln.get('lane_id') or ''), 14)} {DIM}·{RESET} {_fmt_dur(now - float(ln.get('started_at') or now), exact=True)}" for ln in hc_lanes)
+    todo_lim = max(16, avail - 3)
     if todos and todos[2]:
-        rows.append(f"{CYAN}▸{RESET} {_short(todos[2], 76)}")
+        rows.append(f"{CYAN}▸{RESET} {_short(todos[2], todo_lim)}")
     elif loop and loop[3]:
-        rows.append(f"{YELLOW}▸{RESET} {_short(loop[3], 76)}")
-    out = [_vis_trunc(f" {DIM}│{RESET} ".join(chips), int(width)), *(_vis_trunc(r, int(width)) for r in rows[:5])]
+        rows.append(f"{YELLOW}▸{RESET} {_short(loop[3], todo_lim)}")
+    head_chips = statusline_prefs.pack_sections([(chips, statusline_prefs.PIPE_SEP)], avail)
+    out = [*head_chips, *(statusline_prefs.vis_trunc(r, avail) for r in rows[:5])]
     if len(rows) > 5:
-        out.append(f"{DIM}+{len(rows) - 5} more{RESET}")
-    return [ANSI_RE.sub("", line) for line in out] if (os.environ.get("NO_COLOR", "").strip() or os.environ.get("TERM", "") == "dumb") else out
+        out.append(statusline_prefs.vis_trunc(f"{DIM}+{len(rows) - 5} more{RESET}", avail))
+    return [statusline_prefs.strip_ansi(line) for line in out] if statusline_prefs.no_color() else out

@@ -113,7 +113,7 @@ SLASH_CMD_RE: Final[re.Pattern[str]] = re.compile(r"^\s*/(?:skill:)?([a-z][a-z0-
 
 HIGHLIGHT_SLASH: Final[frozenset[str]] = frozenset({
     "dream", "reflect", "facts", "kibitzer", "palace", "memory", "people", "agreements", "side-panel-diff", "dag", "doctor", "remote", "hc", "team",
-    "teamwork", "swarm", "boost", "goal", "plan", "grill-me",
+    "teamwork", "swarm", "boost", "goal", "plan", "grill-me", "sl", "quota-bar",
 })
 KEYWORD_TTL_SECONDS: Final[int] = 1800
 
@@ -153,6 +153,8 @@ SLASH_COMMAND_ROUTES: Final[dict[str, str]] = {
     "side-panel-diff": f"Complement native CLI `/diff` with a self-contained HTML diff viewer via `{py_cmd('palace_diff_render.py', '--mode diff --open')}` (uses `omo-native_visualize` lint/open).",
     "feedback": f"For local plugin diagnostics, run `{py_cmd('doctor.py')}` and inspect logs under `~/.gemini/antigravity-cli/log/` (native Antigravity `/feedback` panel remains unobstructed).",
     "bug": f"Run `{py_cmd('doctor.py')}` and collect reproducible surface logs under `~/.gemini/antigravity-cli/log/`.",
+    "sl": "Configure live statusline quota display (`bars`/`compact`/`detail`/`off` and toggles `agents`/`omo`/`mem`/`ctx`/`tok`): if args were given, run `agy-omo statusline <args>` via `run_command`; otherwise offer an interactive `ask_question` picker and apply via `agy-omo statusline ...`.",
+    "quota-bar": "Configure live statusline quota bar layout (`bars`/`compact`/`detail`/`off` and toggles): run `agy-omo statusline <args>` if specified, or ask via `ask_question` and update `statusline-prefs.json` live via `agy-omo statusline`.",
 }
 
 NATIVE_AGY_ENHANCEMENT_ROUTES: Final[dict[str, str]] = {

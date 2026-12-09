@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import math
 import os
-import re
 import time
 from typing import Dict, List, Optional, Tuple, Union
 
+import statusline_prefs
+
 ESC = "\u001b["
 RESET, DIM, GREEN, YELLOW, RED, CYAN = ESC + "0m", ESC + "2m", ESC + "32m", ESC + "33m", ESC + "31m", ESC + "36m"
-ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 Scalar = Union[None, bool, int, float, str]
 JsonMap = Dict[str, Union[Scalar, list, dict]]
@@ -71,7 +71,7 @@ def _newest_codex_files(codex_home: str, limit: int = 3) -> List[str]:
     return found
 
 
-def _format_codex_window(win: JsonMap, now: float) -> Optional[str]:
+def _format_codex_window(win: JsonMap, now: float, bar_width: int = 0) -> Optional[str]:
     used = win.get("used_percent")
     w_min = win.get("window_minutes")
     if not isinstance(used, (int, float)) or isinstance(used, bool) or not isinstance(w_min, (int, float)):
@@ -79,13 +79,15 @@ def _format_codex_window(win: JsonMap, now: float) -> Optional[str]:
     label = "5h" if w_min <= 360 else ("7d" if w_min >= 7200 else f"{max(1, int(w_min // 60))}h")
     resets = win.get("resets_at")
     if isinstance(resets, (int, float)) and resets <= now:
-        return f"{label} {GREEN}100%{RESET}"
+        bar = f" {statusline_prefs.render_bar(100, bar_width)}" if bar_width > 0 else ""
+        return f"{label} {GREEN}100%{RESET}{bar}"
     rem = max(0, min(100, int(round(100.0 - float(used)))))
+    bar = f" {statusline_prefs.render_bar(rem, bar_width)}" if bar_width > 0 else ""
     rst = f" {DIM}{_fmt_dur(float(resets) - now)}{RESET}" if isinstance(resets, (int, float)) and resets > now else ""
-    return f"{label} {_rem_color(rem)}{rem}%{RESET}{rst}"
+    return f"{label} {_rem_color(rem)}{rem}%{RESET}{bar}{rst}"
 
 
-def _read_codex_rate_limits(codex_home: str, now: float) -> Optional[str]:
+def _read_codex_rate_limits(codex_home: str, now: float, bar_width: int = 0) -> Optional[str]:
     for fp in _newest_codex_files(codex_home):
         try:
             with open(fp, "rb") as f:
@@ -106,7 +108,7 @@ def _read_codex_rate_limits(codex_home: str, now: float) -> Optional[str]:
             rl = pl.get("rate_limits") if isinstance(pl, dict) else None
             if not isinstance(rl, dict):
                 continue
-            parts = [s for k in ("primary", "secondary") if isinstance(rl.get(k), dict) for s in (_format_codex_window(rl[k], now),) if s]
+            parts = [s for k in ("primary", "secondary") if isinstance(rl.get(k), dict) for s in (_format_codex_window(rl[k], now, bar_width=bar_width),) if s]
             if parts:
                 return " ".join(parts)
     return None
@@ -157,12 +159,12 @@ def _read_claude_recent_usage(claude_home: str, now: float) -> Tuple[int, int]:
     return tok_sum, turns
 
 
-def render_agent_usage(width: Union[int, float] = 120) -> Optional[str]:
-    """Render compact availability/quota/5h-usage chips for local Codex and Claude agents."""
+def render_agent_chips(bar_width: int = 0) -> List[str]:
+    """Return individual availability/quota/5h-usage chips for Codex and Claude agents."""
     rpath = os.environ.get("OMO_AGENT_READINESS_PATH", "").strip() or os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "cache", "agent-readiness.json")
     cache = _read_json(rpath)
     if not cache:
-        return None
+        return []
     now = time.time()
     harnesses = cache.get("harnesses") if isinstance(cache.get("harnesses"), dict) else {}
     cooldowns = cache.get("cooldowns") if isinstance(cache.get("cooldowns"), dict) else {}
@@ -174,7 +176,7 @@ def render_agent_usage(width: Union[int, float] = 120) -> Optional[str]:
         chips.append(f"{CYAN}codex{RESET} {RED}cd {_fmt_dur(cdx_cd['until'] - now)}{RESET}")
     elif cdx_h and cdx_h.get("usable"):
         cdx_home = os.environ.get("OMO_CODEX_HOME", "").strip() or os.path.join(os.path.expanduser("~"), ".codex")
-        rl_txt = _read_codex_rate_limits(cdx_home, now)
+        rl_txt = _read_codex_rate_limits(cdx_home, now, bar_width=bar_width)
         chips.append(f"{CYAN}codex{RESET} {rl_txt}" if rl_txt else f"{CYAN}codex{RESET} {GREEN}ready{RESET}")
 
     cld_cd = cooldowns.get("claude") if isinstance(cooldowns.get("claude"), dict) else None
@@ -186,7 +188,13 @@ def render_agent_usage(width: Union[int, float] = 120) -> Optional[str]:
         tok_5h, _ = _read_claude_recent_usage(cld_home, now)
         chips.append(f"{CYAN}claude{RESET} 5h {GREEN}{_fmt_tok(tok_5h)}{RESET}" if tok_5h > 0 else f"{CYAN}claude{RESET} {GREEN}ready{RESET}")
 
+    return [statusline_prefs.strip_ansi(c) for c in chips] if statusline_prefs.no_color() else chips
+
+
+def render_agent_usage(width: Union[int, float] = 120, bar_width: int = 0) -> Optional[str]:
+    """Render compact availability/quota/5h-usage chips for local Codex and Claude agents."""
+    chips = render_agent_chips(bar_width=bar_width)
     if not chips:
         return None
     joined = f" {DIM}·{RESET} ".join(chips[: (1 if width < 75 else 2)])
-    return ANSI_RE.sub("", joined) if (os.environ.get("NO_COLOR", "").strip() or os.environ.get("TERM", "") == "dumb") else joined
+    return statusline_prefs.strip_ansi(joined) if statusline_prefs.no_color() else joined

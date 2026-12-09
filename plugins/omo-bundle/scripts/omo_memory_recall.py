@@ -195,7 +195,7 @@ def _build_hint(meta: Dict[str, Union[str, List[str]]], body: str, terms: List[s
     best_line = ""
     for line in body.splitlines():
         s = re.sub(r"^[-*]\s+", "", line.strip())
-        if not s or s.startswith(("#", "<!--", "---")):
+        if not s or s.startswith(("#", "<!--", "---", "|")):
             continue
         low = s.lower()
         if any(t in low for t in terms):
@@ -243,6 +243,8 @@ def collect_recalled_memories(identity: IdentityMap, session_id: str, prompt_tex
         ranked: List[Tuple[int, str, str]] = []
         for rel in (core._git_files_at_head(repo, sha) if terms else []):
             if rel.startswith("system/") or rel in surfaced or rel in chosen_paths:
+                continue
+            if rel == "skills/memory-discipline/SKILL.md" and "memory-discipline" not in prompt_text.lower() and "memfs" not in prompt_text.lower():
                 continue
             raw = core._git_show(repo, sha, rel)
             if not raw:

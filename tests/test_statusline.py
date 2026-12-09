@@ -16,9 +16,14 @@ if str(STATUSLINE_DIR) not in sys.path:
     sys.path.insert(0, str(STATUSLINE_DIR))
 
 import statusline  # noqa: E402
+import statusline_prefs  # noqa: E402
 
 
-def test_render_full_payload_includes_ctx_tok_quota_cost() -> None:
+def test_render_full_payload_hides_ctx_tok_by_default_and_shows_when_toggled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
     payload = {
         "terminal_width": 120,
         "context_window": {
@@ -37,24 +42,25 @@ def test_render_full_payload_includes_ctx_tok_quota_cost() -> None:
         "cost": {"total_usd": 1.25, "subagent_usd": 0.4},
     }
     out = statusline.render(payload)
-    assert "Ctx" in out
-    assert "15%" in out
-    assert "30k/200k" in out
-    assert "Tok" in out
-    assert "25k↑/5k↓" in out
-    assert "12k⚡" in out
-    assert "G5h" in out
-    assert "88%" in out
-    assert "2h5m" in out
-    assert "G7d" in out
-    assert "2d0h" in out
+    assert "Ctx" not in out
+    assert "Tok" not in out
+    assert "G5h" in out and "88%" in out and "█" in out and "2h5m" in out
+    assert "G7d" in out and "2d0h" in out
     assert "3P5h" not in out
     assert "custom 42" in out
     assert "$1.25" in out
     assert "sub $0.40" in out
 
+    statusline_prefs.save_prefs({"quota_mode": "bars", "show_ctx": True, "show_tok": True})
+    with_ctx = statusline.render(payload)
+    assert "Ctx" in with_ctx and "15%" in with_ctx and "30k/200k" in with_ctx
+    assert "Tok" in with_ctx and "25k↑/5k↓" in with_ctx and "12k⚡" in with_ctx
 
-def test_render_narrow_and_missing_window_fallback() -> None:
+
+def test_render_narrow_and_missing_window_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
+    statusline_prefs.save_prefs({"quota_mode": "bars", "show_ctx": True, "show_tok": True})
     narrow = {
         "terminal_width": 80,
         "context_window": {"total_input_tokens": 4000, "total_output_tokens": 1000, "context_window_size": 0},
@@ -65,27 +71,31 @@ def test_render_narrow_and_missing_window_fallback() -> None:
     assert "Tok" not in out
 
 
-def test_statusline_cli_utf8_and_graceful_invalid_stdin() -> None:
+def test_statusline_cli_utf8_and_graceful_invalid_stdin(tmp_path: Path) -> None:
     sample = {
         "terminal_width": 120,
-        "context_window": {"total_input_tokens": 1200, "total_output_tokens": 300, "context_window_size": 100000},
+        "quota": {"gemini-5h": {"remaining_fraction": 0.88, "reset_in_seconds": 7500}},
         "cost": {"total_usd": 0.05},
     }
+    env = {**dict(__import__("os").environ), "OMO_STATUSLINE_PREFS_PATH": str(tmp_path / "prefs.json"), "OMO_AGENT_READINESS_PATH": str(tmp_path / "no-readiness.json")}
     res_ok = subprocess.run(
         [sys.executable, "-X", "utf8", "-I", str(STATUSLINE_DIR / "statusline.py")],
         input=json.dumps(sample),
+        env=env,
         capture_output=True,
         text=True,
         timeout=10,
     )
     assert res_ok.returncode == 0
     assert "│" in res_ok.stdout
-    assert "1.5%" in res_ok.stdout
+    assert "█" in res_ok.stdout and "88%" in res_ok.stdout
     assert "$0.05" in res_ok.stdout
+    assert "Ctx" not in res_ok.stdout
 
     res_bad = subprocess.run(
         [sys.executable, "-I", str(STATUSLINE_DIR / "statusline.py")],
         input="{not-json",
+        env=env,
         capture_output=True,
         text=True,
         timeout=10,
@@ -143,6 +153,7 @@ def test_pi_style_multiline_statusline_omo_indicators_and_cap(
     surf = tmp_path / "surface"
     surf.mkdir()
     mem_home = tmp_path / "mem"
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
     monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
     monkeypatch.setenv("OMO_MEMORY_HOME", str(mem_home))
     monkeypatch.setenv("NO_COLOR", "1")
@@ -272,7 +283,7 @@ def test_pi_style_multiline_statusline_omo_indicators_and_cap(
     res = subprocess.run(
         [sys.executable, "-X", "utf8", "-I", str(STATUSLINE_DIR / "statusline.py")],
         input=json.dumps(dict(payload, subagents=[])),
-        env={**dict(__import__("os").environ), "OMO_SURFACE_BASE": str(surf), "OMO_MEMORY_HOME": str(mem_home), "NO_COLOR": "1", "OMO_AGENT_READINESS_PATH": str(rpath), "OMO_CODEX_HOME": str(cdx_home), "OMO_CLAUDE_HOME": str(cld_home)},
+        env={**dict(__import__("os").environ), "OMO_STATUSLINE_PREFS_PATH": str(tmp_path / "prefs.json"), "OMO_SURFACE_BASE": str(surf), "OMO_MEMORY_HOME": str(mem_home), "NO_COLOR": "1", "OMO_AGENT_READINESS_PATH": str(rpath), "OMO_CODEX_HOME": str(cdx_home), "OMO_CLAUDE_HOME": str(cld_home)},
         capture_output=True, text=True, timeout=10,
     )
     assert res.returncode == 0

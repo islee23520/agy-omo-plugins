@@ -148,7 +148,7 @@ def install_statusline() -> str | None:
     if not os.path.isfile(src_py):
         return None
     os.makedirs(AGY_CLI_DIR, exist_ok=True)
-    for fn in ("statusline.py", "statusline_omo.py", "statusline_agents.py"):
+    for fn in ("statusline.py", "statusline_omo.py", "statusline_agents.py", "statusline_prefs.py", "statusline_ctl.py"):
         src_f = os.path.join(REPO_ROOT, "statusline", fn)
         if os.path.isfile(src_f):
             shutil.copy2(src_f, os.path.join(AGY_CLI_DIR, fn))

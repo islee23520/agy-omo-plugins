@@ -266,3 +266,13 @@ def test_usage_ledgers_save_nudge_needs_human_and_sleeptime_signals(
     assert "- 3 user turns since your last memory save." in s3
     s4 = "\n".join(omo_memory_bridge.collect_memory_turn_signals(str(git_proj), "s-sig", "turn 4", state, True))
     assert "[omo-native memory-lifecycle] Reflection trigger due" in s4
+
+    # Markdown tables and seed skills/memory-discipline/SKILL.md are excluded from casual lexical recall
+    import omo_memory_recall  # noqa: PLC0415
+
+    hint = omo_memory_recall._build_hint({"description": "Clean fallback"}, "| Col A | Col B |\n| --- | --- |\nReal rule statement.", ["rule"], False)
+    assert "| Col A" not in hint and "Real rule statement" in hint
+    noisy = "\n".join(omo_memory_recall.collect_recalled_memories(ident, "s-noise", "remember write facts skills", max_items=3))
+    assert "memory-discipline/SKILL.md" not in noisy
+    explicit = "\n".join(omo_memory_recall.collect_recalled_memories(ident, "s-explicit", "check memory-discipline skill note", max_items=3))
+    assert "memory-discipline/SKILL.md" in explicit

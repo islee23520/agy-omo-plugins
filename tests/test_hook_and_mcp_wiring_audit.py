@@ -719,11 +719,14 @@ def test_slash_command_aliases_memory_subdir_worktree_and_statusline_pct_only(
     assert omo_memory_core.resolve_identity(cwd=str(wt))["agent_id"] == id_root["agent_id"]
     assert init_deep_advisor._find_git_root(str(wt)) == str(wt)
 
-    # statusline renders Ctx <pct>% when used_percentage is provided without context_window_size
+    # statusline hides Ctx by default and renders Ctx <pct>% when show_ctx is enabled
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "sl-prefs.json"))
     sl_spec = importlib.util.spec_from_file_location("statusline_pct", REPO_ROOT / "statusline" / "statusline.py")
     assert sl_spec is not None and sl_spec.loader is not None
     sl_mod = importlib.util.module_from_spec(sl_spec)
     sl_spec.loader.exec_module(sl_mod)
+    assert "Ctx" not in sl_mod.render({"context_window": {"used_percentage": 42.3}})
+    (tmp_path / "sl-prefs.json").write_text(json.dumps({"quota_mode": "bars", "show_ctx": True}), encoding="utf-8")
     rendered = re.sub(r"\x1b\[[0-9;]*m", "", sl_mod.render({"context_window": {"used_percentage": 42.3}}))
     assert "Ctx 42.3%" in rendered and "Ctx --" not in rendered
 

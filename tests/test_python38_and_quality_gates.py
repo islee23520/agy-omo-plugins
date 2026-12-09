@@ -86,6 +86,8 @@ V240_PYTHON_FILES = (
     "statusline/statusline.py",
     "statusline/statusline_omo.py",
     "statusline/statusline_agents.py",
+    "statusline/statusline_prefs.py",
+    "statusline/statusline_ctl.py",
     "install.py",
     "plugins/omo-native/skills/get-unpublished-changes/scripts/unpublished_changes.py",
     "plugins/omo-bundle/scripts/omo_memory_ops.py",
@@ -102,7 +104,7 @@ V240_PYTHON_FILES = (
 def _all_plugin_scripts() -> list[Path]:
     return sorted(
         list((REPO_ROOT / "plugins").rglob("*.py"))
-        + [REPO_ROOT / "install.py", REPO_ROOT / "statusline" / "statusline.py", REPO_ROOT / "statusline" / "statusline_omo.py", REPO_ROOT / "statusline" / "statusline_agents.py"]
+        + [REPO_ROOT / "install.py", REPO_ROOT / "statusline" / "statusline.py", REPO_ROOT / "statusline" / "statusline_omo.py", REPO_ROOT / "statusline" / "statusline_agents.py", REPO_ROOT / "statusline" / "statusline_prefs.py", REPO_ROOT / "statusline" / "statusline_ctl.py"]
     )
 
 
