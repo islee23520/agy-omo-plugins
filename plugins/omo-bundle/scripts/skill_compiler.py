@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Dict, Final, List, Optional, Tuple
 
-ADAPTER_VERSION: Final[str] = "2.3.0"
+ADAPTER_VERSION: Final[str] = "2.4.0"
 STAMP_PREFIX: Final[str] = "<!-- agy-omo-adapter:"
 MAX_SKILL_FILE_BYTES: Final[int] = 22800
 
@@ -25,20 +25,20 @@ ORCHESTRATION_SKILLS: Final[frozenset[str]] = frozenset({
 })
 
 SKILL_BINDINGS: Final[Dict[str, str]] = {
-    "ultrawork": "`agentToolkit` -> complements native `/goal` via `~/.gemini/config/plugins/omo-native/scripts/ulw_loop.py` + `update_steps` + `omo-native` Stop hook.",
-    "ulw-loop": "`agentToolkit`/`OMO_AGENT_TOOLKIT_SDK_ROOT` -> complements native `/goal` via `~/.gemini/config/plugins/omo-native/scripts/ulw_loop.py` (`create-goals`, `checkpoint`, `record-evidence`, `stop`).",
-    "ulw-execute": "`.omo/boulder.json` / `.omo/ulw-execute/ledger.jsonl` -> `~/.gemini/config/plugins/omo-native/scripts/omo_ledger.py` + `update_steps` + native `swarm`/`run_workflow` or `Workspace=\"branch\"`.",
-    "ulw-plan": "Complement native `/plan` & `/grill-me` (`ask_question`) with `plan-consultant`/`plan-reviewer` and `.omo/plans/` -> `.omo/boulder.json` via `omo_ledger.py`.",
+    "ultrawork": "`agentToolkit` -> complements native `/goal` via `agy-omo loop` (`ulw_loop.py`) + `update_steps` + `omo-native` Stop hook.",
+    "ulw-loop": "`agentToolkit`/`OMO_AGENT_TOOLKIT_SDK_ROOT` -> complements native `/goal` via `agy-omo loop` (`create-goals`, `checkpoint`, `record-evidence`, `stop`).",
+    "ulw-execute": "`.omo/boulder.json` / `.omo/ulw-execute/ledger.jsonl` -> `agy-omo ledger` + `update_steps` + native `swarm`/`run_workflow` or `Workspace=\"branch\"`.",
+    "ulw-plan": "Complement native `/plan` & `/grill-me` (`ask_question`) with `plan-consultant`/`plan-reviewer` and `.omo/plans/` -> `.omo/boulder.json` via `agy-omo ledger`.",
     "hyperplan": "Run adversarial cross-critique via native `swarm` or parallel `invoke_subagent(..., Workspace=\"inherit\")` and hand off Phase 6 to `invoke_subagent(TypeName=\"plan-consultant\", Model=\"pro\")`.",
     "debugging": "Complement native `/boost` with hypothesis-driven debugging, `ultrabrain`/`deep-high`, and locking regression tests.",
-    "init-deep": "Fan out directory discovery/writing with `run_workflow` / parallel `invoke_subagent` + `dag_store.py` (`agy-dag` skill).",
-    "github": "`eval(...)` JS cell -> `run_command` with `~/.bun/bin/bun -e` importing OmO's GitHub SDK under `~/.bun/install/global/node_modules/omo-ai/plugin/skills/github/`; `tool.monitor` -> `manage_task`/`schedule`.",
-    "visual-qa": "Pair native `/browser` (DevTools traces/screenshots) with `omo-bundle_bsk` (`focused: false`, `bsk_assist`) + `omowright_run.mjs` (`connectPipe`); Desktop -> `omo-native_computer`; Media -> `multimodal-looker`.",
-    "review-work": "Run manual surface QA first (native `/browser` / `omo-bundle_bsk` / `omowright_run.mjs` / CLI), then spawn ONE `gate-reviewer` (`Model=\"pro\"`).",
-    "coding-agent-sessions": "Query cross-harness transcripts via `omo-native_sessions` MCP alongside native `conversations` API for live `agy` threads.",
+    "init-deep": "Fan out directory discovery/writing with `run_workflow` / parallel `invoke_subagent` + `agy-omo dag` (`dag_store.py`, `agy-dag` skill).",
+    "github": "ALWAYS use the short CLI `agy-omo gh <subcommand>` (wraps OmO's typed `github/scripts/cli.ts`, e.g. `agy-omo gh pr checks --repo o/n --number 123`, `--pick`, `--json`, `--<field>-file`). Never inline long `bun -e 'const { client } = await import(\"/.../omo-ai/...\")'` commands — for multi-step SDK scripts use `agy-omo gh eval <<'EOF'` (pre-injects `client`, `surface`, `createClient`); `tool.monitor` -> `manage_task`/`schedule`.",
+    "visual-qa": "Pair native `/browser` (DevTools traces/screenshots) with `omo-bundle_bsk` (`focused: false`, `bsk_assist`) + `agy-omo browser eval` (`connectPipe`); Desktop -> `omo-native_computer`; Media -> `multimodal-looker`.",
+    "review-work": "Run manual surface QA first (native `/browser` / `omo-bundle_bsk` / `agy-omo browser` / CLI), then spawn ONE `gate-reviewer` (`Model=\"pro\"`).",
+    "coding-agent-sessions": "Query cross-harness transcripts via `omo-native_sessions` MCP or `agy-omo sessions` alongside native `conversations` API for live `agy` threads.",
     "ast-grep": "Use `omo-bundle_ast-grep` MCP (`search`, `rewrite`, `scan`) directly.",
     "lsp-setup": "Use `omo-native_lsp` MCP (`status`, `diagnostics`, `goto_definition`, `find_references`, `symbols`, `rename`, `format`, `install_decision`).",
-    "data-scientist": "Run DuckDB/Polars scripts via `run_command` using sibling `scripts/`.",
+    "data-scientist": "Run DuckDB/Polars scripts via `agy-omo query` or scoped scripts under `scripts/`.",
     "frontend": "Pair native `generative_ui` (Antigravity App widgets) with `omo-native_visualize` (`visualize_lint`, `visualize_render`, `visualize_open`) for offline CLI/HTML previews.",
 }
 

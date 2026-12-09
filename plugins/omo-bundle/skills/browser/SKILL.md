@@ -26,13 +26,13 @@ Use only site-permitted automation within the user's authorization. Stop at expl
 Run via `run_command`:
 
 ```bash
-~/.bun/bin/bun ~/.gemini/config/plugins/omo-bundle/scripts/omowright_run.mjs doctor
+agy-omo browser doctor
 ```
 
 If `state` is not `ready`, inspect `~/.bun/install/global/node_modules/omo-ai/plugin/skills/browser/references/install.md` or run:
 
 ```bash
-~/.bun/bin/bun ~/.gemini/config/plugins/omo-bundle/scripts/omowright_run.mjs install --browser=chrome --json
+agy-omo browser install --browser=chrome --json
 ```
 
 ## 2. Attached Chrome via `omo-bundle_bsk` MCP (Preferred in `agy`)
@@ -55,10 +55,10 @@ The plugin registers the `omo-bundle_bsk` MCP server (`bsk mcp`, BrowserSkill 0.
 
 ## 3. Multi-Step `omowright` JS Scripts (Attached or Owned Engine)
 
-When you need OmO's full `omowright` v0.3.15 JS API (`connectBrowserSkill`, `connectPipe`, `emulate`, `compactSnapshot`, `createNetworkSnoop`, `collectWhileScrolling`), execute a script with `omowright_run.mjs`:
+When you need OmO's full `omowright` v0.3.15 JS API (`connectBrowserSkill`, `connectPipe`, `emulate`, `compactSnapshot`, `createNetworkSnoop`, `collectWhileScrolling`), execute a script with `agy-omo browser`:
 
 ```bash
-~/.bun/bin/bun ~/.gemini/config/plugins/omo-bundle/scripts/omowright_run.mjs eval <<'EOF'
+agy-omo browser eval <<'EOF'
 const session = await omowright.connectBrowserSkill({ name: "agy-task", focused: false });
 try {
   await session.navigate("https://example.com/", { waitUntil: "load" });

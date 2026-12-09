@@ -9,6 +9,7 @@
 
 ## OmO Bundled Skills & Tools
 - OmO's portable bundled skills (`~/.bun/install/global/node_modules/omo-ai/plugin/skills`) are mounted inside the `omo-bundle` plugin (`ulw-plan`, `ulw-execute`, `ulw-research`, `visual-qa`, `debugging`, `programming`, `refactor`, `remove-ai-slops`, `review-work`, `github`, `git`, `ast-grep`, `coding-agent-sessions`, `data-scientist`, `frontend`, `hyperplan`, `init-deep`, `lsp-setup`, `mass-ulw`, `omo-relay`, `visualize`, `eval-integrity`, `ultrawork`, `ulw-loop`).
+- Always invoke OmO CLI/SDK helpers via the short `agy-omo` wrapper (`agy-omo gh`, `agy-omo gh eval`, `agy-omo browser`, `agy-omo sessions`, `agy-omo query`, `agy-omo loop`, `agy-omo ledger`, `agy-omo dag`) instead of long `bun -e 'import("/.../omo-ai/...")'` or `~/.gemini/config/plugins/...` paths so Active Tasks stay concise.
 - Prefer `omo-bundle_ast-grep` (`search`, `rewrite`, `scan`) for structural multi-file AST queries/refactors.
 - For `omo-relay` (fleet commands, remote files, threads), use `omo-native_relay` MCP over `hc`. For `visualize` (`show_html_page` / `desktop_html_preview`), pair native `generative_ui` (Antigravity App) and CLI `/diff` with `omo-native_visualize` MCP for self-contained offline HTML previews rather than OmO cloud/desktop-only RPCs.
 

@@ -81,6 +81,7 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/install_tree.py",
     "plugins/omo-native/scripts/full_permissions.py",
     "plugins/omo-native/scripts/agy_omo.py",
+    "plugins/omo-native/scripts/agy_omo_shortcuts.py",
     "plugins/omo-native/scripts/external_agents.py",
     "plugins/omo-native/scripts/external_agents_mcp_tools.py",
     "plugins/omo-native/scripts/external_agents_mcp.py",

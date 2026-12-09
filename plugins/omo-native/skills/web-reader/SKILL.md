@@ -24,7 +24,7 @@ Use only access and automation permitted by the target service and the user's au
 
 ### Layer 1 — Structured Public APIs & Media Extractors (`run_command`)
 Prefer official machine-readable public endpoints before launching a browser:
-- **GitHub**: Follow `github` skill (`~/.bun/bin/bun -e` importing OmO's GitHub Bun SDK) instead of scraping HTML.
+- **GitHub**: Follow `github` skill (`agy-omo gh <subcommand>` or `agy-omo gh eval <<'EOF'`) instead of scraping HTML or inlining long `bun -e` imports.
 - **Reddit**: Append `.json` to public post/subreddit URLs (with a standard descriptive `User-Agent`).
 - **Hacker News / arXiv / Wikipedia / RSS**: Query official Firebase JSON (`hacker-news.firebaseio.com`), arXiv Atom XML (`export.arxiv.org`), Wikipedia REST (`/api/rest_v1/page/summary/...`), or RSS/Atom feeds.
 - **Video / Audio Metadata & Subtitles**: Run `yt-dlp --dump-json` or `yt-dlp --write-auto-sub --skip-download` for public video captions/transcripts.
@@ -32,8 +32,8 @@ Prefer official machine-readable public endpoints before launching a browser:
 
 ### Layer 2 — Real Browser Rendering (`browser` skill)
 Escalate to the `browser` skill ONLY when JS rendering or signed-in tabs are genuinely needed:
-- **User's Signed-In Chrome Tabs**: Use `omo-bundle_bsk` MCP (`bsk_session` with `focused: false`, `bsk_tabs`, `bsk_inspect` with `maxTokens: 4000`) or `omowright_run.mjs` `connectBrowserSkill`.
-- **Public SPAs & Network Inspection**: Run a scoped `omowright_run.mjs eval` script with `omowright.connectPipe()` (headful/headless Chromium) and `compactSnapshot()` / `createNetworkSnoop()`. Always close the session in `finally`.
+- **User's Signed-In Chrome Tabs**: Use `omo-bundle_bsk` MCP (`bsk_session` with `focused: false`, `bsk_tabs`, `bsk_inspect` with `maxTokens: 4000`) or `agy-omo browser eval` (`connectBrowserSkill`).
+- **Public SPAs & Network Inspection**: Run a scoped `agy-omo browser eval` script with `omowright.connectPipe()` (headful/headless Chromium) and `compactSnapshot()` / `createNetworkSnoop()`. Always close the session in `finally`.
 
 ## Non-Negotiable Safety & Handoff Policy
 - If a page presents a **login wall, 2FA/OTP, payment confirmation, CAPTCHA, or anti-bot gate**:

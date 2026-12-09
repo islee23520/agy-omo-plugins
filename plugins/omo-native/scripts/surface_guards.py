@@ -160,7 +160,7 @@ def _maybe_queue_gh_reminder(conv_id: str, cmd: str, cwd: Optional[str] = None) 
     if (hook_state.read_turn_state(conv_id, "gh_reminded") or {}).get("reminded"):
         return
     hook_state.write_turn_state(conv_id, "gh_reminded", {"reminded": True})
-    hook_state.queue_advisory(conv_id, "github_cli", "[omo-native github-cli-reminder] Prefer OmO's bundled `github` skill (`~/.gemini/config/plugins/omo-bundle/skills/github/SKILL.md`) typed Bun SDK/CLI over raw `gh` CLI for PR/Issue/CI work.")
+    hook_state.queue_advisory(conv_id, "github_cli", "[omo-native github-cli-reminder] Prefer OmO's short typed CLI `agy-omo gh <subcommand>` (or `agy-omo gh eval`) over raw `gh` CLI for PR/Issue/CI work.")
 
 
 def _extract_mcp_mutating_edit_target(inp: HookToolInput) -> Optional[str]:

@@ -33,6 +33,7 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "external_agents",
     "external_agents_mcp",
     "agy_omo",
+    "agy_omo_shortcuts",
     "omo_sync_audit",
     "omo_sync",
     "plugin_self_update",

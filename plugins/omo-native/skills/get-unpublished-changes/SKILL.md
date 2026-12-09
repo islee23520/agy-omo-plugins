@@ -10,15 +10,10 @@ description: >-
 Inventory every piece of unpushed or uncommitted local work across git worktrees before switching tasks, cleaning up, or shutting down a machine.
 
 ## Deterministic Inventory Command
-Run the bundled Python 3.8+ script directly via `run_command`:
+Run the bundled short CLI wrapper via `run_command`:
 
 ```sh
-python3 -I ~/.gemini/config/plugins/omo-native/skills/get-unpublished-changes/scripts/unpublished_changes.py --cwd .
-```
-
-On Windows:
-```cmd
-python -I "%USERPROFILE%\.gemini\config\plugins\omo-native\skills\get-unpublished-changes\scripts\unpublished_changes.py" --cwd .
+agy-omo unpublished --cwd .
 ```
 
 ## What It Inspects

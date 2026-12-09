@@ -226,7 +226,7 @@ def process_pre_invoke(payload: Dict[str, StateValue]) -> Dict[str, List[Dict[st
     if state.pop("ghPending", False) and not state.get("ghReminded"):
         state["ghReminded"] = True
         dirty = True
-        messages.append("[omo-bundle github-cli-reminder] OmO's bundled `github` skill provides typed Bun SDK/CLI helpers (`~/.bun/install/global/node_modules/omo-ai/plugin/skills/github/SKILL.md`) for richer PR/Issue/CI operations.")
+        messages.append("[omo-bundle github-cli-reminder] Prefer OmO's short typed CLI `agy-omo gh <subcommand>` (or `agy-omo gh eval`) for PR/Issue/CI operations (`~/.gemini/config/plugins/omo-bundle/skills/github/SKILL.md`).")
 
     if dirty:
         try:

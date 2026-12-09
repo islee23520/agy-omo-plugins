@@ -18,6 +18,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import agy_omo_shortcuts  # noqa: E402
 import external_agents as ea  # noqa: E402
 import full_permissions as fp  # noqa: E402
 import hook_state  # noqa: E402
@@ -240,6 +241,8 @@ def _cmd_statusline(rest: list[str]) -> int:
 def main() -> int:
     hook_state.configure_stdio()
     argv = sys.argv[1:]
+    if argv and argv[0] in agy_omo_shortcuts.SHORTCUT_NAMES:
+        return agy_omo_shortcuts.dispatch_shortcut(argv[0], argv[1:], SCRIPT_DIR)
     if argv and argv[0] in ("statusline", "sl"):
         return _cmd_statusline(argv[1:])
     if len(argv) >= 2 and argv[0] == "config" and argv[1] in ("statusline", "sl"):

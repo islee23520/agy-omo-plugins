@@ -10,8 +10,8 @@ description: >-
 Triage open issues, PR failures, and Actions workflow errors systematically via OmO's `github` skill.
 
 ## Workflow
-1. **Query Live State via `github` Bun SDK**:
-   - Follow `~/.gemini/config/plugins/omo-bundle/skills/github/SKILL.md` (never raw `gh` CLI or `curl api.github.com`).
+1. **Query Live State via `agy-omo gh` (`github` skill)**:
+   - Use short typed commands (`agy-omo gh issue list --repo o/n`, `agy-omo gh run logs`, or `agy-omo gh eval <<'EOF'`) following `~/.gemini/config/plugins/omo-bundle/skills/github/SKILL.md` (never raw `gh` CLI or long `bun -e 'import("/.../omo-ai/...")'` commands).
    - List open issues, labels, recent Actions runs, and fetch failed-job logs directly.
 2. **Reproduce & Deduplicate Locally**:
    - Search existing issues/commits (`git log -S`, `omo-bundle_ast-grep`) to separate duplicates, regressions, and environment-only flakes.

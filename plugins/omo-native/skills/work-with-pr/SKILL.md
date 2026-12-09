@@ -10,8 +10,8 @@ description: >-
 Execute pull request inspection, review remediation, and CI verification using OmO 5.1.99's `github` skill and native verification loop.
 
 ## Workflow
-1. **Inspect PR via `github` Bun SDK** (never raw `gh` CLI or `curl api.github.com`):
-   - Follow `~/.gemini/config/plugins/omo-bundle/skills/github/SKILL.md`.
+1. **Inspect PR via `agy-omo gh` (`github` skill)** (never raw `gh` CLI or long `bun -e 'import("/.../omo-ai/...")'` commands):
+   - Use short typed commands (`agy-omo gh pr view --repo o/n --number N`, `agy-omo gh pr reviews`, `agy-omo gh pr checks`, or `agy-omo gh eval <<'EOF'`) following `~/.gemini/config/plugins/omo-bundle/skills/github/SKILL.md`.
    - Fetch PR metadata, changed files, inline review comments, and Actions check runs/logs.
 2. **Reproduce & Plan Fixes**:
    - Read every touched file in full context (`read_file`), correlate review threads, and reproduce any failing test locally (`run_command`).

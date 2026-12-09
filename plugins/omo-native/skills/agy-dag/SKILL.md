@@ -32,13 +32,13 @@ Keep **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`) as the everyday 
 Import `DagCache` from `~/.gemini/config/plugins/omo-native/scripts/dag_store.py` inside your `run_workflow` Python script so completed nodes are cached under `<cwd>/.omo/dags/runs/<key>.json` by SHA-256 fingerprint:
 
 - **Idempotent resume / `amend`**: Changing one node's prompt or its upstream dependency output automatically changes its `DagCache.fingerprint(...)` (and transitive dependents), while unchanged completed nodes return cached results immediately without re-running an agent.
-- **`retry` failed nodes**: Run `dag_store.py invalidate --key <key> --failed-only` (or `--nodes id1,id2`), then re-run `run_workflow`.
-- **Save & re-run named DAGs**: Save scripts to `<cwd>/.omo/dags/library/` with `dag_store.py save`, list with `list`, load with `show`, and schedule recurring runs with `agy`'s native `schedule` tool (`/schedule` for in-conversation cron) or `/automation` (persistent background cron sidecar).
+- **`retry` failed nodes**: Run `agy-omo dag invalidate --key <key> --failed-only` (or `--nodes id1,id2`), then re-run `run_workflow`.
+- **Save & re-run named DAGs**: Save scripts to `<cwd>/.omo/dags/library/` with `agy-omo dag save`, list with `list`, load with `show`, and schedule recurring runs with `agy`'s native `schedule` tool (`/schedule` for in-conversation cron) or `/automation` (persistent background cron sidecar).
 
 ```sh
-python3 -I ~/.gemini/config/plugins/omo-native/scripts/dag_store.py save --name nightly-audit --script .omo/dags/nightly.py --description "Audit and verify repo"
-python3 -I ~/.gemini/config/plugins/omo-native/scripts/dag_store.py list
-python3 -I ~/.gemini/config/plugins/omo-native/scripts/dag_store.py invalidate --key docs-refresh --failed-only
+agy-omo dag save --name nightly-audit --script .omo/dags/nightly.py --description "Audit and verify repo"
+agy-omo dag list
+agy-omo dag invalidate --key docs-refresh --failed-only
 ```
 
 ## 3. Diamond DAG Pattern in `run_workflow`
