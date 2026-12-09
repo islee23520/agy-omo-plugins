@@ -26,6 +26,7 @@ import omo_agents_sync  # noqa: E402
 import omo_harness_catalog  # noqa: E402
 import omo_model_policy as mp  # noqa: E402
 import omo_sync  # noqa: E402
+import plugin_self_update  # noqa: E402
 import todo_resume  # noqa: E402
 import tool_updates  # noqa: E402
 
@@ -87,6 +88,8 @@ def cmd_start(extra_args: list[str], no_update_check: bool = False, auto_update:
         )
 
     upd = None if no_update_check else _check_update(timeout=2.0)
+    if not no_update_check:
+        plugin_self_update.maybe_auto_update_on_launch(timeout=2.0)
     _print_banner(harnesses, upd)
 
     if upd and upd.get("update_available"):
@@ -191,12 +194,7 @@ def cmd_sync_agents() -> int:
 def cmd_update(fleet: bool | None = None, pull_repo: bool = False) -> int:
     """Upgrade `omo-ai` and synchronize local plugins (auto-deploying to `hc` fleet by default)."""
     if pull_repo:
-        repo_dir = os.path.join(os.path.expanduser("~"), ".agy-omo")
-        if os.path.isdir(os.path.join(repo_dir, ".git")):
-            subprocess.run(["git", "-C", repo_dir, "pull", "--ff-only"], check=False)
-            installer = os.path.join(repo_dir, "install.py")
-            if os.path.isfile(installer):
-                subprocess.run([sys.executable, installer, "--with-hc-templates", "--with-statusline", "--install-cli", "--with-full-permissions", "--no-fleet"], check=True)
+        plugin_self_update.run_self_update(fleet=False)
     out: dict[str, object] = {"local": omo_sync.run_upgrade()}  # noqa: OBJECT_OK
     use_fleet = bool(ea.find_binary("hc")) if fleet is None else fleet
     if use_fleet:
@@ -244,6 +242,8 @@ def main() -> int:
     argv = sys.argv[1:]
     if argv and argv[0] in ("statusline", "sl"):
         return _cmd_statusline(argv[1:])
+    if len(argv) >= 2 and argv[0] == "config" and argv[1] in ("statusline", "sl"):
+        return _cmd_statusline(argv[2:])
     known = {"start", "status", "statusline", "sl", "doctor", "probe", "route", "config", "harness", "sync-agents", "update", "-h", "--help"}
     start_flags = ("--no-update-check", "--auto-update", "--omo", "--omo-orchestrator", "--carbon", "--safe", "--no-auto-resume")
     if not argv or (argv[0] not in known and argv[0] not in start_flags):

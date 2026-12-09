@@ -138,6 +138,8 @@ def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLi
         for fname, blob in sl_extras.items():
             if blob is not None:
                 remote_write(name, f".gemini/antigravity-cli/{fname}", blob)
+        if not os.environ.get("PYTEST_CURRENT_TEST", "").strip():
+            sync_statusline_prefs_remote(name)
         return fp.statusline_config_for_os("windows")
 
     sh_shim = '#!/usr/bin/env sh\nexec python3 -X utf8 -I "$HOME/.gemini/config/plugins/omo-native/scripts/agy_omo.py" "$@"\n'.encode("utf-8")
@@ -158,7 +160,22 @@ def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLi
         raise FleetDeployError(f"chmod statusline failed on {name}: {chmod_res.stderr.decode('utf-8', errors='replace').strip()}")
     if sl_py_bytes is None and remote_read(name, ".gemini/antigravity-cli/statusline.py") is None:
         return {"type": "command", "command": "~/.gemini/antigravity-cli/statusline.sh", "enabled": True, "stack_with_default": True}
+    if not os.environ.get("PYTEST_CURRENT_TEST", "").strip():
+        sync_statusline_prefs_remote(name)
     return fp.statusline_config_for_os("unix")
+
+
+def sync_statusline_prefs_remote(name: str, local_path: Optional[str] = None) -> bool:
+    """Sync local `statusline-prefs.json` to remote `name` if present and changed."""
+    src = os.path.expanduser(local_path) if local_path else os.path.join(AGY_CLI_ROOT, "statusline-prefs.json")
+    if not os.path.isfile(src):
+        return False
+    with open(src, "rb") as f:
+        payload = f.read()
+    if remote_read(name, ".gemini/antigravity-cli/statusline-prefs.json") == payload:
+        return True
+    remote_write(name, ".gemini/antigravity-cli/statusline-prefs.json", payload)
+    return True
 
 
 def _upsert_remote_text(name: str, rel_path: str, block: str, markers: tuple[str, str]) -> None:

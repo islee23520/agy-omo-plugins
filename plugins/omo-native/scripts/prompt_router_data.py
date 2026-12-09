@@ -153,8 +153,8 @@ SLASH_COMMAND_ROUTES: Final[dict[str, str]] = {
     "side-panel-diff": f"Complement native CLI `/diff` with a self-contained HTML diff viewer via `{py_cmd('palace_diff_render.py', '--mode diff --open')}` (uses `omo-native_visualize` lint/open).",
     "feedback": f"For local plugin diagnostics, run `{py_cmd('doctor.py')}` and inspect logs under `~/.gemini/antigravity-cli/log/` (native Antigravity `/feedback` panel remains unobstructed).",
     "bug": f"Run `{py_cmd('doctor.py')}` and collect reproducible surface logs under `~/.gemini/antigravity-cli/log/`.",
-    "sl": "Configure live statusline quota display (`bars`/`compact`/`detail`/`off` and toggles `agents`/`omo`/`mem`/`ctx`/`tok`): if args were given, run `agy-omo statusline <args>` via `run_command`; otherwise offer an interactive `ask_question` picker and apply via `agy-omo statusline ...`.",
-    "quota-bar": "Configure live statusline quota bar layout (`bars`/`compact`/`detail`/`off` and toggles): run `agy-omo statusline <args>` if specified, or ask via `ask_question` and update `statusline-prefs.json` live via `agy-omo statusline`.",
+    "sl": "Configure live statusline quota display (`mode` `bars`/`compact`/`detail`/`off`, `window` `weekly`/`all`/`5h`, `set <k=v>` including `bar_width`, `toggle` `gemini`/`3p`/`codex`/`claude`/`agents`/`cost`/`reset`/`omo`/`mem`/`ctx`/`tok`, and `sync --fleet`): if args were given, run `agy-omo statusline <args>` via `run_command`; otherwise offer an interactive `ask_question` picker and apply via `agy-omo statusline ...`.",
+    "quota-bar": "Configure live statusline quota bar layout (`mode`, `window` `weekly`/`all`/`5h`, `bar_width`, `set <k=v>`, toggles, and `sync --fleet`): run `agy-omo statusline <args>` if specified, or ask via `ask_question` and update `statusline-prefs.json` live via `agy-omo statusline`.",
 }
 
 NATIVE_AGY_ENHANCEMENT_ROUTES: Final[dict[str, str]] = {

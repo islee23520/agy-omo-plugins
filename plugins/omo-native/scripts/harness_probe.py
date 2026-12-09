@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from typing import Final
 
+import agent_cache
 from agent_cache import (
     CLAUDE_COOLDOWN_SECONDS,
     CODEX_TIER_CANDIDATES,
@@ -20,10 +21,8 @@ from agent_cache import (
     clear_cooldown,
     get_active_cooldown,
     load_codex_cached_models,
-    load_readiness_cache,
     record_harness_cooldown,
     resolve_codex_model,
-    save_readiness_cache,
 )
 
 IS_WIN: Final[bool] = os.name == "nt"
@@ -197,13 +196,23 @@ def probe_harnesses(live_check: bool = False) -> dict[str, dict[str, object]]:  
         "agy": {"installed": bool(agy_bin), "usable": bool(agy_bin and agy_auth and agy_models), "path": agy_bin, "authReady": agy_auth, "claude3pModels": agy_models if (agy_bin and agy_auth) else [], "reason": "ready (3P Claude quota)" if (agy_bin and agy_auth and agy_models) else ("not installed" if not agy_bin else "auth marker missing")},
         "hc": {"installed": bool(hc_bin), "usable": bool(hc_bin), "path": hc_bin, "templates": list_hc_templates(), "reason": "ready" if hc_bin else "not installed"},
     }
+    cache_data = agent_cache.load_readiness_cache()
+    prev_h = cache_data.get("harnesses") if isinstance(cache_data.get("harnesses"), dict) else {}
     if live_check:
         for k in ("codex", "claude", "agy", "hc"):
             p = harnesses[k].get("path")
             if isinstance(p, str):
                 harnesses[k]["version"] = _probe_version(p)
-        cache_data = load_readiness_cache()
-        cache_data["checkedAt"] = int(time.time())
+    else:
+        for k in ("codex", "claude", "agy", "hc"):
+            old_ent = prev_h.get(k)
+            if isinstance(old_ent, dict) and isinstance(old_ent.get("version"), str):
+                harnesses[k]["version"] = old_ent["version"]
+    now = time.time()
+    in_pytest_default = bool(os.environ.get("PYTEST_CURRENT_TEST", "").strip()) and agent_cache.READINESS_CACHE_PATH == READINESS_CACHE_PATH
+    should_persist = live_check or (not in_pytest_default and (not cache_data.get("checkedAt") or (now - float(cache_data.get("checkedAt") or 0)) >= 300))
+    if should_persist:
+        cache_data["checkedAt"] = int(now)
         cache_data["harnesses"] = harnesses
-        save_readiness_cache(cache_data)
+        agent_cache.save_readiness_cache(cache_data)
     return harnesses

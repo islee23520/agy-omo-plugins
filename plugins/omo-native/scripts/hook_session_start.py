@@ -133,6 +133,16 @@ def _run_tool_updates_check() -> Tuple[str, bool]:
         return "", False
 
 
+def _run_plugin_self_update_check() -> str:
+    try:
+        import plugin_self_update
+
+        return plugin_self_update.format_session_start_update(timeout=2.0)
+    except (ImportError, OSError, subprocess.SubprocessError, ValueError) as exc:
+        sys.stderr.write(f"[omo-native] plugin self-update check skipped: {exc}\n")
+        return ""
+
+
 def _run_omo_startup_check(skip_omo_upgrade_prompt: bool = False) -> str:
     try:
         import omo_sync
@@ -255,6 +265,10 @@ def main() -> None:
         updates_msg, covers_omo = _run_tool_updates_check()
         if updates_msg:
             messages.append(updates_msg)
+    if not omo_config.is_hook_disabled("plugin-auto-update"):
+        plugin_msg = _run_plugin_self_update_check()
+        if plugin_msg:
+            messages.append(plugin_msg)
     if not omo_config.is_hook_disabled("omo-update-check"):
         omo_msg = _run_omo_startup_check(skip_omo_upgrade_prompt=covers_omo)
         if omo_msg:

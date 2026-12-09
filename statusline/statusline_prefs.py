@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import time
 import unicodedata
 from typing import Dict, List, Mapping, Optional, Tuple, Union
@@ -24,21 +25,25 @@ MODE_BADGES: Dict[str, Tuple[str, str]] = {
 
 VALID_MODES: Tuple[str, ...] = ("bars", "compact", "detail", "off")
 CYCLE_MODES: Tuple[str, ...] = ("bars", "detail", "compact", "off")
-TOGGLE_KEYS: Tuple[str, ...] = ("quota", "agents", "omo", "mem", "ctx", "tok")
+VALID_WINDOWS: Tuple[str, ...] = ("weekly", "all", "5h")
+CYCLE_WINDOWS: Tuple[str, ...] = ("weekly", "all", "5h")
+BOOL_PREF_KEYS: Tuple[str, ...] = (
+    "show_gemini", "show_3p", "show_codex", "show_claude", "show_agents",
+    "show_cost", "show_reset", "show_ctx", "show_tok", "show_omo", "show_mem",
+)
+TOGGLE_KEYS: Tuple[str, ...] = ("quota", "window", "gemini", "3p", "codex", "claude", "agents", "cost", "reset", "omo", "mem", "ctx", "tok")
 
-PrefVal = Union[str, bool]
+PrefVal = Union[str, bool, int]
 PrefsMap = Dict[str, PrefVal]
 Scalar = Union[None, bool, int, float, str]
 JsonVal = Union[Scalar, list, dict]
 JsonMap = Dict[str, JsonVal]
 
 DEFAULTS: PrefsMap = {
-    "quota_mode": "bars",
-    "show_ctx": False,
-    "show_tok": False,
-    "show_agents": True,
-    "show_omo": True,
-    "show_mem": True,
+    "quota_mode": "bars", "quota_window": "weekly", "bar_width": 0,
+    "show_gemini": True, "show_3p": True, "show_codex": True, "show_claude": True,
+    "show_agents": True, "show_cost": True, "show_reset": True,
+    "show_ctx": False, "show_tok": False, "show_omo": True, "show_mem": True,
 }
 
 
@@ -86,8 +91,10 @@ def vis_trunc(text: str, max_cols: int) -> str:
     return "".join(out)
 
 
-def bar_width_for(mode: str, avail: int) -> int:
+def bar_width_for(mode: str, avail: int, override: int = 0) -> int:
     """Choose visual quota bar width dynamically for the active mode and terminal width."""
+    if mode in ("bars", "detail") and override > 0:
+        return max(1, min(12, int(override)))
     if mode == "bars":
         return 5 if avail >= 92 else (4 if avail >= 74 else (3 if avail >= 52 else 0))
     if mode == "detail":
@@ -189,7 +196,15 @@ def _normalize_prefs(raw: Optional[Mapping[str, JsonVal]]) -> PrefsMap:
     qm = str(raw.get("quota_mode") or "").strip().lower()
     if qm in VALID_MODES:
         out["quota_mode"] = qm
-    for k in ("show_ctx", "show_tok", "show_agents", "show_omo", "show_mem"):
+    qw = str(raw.get("quota_window") or "").strip().lower()
+    if qw in VALID_WINDOWS:
+        out["quota_window"] = qw
+    bw = raw.get("bar_width")
+    if isinstance(bw, int) and not isinstance(bw, bool):
+        out["bar_width"] = max(0, min(12, bw))
+    elif isinstance(bw, str) and bw.strip().lower() == "auto":
+        out["bar_width"] = 0
+    for k in BOOL_PREF_KEYS:
         val = raw.get(k)
         if isinstance(val, bool):
             out[k] = val
@@ -238,29 +253,10 @@ def maybe_save_snapshot(data: Mapping[str, JsonVal]) -> None:
 
 
 def apply_action(action: str, value: str = "") -> Tuple[bool, PrefsMap, str]:
-    """Apply a `mode`, `toggle`, `reset`, or `show` control action to saved prefs."""
-    act = (action or "show").strip().lower()
-    prefs = load_prefs()
-    if act == "show":
-        return True, prefs, "ok"
-    if act == "reset":
-        return True, save_prefs(DEFAULTS), "reset to defaults"
-    if act == "mode":
-        val = value.strip().lower()
-        if val not in VALID_MODES:
-            return False, prefs, f"invalid mode {value!r}; expected one of: {', '.join(VALID_MODES)}"
-        prefs["quota_mode"] = val
-        return True, save_prefs(prefs), f"quota_mode={val}"
-    if act == "toggle":
-        key = value.strip().lower()
-        if key == "quota":
-            nxt = "bars" if prefs.get("quota_mode") == "off" else "off"
-            prefs["quota_mode"] = nxt
-            return True, save_prefs(prefs), f"quota_mode={nxt}"
-        if key in ("agents", "omo", "mem", "ctx", "tok"):
-            field = f"show_{key}"
-            prefs[field] = not bool(prefs.get(field, True))
-            saved = save_prefs(prefs)
-            return True, saved, f"{field}={saved[field]}"
-        return False, prefs, f"invalid toggle {value!r}; expected one of: {', '.join(TOGGLE_KEYS)}"
-    return False, prefs, f"unknown action {action!r}"
+    """Apply a `mode`, `window`, `toggle`, `set`, `reset`, or `show` control action to saved prefs."""
+    d = os.path.dirname(os.path.abspath(__file__))
+    if d not in sys.path:
+        sys.path.insert(0, d)
+    import statusline_ctl  # noqa: PLC0415
+
+    return statusline_ctl.apply_action(action, value)

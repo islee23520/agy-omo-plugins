@@ -107,13 +107,19 @@ def _render_ctx_and_tok(cw: BucketMap, width: Number) -> Tuple[str, Optional[str
     return ctx_part, tok_part
 
 
-def _render_quota_chips(qobj: BucketMap, bar_width: int = 0) -> List[str]:
+def _render_quota_chips(
+    qobj: BucketMap, bar_width: int = 0, window: str = "weekly", show_gemini: bool = True, show_3p: bool = True, show_reset: bool = True
+) -> List[str]:
     has_gemini = any(k.startswith("gemini-") for k in qobj)
     base_order = ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"]
     ordered_keys = base_order + sorted(k for k in qobj if k not in base_order)
 
     quota_items: List[str] = []
     for k in ordered_keys:
+        if (k.startswith("gemini-") and not show_gemini) or (k.startswith("3p-") and not show_3p):
+            continue
+        if (window == "weekly" and k.endswith("-5h")) or (window == "5h" and k.endswith("-weekly")):
+            continue
         b = qobj.get(k)
         if not isinstance(b, dict) or (b.get("disabled") is True):
             continue
@@ -127,7 +133,7 @@ def _render_quota_chips(qobj: BucketMap, bar_width: int = 0) -> List[str]:
             rem_pct = jround(rem_frac * 100)
             bar = f" {statusline_prefs.render_bar(rem_pct, bar_width)}" if bar_width > 0 else ""
             ris = _as_num(b.get("reset_in_seconds"))
-            rst = f" {DIM}{fmt_dur(ris)}{RESET}" if (ris is not None and ris > 0 and not reset_time.startswith("1970")) else ""
+            rst = f" {DIM}{fmt_dur(ris)}{RESET}" if (show_reset and ris is not None and ris > 0 and not reset_time.startswith("1970")) else ""
             quota_items.append(f"{bucket_label(k)} {pct_rem_color(rem_pct)}{rem_pct}%{RESET}{bar}{rst}")
         elif rem_amt is not None:
             quota_items.append(f"{bucket_label(k)} {rem_amt}")
@@ -235,18 +241,26 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
 
     cost = data.get("cost")
     cost_part: Optional[str] = None
-    total_usd = _as_num(cost.get("total_usd")) if isinstance(cost, dict) else None
+    total_usd = _as_num(cost.get("total_usd")) if (prefs.get("show_cost", True) and isinstance(cost, dict)) else None
     if isinstance(cost, dict) and total_usd is not None and total_usd > 0:
         sub_usd = _as_num(cost.get("subagent_usd"))
         cost_part = f"${fmt_usd(total_usd)}" + (f" {DIM}(sub ${fmt_usd(sub_usd)}){RESET}" if (sub_usd is not None and sub_usd > 0) else "")
 
     kws = _load_active_keywords(data, max_items=3)
 
-    qmode = str(prefs.get("quota_mode") or "bars")
-    bw = statusline_prefs.bar_width_for(qmode, avail)
+    qmode, qwin = str(prefs.get("quota_mode") or "bars"), str(prefs.get("quota_window") or "weekly")
+    bw_ov = int(prefs.get("bar_width") or 0)
+    show_reset = bool(prefs.get("show_reset", True))
+    bw = statusline_prefs.bar_width_for(qmode, avail, override=bw_ov)
     q = data.get("quota")
-    quota_chips = [] if qmode == "off" else _render_quota_chips(q if isinstance(q, dict) else {}, bar_width=bw)
-    agent_chips = statusline_agents.render_agent_chips(bar_width=bw) if prefs.get("show_agents", True) else []
+    quota_chips = [] if qmode == "off" else _render_quota_chips(
+        q if isinstance(q, dict) else {}, bar_width=bw, window=qwin,
+        show_gemini=bool(prefs.get("show_gemini", True)), show_3p=bool(prefs.get("show_3p", True)), show_reset=show_reset,
+    )
+    agent_chips = statusline_agents.render_agent_chips(
+        bar_width=bw, window=qwin, show_codex=bool(prefs.get("show_codex", True)),
+        show_claude=bool(prefs.get("show_claude", True)), show_reset=show_reset,
+    ) if prefs.get("show_agents", True) else []
 
     if qmode == "detail":
         top_items = [p for p in (ctx_part, tok_part, cost_part) if p is not None]

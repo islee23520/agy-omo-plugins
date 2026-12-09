@@ -41,6 +41,7 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/computer_use_mcp.py",
     "plugins/omo-native/scripts/omo_sync_audit.py",
     "plugins/omo-native/scripts/omo_sync.py",
+    "plugins/omo-native/scripts/plugin_self_update.py",
     "plugins/omo-native/scripts/tool_updates.py",
     "plugins/omo-native/scripts/tool_updates_fleet.py",
     "plugins/omo-native/scripts/hook_state.py",

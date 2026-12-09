@@ -337,3 +337,17 @@ def test_external_agents_mcp_survives_cp949_stdio_for_tools_list_and_unicode_cal
     assert "\u2014" in tools["run"]["description"]
     blocked = json.loads(responses[2]["result"]["content"][0]["text"])
     assert blocked["policy"] == "no-subordinate-agy-under-hc"
+
+
+def test_probe_harnesses_persists_readiness_cache_when_missing_and_keeps_cooldowns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache_path = tmp_path / "agent-readiness.json"
+    cache_path.write_text(json.dumps({"cooldowns": {"claude": {"until": 9999999999, "reason": "429"}}}), encoding="utf-8")
+    monkeypatch.setattr(ea.agent_cache, "READINESS_CACHE_PATH", str(cache_path))
+
+    res = ea.probe_harnesses(live_check=False)
+    saved = json.loads(cache_path.read_text(encoding="utf-8"))
+    assert isinstance(saved.get("checkedAt"), int)
+    assert saved["cooldowns"]["claude"]["reason"] == "429"
+    assert set(res.keys()).issubset(set(saved["harnesses"].keys()))

@@ -106,19 +106,16 @@ def enable_plugins_in_config() -> None:
     if os.path.isfile(cfg_path):
         with open(cfg_path, encoding="utf-8") as f:
             raw = f.read().strip()
-            if raw:
-                loaded = json.loads(raw)
-                if isinstance(loaded, dict):
-                    cfg = loaded
+            loaded = json.loads(raw) if raw else None
+            if isinstance(loaded, dict):
+                cfg = loaded
     plugins = cfg.setdefault("plugins", {})
     if not isinstance(plugins, dict):
-        plugins = {}
-        cfg["plugins"] = plugins
+        plugins = cfg["plugins"] = {}
     for name in ("swarm", "omo-native", "omo-bundle"):
         entry = plugins.setdefault(name, {})
         if not isinstance(entry, dict):
-            entry = {}
-            plugins[name] = entry
+            entry = plugins[name] = {}
         entry["enabled"] = True
     with open(cfg_path, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2, ensure_ascii=False)
@@ -162,6 +159,9 @@ def install_statusline() -> str | None:
             os.chmod(dst_sh, 0o755)
     sl_cfg = fp.statusline_config_for_os("windows" if IS_WIN else "unix")
     fp.update_json_file(os.path.join(AGY_CLI_DIR, "settings.json"), lambda obj: fp.merge_agy_statusline(obj, sl_cfg))
+    prefs_p = os.path.join(AGY_CLI_DIR, "statusline-prefs.json")
+    if not os.path.isfile(prefs_p):
+        fp.update_json_file(prefs_p, lambda o: o or {"quota_mode": "bars", "quota_window": "weekly", "bar_width": 0, "show_gemini": True, "show_3p": True, "show_codex": True, "show_claude": True, "show_agents": True, "show_cost": True, "show_reset": True, "show_ctx": False, "show_tok": False, "show_omo": True, "show_mem": True})
     return dst_py
 
 

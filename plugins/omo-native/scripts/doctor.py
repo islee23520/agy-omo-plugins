@@ -35,6 +35,7 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "agy_omo",
     "omo_sync_audit",
     "omo_sync",
+    "plugin_self_update",
     "engine_installer",
     "mcp_stdio_proxy",
     "computer_use_mcp",

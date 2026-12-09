@@ -44,17 +44,23 @@ def test_render_full_payload_hides_ctx_tok_by_default_and_shows_when_toggled(
     out = statusline.render(payload)
     assert "Ctx" not in out
     assert "Tok" not in out
-    assert "G5h" in out and "88%" in out and "█" in out and "2h5m" in out
-    assert "G7d" in out and "2d0h" in out
+    assert "G5h" not in out
+    assert "G7d" in out and "45%" in out and "█" in out and "2d0h" in out
     assert "3P5h" not in out
     assert "custom 42" in out
     assert "$1.25" in out
     assert "sub $0.40" in out
 
-    statusline_prefs.save_prefs({"quota_mode": "bars", "show_ctx": True, "show_tok": True})
+    statusline_prefs.save_prefs({"quota_mode": "bars", "quota_window": "all", "show_ctx": True, "show_tok": True})
     with_ctx = statusline.render(payload)
+    assert "G5h" in with_ctx and "88%" in with_ctx and "2h5m" in with_ctx
+    assert "G7d" in with_ctx and "3P5h" not in with_ctx
     assert "Ctx" in with_ctx and "15%" in with_ctx and "30k/200k" in with_ctx
     assert "Tok" in with_ctx and "25k↑/5k↓" in with_ctx and "12k⚡" in with_ctx
+
+    statusline_prefs.save_prefs({"quota_mode": "bars", "quota_window": "5h"})
+    only_5h = statusline.render(payload)
+    assert "G5h" in only_5h and "G7d" not in only_5h
 
 
 def test_render_narrow_and_missing_window_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -74,7 +80,10 @@ def test_render_narrow_and_missing_window_fallback(tmp_path: Path, monkeypatch: 
 def test_statusline_cli_utf8_and_graceful_invalid_stdin(tmp_path: Path) -> None:
     sample = {
         "terminal_width": 120,
-        "quota": {"gemini-5h": {"remaining_fraction": 0.88, "reset_in_seconds": 7500}},
+        "quota": {
+            "gemini-5h": {"remaining_fraction": 0.88, "reset_in_seconds": 7500},
+            "gemini-weekly": {"remaining_fraction": 0.45, "reset_in_seconds": 172800},
+        },
         "cost": {"total_usd": 0.05},
     }
     env = {**dict(__import__("os").environ), "OMO_STATUSLINE_PREFS_PATH": str(tmp_path / "prefs.json"), "OMO_AGENT_READINESS_PATH": str(tmp_path / "no-readiness.json")}
@@ -88,7 +97,8 @@ def test_statusline_cli_utf8_and_graceful_invalid_stdin(tmp_path: Path) -> None:
     )
     assert res_ok.returncode == 0
     assert "│" in res_ok.stdout
-    assert "█" in res_ok.stdout and "88%" in res_ok.stdout
+    assert "G5h" not in res_ok.stdout
+    assert "G7d" in res_ok.stdout and "█" in res_ok.stdout and "45%" in res_ok.stdout
     assert "$0.05" in res_ok.stdout
     assert "Ctx" not in res_ok.stdout
 
@@ -262,16 +272,20 @@ def test_pi_style_multiline_statusline_omo_indicators_and_cap(
     assert "  ◌ n3 · qa-executor · waiting" in rendered
     assert "completed" not in rendered and "+6 more" in lines[-1]
 
-    # When claude logs 120k tokens & reflection >= 15, subagents=0 running: show claude 5h 120k & (+18)
+    # When claude logs 120k tokens & reflection >= 15, subagents=0 running: show claude 7d 120k & (+18)
     (surf / ck / "resume_state.json").write_text(json.dumps({"memStepsSinceReflection": 18}), encoding="utf-8")
     (cld_home / "projects" / "demo" / "s.jsonl").write_text(
         json.dumps({"message": {"usage": {"input_tokens": 100000, "output_tokens": 20000}}}) + "\n", encoding="utf-8"
     )
     idle_subs = dict(payload, subagents=[{"name": "explore-4", "role": "Check lint", "status": "completed"}])
     idle_rendered = statusline.render(idle_subs)
-    assert "claude 5h 120k" in idle_rendered
+    assert "claude 7d 120k" in idle_rendered
     assert "sub " not in idle_rendered and "(+18)" in idle_rendered
     assert "▶ Nightly Audit running · Discover → Verify" in idle_rendered
+
+    statusline_prefs.save_prefs({"quota_mode": "bars", "quota_window": "all"})
+    assert "claude 5h 120k 7d 120k" in statusline.render(idle_subs)
+    statusline_prefs.save_prefs({"quota_mode": "bars", "quota_window": "weekly"})
 
     # Active cooldown replaces quota with cd <dur>
     rpath.write_text(json.dumps({"harnesses": {"codex": {"usable": True}}, "cooldowns": {"claude": {"until": time.time() + 600}}}), encoding="utf-8")
@@ -290,3 +304,50 @@ def test_pi_style_multiline_statusline_omo_indicators_and_cap(
     )
     assert res.returncode == 0
     assert "⚡ ultraworking" in res.stdout and "goal G001 0/2" in res.stdout and "▶ build running" in res.stdout and "Nightly Audit" in res.stdout and "codex 7d 90%" in res.stdout
+
+
+def test_agent_fallback_without_readiness_and_claude_usage_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cdx_home = tmp_path / "codex_home"
+    cdx_sess = cdx_home / "sessions" / "2026" / "12" / "09"
+    cdx_sess.mkdir(parents=True)
+    (cdx_home / "auth.json").write_text('{"token":"x"}', encoding="utf-8")
+    (cdx_sess / "rollout-1.jsonl").write_text(
+        json.dumps({"payload": {"rate_limits": {
+            "primary": {"used_percent": 20.0, "window_minutes": 300, "resets_at": time.time() + 3600},
+            "secondary": {"used_percent": 15.0, "window_minutes": 10080, "resets_at": time.time() + 172800},
+        }}}) + "\n",
+        encoding="utf-8",
+    )
+    cld_home = tmp_path / "claude_home"
+    cld_proj = cld_home / "projects" / "demo"
+    cld_proj.mkdir(parents=True)
+    (cld_home / ".credentials.json").write_text("{}", encoding="utf-8")
+    sfile = cld_proj / "s1.jsonl"
+    sfile.write_text(json.dumps({"message": {"usage": {"input_tokens": 90000, "output_tokens": 30000}}}) + "\n", encoding="utf-8")
+    cache_file = tmp_path / "claude-usage-cache.json"
+
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "missing-readiness.json"))
+    monkeypatch.setenv("OMO_CODEX_HOME", str(cdx_home))
+    monkeypatch.setenv("OMO_CLAUDE_HOME", str(cld_home))
+    monkeypatch.setenv("OMO_CLAUDE_USAGE_CACHE_PATH", str(cache_file))
+    monkeypatch.setenv("NO_COLOR", "1")
+
+    rendered = statusline.render({"terminal_width": 130, "quota": {}})
+    assert "codex 7d 85%" in rendered and "codex 5h" not in rendered
+    assert "claude 7d 120k" in rendered
+    assert cache_file.is_file()
+
+    # Warm summary TTL returns cached value, then updating file + expiring summary refreshes total
+    sfile.write_text(json.dumps({"message": {"usage": {"input_tokens": 200000, "output_tokens": 50000}}}) + "\n", encoding="utf-8")
+    assert "claude 7d 120k" in statusline.render({"terminal_width": 130, "quota": {}})
+
+    cached = json.loads(cache_file.read_text(encoding="utf-8"))
+    for ent in cached.values():
+        if isinstance(ent, dict) and isinstance(ent.get("summaries"), dict):
+            for s in ent["summaries"].values():
+                s["ts"] = 0.0
+    cache_file.write_text(json.dumps(cached), encoding="utf-8")
+    assert "claude 7d 250k" in statusline.render({"terminal_width": 130, "quota": {}})

@@ -84,29 +84,46 @@ def test_statusline_modes_toggles_cli_and_live_reload(
     payload, prefs_file = _setup_env(tmp_path, monkeypatch)
     p = dict(payload, terminal_width=130)
 
-    # Default mode: bars with 5-cell bar, no Ctx/Tok, all quotas + codex/claude visible
+    # Default mode: bars with 5-cell bar, weekly-only, no Ctx/Tok, codex/claude visible
     out_bars = statusline.render(p)
-    assert "G5h 82% ████░ 3h15m" in out_bars
+    assert "G5h" not in out_bars
     assert "G7d 46% ██░░░" in out_bars
     assert "3P7d 88% ████░" in out_bars
-    assert "codex 5h 85% ████░" in out_bars and "claude ready" in out_bars
+    assert "codex 7d 90% ████░" in out_bars and "codex 5h" not in out_bars and "claude ready" in out_bars
     assert "Ctx" not in out_bars and "Tok" not in out_bars
     assert (tmp_path / "statusline-last.json").is_file()
+
+    # Window switching (`all` / `5h` / `weekly`) + `set` + `agy-omo config statusline` + `sync --fleet`
+    assert statusline_ctl.run_cli(["window", "all"]) == 0
+    out_all = statusline.render(p)
+    assert "G5h 82% ████░ 3h15m" in out_all and "G7d 46%" in out_all and "codex 5h 85%" in out_all and "7d 90%" in out_all
+
+    assert statusline_ctl.run_cli(["window", "5h"]) == 0
+    out_5h = statusline.render(p)
+    assert "G5h 82%" in out_5h and "G7d" not in out_5h and "3P7d" not in out_5h and "codex 5h 85%" in out_5h and "codex 7d" not in out_5h
+
+    assert statusline_ctl.run_cli(["window", "weekly"]) == 0
+    assert "G5h" not in statusline.render(p)
+
+    assert statusline_ctl.run_cli(["set", "gemini=off", "codex=off", "bar_width=6", "show_reset=off"]) == 0
+    out_set = statusline.render(p)
+    assert "G7d" not in out_set and "codex" not in out_set and "3P7d 88% █████░" in out_set and "2d19h" not in out_set
+    assert statusline_ctl.run_cli(["reset"]) == 0
 
     # Interactive/CLI mode changes update saved prefs and immediately reshape live render
     assert agy_omo._cmd_statusline(["mode", "detail"]) == 0
     assert json.loads(prefs_file.read_text(encoding="utf-8"))["quota_mode"] == "detail"
     out_detail = statusline.render(p)
-    assert "quota │ G5h 82% ███████░" in out_detail
+    assert "quota │ G7d 46% ████░░░░" in out_detail
     assert "/sl" in out_detail
 
     assert statusline_ctl.run_cli(["compact"]) == 0
     out_compact = statusline.render(p)
-    assert "█" not in out_compact and "G5h 82% 3h15m" in out_compact
+    assert "█" not in out_compact and "G7d 46% 3d12h" in out_compact
 
     assert statusline_ctl.run_cli(["toggle", "quota"]) == 0
     out_off = statusline.render(p)
-    assert "G5h" not in out_off and "codex" in out_off
+    assert "G7d" not in out_off and "codex" in out_off
 
     assert statusline_ctl.run_cli(["toggle", "agents"]) == 0
     assert "codex" not in statusline.render(p)
@@ -118,13 +135,26 @@ def test_statusline_modes_toggles_cli_and_live_reload(
     assert "todo" not in statusline.render(p)
 
     capsys.readouterr()
-    assert statusline_ctl.run_cli(["show", "--json"]) == 0
+    monkeypatch.setattr(sys, "argv", ["agy-omo", "config", "statusline", "show", "--json"])
+    assert agy_omo.main() == 0
     shown = json.loads(capsys.readouterr().out)
     assert shown["ok"] is True and shown["prefs"]["show_omo"] is False
 
+    import hc_fleet_config  # noqa: PLC0415
+    import hc_fleet_transport  # noqa: PLC0415
+
+    synced_hosts: list[str] = []
+    monkeypatch.setattr(hc_fleet_transport, "list_machines", lambda: [{"name": "pangyo", "state": "connected"}, {"name": "offline", "state": "disconnected"}])
+    monkeypatch.setattr(hc_fleet_config, "sync_statusline_prefs_remote", lambda name, local_path=None: synced_hosts.append(name) or True)
+    capsys.readouterr()
+    assert statusline_ctl.run_cli(["sync", "--fleet", "--json"]) == 0
+    sync_out = json.loads(capsys.readouterr().out)
+    assert synced_hosts == ["pangyo"]
+    assert sync_out["fleet_sync"] == [{"machine": "pangyo", "synced": True}]
+
     assert statusline_ctl.run_cli(["reset"]) == 0
     out_reset = statusline.render(p)
-    assert "G5h 82% ████░" in out_reset and "Ctx" not in out_reset
+    assert "G7d 46% ██░░░" in out_reset and "G5h" not in out_reset and "Ctx" not in out_reset
 
 
 def test_statusline_dynamic_terminal_width_zero_clipping_across_widths(
@@ -144,7 +174,8 @@ def test_statusline_dynamic_terminal_width_zero_clipping_across_widths(
         assert lines
         for line in lines:
             assert statusline_prefs.vis_width(line) <= avail, f"width={width} overflowed line: {line!r}"
-        for expected in ("G5h 82%", "G7d 46%", "3P7d 88%", "codex 5h 85%", "claude ready", "todo 3/5"):
+        assert "G5h" not in rendered
+        for expected in ("G7d 46%", "3P7d 88%", "codex 7d 90%", "claude ready", "todo 3/5"):
             assert expected in rendered
 
 
