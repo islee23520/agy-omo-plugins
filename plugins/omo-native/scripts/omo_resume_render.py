@@ -2,14 +2,9 @@
 """Renderers for OmO Native auto-resume and compaction state messages."""
 from __future__ import annotations
 
-import ast
-import json
 import os
 import re
-import time
 from typing import Dict, Final, List, Optional, Union
-
-import hook_state
 
 FENCE_OPEN_RE: Final[re.Pattern[str]] = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})(.*)$")
 FENCE_CLOSE_RE: Final[re.Pattern[str]] = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$")
@@ -94,54 +89,18 @@ def plan_counts(root: str, active_plan: Optional[str], worktree_path: Optional[s
     return counts
 
 
-def persist_active_todos(conv_id: str, raw_json: str, raw_fallback: str = "") -> None:
-    """Persist `update_steps` incomplete checklist items for Stop continuation and compaction resume."""
-    parsed = None
-    for cand in (raw_json, raw_fallback):
-        text = (cand or "").strip()
-        if not text:
-            continue
-        try:
-            parsed = json.loads(text)
-            break
-        except (ValueError, TypeError):
-            try:
-                parsed = ast.literal_eval(text)
-                break
-            except (ValueError, SyntaxError):
-                continue
-    if not isinstance(parsed, list):
-        return
-    norm: List[Dict[str, str]] = []
-    for item in parsed:
-        if isinstance(item, dict) and str(item.get("title") or "").strip():
-            norm.append({"title": str(item.get("title")).strip()[:160], "status": str(item.get("status") or "pending").strip().lower()})
-    incomplete = [s for s in norm if s["status"] in ("pending", "in_progress")]
-    hook_state.write_turn_state(conv_id, "active_todos", {"incomplete_json": json.dumps(incomplete, ensure_ascii=False), "incomplete_count": len(incomplete), "total": len(norm), "ts": time.time()})
+def persist_active_todos(conv_id: str, raw_json: str, raw_fallback: str = "", cwd: str = "") -> None:
+    """Persist `update_steps` incomplete checklist items for Stop continuation and resume."""
+    import todo_resume
+
+    todo_resume.persist_todos(conv_id, raw_json, raw_fallback, cwd)
 
 
-def load_active_todos(conv_id: str, max_age_sec: int = 21600) -> List[Dict[str, str]]:
-    """Return unfinished (`pending`/`in_progress`) steps for `conv_id` if fresh."""
-    rec = hook_state.read_turn_state(conv_id, "active_todos")
-    if not rec:
-        return []
-    try:
-        ts = float(rec.get("ts") or 0.0)
-    except (TypeError, ValueError):
-        return []
-    if ts <= 0 or (time.time() - ts) > max_age_sec:
-        return []
-    try:
-        items = json.loads(str(rec.get("incomplete_json") or ""))
-    except (ValueError, TypeError):
-        return []
-    if not isinstance(items, list):
-        return []
-    return [
-        {"title": str(x.get("title") or ""), "status": str(x.get("status") or "pending")}
-        for x in items
-        if isinstance(x, dict) and str(x.get("title") or "").strip() and str(x.get("status") or "") in ("pending", "in_progress")
-    ]
+def load_active_todos(conv_id: str, max_age_sec: int = 21600, transcript_path: str = "") -> List[Dict[str, str]]:
+    """Return unfinished (`pending`/`in_progress`) steps for `conv_id` if fresh or in transcript."""
+    import todo_resume
+
+    return todo_resume.load_effective_todos(conv_id, transcript_path, max_age_sec)
 
 
 def format_own_state_lines(snapshot: Dict[str, Union[Optional[StateNode], List[StateNode]]]) -> List[str]:
@@ -226,11 +185,16 @@ def render_session_start_message(snapshot: Dict[str, Union[Optional[StateNode], 
                 )
             elif t == "draft":
                 n_lines.append(f"- Draft awaiting approval: `.omo/drafts/{n['file']}`.")
+            elif t == "plan":
+                n_lines.append(f"- Plan `.omo/plans/{n['file']}` has {n['unchecked']}/{n['total']} unchecked task(s).")
+            elif t == "notepads":
+                n_lines.append(f"- Accumulated learnings in `.omo/notepads/` ({n['count']} file(s): {n['sample']}).")
         if len(notices) > 8:
             n_lines.append(f"- ...and {len(notices) - 8} more item(s) under `.omo/`.")
         parts.append(
             "[omo-native workspace-state] Existing `.omo/` work detected in workspace "
-            "(informational only — do NOT hijack or auto-resume unless the user explicitly asks):\n"
+            "(read `.omo/` directly — `.omo/` is often gitignored so default `rg`/`git` skips it; "
+            "do NOT hijack or auto-resume unless the user explicitly asks):\n"
             + "\n".join(n_lines)
         )
 

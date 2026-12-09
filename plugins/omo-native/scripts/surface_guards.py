@@ -221,10 +221,11 @@ def process_post_tool(inp: HookToolInput) -> None:
             target = resolve_tool_path(raw_path, inp.cwd)
             if target:
                 hook_state.mark_read_flag(inp.conv_id, target)
+                mem_bridge.track_memfs_file_read(inp.cwd, target)
         return
     if tool == "update_steps":
         if not inp.error:
-            omo_resume_render.persist_active_todos(inp.conv_id, inp.args.get("steps_json") or "", inp.args.get("steps") or "")
+            omo_resume_render.persist_active_todos(inp.conv_id, inp.args.get("steps_json") or "", inp.args.get("steps") or "", inp.cwd)
             if not omo_config.is_hook_disabled("todo-fanout-reminder"):
                 armed = (hook_state.read_turn_state(inp.conv_id, "ultrawork_armed") or {}).get("armed")
                 sent = (hook_state.read_turn_state(inp.conv_id, "todo_fanout_sent") or {}).get("sent")

@@ -48,8 +48,12 @@ class DagCache:
     """Fingerprint-addressed node cache and run journal for `run_workflow` DAGs."""
 
     def __init__(self, key, cwd=None, name=None):
+        import omo_workspace_scan as ws_scan  # noqa: PLC0415
+
         self.key = str(key or "default")
-        self.cwd = os.path.abspath(cwd or os.getcwd())
+        raw_cwd = os.path.abspath(cwd or os.getcwd())
+        resolved = ws_scan.resolve_omo_root(raw_cwd) if not os.path.isdir(os.path.join(raw_cwd, ".omo")) else raw_cwd
+        self.cwd = resolved if os.path.isdir(os.path.join(resolved, ".omo")) else raw_cwd
         self.name = name or self.key
         self.base_dir = os.path.join(self.cwd, ".omo", "dags")
         self.runs_dir = os.path.join(self.base_dir, "runs")

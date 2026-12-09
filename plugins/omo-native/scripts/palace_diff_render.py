@@ -70,7 +70,9 @@ def _wrap_html(title: str, subtitle: str, sections_html: str) -> str:
 
 
 def _discover_memfs_repos() -> List[Tuple[str, str]]:
-    agents_dir = os.path.join(HOME, ".omo", "memory", "agents")
+    mem_home = os.environ.get("OMO_MEMORY_HOME", "").strip()
+    base = os.path.abspath(os.path.expanduser(mem_home)) if mem_home else os.path.join(HOME, ".omo", "memory")
+    agents_dir = os.path.join(base, "agents")
     if not os.path.isdir(agents_dir):
         return []
     repos: List[Tuple[str, str]] = []

@@ -129,4 +129,19 @@ MEMORY_TOOLS = [
             "required": ["persona"],
         },
     },
+    {
+        "name": "omo_memory_nudge",
+        "description": "Kibitzer read-only nudge tool: queue a single-line factual observation (<=200 chars, non-system/) for the primary session's next turn as `<recalled-memory>`.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "hint": {"type": "string"},
+                "session_id": {"type": "string"},
+                "cwd": {"type": "string"},
+                "agent_id": {"type": "string"},
+            },
+            "required": ["path", "hint"],
+        },
+    },
 ]

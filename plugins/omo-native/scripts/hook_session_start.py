@@ -23,6 +23,7 @@ import hook_state  # noqa: E402
 import init_deep_advisor  # noqa: E402
 import omo_config  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
+import todo_resume  # noqa: E402
 
 
 def _script_cmd(script_name: str, args: str = "") -> str:
@@ -217,6 +218,7 @@ def main() -> None:
     sp = resume.hook_state_path(conv_id)
     state = resume.load_hook_state(sp)
     state["sessionStartInjected"] = True
+    state["lastParentPid"] = os.getppid()
     state["lastBundleDigest"] = resume.compute_bundle_digest(PLUGIN_ROOT)
     try:
         resume.save_hook_state(sp, state)
@@ -231,6 +233,14 @@ def main() -> None:
             resume_msg = resume.render_session_start_message(snapshot, conv_id)
             if resume_msg:
                 messages.append(resume_msg)
+            prev_todos = todo_resume.load_interrupted_cwd_todos(roots[0], conv_id)
+            if prev_todos:
+                items_txt = "\n".join(f"- [{t['status']}] {t['title']}" for t in prev_todos["items"][:6])
+                messages.append(
+                    f"[omo-native interrupted-todos] Previous session `{prev_todos['convId']}` in this workspace left "
+                    f"{prev_todos['count']} unfinished step(s) in `update_steps`:\n{items_txt}\n"
+                    f"Run `agy-omo -r {prev_todos['convId']}` to resume that exact conversation, or continue those steps here if appropriate."
+                )
         if not omo_config.is_hook_disabled("init-deep-advisor"):
             advisor_msg = init_deep_advisor.should_advise(roots)
             if advisor_msg:

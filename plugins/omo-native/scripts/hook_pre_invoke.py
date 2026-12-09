@@ -24,10 +24,10 @@ import hook_state  # noqa: E402
 import hook_stop  # noqa: E402
 import omo_config  # noqa: E402
 import omo_memory_bridge as mem_bridge  # noqa: E402
-import omo_resume_render  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
 import prompt_router  # noqa: E402
 import skill_resolver  # noqa: E402
+import todo_resume  # noqa: E402
 import transcript_scan  # noqa: E402
 from harness_probe import find_binary  # noqa: E402
 
@@ -158,10 +158,21 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
         (isinstance(prev_steps, int) and initial_steps is not None and initial_steps < prev_steps)
         or _detect_compaction(transcript_path, state)
     )
+    interrupt_reason = todo_resume.consume_interrupted_resume(conv_id, transcript_path, state)
     resumed = (not state.get("sessionStartInjected")) and initial_steps is not None and initial_steps > 0 and not state.get("resumedOnce")
-    resume_reason = "compaction" if compacted else ("session-resume" if resumed else ("reload" if fired_reload else ""))
+    resume_reason = "compaction" if compacted else (interrupt_reason or ("session-resume" if resumed else ("reload" if fired_reload else "")))
     if resumed:
         state["resumedOnce"] = True
+    if resume_reason == "interrupt-resume":
+        hook_stop.reset_turn_stop_state(conv_id)
+
+    inv_num = payload.get("invocationNum")
+    if user_step is not None:
+        turn_key = f"u:{user_step}:{prompt_hash}"
+        is_new_turn = state.get("lastTurnKey") != turn_key
+    else:
+        turn_key = f"{initial_steps if initial_steps is not None else ''}:{prompt_hash}"
+        is_new_turn = (inv_num == 0 and state.get("lastTurnKey") != turn_key) if isinstance(inv_num, int) else (state.get("lastPromptHash") != prompt_hash)
 
     roots = resume.candidate_roots(payload)
     mem_cwd = str(payload.get("cwd") or (roots[0] if roots else os.path.expanduser("~")))
@@ -169,6 +180,8 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
         mem_proj = mem_bridge.project_memfs(mem_cwd, state, compacted)
         if mem_proj:
             messages.append(mem_proj)
+        mem_prompt = last_input if ((is_new_turn and not handled_reload) or compacted) else ""
+        messages.extend(mem_bridge.collect_memory_turn_signals(mem_cwd, conv_id, mem_prompt, state, compacted))
     if resume_reason and roots:
         snapshot = resume.collect_resume_snapshot(roots, conv_id)
         state_msg = resume.render_compaction_resume_message(snapshot, conv_id, resume_reason)
@@ -177,11 +190,18 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
     if compacted:
         for key in ("ultrawork_armed", "todo_fanout_sent", "claim_guard"):
             hook_state.write_turn_state(conv_id, key, {})
-    if resume_reason in ("compaction", "session-resume"):
-        todos = omo_resume_render.load_active_todos(conv_id)
+    if resume_reason in ("compaction", "session-resume", "interrupt-resume"):
+        todos = todo_resume.load_effective_todos(conv_id, transcript_path)
         if todos:
             todo_lines = [f"- [{t['status']}] {t['title']}" for t in todos[:8]]
-            messages.append(f"[omo-native todo-resume] Unfinished steps from `update_steps` ({len(todos)} remaining):\n" + "\n".join(todo_lines))
+            if resume_reason == "interrupt-resume":
+                messages.append(
+                    f"[omo-native todo-resume] (interrupt-resume) Previous turn was interrupted before finishing {len(todos)} step(s) from `update_steps`:\n"
+                    + "\n".join(todo_lines)
+                    + "\nResume and complete these remaining steps automatically without asking."
+                )
+            else:
+                messages.append(f"[omo-native todo-resume] Unfinished steps from `update_steps` ({len(todos)} remaining):\n" + "\n".join(todo_lines))
     if resume_reason in ("compaction", "session-resume") and find_binary("hc") and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1":
         messages.append(
             "[omo-native hc-default] Always-on `hc` orchestration remains active: delegate coding/debug/research/review/QA "
@@ -190,17 +210,6 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
     if initial_steps is not None and initial_steps != prev_steps:
         state["lastInitialNumSteps"] = initial_steps
 
-    inv_num = payload.get("invocationNum")
-    if user_step is not None:
-        turn_key = f"u:{user_step}:{prompt_hash}"
-        is_new_turn = state.get("lastTurnKey") != turn_key
-    else:
-        turn_key = f"{initial_steps if initial_steps is not None else ''}:{prompt_hash}"
-        is_new_turn = (
-            (inv_num == 0 and state.get("lastTurnKey") != turn_key)
-            if isinstance(inv_num, int)
-            else (state.get("lastPromptHash") != prompt_hash)
-        )
     if last_input.strip() and not handled_reload and is_new_turn:
         state["lastPromptHash"] = prompt_hash
         state["lastTurnKey"] = turn_key

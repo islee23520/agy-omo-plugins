@@ -135,3 +135,89 @@ def test_rainbow_keyword_gradient_and_active_keyword_statusline(
 
     rendered_cwd = statusline.render({"terminal_width": 120, "cwd": str(work), "context_window": {}})
     assert "HYPERPLAN" in re.sub(r"\x1b\[[0-9;]*m", "", rendered_cwd)
+
+
+def test_pi_style_multiline_statusline_omo_indicators_and_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    surf = tmp_path / "surface"
+    surf.mkdir()
+    mem_home = tmp_path / "mem"
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setenv("OMO_MEMORY_HOME", str(mem_home))
+    monkeypatch.setenv("NO_COLOR", "1")
+
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    omo = repo / ".omo"
+    (omo / "plans").mkdir(parents=True)
+    (omo / "plans" / "work.md").write_text("- [x] Done\n- [ ] Pending A\n- [ ] Pending B\n", encoding="utf-8")
+    (omo / "boulder.json").write_text(json.dumps({"active_plan": ".omo/plans/work.md", "plan_name": "work", "status": "active"}), encoding="utf-8")
+    (omo / "ulw-loop" / "conv-pi").mkdir(parents=True)
+    (omo / "ulw-loop" / "conv-pi" / "goals.json").write_text(
+        json.dumps({"driverStatus": "active", "goals": [{"id": "G001", "status": "in_progress", "title": "Ship OMO UI"}, {"id": "G002", "status": "pending", "title": "Deploy"}]}),
+        encoding="utf-8",
+    )
+    (omo / "dags" / "runs").mkdir(parents=True)
+    (omo / "dags" / "runs" / "build.json").write_text(
+        json.dumps({"key": "build", "nodes": {"n1": {"status": "completed"}, "n2": {"status": "running"}}}),
+        encoding="utf-8",
+    )
+
+    cid = "conv-pi"
+    ck = hashlib.sha256(cid.encode("utf-8")).hexdigest()[:24]
+    (surf / ck).mkdir()
+    (surf / ck / "active_todos.json").write_text(
+        json.dumps({"incomplete_json": json.dumps([{"title": "Implement renderer", "status": "in_progress"}]), "incomplete_count": 1, "total": 2, "ts": time.time()}),
+        encoding="utf-8",
+    )
+    (surf / ck / "resume_state.json").write_text(json.dumps({"memStepsSinceReflection": 4}), encoding="utf-8")
+    (surf / "_hc_lanes.json").write_text(
+        json.dumps({"lanes": {"t1": {"lane_id": "t1", "template": "codex-sol", "machine": "local", "status": "running", "started_at": time.time() - 12, "ts": time.time()}}}),
+        encoding="utf-8",
+    )
+
+    # MemFS git repo + Kibitzer ledger matching repo
+    sys.path.insert(0, str(REPO_ROOT / "plugins" / "omo-bundle" / "scripts"))
+    import omo_memory_core  # noqa: PLC0415
+
+    ident = omo_memory_core.resolve_identity(cwd=str(repo))
+    omo_memory_core.init_repo(ident)
+    lg_path = Path(ident["runtime"]) / "recall" / "ledger" / f"{cid}.json"
+    lg_path.parent.mkdir(parents=True, exist_ok=True)
+    lg_path.write_text(json.dumps({"version": 1, "surfaced": {"notes/a.md": {"hash": "1", "at": "now"}}}), encoding="utf-8")
+
+    payload = {
+        "terminal_width": 120,
+        "cwd": str(repo),
+        "conversation_id": cid,
+        "task_count": 2,
+        "context_window": {"used_percentage": 12.0, "context_window_size": 100000},
+        "subagents": [
+            {"name": "explore-1", "role": "Search code", "status": "running"},
+            {"name": "explore-2", "role": "Search docs", "status": "running"},
+            {"name": "explore-3", "role": "Check tests", "status": "running"},
+            {"name": "explore-4", "role": "Check lint", "status": "completed"},
+        ],
+    }
+    rendered = statusline.render(payload)
+    lines = rendered.splitlines()
+    assert len(lines) >= 7
+    assert "⚡ ultraworking" in lines[1] and "G001 0/2" in lines[1]
+    assert "🪨 work 1/3" in lines[1] and "☑ 1/2" in lines[1]
+    assert "sub:3/4" in lines[1] and "hc:1" in lines[1] and "dag:1" in lines[1] and "bg:2" in lines[1]
+    assert "(+4)" in lines[1] and "kibitz:1" in lines[1]
+    assert "+2 more" in lines[-1]
+
+    # Isolated `-I` CLI execution imports statusline_omo from script directory cleanly
+    payload_cli = dict(payload, subagents=payload["subagents"][:2])
+    res = subprocess.run(
+        [sys.executable, "-X", "utf8", "-I", str(STATUSLINE_DIR / "statusline.py")],
+        input=json.dumps(payload_cli),
+        env={**dict(__import__("os").environ), "OMO_SURFACE_BASE": str(surf), "OMO_MEMORY_HOME": str(mem_home), "NO_COLOR": "1"},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert res.returncode == 0
+    assert "ultraworking" in res.stdout and "dag:build 1/2" in res.stdout and "Implement renderer" in res.stdout

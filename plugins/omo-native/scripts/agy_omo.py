@@ -26,6 +26,7 @@ import omo_agents_sync  # noqa: E402
 import omo_harness_catalog  # noqa: E402
 import omo_model_policy as mp  # noqa: E402
 import omo_sync  # noqa: E402
+import todo_resume  # noqa: E402
 import tool_updates  # noqa: E402
 
 IS_WIN: Final[bool] = os.name == "nt"
@@ -81,7 +82,7 @@ def _check_update(timeout: float = 2.0) -> dict[str, object]:  # noqa: OBJECT_OK
     return {"installed": omo_entry.get("installed"), "latest": omo_entry.get("latest"), "update_available": bool(omo_entry.get("update_available")), "tools": rep["tools"], "outdated": rep["outdated"]}
 
 
-def cmd_start(extra_args: list[str], no_update_check: bool = False, auto_update: bool = False, safe: bool = False) -> int:
+def cmd_start(extra_args: list[str], no_update_check: bool = False, auto_update: bool = False, safe: bool = False, no_auto_resume: bool = False) -> int:
     """Check readiness and launch `agy`."""
     harnesses = ea.probe_harnesses(live_check=False)
     if not (harnesses.get("omo") or {}).get("usable"):
@@ -115,7 +116,12 @@ def cmd_start(extra_args: list[str], no_update_check: bool = False, auto_update:
         sys.stderr.write("[agy-omo] ERROR: `agy` CLI not found on PATH.\n")
         return 1
 
-    launch_args = list(extra_args)
+    launch_args = [a for a in extra_args if a != "--no-auto-resume"]
+    if not no_auto_resume and "--no-auto-resume" not in extra_args:
+        rp = todo_resume.resolve_auto_resume_prompt(launch_args, os.getcwd())
+        if rp:
+            launch_args = [*launch_args, "-i", rp]
+            sys.stderr.write("[agy-omo] Auto-resuming interrupted session tasks via `-i`.\n")
     if _should_default_orchestrator(launch_args):
         has_model = "--model" in launch_args or any(str(a).startswith("--model=") for a in launch_args)
         if not has_model:
@@ -178,8 +184,8 @@ def cmd_route(category: str | None = None) -> int:
 
 def cmd_harness() -> int:
     """Print full OmO 5.1.99 harness classification and native agent parity audit."""
-    out = {"ok": True, "catalog": omo_harness_catalog.build_catalog(), "agents_audit": omo_agents_sync.audit_agents()}
-    out["ok"] = bool(out["catalog"].get("ok") and out["agents_audit"].get("ok"))
+    cat, aud = omo_harness_catalog.build_catalog(), omo_agents_sync.audit_agents()
+    out = {"ok": bool(cat.get("ok") and aud.get("ok")), "catalog": cat, "agents_audit": aud}
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return 0 if out["ok"] else 1
 
@@ -212,11 +218,27 @@ def cmd_update(fleet: bool | None = None, pull_repo: bool = False) -> int:
     return 0
 
 
+def _run_start_cmd(args: argparse.Namespace, rest: list[str]) -> int:
+    extra = list(rest)
+    has_model = "--model" in extra or any(str(a).startswith("--model=") for a in extra)
+    if getattr(args, "carbon", False) and not has_model:
+        extra, has_model = ["--model", fp.CARBON_ORCHESTRATOR_MODEL_ID, *extra], True
+    if getattr(args, "omo_agent", False):
+        sys.stderr.write("[agy-omo] Note: native agy harness already enables all OmO enhancements without `--agent omo`.\n")
+        if not has_model:
+            extra = ["--model", fp.DEFAULT_ORCHESTRATOR_MODEL_ID, *extra]
+    start_kw = {"no_update_check": getattr(args, "no_update_check", False), "auto_update": getattr(args, "auto_update", False)}
+    for flag in ("safe", "no_auto_resume"):
+        if getattr(args, flag, False):
+            start_kw[flag] = True
+    return cmd_start(extra, **start_kw)
+
+
 def main() -> int:
     hook_state.configure_stdio()
     argv = sys.argv[1:]
     known = {"start", "status", "doctor", "probe", "route", "config", "harness", "sync-agents", "update", "-h", "--help"}
-    start_flags = ("--no-update-check", "--auto-update", "--omo", "--omo-orchestrator", "--carbon", "--safe")
+    start_flags = ("--no-update-check", "--auto-update", "--omo", "--omo-orchestrator", "--carbon", "--safe", "--no-auto-resume")
     if not argv or (argv[0] not in known and argv[0] not in start_flags):
         return cmd_start(argv)
     if argv[0] in start_flags:
@@ -225,13 +247,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="agy-omo", description="Antigravity (agy) OmO-like companion CLI.")
     sub = parser.add_subparsers(dest="cmd")
     p_start = sub.add_parser("start", help="Check omo.dev/agents and launch agy (default).")
-    p_start.add_argument("--no-update-check", action="store_true")
-    p_start.add_argument("--auto-update", action="store_true")
-    p_start.add_argument("--omo", "--omo-orchestrator", dest="omo_agent", action="store_true", help="Legacy compatibility alias (native agy harness already runs OmO enhancements without `--agent`).")
-    p_start.add_argument("--carbon", action="store_true", help="Launch agy on Orchestrator (Carbon) frontier planner tier.")
-    p_start.add_argument("--safe", action="store_true", help="Do not pass `--dangerously-skip-permissions` automatically.")
-    sub.add_parser("status", help="Show omo-ai sync status, usable agents, and OmO 5.1.99 routing.")
-    sub.add_parser("doctor", help="Run full omo-native doctor report.")
+    for fl in ("--no-update-check", "--auto-update", "--carbon", "--safe", "--no-auto-resume"):
+        p_start.add_argument(fl, action="store_true")
+    p_start.add_argument("--omo", "--omo-orchestrator", dest="omo_agent", action="store_true", help="Legacy compatibility alias.")
+    for name in ("status", "doctor", "harness", "sync-agents"):
+        sub.add_parser(name)
     p_probe = sub.add_parser("probe", help="Probe usable harnesses (codex, claude, agy 3P Claude, hc, omo.dev).")
     p_probe.add_argument("--live", action="store_true")
     p_probe.add_argument("--clear-cooldown", action="store_true")
@@ -240,50 +260,27 @@ def main() -> int:
     p_cfg = sub.add_parser("config", help="Inspect or toggle `~/.omo/omo.jsonc` Astra policy (`astra off|restrained|status`).")
     p_cfg.add_argument("target", nargs="?", default="status", choices=["status", "astra"])
     p_cfg.add_argument("value", nargs="?", default="status", choices=["status", "off", "restrained"])
-    p_cfg.add_argument("--fleet", action="store_true", help="Sync updated `~/.omo/omo.jsonc` across connected hc machines (default when hc is installed).")
-    p_cfg.add_argument("--no-fleet", "--local-only", dest="no_fleet", action="store_true", help="Skip automatic hc fleet config sync.")
-    sub.add_parser("harness", help="Show full OmO 5.1.99 subsystem classification & native agent parity audit.")
-    sub.add_parser("sync-agents", help="Recompile native agy agents from installed omo-ai.")
+    p_cfg.add_argument("--fleet", action="store_true")
+    p_cfg.add_argument("--no-fleet", "--local-only", dest="no_fleet", action="store_true")
     p_upd = sub.add_parser("update", help="Upgrade omo-ai and sync plugins (auto-deploys to hc fleet by default).")
-    p_upd.add_argument("--fleet", action="store_true")
-    p_upd.add_argument("--no-fleet", "--local-only", dest="no_fleet", action="store_true")
-    p_upd.add_argument("--repo", action="store_true")
+    for fl, kw in (("--fleet", {}), ("--no-fleet", {"dest": "no_fleet"}), ("--repo", {})):
+        p_upd.add_argument(fl, **({"action": "store_true", **kw}))
+    p_upd.add_argument("--local-only", dest="no_fleet", action="store_true")
 
     args, rest = parser.parse_known_args(argv)
     if args.cmd in (None, "start"):
-        extra = list(rest)
-        has_model = "--model" in extra or any(str(a).startswith("--model=") for a in extra)
-        if getattr(args, "carbon", False) and not has_model:
-            extra = ["--model", fp.CARBON_ORCHESTRATOR_MODEL_ID, *extra]
-            has_model = True
-        if getattr(args, "omo_agent", False):
-            sys.stderr.write("[agy-omo] Note: native agy harness already enables all OmO enhancements without `--agent omo`.\n")
-            if not has_model:
-                extra = ["--model", fp.DEFAULT_ORCHESTRATOR_MODEL_ID, *extra]
-        start_kw = {
-            "no_update_check": getattr(args, "no_update_check", False),
-            "auto_update": getattr(args, "auto_update", False),
-        }
-        if getattr(args, "safe", False):
-            start_kw["safe"] = True
-        return cmd_start(extra, **start_kw)
-    if args.cmd == "status":
-        return cmd_status()
-    if args.cmd == "doctor":
-        return subprocess.call([sys.executable, "-I", os.path.join(SCRIPT_DIR, "doctor.py")])
-    if args.cmd == "probe":
-        return cmd_probe(live=args.live, clear_cd=args.clear_cooldown)
-    if args.cmd == "route":
-        return cmd_route(category=args.category)
-    if args.cmd == "config":
-        return cmd_config(target=args.target, value=args.value, fleet=(False if args.no_fleet else (True if args.fleet else None)))
-    if args.cmd == "harness":
-        return cmd_harness()
-    if args.cmd == "sync-agents":
-        return cmd_sync_agents()
-    if args.cmd == "update":
-        return cmd_update(fleet=(False if args.no_fleet else (True if args.fleet else None)), pull_repo=args.repo)
-    return 1
+        return _run_start_cmd(args, rest)
+    dispatch = {
+        "status": cmd_status,
+        "doctor": lambda: subprocess.call([sys.executable, "-I", os.path.join(SCRIPT_DIR, "doctor.py")]),
+        "probe": lambda: cmd_probe(live=args.live, clear_cd=args.clear_cooldown),
+        "route": lambda: cmd_route(category=args.category),
+        "config": lambda: cmd_config(target=args.target, value=args.value, fleet=(False if args.no_fleet else (True if args.fleet else None))),
+        "harness": cmd_harness,
+        "sync-agents": cmd_sync_agents,
+        "update": lambda: cmd_update(fleet=(False if args.no_fleet else (True if args.fleet else None)), pull_repo=args.repo),
+    }
+    return dispatch[args.cmd]() if args.cmd in dispatch else 1
 
 
 if __name__ == "__main__":

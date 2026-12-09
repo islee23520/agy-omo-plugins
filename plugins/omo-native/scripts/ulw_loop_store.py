@@ -11,6 +11,8 @@ import subprocess
 import sys
 from typing import Any
 
+import omo_workspace_scan as ws_scan
+
 
 class UlwLoopError(Exception):
     """Raised when reading or mutating a `ulw-loop` session fails."""
@@ -60,7 +62,13 @@ def git_tree_sha(cwd: str) -> str | None:
 
 
 def base_dir(cwd: str | None) -> str:
-    return os.path.join(os.path.abspath(cwd or os.getcwd()), ".omo", "ulw-loop")
+    raw = os.path.abspath(cwd or os.getcwd())
+    if os.path.isdir(os.path.join(raw, ".omo")):
+        return os.path.join(raw, ".omo", "ulw-loop")
+    resolved = ws_scan.resolve_omo_root(raw)
+    if os.path.isdir(os.path.join(resolved, ".omo")):
+        return os.path.join(resolved, ".omo", "ulw-loop")
+    return os.path.join(raw, ".omo", "ulw-loop")
 
 
 def session_paths(cwd: str | None, session: str) -> tuple[str, str, str, str, str]:

@@ -11,6 +11,12 @@ import tempfile
 import time
 from typing import Dict, List, Optional, Tuple, Union
 
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import statusline_omo  # noqa: E402
+
 ESC = "\u001b["
 RESET = ESC + "0m"
 DIM = ESC + "2m"
@@ -256,7 +262,9 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
     kw_part: Optional[str] = rainbow_text("✦ " + "·".join(kws)) if kws else None
 
     parts = [p for p in (kw_part, ctx_part, tok_part, quota_part, cost_part) if p is not None]
-    return f" {DIM}│{RESET} ".join(parts)
+    head = f" {DIM}│{RESET} ".join(parts)
+    extra = statusline_omo.render_omo_lines(data, eff_width)
+    return "\n".join([head, *extra]) if extra else head
 
 
 def main() -> int:

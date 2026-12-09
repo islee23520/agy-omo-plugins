@@ -18,6 +18,7 @@ else:  # pragma: no cover
     from typing_extensions import TypedDict
 
 from harness_probe import HOME, IS_WIN, _extended_env
+import hook_state
 
 AGY_ORCH_TMPLS: Final[frozenset[str]] = frozenset({"agy", "agy-orch", "agy-carbon", "agy-neon", "agy-lane"})
 MODEL_FLAG_RE: Final[re.Pattern[str]] = re.compile(r"(?:^|\s)(?:-m|--model)\s+([^\s\"']+|\"[^\"]+\"|'[^']+')")
@@ -188,6 +189,8 @@ def hc_kill(hc_bin: str, address: str, remove: bool = True) -> Dict[str, object]
     r_rc = 0
     if remove:
         r_rc, _, _ = _run_hc_json(hc_bin, ["rm", "--json", address], timeout=15)
+    if k_rc == 0:
+        hook_state.update_hc_lane_state(address, status="killed")
     return {"ok": k_rc == 0 and (not remove or r_rc == 0), "address": address, "killed": k_rc == 0, "removed": bool(remove and r_rc == 0), "detail": k_data or k_raw}
 
 

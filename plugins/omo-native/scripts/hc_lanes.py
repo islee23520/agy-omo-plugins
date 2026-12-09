@@ -10,6 +10,7 @@ import time
 from typing import Final, Optional
 
 import hc_lane_runner
+import hook_state
 import omo_model_policy as mp
 from harness_probe import _extended_env, find_binary
 
@@ -217,6 +218,7 @@ def hc_launch(
             addr = f"{machine}/{raw_id}" if (machine and machine != "local" and raw_id and "/" not in raw_id) else raw_id
             if addr:
                 parsed.setdefault("laneAddress", addr)
+                hook_state.update_hc_lane_state(addr, template=template, machine=machine or "local", status="running")
             first_msg = parsed.get("first_message")
             if isinstance(first_msg, dict) and first_msg.get("sent") is False:
                 parsed["ok"] = False

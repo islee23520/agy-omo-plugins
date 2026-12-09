@@ -18,7 +18,7 @@ from hc_fleet_transport import (
 )
 
 AGY_CLI_ROOT: Final[str] = os.path.join(HOME, ".gemini", "antigravity-cli")
-REPO_ROOT_FALLBACK: Final[str] = os.path.dirname(os.path.dirname(os.path.dirname(PLUGIN_ROOT)))
+REPO_ROOT_FALLBACK: Final[str] = os.path.dirname(os.path.dirname(PLUGIN_ROOT))
 
 LEGACY_BUNDLE_DUPES: Final[List[str]] = [
     "agents",
@@ -47,7 +47,7 @@ LEGACY_BUNDLE_DUPES: Final[List[str]] = [
 
 
 def _resolve_statusline_bytes(fname: str) -> Optional[bytes]:
-    for base in (AGY_CLI_ROOT, os.path.join(REPO_ROOT_FALLBACK, "statusline")):
+    for base in (os.path.join(REPO_ROOT_FALLBACK, "statusline"), AGY_CLI_ROOT):
         cand = os.path.join(base, fname)
         if os.path.isfile(cand):
             with open(cand, "rb") as f:
@@ -127,6 +127,7 @@ def prune_remote_orphans(machine: str, os_kind: str, expected_native: List[str],
 def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLineCfg]:
     """Install OS-specific `agy-omo` wrapper shim and cross-platform `statusline.py`."""
     sl_py_bytes = _resolve_statusline_bytes("statusline.py")
+    sl_omo_bytes = _resolve_statusline_bytes("statusline_omo.py")
     if os_kind == "windows":
         cmd_shim = '@echo off\r\npython -X utf8 -I "%USERPROFILE%\\.gemini\\config\\plugins\\omo-native\\scripts\\agy_omo.py" %*\r\n'.encode("utf-8")
         remote_write(name, ".local/bin/agy-omo.cmd", cmd_shim)
@@ -134,6 +135,8 @@ def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLi
             remote_write(name, ".gemini/antigravity-cli/statusline.py", sl_py_bytes)
         elif remote_read(name, ".gemini/antigravity-cli/statusline.py") is None:
             return None
+        if sl_omo_bytes is not None:
+            remote_write(name, ".gemini/antigravity-cli/statusline_omo.py", sl_omo_bytes)
         return fp.statusline_config_for_os("windows")
 
     sh_shim = '#!/usr/bin/env sh\nexec python3 -X utf8 -I "$HOME/.gemini/config/plugins/omo-native/scripts/agy_omo.py" "$@"\n'.encode("utf-8")
@@ -142,6 +145,8 @@ def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLi
     if sl_py_bytes is not None:
         remote_write(name, ".gemini/antigravity-cli/statusline.py", sl_py_bytes)
         chmod_targets.append('"$HOME/.gemini/antigravity-cli/statusline.py"')
+    if sl_omo_bytes is not None:
+        remote_write(name, ".gemini/antigravity-cli/statusline_omo.py", sl_omo_bytes)
     sl_sh_bytes = _resolve_statusline_bytes("statusline.sh")
     if sl_sh_bytes is not None:
         remote_write(name, ".gemini/antigravity-cli/statusline.sh", sl_sh_bytes)

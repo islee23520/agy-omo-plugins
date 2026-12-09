@@ -10,6 +10,7 @@ if SCRIPT_DIR not in sys.path:
 
 import omo_memory_core as core  # noqa: E402
 import omo_memory_ops as ops  # noqa: E402
+import omo_memory_recall as recall  # noqa: E402
 from omo_memory_mcp_schema import MEMORY_TOOLS as TOOLS  # noqa: E402
 
 
@@ -77,6 +78,9 @@ def handle_call(name, args):
     if name == "omo_memory_prepare_run":
         cwd = str(args.get("cwd") or os.getcwd())
         return ops.prepare_persona_run(identity, persona=str(args.get("persona") or "reflection"), cwd=cwd, transcript_path=args.get("transcript_path"))
+    if name == "omo_memory_nudge":
+        sid = str(args.get("session_id") or os.environ.get("AGY_CONVERSATION_ID") or "default")
+        return recall.queue_kibitzer_nudge(identity, sid, str(args.get("path") or ""), str(args.get("hint") or ""))
     raise UnknownMemoryToolError("Unknown tool: %s" % name)
 
 

@@ -15,8 +15,8 @@ if SCRIPT_DIR not in sys.path:
 import claim_receipt  # noqa: E402
 import hook_state  # noqa: E402
 import omo_config  # noqa: E402
-import omo_resume_render  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
+import todo_resume  # noqa: E402
 
 DONE_STATUSES: Final[frozenset[str]] = frozenset({"completed", "done", "paused", "cancelled", "canceled"})
 LOOP_STOP_STATUSES: Final[frozenset[str]] = frozenset({"paused", "stopped", "completed"})
@@ -189,8 +189,8 @@ def _check_boulder(roots: List[str], conv_id: str) -> Tuple[bool, Optional[Dict[
     return False, None
 
 
-def _check_todo_continuation(conv_id: str) -> Optional[Dict[str, str]]:
-    todos = omo_resume_render.load_active_todos(conv_id)
+def _check_todo_continuation(conv_id: str, transcript_path: str = "") -> Optional[Dict[str, str]]:
+    todos = todo_resume.load_effective_todos(conv_id, transcript_path)
     if not todos:
         return None
     digest = hashlib.sha256(json.dumps(todos, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
@@ -212,9 +212,13 @@ def _check_todo_continuation(conv_id: str) -> Optional[Dict[str, str]]:
 def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[str, str]:
     """Evaluate Stop payload across Boulder, Goal Loop, Todo Continuation, and Claim Receipt."""
     conv_id = str(payload.get("conversationId") or "").strip()
-    if not conv_id or payload.get("terminationReason") not in ("NO_TOOL_CALL", None, ""):
+    if not conv_id:
         return {}
-    if payload.get("fullyIdle") is False or payload.get("aborted") is True or payload.get("willRetry") is True:
+    term = payload.get("terminationReason")
+    if term in todo_resume.INTERRUPT_STOP_REASONS or payload.get("aborted") is True:
+        todo_resume.mark_interrupted(conv_id, str(term or "ABORTED"))
+        return {}
+    if term not in ("NO_TOOL_CALL", None, "") or payload.get("fullyIdle") is False or payload.get("willRetry") is True:
         return {}
     try:
         if int(payload.get("executionNum") or 0) >= 15:
@@ -233,7 +237,7 @@ def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[
             active_g, res = _check_goal_loop(roots, conv_id)
             driver_yielded = active_g and res is None
     if res is None and not driver_yielded and not omo_config.is_hook_disabled("todo-continuation"):
-        res = _check_todo_continuation(conv_id)
+        res = _check_todo_continuation(conv_id, str(payload.get("transcriptPath") or ""))
     if res is None and not omo_config.is_hook_disabled("claim-receipt"):
         cr = claim_receipt.check_stop_claim(payload)
         if cr is not None:

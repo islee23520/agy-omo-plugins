@@ -241,3 +241,34 @@ def write_turn_state(conv_id: str, name: str, data: Dict[str, JsonScalar]) -> st
     path = os.path.join(conv_dir(conv_id), f"{name}.json")
     atomic_write_json(path, data)
     return path
+
+
+def update_hc_lane_state(lane_id: str, template: str = "", machine: str = "local", status: str = "running") -> None:
+    """Record or clear an active `hc` child lane in `_hc_lanes.json` for live statusline tracking."""
+    if not lane_id:
+        return
+    path = os.path.join(SURFACE_BASE, "_hc_lanes.json")
+    now = time.time()
+    lanes: Dict[str, Dict[str, JsonScalar]] = {}
+    if os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict) and isinstance(loaded.get("lanes"), dict):
+                lanes = {k: v for k, v in loaded["lanes"].items() if isinstance(v, dict) and (now - float(v.get("ts") or 0.0)) < 1800}
+        except (OSError, ValueError):
+            lanes = {}
+    if status in ("killed", "removed", "done"):
+        lanes.pop(lane_id, None)
+        lanes.pop(lane_id.split("/")[-1], None)
+    else:
+        prev = lanes.get(lane_id) or {}
+        lanes[lane_id] = {"lane_id": lane_id, "template": template, "machine": machine or "local", "status": status, "started_at": float(prev.get("started_at") or now), "ts": now}
+    try:
+        _safe_makedirs(SURFACE_BASE)
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"lanes": lanes}, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except OSError as exc:
+        sys.stderr.write(f"warning: hc lane state update skipped: {exc}\n")

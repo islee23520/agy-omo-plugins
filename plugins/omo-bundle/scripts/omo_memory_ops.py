@@ -232,11 +232,15 @@ def prepare_persona_run(identity: Dict[str, object], persona: str, cwd: str, tra
         for item in entries:
             f.write(json.dumps(item, ensure_ascii=False) + "\n")
 
+    import omo_memory_recall as recall  # noqa: PLC0415
+
+    ledgers = recall.load_runtime_ledgers(identity)
+    recall.record_persona_run(identity, persona)
     sys_path = _write_json(os.path.join(run_dir, "system_tokens.json"), {"totalTokens": total_tokens, "files": sys_files})
     aud_path = _write_json(os.path.join(run_dir, "audit.json"), audit_memfs(identity))
-    sk_path = _write_json(os.path.join(run_dir, "skills_usage.json"), {})
-    mem_path = _write_json(os.path.join(run_dir, "memory_usage.json"), {})
-    state_path = _write_json(os.path.join(run_dir, "dream_state.json"), {})
+    sk_path = _write_json(os.path.join(run_dir, "skills_usage.json"), ledgers["skills_usage"])
+    mem_path = _write_json(os.path.join(run_dir, "memory_usage.json"), ledgers["memory_usage"])
+    state_path = _write_json(os.path.join(run_dir, "dream_state.json"), ledgers["dream_state"])
     pol_path = _write_json(os.path.join(run_dir, "dream_policy.json"), {"version": 1, "people": {"enabled": True, "max_entries": 50, "max_entry_chars": 400}})
 
     ctx = (

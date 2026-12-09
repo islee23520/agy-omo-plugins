@@ -44,6 +44,7 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/tool_updates.py",
     "plugins/omo-native/scripts/tool_updates_fleet.py",
     "plugins/omo-native/scripts/hook_state.py",
+    "plugins/omo-native/scripts/omo_workspace_scan.py",
     "plugins/omo-native/scripts/transcript_scan.py",
     "plugins/omo-native/scripts/shell_parse.py",
     "plugins/omo-native/scripts/shell_safety.py",
@@ -53,6 +54,7 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/claim_cmd_classify.py",
     "plugins/omo-native/scripts/claim_receipt.py",
     "plugins/omo-native/scripts/hook_stop.py",
+    "plugins/omo-native/scripts/todo_resume.py",
     "plugins/omo-native/scripts/init_deep_advisor.py",
     "plugins/omo-native/scripts/native_substrate.py",
     "plugins/omo-native/scripts/hook_session_start.py",
@@ -82,9 +84,11 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/hc_lanes.py",
     "plugins/omo-native/scripts/omo_memory_runner.py",
     "statusline/statusline.py",
+    "statusline/statusline_omo.py",
     "install.py",
     "plugins/omo-native/skills/get-unpublished-changes/scripts/unpublished_changes.py",
     "plugins/omo-bundle/scripts/omo_memory_ops.py",
+    "plugins/omo-bundle/scripts/omo_memory_recall.py",
     "plugins/omo-bundle/scripts/omo_memory_mcp_schema.py",
     "plugins/omo-bundle/scripts/omo_memory_mcp.py",
     "plugins/omo-bundle/scripts/skill_compiler.py",
@@ -97,7 +101,7 @@ V240_PYTHON_FILES = (
 def _all_plugin_scripts() -> list[Path]:
     return sorted(
         list((REPO_ROOT / "plugins").rglob("*.py"))
-        + [REPO_ROOT / "install.py", REPO_ROOT / "statusline" / "statusline.py"]
+        + [REPO_ROOT / "install.py", REPO_ROOT / "statusline" / "statusline.py", REPO_ROOT / "statusline" / "statusline_omo.py"]
     )
 
 

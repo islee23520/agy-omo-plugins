@@ -16,6 +16,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import omo_resume_render  # noqa: E402
+import omo_workspace_scan  # noqa: E402
 import ulw_loop  # noqa: E402
 
 
@@ -42,11 +43,16 @@ def _read_json(path):
 
 
 def _boulder_path(cwd):
-    return os.path.join(os.path.abspath(cwd or os.getcwd()), ".omo", "boulder.json")
+    return os.path.join(omo_workspace_scan.resolve_omo_root(cwd), ".omo", "boulder.json")
 
 
 def _exec_ledger_path(cwd):
-    return os.path.join(os.path.abspath(cwd or os.getcwd()), ".omo", "ulw-execute", "ledger.jsonl")
+    return os.path.join(omo_workspace_scan.resolve_omo_root(cwd), ".omo", "ulw-execute", "ledger.jsonl")
+
+
+def cmd_scan(args):
+    cwd = os.path.abspath(args.cwd or os.getcwd())
+    return {"ok": True, "operation": "scan", "result": omo_workspace_scan.scan_omo_workspace(cwd)}, 0
 
 
 def _plan_counts(cwd, active_plan, worktree_path=None):
@@ -64,6 +70,7 @@ def cmd_boulder_status(args):
     bp = _boulder_path(cwd)
     if not os.path.isfile(bp):
         return {"ok": True, "operation": "boulder-status", "result": {"exists": False, "path": bp, "works": []}}, 0
+    omo_root = os.path.dirname(os.path.dirname(bp))
     doc = _read_json(bp)
     works_list = []
     works = doc.get("works")
@@ -82,7 +89,7 @@ def cmd_boulder_status(args):
                     "active_plan": ap,
                     "session_ids": entry.get("session_ids") or [],
                     "worktree_path": entry.get("worktree_path"),
-                    "plan_counts": _plan_counts(cwd, ap, entry.get("worktree_path")),
+                    "plan_counts": _plan_counts(omo_root, ap, entry.get("worktree_path")),
                 }
             )
     else:
@@ -96,7 +103,7 @@ def cmd_boulder_status(args):
                 "active_plan": ap,
                 "session_ids": doc.get("session_ids") or [],
                 "worktree_path": doc.get("worktree_path"),
-                "plan_counts": _plan_counts(cwd, ap, doc.get("worktree_path")),
+                "plan_counts": _plan_counts(omo_root, ap, doc.get("worktree_path")),
             }
         )
     return {
@@ -225,6 +232,7 @@ def main():
         ("boulder-bind", (("--work-id", True, None), ("--session", True, None), ("--cwd", False, None))),
         ("boulder-unbind", (("--work-id", True, None), ("--session", True, None), ("--cwd", False, None))),
         ("loop-sessions", (("--cwd", False, None),)),
+        ("scan", (("--cwd", False, None),)),
     ):
         sp = sub.add_parser(cname)
         for flag, req, default in spec:
@@ -255,6 +263,7 @@ def main():
         "execute-append": cmd_execute_append,
         "loop-sessions": ulw_loop.cmd_sessions,
         "loop-tail": ulw_loop.cmd_ledger_tail,
+        "scan": cmd_scan,
     }
     handler = handlers.get(args.command)
     try:

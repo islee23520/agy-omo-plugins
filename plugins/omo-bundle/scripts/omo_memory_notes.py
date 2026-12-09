@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 
 from omo_memory_git import (
     MAX_READ_BYTES,
@@ -36,6 +37,12 @@ def read_note(identity: dict, file_path: str, start_line: int | None = None, end
         content = "\n".join(f"{i}: {lines[i - 1]}" for i in range(s, e + 1))
     else:
         content = raw
+    try:
+        import omo_memory_recall as recall  # noqa: PLC0415
+
+        recall.record_usage(identity, rel)
+    except (ImportError, OSError, ValueError, TypeError) as exc:
+        sys.stderr.write(f"omo-memory usage record warning: {exc}\n")
     return {"agent_id": identity["agent_id"], "file_path": rel, "frontmatter": meta, "total_lines": len(lines), "content": content[:MAX_READ_BYTES]}
 
 

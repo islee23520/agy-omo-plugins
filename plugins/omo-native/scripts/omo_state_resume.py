@@ -16,6 +16,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import hook_state  # noqa: E402
+import omo_workspace_scan as ws_scan  # noqa: E402
 from omo_resume_render import (  # noqa: E402, F401
     plan_counts as _plan_counts,
     render_compaction_resume_message,
@@ -84,9 +85,7 @@ def safe_name(value: str) -> str:
 
 
 def candidate_roots(payload: Dict[str, Union[str, List[str]]]) -> List[str]:
-    """Collect normalized existing workspace directories and enclosing git roots from a hook payload."""
-    roots: List[str] = []
-    seen = set()
+    """Collect normalized existing workspace directories, enclosing `.omo/` roots, and git worktree roots."""
     raw_list: List[str] = []
     cwd = payload.get("cwd")
     if isinstance(cwd, str) and cwd.strip():
@@ -94,23 +93,7 @@ def candidate_roots(payload: Dict[str, Union[str, List[str]]]) -> List[str]:
     for wp in payload.get("workspacePaths") or []:
         if isinstance(wp, str) and wp.strip():
             raw_list.append(wp.strip())
-    for raw in raw_list:
-        norm = os.path.abspath(raw)
-        if norm not in seen and os.path.isdir(norm):
-            seen.add(norm)
-            roots.append(norm)
-        cur = norm if os.path.isdir(norm) else os.path.dirname(norm)
-        for _ in range(8):
-            if os.path.exists(os.path.join(cur, ".git")):
-                if cur not in seen:
-                    seen.add(cur)
-                    roots.append(cur)
-                break
-            parent = os.path.dirname(cur)
-            if parent == cur:
-                break
-            cur = parent
-    return roots
+    return ws_scan.discover_omo_roots(raw_list)
 
 
 def git_tree_sha(cwd: str) -> Optional[str]:
@@ -204,7 +187,7 @@ def _boulder_works(boulder: JsonDict) -> List[Tuple[str, JsonDict]]:
     return [(str(boulder.get("work_id") or "default"), boulder)]
 
 
-def _scan_root_extras(root: str, notices: List[JsonDict]) -> None:
+def _scan_root_extras(root: str, notices: List[JsonDict], tracked_plans: set) -> None:
     runs_dir = os.path.join(root, ".omo", "dags", "runs")
     if os.path.isdir(runs_dir):
         for fname in sorted(os.listdir(runs_dir)):
@@ -227,6 +210,20 @@ def _scan_root_extras(root: str, notices: List[JsonDict]) -> None:
                         notices.append({"type": "draft", "file": fname})
             except OSError:
                 continue
+    plans_dir = os.path.join(root, ".omo", "plans")
+    if os.path.isdir(plans_dir):
+        for fname in sorted(n for n in os.listdir(plans_dir) if n.endswith(".md")):
+            fpath = os.path.join(plans_dir, fname)
+            if os.path.realpath(fpath) in tracked_plans:
+                continue
+            _, unchk, tot = ws_scan.count_plan_checkboxes(fpath)
+            if unchk > 0:
+                notices.append({"type": "plan", "file": fname, "unchecked": unchk, "total": tot})
+    np_dir = os.path.join(root, ".omo", "notepads")
+    if os.path.isdir(np_dir):
+        np_files = [os.path.relpath(os.path.join(r, f), np_dir).replace("\\", "/") for r, _, fs in sorted(os.walk(np_dir)) for f in sorted(fs) if f.endswith(".md")]
+        if np_files:
+            notices.append({"type": "notepads", "count": len(np_files), "sample": ", ".join(np_files[:3])})
 
 
 def collect_resume_snapshot(roots: List[str], conv_id: str) -> JsonDict:
@@ -250,6 +247,7 @@ def collect_resume_snapshot(roots: List[str], conv_id: str) -> JsonDict:
                     notices.append({"type": "ulw-loop", "session": name, "revision": parsed["revision"], "complete": parsed["counts"].get("complete", 0), "total": parsed["total"], "activeGoalId": parsed["activeGoalId"]})
         bp = os.path.join(root, ".omo", "boulder.json")
         boulder = _read_json(bp) if os.path.isfile(bp) else None
+        tracked_plans: set = set()
         if boulder:
             ex_ledger = os.path.join(root, ".omo", "ulw-execute", "ledger.jsonl")
             for wid, entry in _boulder_works(boulder):
@@ -261,6 +259,7 @@ def collect_resume_snapshot(roots: List[str], conv_id: str) -> JsonDict:
                 counts = _plan_counts(root, ap, wt if isinstance(wt, str) else None)
                 if not counts or (int(counts["unchecked"]) <= 0 and not (b_status == "active" and int(counts.get("total") or 0) > 0)):
                     continue
+                tracked_plans.add(os.path.realpath(str(counts["path"])))
                 pname = entry.get("plan_name") or os.path.basename(str(counts["path"]))
                 sids = entry.get("session_ids") or []
                 matched = isinstance(sids, list) and (f"agy:{conv_id}" in sids or conv_id in sids)
@@ -269,5 +268,5 @@ def collect_resume_snapshot(roots: List[str], conv_id: str) -> JsonDict:
                     own_b = {"root": root, "work_id": entry.get("work_id") or wid, "plan_name": pname, "active_plan": ap, "counts": counts, "recentLedger": [{"event": e.get("event"), "task": e.get("task"), "timestamp": e.get("timestamp")} for e in rx]}
                 else:
                     notices.append({"type": "boulder", "work_id": entry.get("work_id") or wid, "plan_name": pname, "unchecked": counts["unchecked"]})
-        _scan_root_extras(root, notices)
+        _scan_root_extras(root, notices, tracked_plans)
     return {"own_goal_loop": own_gl, "own_boulder": own_b, "workspace_notices": notices}

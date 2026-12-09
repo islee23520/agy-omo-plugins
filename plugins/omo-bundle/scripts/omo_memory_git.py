@@ -42,9 +42,8 @@ def _strip_accents_lower(text: str) -> str:
 
 
 def _unicode_slug(base: str) -> str:
-    low = _strip_accents_lower(base)
     parts, in_dash = [], False
-    for ch in low:
+    for ch in _strip_accents_lower(base):
         cat = unicodedata.category(ch)
         if cat and cat[0] in ("L", "M", "N"):
             parts.append(ch)
@@ -135,12 +134,16 @@ def resolve_identity(cwd: str | None = None, agent_id: str | None = None) -> dic
         return direct
     git_root = find_git_root(target)
     if not git_root:
-        return direct
+        return _identity_for_path(os.path.realpath(target), agents_root)
     root_ident, found = _existing_identity(git_root, agents_root)
     if found:
         return root_ident
     main_root = _worktree_main_root(git_root)
-    return _existing_identity(main_root, agents_root)[0] if main_root else root_ident
+    if main_root:
+        main_ident, mfound = _existing_identity(main_root, agents_root)
+        if mfound:
+            return main_ident
+    return _identity_for_path(os.path.realpath(main_root or git_root or target), agents_root)
 
 
 def git_run(repo: str, args: list, timeout: int = 15, input_text: str | None = None, extra_env: dict | None = None):
@@ -184,13 +187,9 @@ def git_commit_args(agent_id: str, reason: str) -> list:
 def list_durable_identities() -> list:
     agents_root = os.path.join(memory_root(), "agents")
     out = []
-    if not os.path.isdir(agents_root):
-        return out
-    for name in sorted(os.listdir(agents_root)):
-        if name.startswith("."):
-            continue
+    for name in (sorted(os.listdir(agents_root)) if os.path.isdir(agents_root) else []):
         repo = os.path.join(agents_root, name, "repo")
-        if not os.path.isdir(os.path.join(repo, ".git")):
+        if name.startswith(".") or not os.path.isdir(os.path.join(repo, ".git")):
             continue
         sha = head_sha(repo)
         ls = git_run(repo, ["ls-tree", "-r", "--name-only", "-z", sha]) if sha else None
@@ -228,24 +227,20 @@ def safe_rel_path(repo: str, raw_path: str | None) -> tuple[str, str]:
 
 
 def check_no_secrets(*texts: str | None) -> None:
-    for t in texts:
-        if not t:
-            continue
+    for t in (x for x in texts if x):
         for kind, pat in SECRET_PATTERNS:
             if pat.search(t):
                 raise MemoryError(f"Refusing to write secret-like content ({kind}) into plaintext OmO git memory. Use a dedicated secret manager for secrets instead.")
 
 
 def _pid_alive(pid) -> bool:
-    if not isinstance(pid, int) or pid <= 0:
-        return False
-    if IS_WIN:
-        return True
+    if not isinstance(pid, int) or pid <= 0 or IS_WIN:
+        return bool(isinstance(pid, int) and pid > 0 and IS_WIN)
     try:
         os.kill(pid, 0)
         return True
-    except (ProcessLookupError, PermissionError) as exc:
-        return isinstance(exc, PermissionError)
+    except PermissionError:
+        return True
     except OSError:
         return False
 

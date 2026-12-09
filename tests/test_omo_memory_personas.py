@@ -133,3 +133,136 @@ def test_omo_memory_mcp_roundtrip_auto_init_and_palace_render(
     palace = palace_diff_render.render_view("palace", cwd=str(git_proj), output_path=str(tmp_path / "palace.html"))
     assert palace["ok"] is True
     assert "Palace indexed fact" in (tmp_path / "palace.html").read_text(encoding="utf-8")
+
+
+def test_kibitzer_auto_recall_dedupes_across_turns_and_nudge_mcp_validates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hook_pre_invoke  # noqa: PLC0415
+    import hook_state  # noqa: PLC0415
+    import omo_memory_mcp  # noqa: PLC0415
+
+    monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "omo-mem"))
+    monkeypatch.setenv("OMO_BUNDLE_SCRIPTS_DIR", str(BUNDLE_SCRIPTS))
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(tmp_path / "missing-omo.jsonc"))
+    monkeypatch.setattr(hook_state, "SURFACE_BASE", str(tmp_path / "surface"))
+    monkeypatch.setattr(hook_pre_invoke.resume, "hook_state_path", lambda cid: str(tmp_path / f"hs-{cid}.json"))
+    git_proj = tmp_path / "proj"
+    (git_proj / ".git").mkdir(parents=True)
+    ident = omo_memory_core.resolve_identity(cwd=str(git_proj))
+    omo_memory_core.init_repo(ident)
+    omo_memory_core.mutate_memory(
+        ident,
+        "create",
+        "add deploy rule",
+        file_path="reference/deploy-rule.md",
+        description="Worktree rebase rule while child writes",
+        file_text="Never rebase worktree while child task is writing; queue until child completes.",
+    )
+    omo_memory_core.mutate_memory(
+        ident,
+        "create",
+        "add port note",
+        file_path="reference/orbit-port.md",
+        description="Custom orbit debug port",
+        file_text="The orbit daemon listens on port 7741 by default.",
+    )
+
+    # 1) Kibitzer auto-recall with Korean prompt -> Korean disclaimer, then dedupes on turn 2
+    p1 = {
+        "conversationId": "conv-kibitz-1",
+        "cwd": str(git_proj),
+        "lastUserInput": "worktree rebase 규칙 확인해줘",
+        "initialNumSteps": 1,
+    }
+    res1 = hook_pre_invoke.process_pre_invoke(p1)
+    msg1 = res1["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert '<recalled-memory source="[[reference/deploy-rule.md]]">' in msg1
+    assert "백그라운드 메모리 조언자 키비처가 짚어준 저장 메모입니다" in msg1
+
+    p2 = {
+        "conversationId": "conv-kibitz-1",
+        "cwd": str(git_proj),
+        "lastUserInput": "worktree rebase 다시 체크해",
+        "initialNumSteps": 2,
+    }
+    res2 = hook_pre_invoke.process_pre_invoke(p2)
+    msg2 = res2["injectSteps"][0]["systemMessage"]["systemMessage"] if res2.get("injectSteps") else ""
+    assert '<recalled-memory source="[[reference/deploy-rule.md]]">' not in msg2
+
+    # 2) omo_memory_nudge MCP validation & pending queue drain
+    bad_calls = [
+        {"path": "system/human.md", "hint": "The system note records user preference.", "cwd": str(git_proj), "session_id": "conv-kibitz-1"},
+        {"path": "reference/orbit-port.md", "hint": "Do not forget port 7741.", "cwd": str(git_proj), "session_id": "conv-kibitz-1"},
+        {"path": "reference/orbit-port.md", "hint": "line1\nline2", "cwd": str(git_proj), "session_id": "conv-kibitz-1"},
+        {"path": "reference/orbit-port.md", "hint": "x" * 201, "cwd": str(git_proj), "session_id": "conv-kibitz-1"},
+        {"path": "reference/orbit-port.md", "hint": "token=sk-proj-secret1234567890abcdef", "cwd": str(git_proj), "session_id": "conv-kibitz-1"},
+    ]
+    for bad in bad_calls:
+        reply = omo_memory_mcp.handle_message({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "omo_memory_nudge", "arguments": bad}})
+        assert reply["isError"] is True
+
+    good = {"path": "reference/orbit-port.md", "hint": "The orbit note records that the daemon binds port 7741.", "cwd": str(git_proj), "session_id": "conv-kibitz-1"}
+    good_reply = omo_memory_mcp.handle_message({"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "omo_memory_nudge", "arguments": good}})
+    assert not good_reply.get("isError")
+
+    p3 = {
+        "conversationId": "conv-kibitz-1",
+        "cwd": str(git_proj),
+        "lastUserInput": "hello there",
+        "initialNumSteps": 3,
+    }
+    res3 = hook_pre_invoke.process_pre_invoke(p3)
+    msg3 = res3["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert '<recalled-memory source="[[reference/orbit-port.md]]">' in msg3
+    assert "Kibitzer, a background memory advisor" in msg3
+
+
+def test_usage_ledgers_save_nudge_needs_human_and_sleeptime_signals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "omo-mem"))
+    monkeypatch.setenv("OMO_BUNDLE_SCRIPTS_DIR", str(BUNDLE_SCRIPTS))
+    cfg = tmp_path / "omo.jsonc"
+    cfg.write_text(
+        json.dumps({"memory": {"nudge": {"enabled": True, "every_user_turns": 3}, "reflection": {"enabled": True, "trigger": {"step_count": 25, "on_compaction": True}}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(cfg))
+
+    git_proj = tmp_path / "proj2"
+    (git_proj / ".git").mkdir(parents=True)
+    ident = omo_memory_core.resolve_identity(cwd=str(git_proj))
+    omo_memory_core.init_repo(ident)
+    omo_memory_core.mutate_memory(ident, "create", "add note", file_path="notes/guide.md", description="Guide", file_text="Follow real tests.")
+    omo_memory_core.mutate_memory(
+        ident,
+        "create",
+        "needs-human agreement",
+        file_path="system/agreements.md",
+        description="Working agreements",
+        file_text="- [deadbeef] (global; since 2026-12-06; broken x3; status: needs-human) Never skip tests before push",
+    )
+
+    # Real usage tracking via read_note & track_memfs_file_read
+    omo_memory_core.read_note(ident, "notes/guide.md")
+    skill_path = Path(ident["repo"]) / "skills" / "memory-discipline" / "SKILL.md"
+    omo_memory_bridge.track_memfs_file_read(str(git_proj), str(skill_path))
+    prep = omo_memory_ops.prepare_persona_run(ident, persona="dream", cwd=str(git_proj))
+    mem_usage = json.loads(Path(str(prep["memoryUsagePath"])).read_text(encoding="utf-8"))
+    sk_usage = json.loads(Path(str(prep["skillsUsagePath"])).read_text(encoding="utf-8"))
+    dream_state = json.loads(Path(ident["runtime"]) .joinpath("dream", "state.json").read_text(encoding="utf-8"))
+    assert mem_usage["notes/guide.md"]["count"] == 1
+    assert sk_usage["memory-discipline"]["count"] == 1
+    assert dream_state.get("lastDreamAt")
+
+    # Turn 1..3: NEEDS-HUMAN alert on first turn, save nudge every 3 turns, reflection advisory on compaction
+    state: dict[str, str | int | bool] = {}
+    s1 = "\n".join(omo_memory_bridge.collect_memory_turn_signals(str(git_proj), "s-sig", "turn 1", state, False))
+    assert "Agreement NEEDS-HUMAN (broken x3)" in s1
+    s2 = "\n".join(omo_memory_bridge.collect_memory_turn_signals(str(git_proj), "s-sig", "turn 2", state, False))
+    assert "user turns since your last memory save" not in s2
+    s3 = "\n".join(omo_memory_bridge.collect_memory_turn_signals(str(git_proj), "s-sig", "turn 3", state, False))
+    assert "- 3 user turns since your last memory save." in s3
+    s4 = "\n".join(omo_memory_bridge.collect_memory_turn_signals(str(git_proj), "s-sig", "turn 4", state, True))
+    assert "[omo-native memory-lifecycle] Reflection trigger due" in s4

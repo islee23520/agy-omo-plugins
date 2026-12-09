@@ -86,6 +86,7 @@ OMO_BUNDLE_SYNC_FILES: Final[Tuple[str, ...]] = (
     "scripts/omo_memory_projection.py",
     "scripts/omo_memory_mutations.py",
     "scripts/omo_memory_core.py",
+    "scripts/omo_memory_recall.py",
     "scripts/omo_memory_ops.py",
     "scripts/omo_memory_mcp_schema.py",
     "scripts/omo_memory_mcp.py",

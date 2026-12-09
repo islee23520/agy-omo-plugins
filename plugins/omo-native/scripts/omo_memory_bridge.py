@@ -2,11 +2,14 @@
 """Bridge helper for `omo-memory` memfs projection and post-edit comment checks inside `omo-native`."""
 from __future__ import annotations
 
+import datetime
 import os
 import re
 import sys
 import tempfile
-from typing import Final, List, Optional
+from typing import Dict, Final, List, Optional, Tuple, Union
+
+import omo_config
 
 HOME: Final[str] = os.path.expanduser("~")
 CODE_EXTS: Final[frozenset[str]] = frozenset({
@@ -29,8 +32,7 @@ def _bundle_scripts_dir() -> str:
     return os.path.join(HOME, ".gemini", "config", "plugins", "omo-bundle", "scripts")
 
 
-def project_memfs(cwd: str, state: dict, compacted: bool) -> Optional[str]:
-    """Project git-backed `omo-memory` XML blocks into `PreInvocation` when initialized or compacted."""
+def _load_mem_libs() -> Optional[Tuple[object, object]]:  # noqa: OBJECT_OK
     bdir = _bundle_scripts_dir()
     if not os.path.isfile(os.path.join(bdir, "omo_memory_core.py")):
         return None
@@ -38,23 +40,38 @@ def project_memfs(cwd: str, state: dict, compacted: bool) -> Optional[str]:
         sys.path.append(bdir)
     try:
         import omo_memory_core as mem_core  # noqa: E402
+        import omo_memory_recall as mem_recall  # noqa: E402
 
-        identity = mem_core.resolve_identity(cwd=cwd or HOME)
-        if not identity.get("exists"):
-            auto_init = os.environ.get("OMO_MEMORY_AUTO_INIT", "1").strip() != "0"
-            git_root = mem_core.find_git_root(cwd) if cwd else None
-            probe = os.path.realpath(git_root or cwd or HOME)
-            tmp_root = os.path.realpath(tempfile.gettempdir())
-            in_tmp = (
-                probe == tmp_root or probe.startswith(tmp_root + os.sep)
-                or probe in ("/tmp", "/private/tmp")
-                or probe.startswith(("/tmp/", "/private/tmp/"))
-            )
-            has_custom_mem = bool(os.environ.get("OMO_MEMORY_HOME", "").strip())
-            if auto_init and git_root and (has_custom_mem or not in_tmp):
-                mem_core.init_repo(identity)
-                identity = mem_core.resolve_identity(cwd=cwd or HOME)
-        if not identity.get("exists"):
+        return mem_core, mem_recall
+    except ImportError as exc:
+        sys.stderr.write(f"omo-native memfs import skipped: {exc}\n")
+        return None
+
+
+def _resolve_active_identity(mem_core: object, cwd: str, auto_create: bool = False) -> Optional[Dict[str, Union[str, bool]]]:  # noqa: OBJECT_OK
+    identity = mem_core.resolve_identity(cwd=cwd or HOME)
+    if auto_create and not identity.get("exists"):
+        auto_init = os.environ.get("OMO_MEMORY_AUTO_INIT", "1").strip() != "0"
+        git_root = mem_core.find_git_root(cwd) if cwd else None
+        probe = os.path.realpath(git_root or cwd or HOME)
+        tmp_root = os.path.realpath(tempfile.gettempdir())
+        in_tmp = probe == tmp_root or probe.startswith(tmp_root + os.sep) or probe in ("/tmp", "/private/tmp") or probe.startswith(("/tmp/", "/private/tmp/"))
+        has_custom_mem = bool(os.environ.get("OMO_MEMORY_HOME", "").strip())
+        if auto_init and git_root and (has_custom_mem or not in_tmp):
+            mem_core.init_repo(identity)
+            identity = mem_core.resolve_identity(cwd=cwd or HOME)
+    return identity if identity.get("exists") else None
+
+
+def project_memfs(cwd: str, state: dict, compacted: bool) -> Optional[str]:
+    """Project git-backed `omo-memory` XML blocks into `PreInvocation` when initialized or compacted."""
+    libs = _load_mem_libs()
+    if libs is None:
+        return None
+    mem_core, _ = libs
+    try:
+        identity = _resolve_active_identity(mem_core, cwd, auto_create=True)
+        if not identity:
             return None
         sha = mem_core.head_sha(identity["repo"])
         mem_key = f"{identity['agent_id']}:{sha}" if sha else None
@@ -64,6 +81,100 @@ def project_memfs(cwd: str, state: dict, compacted: bool) -> Optional[str]:
     except (ImportError, OSError, KeyError) as exc:
         sys.stderr.write(f"omo-native memfs projection skipped: {exc}\n")
     return None
+
+
+def track_memfs_file_read(cwd: str, file_path: str) -> None:
+    """Record direct `read_file` access to committed `$MEMORY_DIR` files into usage ledgers."""
+    libs = _load_mem_libs()
+    if libs is None or not file_path:
+        return
+    mem_core, mem_recall = libs
+    try:
+        identity = _resolve_active_identity(mem_core, cwd, auto_create=False)
+        if not identity:
+            return
+        repo_real = os.path.realpath(str(identity["repo"]))
+        target_real = os.path.realpath(file_path)
+        if target_real.startswith(repo_real + os.sep):
+            rel = os.path.relpath(target_real, repo_real).replace("\\", "/")
+            mem_recall.record_usage(identity, rel)
+    except (OSError, ValueError, TypeError) as exc:
+        sys.stderr.write(f"omo-native memfs usage track skipped: {exc}\n")
+
+
+def _dream_overdue(dream_state: dict, min_hours: float) -> bool:
+    last = str(dream_state.get("lastDreamAt") or "").strip()
+    if not last:
+        return True
+    try:
+        dt = datetime.datetime.fromisoformat(last.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return (datetime.datetime.now(datetime.timezone.utc) - dt).total_seconds() >= min_hours * 3600.0
+    except ValueError:
+        return True
+
+
+def collect_memory_turn_signals(cwd: str, conv_id: str, prompt_text: str, state: dict, compacted: bool) -> List[str]:
+    """Emit Kibitzer recall, agreement alerts, save nudges, and sleeptime advisories for a turn."""
+    libs = _load_mem_libs()
+    if libs is None:
+        return []
+    mem_core, mem_recall = libs
+    cfg, _ = omo_config.load_omo_config()
+    mcfg = cfg.get("memory") if isinstance(cfg.get("memory"), dict) else {}
+    if mcfg.get("enabled") is False:
+        return []
+    try:
+        identity = _resolve_active_identity(mem_core, cwd, auto_create=False)
+        if not identity:
+            return []
+        sha = mem_core.head_sha(identity["repo"]) or ""
+        mem_key = f"{identity['agent_id']}:{sha}"
+        out: List[str] = []
+
+        rcfg = mcfg.get("recall") if isinstance(mcfg.get("recall"), dict) else {}
+        if rcfg.get("enabled", True) is not False and not omo_config.is_hook_disabled("kibitzer-recall"):
+            out.extend(mem_recall.collect_recalled_memories(identity, conv_id, prompt_text, max_items=2))
+
+        if state.get("agreementsAlertKey") != mem_key or compacted:
+            state["agreementsAlertKey"] = mem_key
+            out.extend(mem_recall.find_needs_human_agreements(identity))
+
+        ncfg = mcfg.get("nudge") if isinstance(mcfg.get("nudge"), dict) else {}
+        every = max(1, int(ncfg.get("every_user_turns") or 10))
+        if sha and state.get("memLastHead") != sha:
+            state["memLastHead"], state["memTurnsSinceSave"] = sha, 0
+        if prompt_text.strip():
+            turns = int(state.get("memTurnsSinceSave") or 0) + 1
+            state["memTurnsSinceSave"] = turns
+            if ncfg.get("enabled", True) is not False and turns % every == 0:
+                out.append(f"- {turns} user turns since your last memory save. Save durable facts now, or decide nothing qualifies.")
+
+        rfcfg = mcfg.get("reflection") if isinstance(mcfg.get("reflection"), dict) else {}
+        if rfcfg.get("enabled", True) is not False:
+            tcfg = rfcfg.get("trigger") if isinstance(rfcfg.get("trigger"), dict) else {}
+            sc = int(tcfg["step_count"]) if isinstance(tcfg.get("step_count"), int) else 25
+            on_c = tcfg.get("on_compaction", True) is not False
+            steps = int(state.get("memStepsSinceReflection") or 0) + 1
+            if (compacted and on_c) or (sc > 0 and steps >= sc):
+                state["memStepsSinceReflection"] = 0
+                out.append("[omo-native memory-lifecycle] Reflection trigger due: call `omo_memory_prepare_run(persona='reflection')` then `invoke_subagent(TypeName='reflection')` in the background.")
+            else:
+                state["memStepsSinceReflection"] = steps
+
+        dcfg = mcfg.get("dream") if isinstance(mcfg.get("dream"), dict) else {}
+        if dcfg.get("enabled", True) is not False and not state.get("dreamAdvised"):
+            ledgers = mem_recall.load_runtime_ledgers(identity)
+            if _dream_overdue(ledgers.get("dream_state") or {}, float(dcfg.get("min_hours_between") or 24)):
+                st = mem_core.memory_status(identity, include_log=False)
+                if int(st.get("total_notes") or 0) >= 8 or int(st.get("system_tokens_est") or 0) >= 4000:
+                    state["dreamAdvised"] = True
+                    out.append("[omo-native memory-lifecycle] Dream consolidation overdue: run `omo_memory_prepare_run(persona='dream')` -> `invoke_subagent(TypeName='dream')` to consolidate & audit memfs.")
+        return out
+    except (ImportError, OSError, KeyError, ValueError, TypeError) as exc:
+        sys.stderr.write(f"omo-native memfs signals skipped: {exc}\n")
+        return []
 
 
 def check_ai_slop_comments(files: List[str]) -> Optional[str]:
