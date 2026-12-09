@@ -4,66 +4,67 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
-import sys
-from typing import Dict, Final, List, NamedTuple, Optional, Tuple, Union
-
-if sys.version_info >= (3, 8):
-    from typing import TypedDict
-else:  # pragma: no cover
-    from typing_extensions import TypedDict
+from typing import Dict, Final, List, NamedTuple, Optional, Tuple, TypedDict, Union
 
 import hook_state
 import transcript_scan
-from shell_safety import extract_git_subcommand, split_shell_segments, strip_quotes
+from claim_cmd_classify import classify_command  # noqa: F401
 
-WRAPPERS: Final[frozenset[str]] = frozenset({"env", "sudo", "command", "nohup", "exec", "npx", "bunx"})
-LOOKUP_CMDS: Final[frozenset[str]] = frozenset({"ls", "dir", "cat", "head", "tail", "rg", "grep", "find", "pwd", "which", "echo"})
 extract_assistant_prose = transcript_scan.extract_assistant_prose
 inspect_step_outcome = transcript_scan.inspect_step_outcome
 
+ZERO_FAIL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:(?<![0-9])0\s*(?:failed|failures?|fail)\b|실패\s*:?\s*0(?![0-9]))",
+    re.IGNORECASE,
+)
+CONDITIONAL_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:if|once|when|whenever|whether|until|unless|as\s+soon\s+as)\b|(?:하|되|으|이|라)면(?=[\s,.]|$)|(?:할|될)\s*때",
+    re.IGNORECASE,
+)
+ADMITTED_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\b(?:not\s+(?:yet\s+)?(?:been\s+)?(?:run|ran|verified|tested|checked|executed)"
+    r"|(?:haven't|have\s+not|hasn't|has\s+not|didn't|did\s+not|couldn't|could\s+not|can't|cannot)\s+(?:yet\s+)?(?:run|verify|test|check|execute|say|confirm)"
+    r"|untested|unverified|without\s+(?:running|testing|verifying))\b"
+    r"|아직\s*(?:안|못)|(?:돌리지|실행(?:하지)?|검증(?:하지)?|확인(?:하지)?)\s*(?:않|못)|미검증|미확인)",
+    re.IGNORECASE,
+)
 EXEMPT_CLAIM_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:\b(?:not\s+verified|unverified|did\s+not\s+run|didn't\s+run|haven't\s+run|cannot\s+verify|failed|failing|would\s+pass|should\s+pass)\b"
-    r"|미확인|미검증|실행하지|돌리지\s*않|실패|확인하지\s*못)",
+    r"(?:\b(?:not|never|cannot|no\s+longer|fail(?:s|ed|ing|ures?)?|broken|red|would\s+pass|should\s+pass)\b|n't\b"
+    r"|않|못|아니|(?:^|\s)안\s|미(?:통과|완료|검증)|불통과|실패)",
     re.IGNORECASE,
 )
 
+CLAIM_SATISFIERS: Final[Dict[str, Tuple[str, ...]]] = {
+    "test": ("test",), "typecheck": ("typecheck", "lsp"), "lint": ("lint",), "build": ("build",), "run": ("run", "test", "build"),
+}
+
 CLAIM_RULES: Final[Tuple[Tuple[str, re.Pattern[str]], ...]] = (
-    (
-        "test",
-        re.compile(
-            r"(?:(?<![\w.])(\d+)\s*/\s*\1\s*(?:pass(?:ed|ing|es)?|통과)"
-            r"|\b[1-9]\d*\s+pass(?:ed|ing)?\b"
-            r"|\btests?\b[^.\n]{0,30}?\b(?:pass(?:es|ed|ing)?|green|ok)\b"
-            r"|테스트[^.\n]{0,20}?(?:모두\s*)?(?:통과|성공|패스))",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "typecheck",
-        re.compile(
-            r"(?:\b(?:typecheck(?:s|ing)?|type\s*checks?|tsc|tsgo|pyright|mypy)\b[^.\n]{0,25}?\b(?:pass(?:es|ed)?|clean|green|ok)\b"
-            r"|타입\s*체크[^.\n]{0,18}?(?:통과|깨끗|성공))",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "lint",
-        re.compile(
-            r"(?:\b(?:lint(?:er|ing)?|ruff|eslint|check-no-excuse|check-test-junk)\b[^.\n]{0,25}?\b(?:pass(?:es|ed)?|clean|green|0\s+violations?)\b"
-            r"|린트[^.\n]{0,15}?(?:통과|성공|깨끗))",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "build",
-        re.compile(
-            r"(?:\bbuilds?\b[^.\n]{0,18}?\b(?:pass(?:es|ed)?|succeed(?:s|ed)?|green|works)\b"
-            r"|빌드[^.\n]{0,15}?(?:통과|성공|완료))",
-            re.IGNORECASE,
-        ),
-    ),
+    ("test", re.compile(
+        r"(?:(?<![0-9])0\s*(?:failed|failures?|fail)\b|실패\s*:?\s*0(?![0-9])"
+        r"|(?<![\w.])(\d+)\s*/\s*\1\s*(?:pass(?:ed|ing|es)?|통과)|\b[1-9]\d*\s+pass(?:ed|ing)?\b"
+        r"|\b(?:tests?|suite|ci|checks)\b[^.\n]{0,30}?\b(?:pass(?:es|ed|ing)?|succeed(?:s|ed)?|green|ok)\b"
+        r"|테스트[^.\n]{0,20}?(?:모두\s*)?(?:통과|성공|패스)|(?:모두|전부|다)\s*통과|(?<![0-9])[1-9]\d*\s*(?:개|건)?\s*통과)",
+        re.IGNORECASE,
+    )),
+    ("typecheck", re.compile(
+        r"(?:\b(?:typecheck(?:s|ing)?|type\s*checks?|tsc|tsgo|pyright|mypy)\b[^.\n]{0,25}?\b(?:pass(?:es|ed)?|clean|green|ok)\b"
+        r"|\bno\s+(?:type|ts|typescript)\s+errors?\b|타입\s*(?:체크|검사)[^.\n]{0,18}?(?:통과|깨끗|성공)|타입\s*(?:에러|오류)\s*(?:없|0))",
+        re.IGNORECASE,
+    )),
+    ("lint", re.compile(
+        r"(?:\b(?:lint(?:er|ing)?|ruff|eslint|biome|check-no-excuse|check-test-junk)\b[^.\n]{0,25}?\b(?:pass(?:es|ed)?|clean|green|0\s+violations?)\b"
+        r"|린트[^.\n]{0,15}?(?:통과|성공|깨끗))",
+        re.IGNORECASE,
+    )),
+    ("build", re.compile(
+        r"(?:\bbuilds?\b[^.\n]{0,18}?\b(?:pass(?:es|ed)?|succeed(?:s|ed)?|green|works)\b|빌드[^.\n]{0,15}?(?:통과|성공|완료))",
+        re.IGNORECASE,
+    )),
+    ("run", re.compile(
+        r"(?:\b(?:works|is\s+working|runs)\s+(?:as\s+expected|correctly|end\s+to\s+end|fine)\b|(?:정상(?:적으로)?|잘)\s*(?:동작|작동))",
+        re.IGNORECASE,
+    )),
 )
 
 
@@ -80,76 +81,29 @@ class StopContinueDecision(TypedDict):
 StopPayload = Dict[str, Union[str, int, bool, List[str]]]
 
 
-def _strip_env(tokens: List[str]) -> List[str]:
-    idx = 0
-    while idx < len(tokens):
-        low = os.path.basename(strip_quotes(tokens[idx]).lower())
-        if low in WRAPPERS:
-            idx += 1
-            continue
-        if low in ("uv", "poetry") and idx + 1 < len(tokens) and strip_quotes(tokens[idx + 1]).lower() == "run":
-            idx += 2
-            continue
-        if "=" in tokens[idx] and not tokens[idx].startswith("-"):
-            idx += 1
-            continue
-        break
-    return tokens[idx:]
-
-
-def classify_command(cmd: str) -> List[str]:
-    """Classify shell command into OmO check categories (`test`/`typecheck`/`lint`/`build`/`run`)."""
-    if not cmd or not cmd.strip():
-        return []
-    categories: List[str] = []
-    for seg in split_shell_segments(cmd):
-        core = _strip_env(seg)
-        if not core:
-            continue
-        base = os.path.basename(strip_quotes(core[0])).lower()
-        plain = [strip_quotes(t).lower() for t in core[1:]]
-        joined = " ".join([base] + plain)
-        git_sub = extract_git_subcommand(core[1:])[0] if base in ("git", "git.exe") else ""
-        if base in LOOKUP_CMDS or git_sub in ("status", "diff", "log", "branch", "show"):
-            continue
-        if base in ("pytest", "vitest", "jest", "mocha", "unittest") or any(
-            k in joined for k in ("pytest", "unittest", "bun test", "npm test", "yarn test", "pnpm test", "go test", "cargo test")
-        ):
-            categories.append("test")
-        elif base in ("tsc", "tsgo", "mypy", "pyright", "basedpyright") or any(
-            k in joined for k in ("cargo check", "bun check", "pnpm check", "yarn check", "run check", "-m mypy", "-m pyright", "-m basedpyright", "run typecheck", "pnpm typecheck", "yarn typecheck")
-        ):
-            categories.append("typecheck")
-        elif base in ("ruff", "eslint", "biome", "flake8", "clippy") or any(
-            k in joined for k in ("cargo clippy", "go vet", "check-no-excuse-rules", "check-test-junk", "plugin validate", "-m ruff", "-m flake8", "run lint", "pnpm lint", "yarn lint")
-        ):
-            categories.append("lint")
-        elif any(k in joined for k in ("run build", "cargo build", "go build", "-m build", "vite build", "next build", "tsc -b")):
-            categories.append("build")
-        else:
-            categories.append("run")
-    return sorted(set(categories))
-
-
 def strip_non_prose(text: str) -> str:
-    """Remove `<omo-*>`, fenced code, inline code, blockquotes, quoted spans, and URLs."""
-    cleaned = re.sub(r"<omo-[a-z0-9_-]+>[\s\S]*?</omo-[a-z0-9_-]+>", " ", text, flags=re.IGNORECASE)
+    """Remove `<omo-*>`, fenced/inline code, blockquotes, quoted spans, and URLs without breaking contractions."""
+    cleaned = re.sub(r"<(omo-[a-z0-9_-]+|ultrawork-mode)>[\s\S]*?</\1>", " ", text, flags=re.IGNORECASE)
     cleaned = re.sub(r"```[\s\S]*?```|~~~[\s\S]*?~~~", " ", cleaned)
-    cleaned = re.sub(r"`[^`\n]+`", " ", cleaned)
+    cleaned = re.sub(r"(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)", " ", cleaned)
     cleaned = re.sub(r"^\s*>.*$", "", cleaned, flags=re.MULTILINE)
-    cleaned = re.sub(r'"[^"\n]{1,120}"|\'[^\'\n]{1,120}\'', " ", cleaned)
+    cleaned = re.sub(r'"[^"\n]{1,200}"|\u201C[^\u201D\n]{1,200}\u201D', " ", cleaned)
+    cleaned = re.sub(r"(?<![\w'])'[^'\n]{1,200}'(?![\w])|\u2018[^\u2019\n]{1,200}\u2019|[\u300C\u300E][^\u300D\u300F\n]{1,200}[\u300D\u300F]", " ", cleaned)
     cleaned = re.sub(r"https?://\S+", " ", cleaned)
     return cleaned
 
 
 def extract_claims(prose: str) -> List[ClaimHit]:
-    """Extract non-exempt test/typecheck/lint/build verification pass claims from prose."""
+    """Extract non-exempt test/typecheck/lint/build/run verification pass claims from prose."""
     cleaned = strip_non_prose(prose)
+    sents = [s.strip() for s in re.split(r"(?<=[.!?。\n])\s+", cleaned) if s.strip()]
     hits: List[ClaimHit] = []
     seen = set()
-    for sentence in re.split(r"(?<=[.!?。\n])\s+", cleaned):
-        s = sentence.strip()
-        if len(s) < 6 or EXEMPT_CLAIM_RE.search(s):
+    for idx, s in enumerate(sents):
+        if len(s) < 6 or CONDITIONAL_RE.search(s):
+            continue
+        window = " ".join(sents[max(0, idx - 1) : idx + 2])
+        if ADMITTED_RE.search(window) or EXEMPT_CLAIM_RE.search(ZERO_FAIL_RE.sub("", s)):
             continue
         for kind, pat in CLAIM_RULES:
             if pat.search(s) and (kind, s[:80]) not in seen:
@@ -161,7 +115,10 @@ def extract_claims(prose: str) -> List[ClaimHit]:
 def _evaluate_claim_status(
     claim: ClaimHit, receipts: List[hook_state.ReceiptRecord], transcript_path: str = ""
 ) -> Optional[str]:
-    checks = [r for r in receipts if r.get("kind") == "check" and claim.kind in (r.get("categories") or [])]
+    if claim.kind == "run" and not any(r.get("kind") == "edit" and r.get("relevant") for r in receipts):
+        return None
+    satisfiers = CLAIM_SATISFIERS.get(claim.kind, (claim.kind,))
+    checks = [r for r in receipts if r.get("kind") == "check" and any(k in (r.get("categories") or []) for k in satisfiers)]
     if not checks:
         return "no supporting check observed in session"
     latest = checks[-1]
@@ -230,13 +187,33 @@ def check_stop_claim(payload: StopPayload) -> Optional[StopContinueDecision]:
     if exec_num is not None:
         guard_data["lastFlaggedExecNum"] = exec_num
     hook_state.write_turn_state(conv_id, "claim_guard", guard_data)
-    reason = "\n".join(
-        [
-            "<claim-receipt>",
-            "Your last answer states verification results not backed by a clean check after the latest edit:",
-            *flagged,
-            "Run the relevant check and report its actual result, or state plainly that it was not verified. (Shown once per turn.)",
-            "</claim-receipt>",
-        ]
-    )
+    hook_state.write_turn_state(conv_id, "claim_flags", {"items_json": json.dumps(flagged[:20], ensure_ascii=False), "delivered": False})
+    reason = "\n".join([
+        "<claim-receipt>",
+        "Your last answer states verification results not backed by a clean check after the latest edit:",
+        *flagged,
+        "Run the relevant check and report its actual result, or state plainly that it was not verified. (Shown once per turn.)",
+        "</claim-receipt>",
+    ])
     return {"decision": "continue", "reason": reason}
+
+
+def render_gate_reviewer_flags(conv_id: str, consume: bool = False) -> Optional[str]:
+    """Return `<claim-receipt-flags>` block for gate reviewers if prior claims were flagged."""
+    rec = hook_state.read_turn_state(conv_id, "claim_flags") or {}
+    if consume and rec.get("delivered"):
+        return None
+    try:
+        items = json.loads(str(rec.get("items_json") or ""))
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(items, list) or not items:
+        return None
+    if consume:
+        hook_state.write_turn_state(conv_id, "claim_flags", {"items_json": str(rec.get("items_json") or ""), "delivered": True})
+    return "\n".join([
+        "<claim-receipt-flags>",
+        "The parent session made these success claims without a supporting check result (claim-receipt). Treat each as unverified and reproduce it from the artifacts:",
+        *[str(x) for x in items[:20]],
+        "</claim-receipt-flags>",
+    ])

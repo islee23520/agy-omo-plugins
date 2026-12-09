@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from typing import Dict, Final, List, Optional, Tuple, Union
+from typing import Dict, Final, List, Optional, Tuple
 
 if sys.version_info >= (3, 8):
     from typing import TypedDict
@@ -30,8 +30,6 @@ class ModelEntry(TypedDict):
     reasoning: Optional[str]
 
 
-JsonScalar = Union[str, int, float, bool, None]
-JsonVal = Union[JsonScalar, List[JsonScalar], Dict[str, JsonScalar]]
 ConfigMap = Dict[str, object]  # noqa: OBJECT_OK
 
 
@@ -245,3 +243,30 @@ def is_hook_disabled(hook_id: str, path: Optional[str] = None) -> bool:
     if not target:
         return False
     return any(_norm_hook_id(item) == target for item in get_disabled_hooks(path))
+
+
+def is_keyword_disabled(keyword: str, path: Optional[str] = None) -> bool:
+    """Return True when `keyword` is excluded by `omo.jsonc` `keyword_detector` settings."""
+    key = keyword.strip().lower()
+    if not key:
+        return False
+    cfg, _ = load_omo_config(path)
+    kd = cfg.get("keyword_detector")
+    if not isinstance(kd, dict):
+        return False
+    disabled = kd.get("disabled_keywords")
+    if isinstance(disabled, list) and any(isinstance(x, str) and x.strip().lower() == key for x in disabled):
+        return True
+    enabled = kd.get("enabled_expansions")
+    if isinstance(enabled, list):
+        return not any(isinstance(x, str) and x.strip().lower() == key for x in enabled)
+    return False
+
+
+def is_github_cli_reminder_enabled(path: Optional[str] = None) -> bool:
+    """Return `github_cli_reminder.enabled` from `omo.jsonc` (default `True`)."""
+    cfg, _ = load_omo_config(path)
+    gcr = cfg.get("github_cli_reminder")
+    if isinstance(gcr, dict) and isinstance(gcr.get("enabled"), bool):
+        return bool(gcr["enabled"])
+    return True

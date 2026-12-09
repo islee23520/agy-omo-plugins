@@ -153,7 +153,7 @@ def _run_remote_checks(
     Dict[str, Union[str, bool, int, List[str], Dict[str, str]]],
     Optional[Dict[str, Union[str, bool, int, List[str], Dict[str, str]]]],
 ]:
-    sync_flag = "--upgrade" if upgrade_omo else "--sync"
+    sync_flag = "--upgrade --no-fleet" if upgrade_omo else "--sync"
     if os_kind == "windows":
         doc_cmd = r'python -X utf8 -I "%USERPROFILE%\.gemini\config\plugins\omo-native\scripts\doctor.py"'
         sync_cmd = rf'python -X utf8 -I "%USERPROFILE%\.gemini\config\plugins\omo-native\scripts\omo_sync.py" {sync_flag}'

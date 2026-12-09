@@ -2,11 +2,11 @@
 """Stop hook for `omo-native`: Goal Loop, Boulder, and `claim-receipt` driver."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
-import re
 import sys
-from typing import Dict, Final, List, Optional, Union
+from typing import Dict, Final, List, Optional, Tuple, Union
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
@@ -15,108 +15,98 @@ if SCRIPT_DIR not in sys.path:
 import claim_receipt  # noqa: E402
 import hook_state  # noqa: E402
 import omo_config  # noqa: E402
+import omo_resume_render  # noqa: E402
+import omo_state_resume as resume  # noqa: E402
 
-UNCHECKED_RE: Final[re.Pattern[str]] = re.compile(r"^\s*[-*]\s*\[\s\]\s+", re.MULTILINE)
 DONE_STATUSES: Final[frozenset[str]] = frozenset({"completed", "done", "paused", "cancelled", "canceled"})
 LOOP_STOP_STATUSES: Final[frozenset[str]] = frozenset({"paused", "stopped", "completed"})
-
-JsonMap = Dict[str, Union[str, int, float, bool, List[str]]]
-
-
-def _safe_name(value: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(value or "default").strip()).strip("._") or "default"
-    return cleaned[:120]
+MAX_CONSECUTIVE_CONTINUATIONS: Final[int] = 8
 
 
 def _stop_state_path(conv_id: str) -> str:
     return os.path.join(hook_state.conv_dir(conv_id), "stop_state.json")
 
 
-def _load_json(path: str) -> Dict[str, Union[str, int, bool, List[str], Dict[str, str]]]:
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-
-def _save_json(path: str, data: Dict[str, Union[str, int]]) -> None:
-    tmp = f"{path}.{os.getpid()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False)
-    os.replace(tmp, path)
+def reset_turn_stop_state(conv_id: str) -> None:
+    """Reset per-user-turn continuation counters on new user input (matching `omo.js` `input`)."""
+    sp = _stop_state_path(conv_id)
+    if os.path.isfile(sp):
+        try:
+            hook_state.atomic_write_json(sp, {"consecutive": 0})
+        except OSError as exc:
+            sys.stderr.write(f"warning: stop state reset: {exc}\n")
 
 
 def allow_continue(conv_id: str, source: str, progress_token: str) -> bool:
-    """Anti-spin gate allowing up to 2 stagnant stops before yielding."""
+    """Anti-spin gate allowing up to 2 stagnant stops per source and 8 consecutive continuations per user turn."""
     sp = _stop_state_path(conv_id)
-    state = _load_json(sp)
-    if state.get("source") == source and state.get("progress_token") == progress_token:
-        stagnant = int(state.get("stagnant") or 0) + 1
+    raw = resume.load_hook_state(sp)
+    state: Dict[str, hook_state.JsonScalar] = {
+        k: v for k, v in raw.items() if isinstance(v, (str, int, float, bool))
+    }
+    consecutive = int(state.get("consecutive") or 0)
+    if consecutive >= MAX_CONSECUTIVE_CONTINUATIONS:
+        return False
+    tok_key, stag_key = f"tok:{source}", f"stag:{source}"
+    if state.get(tok_key) == progress_token:
+        stagnant = int(state.get(stag_key) or 0) + 1
         if stagnant >= 2:
+            state[stag_key] = stagnant
             try:
-                _save_json(sp, {"source": source, "progress_token": progress_token, "stagnant": stagnant})
+                hook_state.atomic_write_json(sp, state)
             except OSError as exc:
                 sys.stderr.write(f"warning: stop state write: {exc}\n")
             return False
     else:
         stagnant = 0
 
+    state[tok_key] = progress_token
+    state[stag_key] = stagnant
+    state["consecutive"] = consecutive + 1
     try:
-        _save_json(sp, {"source": source, "progress_token": progress_token, "stagnant": stagnant})
+        hook_state.atomic_write_json(sp, state)
     except OSError as exc:
         sys.stderr.write(f"warning: stop state write: {exc}\n")
     return True
 
 
-def _candidate_roots(payload: Dict[str, Union[str, int, bool, List[str]]]) -> List[str]:
-    roots: List[str] = []
-    cwd = payload.get("cwd")
-    if isinstance(cwd, str) and cwd:
-        roots.append(cwd)
-    wp_list = payload.get("workspacePaths")
-    if isinstance(wp_list, list):
-        for wp in wp_list:
-            if isinstance(wp, str) and wp and wp not in roots:
-                roots.append(wp)
-    return roots
-
-
-def _check_goal_loop(roots: List[str], conv_id: str) -> Optional[Dict[str, str]]:
-    safe_sid = _safe_name(conv_id)
+def _check_goal_loop(roots: List[str], conv_id: str) -> Tuple[bool, Optional[Dict[str, str]]]:
+    safe_sid = resume.safe_name(conv_id)
     for root in roots:
         gp = os.path.join(root, ".omo", "ulw-loop", safe_sid, "goals.json")
         if not os.path.isfile(gp):
             continue
-        doc = _load_json(gp)
+        doc = resume.load_hook_state(gp)
         if not doc:
             continue
-        driver_status = str(doc.get("driverStatus") or "").strip().lower()
-        if driver_status in LOOP_STOP_STATUSES:
+        if str(doc.get("driverStatus") or "").strip().lower() in LOOP_STOP_STATUSES:
             continue
-        raw_goals = doc.get("goals")
-        goals = [g for g in raw_goals if isinstance(g, dict)] if isinstance(raw_goals, list) else []
-        unfinished = [g for g in goals if g.get("status") in ("pending", "in_progress")]
-        if not unfinished:
+        agg = doc.get("aggregateCompletion")
+        if isinstance(agg, dict) and str(agg.get("status") or "").strip().lower() == "complete":
             continue
-        active_goal = next((g for g in unfinished if g.get("status") == "in_progress"), unfinished[0])
-        active_id = str(active_goal.get("id") or "G001")
-        rev = int(doc.get("revision") or 0)
-        token = f"rev:{rev}:rem:{len(unfinished)}"
+        cur_sha = resume.git_tree_sha(root)
+        parsed = resume._parse_goal_loop_doc(root, safe_sid, doc, cur_sha)
+        if not parsed:
+            continue
+        active_id = str(parsed.get("activeGoalId") or "G001")
+        rev = int(parsed.get("revision") or 0)
+        counts = parsed.get("counts") if isinstance(parsed.get("counts"), dict) else {}
+        rem = int(counts.get("pending") or 0) + int(counts.get("in_progress") or 0)
+        stale = int(parsed.get("staleCount") or 0)
+        token = f"rev:{rev}:rem:{rem}:stale:{stale}"
         if not allow_continue(conv_id, "ulw-loop", token):
-            return None
-        return {
+            return True, None
+        stale_note = f" ({stale} passed criterion/criteria have stale treeSha — re-verify)" if stale > 0 else ""
+        return True, {
             "decision": "continue",
             "reason": (
                 f"[omo-native goal-driver] Active goal loop '{conv_id}' (rev {rev}) has "
-                f"{len(unfinished)} unfinished goal(s) (active: {active_id}). Keep executing, "
+                f"{rem} unfinished goal(s) (active: {active_id}){stale_note}. Keep executing, "
                 f"record real-surface evidence via ulw_loop.py, and checkpoint complete — "
                 f"or run `ulw_loop.py stop --session {conv_id}` if blocked."
             ),
         }
-    return None
+    return False, None
 
 
 def _session_matches(entry: Dict[str, Union[str, List[str]]], conv_id: str) -> bool:
@@ -147,47 +137,84 @@ def _matched_boulder_work(
     return None
 
 
-def _check_boulder(roots: List[str], conv_id: str) -> Optional[Dict[str, str]]:
+def _check_boulder(roots: List[str], conv_id: str) -> Tuple[bool, Optional[Dict[str, str]]]:
     for root in roots:
         bp = os.path.join(root, ".omo", "boulder.json")
         if not os.path.isfile(bp):
             continue
-        boulder = _load_json(bp)
+        boulder = resume.load_hook_state(bp)
         work = _matched_boulder_work(boulder, conv_id) if boulder else None
-        if not work or str(work.get("status") or "").lower() in DONE_STATUSES:
+        status = str(work.get("status") or "").strip().lower() if work else ""
+        if not work or status in DONE_STATUSES:
             continue
         active_plan = work.get("active_plan") or work.get("activePlan") or work.get("plan_path")
         if not isinstance(active_plan, str) or not active_plan.strip():
             continue
-        plan_path = active_plan if os.path.isabs(active_plan) else os.path.join(root, active_plan)
-        if not os.path.isfile(plan_path):
+        wt = work.get("worktree_path") or work.get("worktreePath")
+        counts = resume._plan_counts(root, active_plan, wt if isinstance(wt, str) else None)
+        if not counts:
             continue
-        try:
-            with open(plan_path, "r", encoding="utf-8", errors="ignore") as f:
-                rem = len(UNCHECKED_RE.findall(f.read()))
-        except OSError:
-            continue
-        if rem <= 0:
-            continue
-        plan_name = work.get("plan_name") or os.path.basename(plan_path)
-        if not allow_continue(conv_id, "boulder", f"plan:{plan_name}:rem:{rem}"):
-            return None
-        return {
-            "decision": "continue",
-            "reason": (
-                f"[omo-native boulder-driver] Bound plan '{plan_name}' still has {rem} "
-                "unchecked task(s). Continue or unbind/pause boulder if blocked."
-            ),
-        }
-    return None
+        rem, checked, blocked = int(counts["unchecked"]), int(counts["checked"]), int(counts.get("blocked") or 0)
+        total = int(counts.get("total") or (rem + checked + blocked))
+        next_task = str(counts.get("next_task") or "")
+        plan_name = work.get("plan_name") or os.path.basename(str(counts["path"]))
+        wt_note = f" Worktree: `{wt}`." if isinstance(wt, str) and wt.strip() else ""
+        if rem > 0:
+            if not allow_continue(conv_id, "boulder", f"plan:{plan_name}:rem:{rem}:{next_task[:40]}"):
+                return True, None
+            nxt_note = f" Next: `{next_task}`." if next_task else ""
+            return True, {
+                "decision": "continue",
+                "reason": (
+                    f"[omo-native boulder-driver] Bound plan '{plan_name}' ({checked}/{total} complete) still has {rem} "
+                    f"unchecked task(s).{nxt_note}{wt_note} Read `{counts['path']}` and `.omo/ulw-execute/ledger.jsonl` "
+                    "and continue, or unbind/pause boulder if blocked."
+                ),
+            }
+        if status == "active" and total > 0:
+            if not allow_continue(conv_id, "boulder", f"plan:{plan_name}:final_gate:{checked}:{blocked}"):
+                return True, None
+            detail = (
+                f"0 unchecked tasks remain ({checked} done, {blocked} in-progress/blocked)"
+                if blocked > 0
+                else f"All top-level checkboxes in bound plan '{plan_name}' ({checked}/{total}) are checked"
+            )
+            return True, {
+                "decision": "continue",
+                "reason": (
+                    f"[omo-native boulder-driver] {detail}, but boulder status for '{plan_name}' is still `active`."
+                    f"{wt_note} Finish any in-progress items, run the Final Verification Wave, and mark boulder completed."
+                ),
+            }
+    return False, None
+
+
+def _check_todo_continuation(conv_id: str) -> Optional[Dict[str, str]]:
+    todos = omo_resume_render.load_active_todos(conv_id)
+    if not todos:
+        return None
+    digest = hashlib.sha256(json.dumps(todos, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
+    if not allow_continue(conv_id, "todo-continuation", f"rem:{len(todos)}:{digest}"):
+        return None
+    preview = "; ".join(f"[{t['status']}] {t['title'][:50]}" for t in todos[:4])
+    if len(todos) > 4:
+        preview += f"; ... (+{len(todos) - 4} more)"
+    return {
+        "decision": "continue",
+        "reason": (
+            f"[omo-native todo-continuation] You still have {len(todos)} unfinished step(s) in `update_steps`: "
+            f"{preview}. Continue executing remaining pending/in_progress steps and update them via `update_steps` "
+            "(or mark `skipped`/`failed` if genuinely blocked)."
+        ),
+    }
 
 
 def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[str, str]:
-    """Evaluate Stop payload across Goal Loop, Boulder, and Claim Receipt."""
+    """Evaluate Stop payload across Boulder, Goal Loop, Todo Continuation, and Claim Receipt."""
     conv_id = str(payload.get("conversationId") or "").strip()
     if not conv_id or payload.get("terminationReason") not in ("NO_TOOL_CALL", None, ""):
         return {}
-    if payload.get("fullyIdle") is False:
+    if payload.get("fullyIdle") is False or payload.get("aborted") is True or payload.get("willRetry") is True:
         return {}
     try:
         if int(payload.get("executionNum") or 0) >= 15:
@@ -195,13 +222,18 @@ def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[
     except (TypeError, ValueError):
         return {}
 
-    roots = _candidate_roots(payload)
+    roots = resume.candidate_roots(payload)
     res: Optional[Dict[str, str]] = None
+    driver_yielded = False
     if roots:
-        if not omo_config.is_hook_disabled("goal-driver"):
-            res = _check_goal_loop(roots, conv_id)
-        if res is None and not omo_config.is_hook_disabled("boulder-driver"):
-            res = _check_boulder(roots, conv_id)
+        if not omo_config.is_hook_disabled("boulder-driver"):
+            active_b, res = _check_boulder(roots, conv_id)
+            driver_yielded = active_b and res is None
+        if res is None and not driver_yielded and not omo_config.is_hook_disabled("goal-driver"):
+            active_g, res = _check_goal_loop(roots, conv_id)
+            driver_yielded = active_g and res is None
+    if res is None and not driver_yielded and not omo_config.is_hook_disabled("todo-continuation"):
+        res = _check_todo_continuation(conv_id)
     if res is None and not omo_config.is_hook_disabled("claim-receipt"):
         cr = claim_receipt.check_stop_claim(payload)
         if cr is not None:

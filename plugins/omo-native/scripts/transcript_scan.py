@@ -24,6 +24,10 @@ INCOMPLETE_CMD_RE: Final[re.Pattern[str]] = re.compile(
     r"Tool is running as a background task|still running in the background|Command timed out",
     re.IGNORECASE,
 )
+LSP_DIAG_ERR_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:^\s*error(?:\[[^\]]*\])?(?:\s*\([^)]*\))?\s+at\s+\d+:\d+:|Files with errors:\s*[1-9]|\bFound [1-9]\d* errors?\b|\berror TS\d+)",
+    re.IGNORECASE | re.MULTILINE,
+)
 PRIOR_READ_RE: Final[re.Pattern[str]] = re.compile(
     r'"name"\s*:\s*"(?:read_file|view_file)"[^}]{0,400}?"(?:Path|AbsolutePath|TargetFile|path)"\s*:\s*"((?:[^"\\]|\\.)+)"'
 )
@@ -204,6 +208,9 @@ def _inspect_step_lines(raw_lines: List[bytes], step_idx: int) -> Tuple[bool, Op
             return True, None, bg.group(1).strip()
         if INCOMPLETE_CMD_RE.search(header):
             return True, "did not finish cleanly (still running in background or timed out)", None
+        body = str(obj.get("content") or "")[:4096]
+        if LSP_DIAG_ERR_RE.search(body):
+            return True, "reported diagnostics errors", None
         return True, None, None
     return False, None, None
 

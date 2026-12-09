@@ -76,6 +76,7 @@ Every `omo-ai` extension, runtime, skill, and agent is audited (`agy-omo harness
 - **Startup Agent Matrix & Interactive Tool Update Hook**:
   - `SessionStart` injects `[omo-native agent-matrix]` with detected usability (`codex`, `claude`, `agy` 3P Claude, `hc`, `omo.dev`), plus `[omo-native tool-versions]` checking `omo-ai`, `claude`, and `codex` against cached/live upstream versions.
   - Whenever `SessionStart` injects `[omo-native tool-updates-prompt]`, `[omo-native omo-update-prompt]`, or `[omo-native omo-required]` in an interactive session, ask the user via `ask_question` before proceeding whether to auto-update (`local` / `hc` fleet / skip).
+  - **Always Auto-Deploy to `hc` Fleet on Updates**: Whenever `omo-native`, `omo-bundle`, `omo-ai`, `claude`, `codex`, or plugin configs are updated (`install.py`, `omo_sync.py --upgrade`, `tool_updates.py --upgrade`), ALWAYS automatically deploy/sync to all connected `hc` fleet machines (`deploy_hc_fleet.py --hot-reload-lanes`) by default unless explicitly opted out (`--no-fleet` / `--local-only`).
 - **Safety**: Invoke only unmodified official CLIs (`hc run --bg`, `codex --no-daemon`, `claude`, and `codex exec`/`claude -p` only on non-`hc` hosts); never extract/inject OAuth tokens or proxy consumer credentials.
 
 ## ToS & Safety Overrides

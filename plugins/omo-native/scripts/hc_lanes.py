@@ -138,7 +138,7 @@ def _run_remote(
         hc_cmd = [hc_bin, "exec", "--on", machine, "--stdin", "--timeout", hc_timeout, "sh", "-lc", shell_cmd]
     else:
         script_path = r"%USERPROFILE%\.gemini\config\plugins\omo-native\scripts\external_agents.py"
-        hc_cmd = [hc_bin, "exec", "--on", machine, "--stdin", "--timeout", hc_timeout, "cmd", "/c", "python", "-I", script_path] + remote_args
+        hc_cmd = [hc_bin, "exec", "--on", machine, "--stdin", "--timeout", hc_timeout, "cmd", "/c", "python", "-X", "utf8", "-I", script_path] + remote_args
 
     t0 = time.monotonic()
     res = subprocess.run(hc_cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=int(timeout_seconds) + 20)

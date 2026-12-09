@@ -32,7 +32,7 @@ Use this skill whenever launching persistent interactive lanes via `hc`, orchest
 
 ## 3. Standardized `hc` Template Catalog (14 Templates)
 
-Matches OmO 5.1.99's model-matching guide; `deploy_hc_fleet.py` automatically renders each host's optimal Codex slug (`gpt-6.2-*` vs `gpt-6.1-sol`/`gpt-6-astra`) from `~/.codex/models_cache.json`:
+Matches OmO 5.1.101's model-matching guide; `deploy_hc_fleet.py` automatically renders each host's optimal Codex slug (`gpt-6.2-*` vs `gpt-6.1-sol`/`gpt-6-astra`) from `~/.codex/models_cache.json`:
 
 | Template | Command Pattern | OmO Category & Role |
 | --- | --- | --- |
@@ -60,5 +60,7 @@ Matches OmO 5.1.99's model-matching guide; `deploy_hc_fleet.py` automatically re
 5. **Enforce scope & parent reporting**: Tell every spawned child its exact file/directory scope, forbid nested subagents/terminals unless explicitly assigned, and instruct it to report completion or blockers with `hc send $HC_TERMINAL_ID`.
 6. **Remote files & commands**:
    - `hc exec --on <m> "<cmd>"` runs without creating a persistent terminal.
-   - `hc file read|write|edit --on <m> <path>` uses paths **relative to remote `$HOME`** (e.g. `.gemini/antigravity-cli/settings.json`), never `~/...`.
-7. **Never run `hc server stop` or `hc server restart`** unless the user explicitly asks — it affects all live terminals on that machine.
+   - `hc file read|write|edit --on <m> <path>` uses `$HOME`-relative paths on **Unix** (e.g. `.gemini/antigravity-cli/settings.json`), never `~/...`. On **Windows** targets (where `doriface-host` runs under `C:\Windows\System32`), resolve `%USERPROFILE%` first and pass an **absolute** path (`C:\Users\<user>\...`) — `hc_fleet_transport.py` handles this automatically.
+7. **Always Auto-Deploy Updates to the `hc` Fleet**:
+   - Updating plugins or tools (`install.py`, `omo_sync.py --upgrade`, `tool_updates.py --upgrade`) automatically deploys to all connected `hc` machines (`deploy_hc_fleet.py --hot-reload-lanes`) unless explicitly opted out via `--no-fleet` / `--local-only` (remote legs pass `--no-fleet` / `--local-only` + `OMO_IN_FLEET_DEPLOY=1` to prevent recursion).
+8. **Never run `hc server stop` or `hc server restart`** unless the user explicitly asks — it affects all live terminals on that machine.

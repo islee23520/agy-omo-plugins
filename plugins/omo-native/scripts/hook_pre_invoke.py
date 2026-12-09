@@ -19,9 +19,12 @@ PLUGIN_ROOT: Final[str] = os.path.dirname(SCRIPT_DIR)
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import claim_receipt  # noqa: E402
 import hook_state  # noqa: E402
+import hook_stop  # noqa: E402
 import omo_config  # noqa: E402
 import omo_memory_bridge as mem_bridge  # noqa: E402
+import omo_resume_render  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
 import prompt_router  # noqa: E402
 import skill_resolver  # noqa: E402
@@ -171,6 +174,14 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
         state_msg = resume.render_compaction_resume_message(snapshot, conv_id, resume_reason)
         if state_msg:
             messages.append(state_msg)
+    if compacted:
+        for key in ("ultrawork_armed", "todo_fanout_sent", "claim_guard"):
+            hook_state.write_turn_state(conv_id, key, {})
+    if resume_reason in ("compaction", "session-resume"):
+        todos = omo_resume_render.load_active_todos(conv_id)
+        if todos:
+            todo_lines = [f"- [{t['status']}] {t['title']}" for t in todos[:8]]
+            messages.append(f"[omo-native todo-resume] Unfinished steps from `update_steps` ({len(todos)} remaining):\n" + "\n".join(todo_lines))
     if resume_reason in ("compaction", "session-resume") and find_binary("hc") and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1":
         messages.append(
             "[omo-native hc-default] Always-on `hc` orchestration remains active: delegate coding/debug/research/review/QA "
@@ -193,6 +204,9 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
     if last_input.strip() and not handled_reload and is_new_turn:
         state["lastPromptHash"] = prompt_hash
         state["lastTurnKey"] = turn_key
+        hook_stop.reset_turn_stop_state(conv_id)
+        for key in ("gh_reminded", "claim_flags"):
+            hook_state.write_turn_state(conv_id, key, {})
         if not omo_config.is_hook_disabled("skill-router"):
             routed = prompt_router.route_prompt(last_input, conv_id)
             if routed:
@@ -208,7 +222,11 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
             state["mountedSkills"] = updated_mounted
             if mount_msg:
                 messages.append(mount_msg)
-    elif compacted and isinstance(state.get("mountedSkills"), dict):
+    elif not is_new_turn:
+        gate_flags = claim_receipt.render_gate_reviewer_flags(conv_id, consume=True)
+        if gate_flags:
+            messages.append(gate_flags)
+    if compacted and isinstance(state.get("mountedSkills"), dict) and not (last_input.strip() and not handled_reload and is_new_turn):
         state["mountedSkills"] = {}
 
     try:

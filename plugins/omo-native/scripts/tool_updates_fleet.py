@@ -173,19 +173,20 @@ def upgrade_local_tool(tool: str) -> ToolUpgradeResult:
 
 def _remote_upgrade_cmd(os_kind: str, tools: List[str]) -> str:
     tools_args = " ".join(tools)
+    fallback = "claude update" if "claude" in tools else "echo missing tool_updates.py >&2 && exit 1"
     if os_kind == "windows":
         script = r"%USERPROFILE%\.gemini\config\plugins\omo-native\scripts\tool_updates.py"
         return (
             f'if exist "{script}" ('
-            f'python -X utf8 -I "{script}" --upgrade {tools_args}'
-            f') else (claude update)'
+            f'python -X utf8 -I "{script}" --upgrade {tools_args} --local-only'
+            f') else ({fallback})'
         )
     path_prefix = 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; '
     script_u = '"$HOME/.gemini/config/plugins/omo-native/scripts/tool_updates.py"'
     return (
         path_prefix
-        + f'if [ -f {script_u} ]; then python3 -I {script_u} --upgrade {tools_args}; '
-        + 'else claude update; fi'
+        + f'if [ -f {script_u} ]; then python3 -I {script_u} --upgrade {tools_args} --local-only; '
+        + f'else {fallback}; fi'
     )
 
 
@@ -262,3 +263,32 @@ def upgrade_fleet(
         if mr.get("status") == "error":
             errors.append(f"fleet:{mr.get('machine', 'unknown')}")
     return {"tools_requested": wanted, "local": local_res, "fleet": fleet_res, "errors": errors}
+
+
+def run_fleet_upgrade_orchestrated(
+    wanted: List[str], only: Optional[List[str]] = None
+) -> Tuple[Dict[str, object], int]:  # noqa: OBJECT_OK
+    """Upgrade non-omo tools via `upgrade_fleet` and `omo-ai` via local + single `deploy_hc_fleet` pass."""
+    import install_tree
+
+    other = [t for t in wanted if t != "omo-ai"]
+    report: Dict[str, object] = (  # noqa: OBJECT_OK
+        dict(upgrade_fleet(other, include_local=True, only=only))
+        if other
+        else {"tools_requested": list(wanted), "local": {}, "fleet": [], "errors": []}
+    )
+    errors = list(report.get("errors") or [])
+    if "omo-ai" in wanted:
+        local_map = dict(report.get("local") or {})
+        local_omo = upgrade_local_tool("omo-ai")
+        local_map["omo-ai"] = local_omo
+        report["local"] = local_map
+        report["tools_requested"] = list(wanted)
+        if local_omo.get("status") == "error":
+            errors.append("local:omo-ai")
+        fd = install_tree.run_auto_fleet_deploy(os.path.join(SCRIPT_DIR, "deploy_hc_fleet.py"), upgrade_omo=True, only=only)
+        report["fleet_deploy"] = fd
+        if fd.get("ran") and fd.get("returncode") != 0:
+            errors.append("fleet_deploy")
+    report["errors"] = errors
+    return report, (1 if errors else 0)

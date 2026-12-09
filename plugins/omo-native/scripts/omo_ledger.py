@@ -9,18 +9,14 @@ import collections
 import datetime
 import json
 import os
-import re
 import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import omo_resume_render  # noqa: E402
 import ulw_loop  # noqa: E402
-
-UNCHECKED_RE = re.compile(r"^\s*[-*]\s*\[\s\]\s+", re.MULTILINE)
-CHECKED_RE = re.compile(r"^\s*[-*]\s*\[[xX]\]\s+", re.MULTILINE)
-BLOCKED_RE = re.compile(r"^\s*[-*]\s*\[~\]\s+", re.MULTILINE)
 
 
 class LedgerError(Exception):
@@ -53,21 +49,14 @@ def _exec_ledger_path(cwd):
     return os.path.join(os.path.abspath(cwd or os.getcwd()), ".omo", "ulw-execute", "ledger.jsonl")
 
 
-def _plan_counts(cwd, active_plan):
-    if not isinstance(active_plan, str) or not active_plan.strip():
+def _plan_counts(cwd, active_plan, worktree_path=None):
+    counts = omo_resume_render.plan_counts(cwd, active_plan, worktree_path)
+    if counts is None:
+        if isinstance(active_plan, str) and active_plan.strip():
+            plan_path = active_plan if os.path.isabs(active_plan) else os.path.join(cwd, active_plan)
+            return {"exists": False, "path": plan_path}
         return {"exists": False}
-    plan_path = active_plan if os.path.isabs(active_plan) else os.path.join(cwd, active_plan)
-    if not os.path.isfile(plan_path):
-        return {"exists": False, "path": plan_path}
-    with open(plan_path, "r", encoding="utf-8", errors="ignore") as f:
-        content = f.read()
-    return {
-        "exists": True,
-        "path": plan_path,
-        "unchecked": len(UNCHECKED_RE.findall(content)),
-        "checked": len(CHECKED_RE.findall(content)),
-        "blocked": len(BLOCKED_RE.findall(content)),
-    }
+    return {"exists": True, **counts}
 
 
 def cmd_boulder_status(args):
@@ -93,7 +82,7 @@ def cmd_boulder_status(args):
                     "active_plan": ap,
                     "session_ids": entry.get("session_ids") or [],
                     "worktree_path": entry.get("worktree_path"),
-                    "plan_counts": _plan_counts(cwd, ap),
+                    "plan_counts": _plan_counts(cwd, ap, entry.get("worktree_path")),
                 }
             )
     else:
@@ -107,7 +96,7 @@ def cmd_boulder_status(args):
                 "active_plan": ap,
                 "session_ids": doc.get("session_ids") or [],
                 "worktree_path": doc.get("worktree_path"),
-                "plan_counts": _plan_counts(cwd, ap),
+                "plan_counts": _plan_counts(cwd, ap, doc.get("worktree_path")),
             }
         )
     return {

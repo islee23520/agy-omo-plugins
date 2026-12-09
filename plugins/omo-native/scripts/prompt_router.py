@@ -13,6 +13,8 @@ from typing import List, Optional
 
 import hook_state
 import native_substrate
+import omo_config
+import omo_state_resume
 from prompt_router_data import (  # noqa: F401
     BL,
     BR,
@@ -70,12 +72,17 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
     loop_cmd = _py_cmd("ulw_loop.py")
     hc_default = bool(shutil.which("hc")) and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1"
     hc_hint = " Default workers/reviewers via interactive `hc` child lanes (`omo-native_agents` `run`/`hc_launch`)." if hc_default else ""
-    if ULW_RE.search(bare_ulw_text):
-        matched.append(
-            "- `ultrawork` + `agy-goal-loop`: Attach to native `/goal` + `teamwork`/`swarm`/`run_workflow` first"
-            f"{_builtin_refs('ultrawork')}, then layer `ultrawork` + `agy-goal-loop`.{hc_hint} "
-            f'Register durable Goal via `{loop_cmd} create-goals --session "{conv_id}" --brief "<task>" --when-to-stop "<observable condition>"`.'
-        )
+    if ULW_RE.search(bare_ulw_text) and not omo_config.is_keyword_disabled("ultrawork"):
+        was_armed = bool((hook_state.read_turn_state(conv_id, "ultrawork_armed") or {}).get("armed"))
+        hook_state.write_turn_state(conv_id, "ultrawork_armed", {"armed": True})
+        if was_armed:
+            matched.append("- `<omo-ultrawork-reminder>`: ultrawork mode is already armed for this session — the ultrawork directive remains binding; continue.")
+        else:
+            matched.append(
+                "- `ultrawork` + `agy-goal-loop`: Attach to native `/goal` + `teamwork`/`swarm`/`run_workflow` first"
+                f"{_builtin_refs('ultrawork')}, then layer `ultrawork` + `agy-goal-loop`.{hc_hint} "
+                f'Register durable Goal via `{loop_cmd} create-goals --session "{conv_id}" --brief "<task>" --when-to-stop "<observable condition>"`.'
+            )
     if ULW_LOOP_RE.search(cleaned):
         matched.append(
             f'- `agy-goal-loop`: Attach to native `/goal`{_builtin_refs("agy-goal-loop")} and layer durable `.omo/ulw-loop/` checkpoints via `{loop_cmd} ... --session "{conv_id}"`.'
@@ -145,7 +152,7 @@ def extract_active_keywords(last_input: str) -> List[str]:
     cleaned = sanitize_prompt_for_triggers(last_input)
     bare_ulw_text = strip_compound_ulw(cleaned)
     found: List[str] = []
-    if ULW_RE.search(bare_ulw_text):
+    if ULW_RE.search(bare_ulw_text) and not omo_config.is_keyword_disabled("ultrawork"):
         found.append("ULTRAWORK" if re.search(rf"{BL}ultrawork{BR}", bare_ulw_text, re.IGNORECASE) else "ULW")
     for pat, label in (
         (MASS_ULW_RE, "MASS-ULW"), (ULW_LOOP_RE, "ULW-LOOP"), (ULW_PLAN_RE, "ULW-PLAN"),
@@ -163,7 +170,7 @@ def extract_active_keywords(last_input: str) -> List[str]:
 
 
 def _has_running_goal_loop(conv_id: str, roots: List[str]) -> bool:
-    safe = "".join(ch if (ch.isalnum() or ch in ("-", "_", ".")) else "_" for ch in (conv_id or "default"))
+    safe = omo_state_resume.safe_name(conv_id)
     for root in roots:
         for cand in (safe, conv_id):
             gp = os.path.join(root, ".omo", "ulw-loop", cand, "goals.json")
@@ -172,7 +179,10 @@ def _has_running_goal_loop(conv_id: str, roots: List[str]) -> bool:
             try:
                 with open(gp, encoding="utf-8", errors="ignore") as f:
                     data = json.load(f)
-                if isinstance(data, dict) and data.get("driverStatus") == "running":
+                if isinstance(data, dict) and str(data.get("driverStatus") or "").strip().lower() in ("active", "running"):
+                    agg = data.get("aggregateCompletion")
+                    if isinstance(agg, dict) and str(agg.get("status") or "").strip().lower() == "complete":
+                        continue
                     return True
             except (OSError, json.JSONDecodeError):
                 continue

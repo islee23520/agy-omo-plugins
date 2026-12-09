@@ -17,13 +17,11 @@ if SCRIPT_DIR not in sys.path:
 
 import hook_state  # noqa: E402
 from omo_resume_render import (  # noqa: E402, F401
+    plan_counts as _plan_counts,
     render_compaction_resume_message,
     render_session_start_message,
 )
 
-UNCHECKED_RE: Final[re.Pattern[str]] = re.compile(r"^\s*[-*]\s*\[\s\]\s+", re.MULTILINE)
-CHECKED_RE: Final[re.Pattern[str]] = re.compile(r"^\s*[-*]\s*\[[xX]\]\s+", re.MULTILINE)
-BLOCKED_RE: Final[re.Pattern[str]] = re.compile(r"^\s*[-*]\s*\[~\]\s+", re.MULTILINE)
 DONE_BOULDER: Final[frozenset[str]] = frozenset({"completed", "done", "paused", "cancelled", "canceled"})
 STOPPED_LOOP: Final[frozenset[str]] = frozenset({"completed", "paused", "stopped"})
 
@@ -86,7 +84,7 @@ def safe_name(value: str) -> str:
 
 
 def candidate_roots(payload: Dict[str, Union[str, List[str]]]) -> List[str]:
-    """Collect normalized existing workspace directories from a hook payload."""
+    """Collect normalized existing workspace directories and enclosing git roots from a hook payload."""
     roots: List[str] = []
     seen = set()
     raw_list: List[str] = []
@@ -101,6 +99,17 @@ def candidate_roots(payload: Dict[str, Union[str, List[str]]]) -> List[str]:
         if norm not in seen and os.path.isdir(norm):
             seen.add(norm)
             roots.append(norm)
+        cur = norm if os.path.isdir(norm) else os.path.dirname(norm)
+        for _ in range(8):
+            if os.path.exists(os.path.join(cur, ".git")):
+                if cur not in seen:
+                    seen.add(cur)
+                    roots.append(cur)
+                break
+            parent = os.path.dirname(cur)
+            if parent == cur:
+                break
+            cur = parent
     return roots
 
 
@@ -154,8 +163,15 @@ def _goal_criteria(goal: JsonDict) -> List[JsonDict]:
 def _parse_goal_loop_doc(root: str, session_name: str, doc: JsonDict, cur_sha: Optional[str]) -> Optional[JsonDict]:
     if str(doc.get("driverStatus") or "").strip().lower() in STOPPED_LOOP:
         return None
+    agg = doc.get("aggregateCompletion")
+    if isinstance(agg, dict) and str(agg.get("status") or "").strip().lower() == "complete":
+        return None
     goals = [g for g in (doc.get("goals") or []) if isinstance(g, dict)]
-    unfinished = [g for g in goals if g.get("status") in ("pending", "in_progress")]
+    unfinished = [
+        g for g in goals
+        if g.get("status") in ("pending", "in_progress")
+        and str(g.get("steeringStatus") or "").strip().lower() not in ("superseded", "blocked")
+    ]
     if not unfinished:
         return None
     counts: Dict[str, int] = {"pending": 0, "in_progress": 0, "complete": 0, "failed": 0, "blocked": 0}
@@ -172,20 +188,6 @@ def _parse_goal_loop_doc(root: str, session_name: str, doc: JsonDict, cur_sha: O
     ledger = os.path.join(root, ".omo", "ulw-loop", session_name, "ledger.jsonl")
     recent = [{"at": e.get("at") or e.get("timestamp"), "kind": e.get("kind") or e.get("event"), "goalId": e.get("goalId") or e.get("goal_id"), "status": e.get("status") or e.get("criterionStatus")} for e in _tail_jsonl(ledger, limit=3)]
     return {"root": root, "session": session_name, "revision": int(doc.get("revision") or 0), "whenToStop": doc.get("whenToStop") or "", "total": len(goals), "counts": counts, "activeGoalId": active.get("id") or "G001", "activeGoalTitle": str(active.get("title") or "")[:120], "criteriaSummary": crit_summary, "staleCount": stale, "recentLedger": recent}
-
-
-def _plan_counts(root: str, active_plan: Optional[str]) -> Optional[Dict[str, Union[str, int]]]:
-    if not isinstance(active_plan, str) or not active_plan.strip():
-        return None
-    plan_path = active_plan if os.path.isabs(active_plan) else os.path.join(root, active_plan)
-    if not os.path.isfile(plan_path):
-        return None
-    try:
-        with open(plan_path, "r", encoding="utf-8", errors="ignore") as f:
-            content = f.read()
-    except OSError:
-        return None
-    return {"path": plan_path, "unchecked": len(UNCHECKED_RE.findall(content)), "checked": len(CHECKED_RE.findall(content)), "blocked": len(BLOCKED_RE.findall(content))}
 
 
 def _boulder_works(boulder: JsonDict) -> List[Tuple[str, JsonDict]]:
@@ -251,11 +253,13 @@ def collect_resume_snapshot(roots: List[str], conv_id: str) -> JsonDict:
         if boulder:
             ex_ledger = os.path.join(root, ".omo", "ulw-execute", "ledger.jsonl")
             for wid, entry in _boulder_works(boulder):
-                if str(entry.get("status") or "").lower() in DONE_BOULDER:
+                b_status = str(entry.get("status") or "").lower()
+                if b_status in DONE_BOULDER:
                     continue
                 ap = entry.get("active_plan") or entry.get("activePlan") or entry.get("plan_path")
-                counts = _plan_counts(root, ap)
-                if not counts or int(counts["unchecked"]) <= 0:
+                wt = entry.get("worktree_path") or entry.get("worktreePath")
+                counts = _plan_counts(root, ap, wt if isinstance(wt, str) else None)
+                if not counts or (int(counts["unchecked"]) <= 0 and not (b_status == "active" and int(counts.get("total") or 0) > 0)):
                     continue
                 pname = entry.get("plan_name") or os.path.basename(str(counts["path"]))
                 sids = entry.get("session_ids") or []

@@ -21,6 +21,7 @@ if SCRIPT_DIR not in sys.path:
 import external_agents as ea  # noqa: E402
 import full_permissions as fp  # noqa: E402
 import hook_state  # noqa: E402
+import install_tree  # noqa: E402
 import omo_agents_sync  # noqa: E402
 import omo_harness_catalog  # noqa: E402
 import omo_model_policy as mp  # noqa: E402
@@ -105,6 +106,8 @@ def cmd_start(extra_args: list[str], no_update_check: bool = False, auto_update:
             audit = out.get("audit")
             status = audit.get("status") if isinstance(audit, dict) else None
             sys.stderr.write(f"[agy-omo] Upgraded omo-ai to {out.get('upgraded_to')} (status={status}).\n")
+            if ea.find_binary("hc"):
+                install_tree.run_auto_fleet_deploy(os.path.join(SCRIPT_DIR, "deploy_hc_fleet.py"), upgrade_omo=True)
 
     agy_info = harnesses.get("agy") or {}
     agy_bin = agy_info.get("path") if isinstance(agy_info.get("path"), str) else ea.find_binary("agy")
@@ -127,23 +130,23 @@ def cmd_start(extra_args: list[str], no_update_check: bool = False, auto_update:
     return subprocess.call(cmd)
 
 
-def cmd_config(target: str = "status", value: str | None = None, fleet: bool = False) -> int:
+def cmd_config(target: str = "status", value: str | None = None, fleet: bool | None = None) -> int:
     """Inspect or configure `~/.omo/omo.jsonc` Astra delegation policy (`off` | `restrained`)."""
     t = (target or "status").strip().lower()
     if t == "astra" and value and value.strip().lower() in mp.VALID_ASTRA_MODES:
         policy = mp.set_astra_mode(value)
         out: dict[str, object] = {"ok": True, "policy": policy, "routing": ea.routing_table()}  # noqa: OBJECT_OK
-        if fleet:
+        use_fleet = bool(ea.find_binary("hc") and os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() != "1") if fleet is None else fleet
+        if use_fleet:
             import hc_fleet_config
             import hc_fleet_transport
             import hot_reload_lanes
 
-            synced = [
+            out["fleet_config_sync"] = [
                 {"machine": str(m["name"]), "synced": hc_fleet_config.sync_omo_jsonc_remote(str(m["name"]))}
                 for m in hc_fleet_transport.list_machines()
                 if m.get("name") and m.get("state") == "connected"
             ]
-            out["fleet_config_sync"] = synced
             out["hot_reload_lanes"] = hot_reload_lanes.hot_reload_lanes()
         print(json.dumps(out, indent=2, ensure_ascii=False))
         return 0
@@ -188,30 +191,23 @@ def cmd_sync_agents() -> int:
     return 0 if res.get("ok") else 1
 
 
-def cmd_update(fleet: bool = False, pull_repo: bool = False) -> int:
-    """Upgrade `omo-ai` and synchronize local plugins (and optionally fleet/repo)."""
+def cmd_update(fleet: bool | None = None, pull_repo: bool = False) -> int:
+    """Upgrade `omo-ai` and synchronize local plugins (auto-deploying to `hc` fleet by default)."""
     if pull_repo:
         repo_dir = os.path.join(os.path.expanduser("~"), ".agy-omo")
         if os.path.isdir(os.path.join(repo_dir, ".git")):
             subprocess.run(["git", "-C", repo_dir, "pull", "--ff-only"], check=False)
             installer = os.path.join(repo_dir, "install.py")
             if os.path.isfile(installer):
-                subprocess.run([sys.executable, installer, "--with-hc-templates", "--with-statusline", "--install-cli", "--with-full-permissions"], check=True)
+                subprocess.run([sys.executable, installer, "--with-hc-templates", "--with-statusline", "--install-cli", "--with-full-permissions", "--no-fleet"], check=True)
     out: dict[str, object] = {"local": omo_sync.run_upgrade()}  # noqa: OBJECT_OK
-    if fleet:
-        fleet_script = os.path.join(SCRIPT_DIR, "deploy_hc_fleet.py")
-        fres = subprocess.run(
-            [sys.executable, "-X", "utf8", "-I", fleet_script, "--upgrade-omo", "--hot-reload-lanes"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        out["fleet_rc"] = fres.returncode
-        try:
-            out["fleet"] = json.loads(fres.stdout)
-        except json.JSONDecodeError:
-            out["fleet_raw"] = fres.stdout or fres.stderr
+    use_fleet = bool(ea.find_binary("hc")) if fleet is None else fleet
+    if use_fleet:
+        fd = install_tree.run_auto_fleet_deploy(os.path.join(SCRIPT_DIR, "deploy_hc_fleet.py"), upgrade_omo=True)
+        out["fleet_deploy"] = fd
+        if fd.get("ran") and fd.get("returncode") != 0:
+            print(json.dumps(out, indent=2, ensure_ascii=False))
+            return 1
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return 0
 
@@ -244,11 +240,13 @@ def main() -> int:
     p_cfg = sub.add_parser("config", help="Inspect or toggle `~/.omo/omo.jsonc` Astra policy (`astra off|restrained|status`).")
     p_cfg.add_argument("target", nargs="?", default="status", choices=["status", "astra"])
     p_cfg.add_argument("value", nargs="?", default="status", choices=["status", "off", "restrained"])
-    p_cfg.add_argument("--fleet", action="store_true", help="Sync updated `~/.omo/omo.jsonc` across connected hc machines.")
+    p_cfg.add_argument("--fleet", action="store_true", help="Sync updated `~/.omo/omo.jsonc` across connected hc machines (default when hc is installed).")
+    p_cfg.add_argument("--no-fleet", "--local-only", dest="no_fleet", action="store_true", help="Skip automatic hc fleet config sync.")
     sub.add_parser("harness", help="Show full OmO 5.1.99 subsystem classification & native agent parity audit.")
     sub.add_parser("sync-agents", help="Recompile native agy agents from installed omo-ai.")
-    p_upd = sub.add_parser("update", help="Upgrade omo-ai and sync plugins (optionally fleet & repo).")
+    p_upd = sub.add_parser("update", help="Upgrade omo-ai and sync plugins (auto-deploys to hc fleet by default).")
     p_upd.add_argument("--fleet", action="store_true")
+    p_upd.add_argument("--no-fleet", "--local-only", dest="no_fleet", action="store_true")
     p_upd.add_argument("--repo", action="store_true")
 
     args, rest = parser.parse_known_args(argv)
@@ -278,13 +276,13 @@ def main() -> int:
     if args.cmd == "route":
         return cmd_route(category=args.category)
     if args.cmd == "config":
-        return cmd_config(target=args.target, value=args.value, fleet=args.fleet)
+        return cmd_config(target=args.target, value=args.value, fleet=(False if args.no_fleet else (True if args.fleet else None)))
     if args.cmd == "harness":
         return cmd_harness()
     if args.cmd == "sync-agents":
         return cmd_sync_agents()
     if args.cmd == "update":
-        return cmd_update(fleet=args.fleet, pull_repo=args.repo)
+        return cmd_update(fleet=(False if args.no_fleet else (True if args.fleet else None)), pull_repo=args.repo)
     return 1
 
 

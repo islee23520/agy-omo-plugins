@@ -182,17 +182,18 @@ def _write_json_atomic(path: str, obj: Dict[str, object]) -> None:  # noqa: OBJE
 def _write_cache(checked_at: int, latest: Dict[str, Optional[str]]) -> None:
     _write_json_atomic(CACHE_PATH, {"checked_at": checked_at, "latest": latest})
     omo_ver = latest.get("omo-ai")
-    if omo_ver and os.path.isfile(omo_sync.CACHE_PATH):
-        try:
-            with open(omo_sync.CACHE_PATH, encoding="utf-8") as f:
-                sync_obj = json.load(f)
-            if isinstance(sync_obj, dict):
-                sync_obj["latest_version"] = omo_ver
-                inst = sync_obj.get("installed_version")
-                sync_obj["update_available"] = is_update_available(inst if isinstance(inst, str) else None, omo_ver)
-                _write_json_atomic(omo_sync.CACHE_PATH, sync_obj)
-        except (OSError, json.JSONDecodeError):
-            return
+    if not (omo_ver and os.path.isfile(omo_sync.CACHE_PATH)):
+        return
+    try:
+        with open(omo_sync.CACHE_PATH, encoding="utf-8") as f:
+            sync_obj = json.load(f)
+        if isinstance(sync_obj, dict):
+            sync_obj["latest_version"] = omo_ver
+            inst = sync_obj.get("installed_version")
+            sync_obj["update_available"] = is_update_available(inst if isinstance(inst, str) else None, omo_ver)
+            _write_json_atomic(omo_sync.CACHE_PATH, sync_obj)
+    except (OSError, json.JSONDecodeError):
+        return
 
 
 def check_all(force_refresh: bool = False, offline: bool = False, timeout: float = 2.0) -> ToolUpdatesReport:
@@ -202,14 +203,11 @@ def check_all(force_refresh: bool = False, offline: bool = False, timeout: float
     raw_ttl = os.environ.get("OMO_UPDATE_CHECK_TTL", "").strip()
     ttl = int(raw_ttl) if raw_ttl.isdigit() else DEFAULT_TTL_SECONDS
     cache_fresh = bool(cached_ts and (now - cached_ts) < ttl and all(cached_latest.get(k) for k in TRACKED_TOOLS))
-    from_cache, checked_at = True, (cached_ts or now)
-    latest: Dict[str, Optional[str]] = dict(cached_latest)
+    from_cache, checked_at, latest = True, (cached_ts or now), dict(cached_latest)
 
     if not (offline or os.environ.get("OMO_SKIP_UPDATE_CHECK", "").strip() == "1") and (force_refresh or not cache_fresh):
         fetched = fetch_latest_versions(timeout=timeout)
-        for k in TRACKED_TOOLS:
-            if fetched.get(k):
-                latest[k] = fetched[k]
+        latest.update({k: v for k, v in fetched.items() if v})
         from_cache, checked_at = False, now
         try:
             _write_cache(checked_at, latest)
@@ -218,15 +216,11 @@ def check_all(force_refresh: bool = False, offline: bool = False, timeout: float
 
     local = detect_local_tools()
     tools: Dict[str, ToolUpdateEntry] = {}
-    outdated: List[str] = []
     for name in TRACKED_TOOLS:
         inst, method, path = local[name]
         lat = latest.get(name)
-        upd = bool(inst and is_update_available(inst, lat))
-        tools[name] = {"installed": inst, "latest": lat, "update_available": upd, "method": method, "path": path}
-        if upd:
-            outdated.append(name)
-    return {"checked_at": checked_at, "from_cache": from_cache, "tools": tools, "outdated": outdated}
+        tools[name] = {"installed": inst, "latest": lat, "update_available": bool(inst and is_update_available(inst, lat)), "method": method, "path": path}
+    return {"checked_at": checked_at, "from_cache": from_cache, "tools": tools, "outdated": [k for k in TRACKED_TOOLS if tools[k]["update_available"]]}
 
 
 def format_session_start_message(report: ToolUpdatesReport, script_cmd_fn: Callable[[str, str], str]) -> Tuple[str, bool]:
@@ -252,12 +246,26 @@ def format_session_start_message(report: ToolUpdatesReport, script_cmd_fn: Calla
             + "\n".join(outdated_lines)
             + "\nACTION REQUIRED (interactive sessions — skip only if running headless `-p` without user interaction): "
             "On this first turn, call `ask_question` to ask whether to update now:\n"
-            f"1. `(Recommended) 지금 이 머신에서 업데이트 ({', '.join(outdated)})` -> run `{script_cmd_fn('tool_updates.py', f'--upgrade {names_arg}')}`\n"
-            f"2. `이 머신 + 연결된 hc 전체 머신 동시 업데이트` -> run `{script_cmd_fn('tool_updates.py', f'--upgrade {names_arg} --fleet')}`\n"
+            f"1. `(Recommended) 이 머신 + 연결된 hc 전체 머신 자동 업데이트 ({', '.join(outdated)})` -> run `{script_cmd_fn('tool_updates.py', f'--upgrade {names_arg} --fleet')}`\n"
+            f"2. `지금 이 머신만 업데이트 ({', '.join(outdated)})` -> run `{script_cmd_fn('tool_updates.py', f'--upgrade {names_arg} --local-only')}`\n"
             "3. `이번 세션은 건너뛰기` -> proceed without updating.\n"
             "If approved, run the selected command via `run_command` and report before/after versions."
         )
     return "\n".join(lines), ("omo-ai" in outdated)
+
+
+def _run_upgrade_cli(args: argparse.Namespace) -> int:
+    import tool_updates_fleet
+
+    wanted = [t for t in args.upgrade if t in TRACKED_TOOLS] if args.upgrade else list(check_all(force_refresh=True, offline=args.offline)["outdated"] or TRACKED_TOOLS)
+    use_fleet = bool(args.fleet or (not args.local_only and harness_probe.find_binary("hc") and os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() != "1"))
+    if use_fleet:
+        fleet_res, rc = tool_updates_fleet.run_fleet_upgrade_orchestrated(wanted, only=args.only)
+        print(json.dumps(fleet_res, indent=2, ensure_ascii=False))
+        return rc
+    local_res = {t: tool_updates_fleet.upgrade_local_tool(t) for t in wanted}
+    print(json.dumps({"local": local_res}, indent=2, ensure_ascii=False))
+    return 1 if any(v.get("status") == "error" for v in local_res.values()) else 0
 
 
 def main() -> int:
@@ -267,22 +275,12 @@ def main() -> int:
     parser.add_argument("--refresh", action="store_true", help="Ignore cache TTL and query registries live.")
     parser.add_argument("--offline", action="store_true", help="Skip network checks and use cache/local only.")
     parser.add_argument("--upgrade", nargs="*", metavar="TOOL", help="Upgrade specified tools (or all outdated if omitted).")
-    parser.add_argument("--fleet", action="store_true", help="Also upgrade all connected hc machines.")
-    parser.add_argument("--only", nargs="+", help="Restrict --fleet upgrade to specific hc machine names.")
+    parser.add_argument("--fleet", action="store_true", help="Also upgrade all connected hc machines (default when hc is installed).")
+    parser.add_argument("--local-only", "--no-fleet", dest="local_only", action="store_true", help="Upgrade only the local host and skip connected hc machines.")
+    parser.add_argument("--only", nargs="+", help="Restrict fleet upgrade to specific hc machine names.")
     args = parser.parse_args()
     if args.upgrade is not None:
-        import tool_updates_fleet
-
-        wanted = [t for t in args.upgrade if t in TRACKED_TOOLS] if args.upgrade else []
-        if not wanted:
-            wanted = list(check_all(force_refresh=True, offline=args.offline)["outdated"] or TRACKED_TOOLS)
-        if args.fleet:
-            fleet_res = tool_updates_fleet.upgrade_fleet(wanted, include_local=True, only=args.only)
-            print(json.dumps(fleet_res, indent=2, ensure_ascii=False))
-            return 1 if fleet_res.get("errors") else 0
-        local_res = {t: tool_updates_fleet.upgrade_local_tool(t) for t in wanted}
-        print(json.dumps({"local": local_res}, indent=2, ensure_ascii=False))
-        return 1 if any(v.get("status") == "error" for v in local_res.values()) else 0
+        return _run_upgrade_cli(args)
     print(json.dumps(check_all(force_refresh=args.refresh, offline=args.offline), indent=2, ensure_ascii=False))
     return 0
 

@@ -24,6 +24,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import hook_state  # noqa: E402
+import install_tree  # noqa: E402
 from engine_installer import InstallResult  # noqa: E402
 from omo_agents_sync import SyncReport  # noqa: E402
 from omo_sync_audit import (  # noqa: E402, F401
@@ -258,10 +259,13 @@ def main() -> int:
     group.add_argument("--upgrade", action="store_true", help="Upgrade global omo-ai via bun if needed, then sync.")
     parser.add_argument("--offline", action="store_true", help="Skip npm registry check in --check mode.")
     parser.add_argument("--force", action="store_true", help="Force `bun add -g omo-ai@latest` in --upgrade mode.")
+    parser.add_argument("--no-fleet", "--local-only", dest="no_fleet", action="store_true", help="Skip automatic `hc` fleet deployment after --upgrade.")
     args = parser.parse_args()
     try:
         if args.upgrade:
             out = run_upgrade(force=args.force)
+            if not args.no_fleet and shutil.which("hc") and os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() != "1":
+                out["fleet_deploy"] = install_tree.run_auto_fleet_deploy(os.path.join(SCRIPT_DIR, "deploy_hc_fleet.py"), upgrade_omo=True)
         elif args.sync:
             out = run_sync(latest_version=None if args.offline else fetch_latest_npm_version(timeout=5))
         else:

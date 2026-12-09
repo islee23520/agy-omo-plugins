@@ -13,6 +13,8 @@ from harness_probe import CODEX_TIER_CANDIDATES
 
 HOME: Final[str] = os.path.expanduser("~")
 PLUGIN_ROOT: Final[str] = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_REMOTE_OS_CACHE: dict[str, str] = {}
+_REMOTE_HOME_CACHE: dict[str, str] = {}
 
 
 class FleetDeployError(Exception):
@@ -34,18 +36,46 @@ def list_machines() -> list[dict[str, object]]:  # noqa: OBJECT_OK
     return list(machines) if isinstance(machines, list) else []
 
 
+def detect_remote_home(machine: str, os_kind: str) -> str:
+    """Resolve and cache the user profile directory on Windows `hc` targets (avoiding System32 CWD)."""
+    if os_kind != "windows":
+        return ""
+    cached = _REMOTE_HOME_CACHE.get(machine)
+    if cached:
+        return cached
+    res = run_hc(["exec", "--on", machine, "cmd /c echo %USERPROFILE%"], timeout=15)
+    home = res.stdout.decode("utf-8", errors="replace").strip() if res.returncode == 0 else ""
+    if not home or home.upper() == "%USERPROFILE%":
+        err = res.stderr.decode("utf-8", errors="replace").strip()
+        raise FleetDeployError(f"Could not resolve %USERPROFILE% on {machine}: {err or home}")
+    _REMOTE_HOME_CACHE[machine] = home
+    return home
+
+
+def _resolve_remote_path(machine: str, rel_path: str) -> str:
+    if rel_path.startswith("/") or re.match(r"^[A-Za-z]:[/\\]", rel_path):
+        return rel_path
+    os_kind = _REMOTE_OS_CACHE.get(machine) or detect_os(machine)
+    if os_kind == "windows":
+        home = detect_remote_home(machine, "windows").rstrip("/\\")
+        return f"{home}\\{rel_path.replace('/', '\\').lstrip('\\')}"
+    return rel_path
+
+
 def remote_read(machine: str, rel_path: str) -> bytes | None:
-    """Read a file from a remote `hc` machine relative to its home directory."""
-    res = run_hc(["file", "read", "--on", machine, rel_path], timeout=20)
+    """Read a file from a remote `hc` machine relative to its home/profile directory."""
+    target = _resolve_remote_path(machine, rel_path)
+    res = run_hc(["file", "read", "--on", machine, target], timeout=20)
     return res.stdout if res.returncode == 0 else None
 
 
 def remote_write(machine: str, rel_path: str, data_bytes: bytes) -> None:
-    """Write bytes to a file on a remote `hc` machine."""
-    res = run_hc(["file", "write", "--on", machine, rel_path], input_bytes=data_bytes, timeout=20)
+    """Write bytes to a file on a remote `hc` machine relative to its home/profile directory."""
+    target = _resolve_remote_path(machine, rel_path)
+    res = run_hc(["file", "write", "--on", machine, target], input_bytes=data_bytes, timeout=20)
     if res.returncode != 0:
         err = res.stderr.decode("utf-8", errors="replace").strip()
-        raise FleetDeployError(f"hc file write failed for {machine}:{rel_path}: {err}")
+        raise FleetDeployError(f"hc file write failed for {machine}:{target}: {err}")
 
 
 def merge_json_remote(
@@ -70,14 +100,19 @@ def merge_json_remote(
 
 
 def detect_os(machine: str) -> str:
-    """Detect remote host OS family (`unix` or `windows`)."""
+    """Detect and cache remote host OS family (`unix` or `windows`)."""
+    cached = _REMOTE_OS_CACHE.get(machine)
+    if cached:
+        return cached
     res = run_hc(["exec", "--on", machine, "uname -s"], timeout=15)
     if res.returncode == 0:
         out = res.stdout.decode("utf-8", errors="replace").strip().lower()
         if "darwin" in out or "linux" in out:
+            _REMOTE_OS_CACHE[machine] = "unix"
             return "unix"
     res_win = run_hc(["exec", "--on", machine, "cmd /c echo %OS%"], timeout=15)
     if res_win.returncode == 0 and "windows_nt" in res_win.stdout.decode("utf-8", errors="replace").lower():
+        _REMOTE_OS_CACHE[machine] = "windows"
         return "windows"
     raise FleetDeployError(f"Could not detect OS on {machine}: {res.stderr.decode('utf-8', errors='replace').strip()}")
 

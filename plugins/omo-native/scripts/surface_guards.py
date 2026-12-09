@@ -2,6 +2,7 @@
 """Pure-core PreToolUse and PostToolUse lifecycle guardrails for Antigravity 2.0."""
 from __future__ import annotations
 
+import json
 import os
 import platform
 import re
@@ -12,6 +13,7 @@ import claim_receipt
 import hook_state
 import omo_config
 import omo_memory_bridge as mem_bridge
+import omo_resume_render
 import transcript_scan
 from shell_safety import GuardDecision, check_destructive_command, has_git_commit_co_authored_by, is_raw_gh_cli_command  # noqa: F401
 
@@ -59,6 +61,8 @@ def payload_to_tool_input(payload: PayloadMap) -> HookToolInput:
     tool_name = str(tc.get("name") or "") if isinstance(tc, dict) else ""
     raw_args = tc.get("args") if isinstance(tc, dict) and isinstance(tc.get("args"), dict) else {}
     flat_args: ToolArgsMap = dict(raw_args)
+    if isinstance(raw_args.get("steps"), list):
+        flat_args["steps_json"] = json.dumps(raw_args["steps"], ensure_ascii=False)
     if isinstance(raw_args.get("paths"), list) and raw_args["paths"]:
         flat_args["paths_list"] = "\n".join(str(p) for p in raw_args["paths"] if str(p).strip())
     if tool_name == "call_mcp_tool" and isinstance(raw_args.get("Arguments"), dict):
@@ -105,23 +109,17 @@ def _is_code_relevant_path(target: str, artifact_dir: str) -> bool:
     return not _is_exempt_write_path(target, artifact_dir) and not target.lower().endswith(CODE_IRRELEVANT_EXTS)
 
 
-def _transcript_has_prior_read(transcript_path: str, target: str, cwd: str) -> bool:
-    return transcript_scan.transcript_has_prior_read(transcript_path, target, cwd, resolve_tool_path)
-
-
 def check_write_existing_file(inp: HookToolInput) -> Optional[GuardDecision]:
     """Deny `write_file` overwriting an existing non-empty workspace file without prior `read_file`."""
     if (inp.args.get("Append") or "").strip().lower() == "true":
         return None
     raw_path = inp.args.get("Path") or inp.args.get("AbsolutePath") or inp.args.get("TargetFile") or inp.args.get("path") or ""
     target = resolve_tool_path(raw_path, inp.cwd)
-    if not target or not os.path.isfile(target) or os.path.getsize(target) == 0:
-        return None
-    if _is_exempt_write_path(target, inp.artifact_dir):
+    if not target or not os.path.isfile(target) or os.path.getsize(target) == 0 or _is_exempt_write_path(target, inp.artifact_dir):
         return None
     if hook_state.has_read_flag(inp.conv_id, target):
         return None
-    if _transcript_has_prior_read(inp.transcript_path, target, inp.cwd):
+    if transcript_scan.transcript_has_prior_read(inp.transcript_path, target, inp.cwd, resolve_tool_path):
         hook_state.mark_read_flag(inp.conv_id, target)
         return None
     return {"decision": "deny", "reason": f"WriteExistingFileGuard: '{os.path.basename(target)}' already exists and has not been read in this session. Call `read_file` first or use `edit_file`."}
@@ -170,26 +168,16 @@ def _is_mutating_agent_tool(inp: HookToolInput) -> bool:
         return (inp.args.get("TypeName") or inp.args.get("category") or "").strip().lower() not in READ_ONLY_SUBAGENTS
     if tool in ("mcp_omo-native_agents_run", "mcp_omo-native_agents_hc_launch", "mcp_omo-native_agents_hc_wait", "mcp_omo-native_agents_hc_send"):
         prefix = ""
-    elif tool == "call_mcp_tool":
-        if (inp.args.get("ServerName") or "").strip() != "omo-native_agents" or (inp.args.get("ToolName") or "").strip() not in MUTATING_AGENT_MCP_TOOLS:
-            return False
+    elif tool == "call_mcp_tool" and (inp.args.get("ServerName") or "").strip() == "omo-native_agents" and (inp.args.get("ToolName") or "").strip() in MUTATING_AGENT_MCP_TOOLS:
         prefix = "mcp_"
     else:
         return False
-    role = (inp.args.get(f"{prefix}role") or "").strip().lower()
-    cat = (inp.args.get(f"{prefix}category") or "").strip().lower()
-    tmpl = (inp.args.get(f"{prefix}template") or "").strip().lower()
+    role, cat, tmpl = ((inp.args.get(f"{prefix}{k}") or "").strip().lower() for k in ("role", "category", "template"))
     return role not in READ_ONLY_ROLES and cat not in READ_ONLY_SUBAGENTS and tmpl not in READ_ONLY_HC_TEMPLATES
 
 
-def _is_async_agent_launch(inp: HookToolInput) -> bool:
-    if inp.tool_name in ASYNC_LAUNCH_TOOLS:
-        return True
-    return inp.tool_name == "call_mcp_tool" and (inp.args.get("ToolName") or "").strip() == "hc_launch"
-
-
 def _maybe_queue_gh_reminder(conv_id: str, cmd: str) -> None:
-    if not is_raw_gh_cli_command(cmd) or omo_config.is_hook_disabled("github-cli-reminder"):
+    if not is_raw_gh_cli_command(cmd) or omo_config.is_hook_disabled("github-cli-reminder") or not omo_config.is_github_cli_reminder_enabled():
         return
     prev = hook_state.read_turn_state(conv_id, "gh_reminded") or {}
     if prev.get("reminded"):
@@ -235,8 +223,19 @@ def process_post_tool(inp: HookToolInput) -> None:
                 hook_state.mark_read_flag(inp.conv_id, target)
         return
     if tool == "update_steps":
-        if not inp.error and "done" in (inp.args.get("steps") or "").lower() and not omo_config.is_hook_disabled("todo-fanout-reminder"):
-            hook_state.queue_advisory(inp.conv_id, "todo_fanout", "[omo-native todo-fanout-reminder] Verify observed tool output on every completed step before final report.")
+        if not inp.error:
+            omo_resume_render.persist_active_todos(inp.conv_id, inp.args.get("steps_json") or "", inp.args.get("steps") or "")
+            if not omo_config.is_hook_disabled("todo-fanout-reminder"):
+                armed = (hook_state.read_turn_state(inp.conv_id, "ultrawork_armed") or {}).get("armed")
+                sent = (hook_state.read_turn_state(inp.conv_id, "todo_fanout_sent") or {}).get("sent")
+                if armed and not sent:
+                    hook_state.write_turn_state(inp.conv_id, "todo_fanout_sent", {"sent": True})
+                    hook_state.queue_advisory(inp.conv_id, "todo_fanout", "[omo-native todo-fanout-reminder] Ultrawork mode is active: (1) SIZE each step, (2) COMPUTE fan-out for disjoint parallel slices, (3) TELL the user your delegation decision, (4) KEEP `update_steps` fresh.")
+                elif "done" in (inp.args.get("steps") or "").lower():
+                    hook_state.queue_advisory(inp.conv_id, "todo_fanout", "[omo-native todo-fanout-reminder] Verify observed tool output on every completed step before final report.")
+        return
+    if tool == "mcp_omo-native_lsp_diagnostics" or (tool == "call_mcp_tool" and (inp.args.get("ServerName") or "").strip() == "omo-native_lsp" and (inp.args.get("ToolName") or "").strip() == "diagnostics"):
+        hook_state.record_receipt(inp.conv_id, "check", {"command": "lsp_diagnostics", "categories": ["lsp", "typecheck"], "errored": bool(inp.error), "stepIdx": inp.step_idx})
         return
     if tool in ("run_command", "shell_exec"):
         cmd = inp.args.get("CommandLine") or inp.args.get("command") or ""
@@ -252,12 +251,9 @@ def process_post_tool(inp: HookToolInput) -> None:
     if _is_mutating_agent_tool(inp):
         if inp.error or omo_config.is_hook_disabled("subagent-guard"):
             return
-        msg = (
-            "[omo-native subagent-guard] Subagent launched; once it completes, inspect modified files and run relevant checks on disk before claiming completion."
-            if _is_async_agent_launch(inp)
-            else "[omo-native subagent-guard] Subagent finished; inspect modified files and run relevant checks on disk before claiming completion."
-        )
-        hook_state.queue_advisory(inp.conv_id, "subagent_verify", msg)
+        is_async = tool in ASYNC_LAUNCH_TOOLS or (tool == "call_mcp_tool" and (inp.args.get("ToolName") or "").strip() == "hc_launch")
+        verb = "launched; once it completes," if is_async else "finished;"
+        hook_state.queue_advisory(inp.conv_id, "subagent_verify", f"[omo-native subagent-guard] Subagent {verb} inspect modified files and run relevant checks on disk before claiming completion.")
         return
     mcp_target = _extract_mcp_mutating_edit_target(inp)
     if mcp_target is not None:

@@ -2,9 +2,12 @@
 """Shared local plugin tree copy and stale/orphan file pruning helper."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
-from typing import Final, Set, Tuple
+import subprocess
+import sys
+from typing import Dict, Final, List, Optional, Set, Tuple
 
 STALE_AGENT_FILES: Final[Tuple[str, ...]] = ("omo-orchestrator.md", "omo.md")
 
@@ -80,3 +83,35 @@ def copy_plugin_tree(src_dir: str, dst_dir: str, is_win: bool = False, pname: st
                 shutil.copy2(src_file, dst_file)
     if pname:
         prune_orphans(src_dir, dst_dir, pname)
+
+
+def run_auto_fleet_deploy(
+    deploy_script: str, upgrade_omo: bool = False, sync_omo_config: bool = False, only: Optional[List[str]] = None
+) -> Dict[str, object]:  # noqa: OBJECT_OK
+    """Run `deploy_hc_fleet.py` automatically when `hc` is installed and not already inside fleet deploy."""
+    if os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() == "1":
+        return {"skipped": "already_in_fleet_deploy"}
+    if not shutil.which("hc") or not os.path.isfile(deploy_script):
+        return {"skipped": "hc_or_deploy_script_missing"}
+    cmd = [sys.executable, "-X", "utf8", "-I", deploy_script, "--hot-reload-lanes"]
+    if upgrade_omo:
+        cmd.append("--upgrade-omo")
+    if sync_omo_config:
+        cmd.append("--sync-omo-config")
+    if only:
+        cmd.extend(["--only", *only])
+    env = dict(os.environ, OMO_IN_FLEET_DEPLOY="1")
+    res = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=360)
+    out = res.stdout.strip()
+    parsed = None
+    if out.startswith("{"):
+        try:
+            parsed = json.loads(out)
+        except ValueError:
+            parsed = None
+    return {
+        "ran": True,
+        "returncode": res.returncode,
+        "result": parsed if isinstance(parsed, dict) else out[-400:],
+        "stderr": res.stderr.strip()[-300:] if res.stderr else "",
+    }

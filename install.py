@@ -200,6 +200,7 @@ def main() -> int:
     parser.add_argument("--with-full-permissions", action="store_true", help="Register full-permission env vars, shell profiles, and CLI configs.")
     parser.add_argument("--no-full-permissions", action="store_true", help="Skip full-permission registration even when requested.")
     parser.add_argument("--no-default-agent", action="store_true", help="Skip configuring shell profiles and default Orchestrator (Neon) model.")
+    parser.add_argument("--no-fleet", "--local-only", dest="no_fleet", action="store_true", help="Skip automatic `hc` fleet deployment after local install.")
     args = parser.parse_args()
 
     prereqs = check_prereqs()
@@ -252,10 +253,14 @@ def main() -> int:
         text=True,
         encoding="utf-8",
         errors="replace",
+        env=dict(os.environ, OMO_IN_FLEET_DEPLOY="1"),
     )
     if sync_res.returncode != 0:
         sys.stderr.write(sync_res.stderr or sync_res.stdout)
         return sync_res.returncode
+
+    if not args.no_fleet and prereqs["hc"] and os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() != "1":
+        extras["fleet_deploy"] = install_tree.run_auto_fleet_deploy(os.path.join(PLUGINS_DIR, "omo-native", "scripts", "deploy_hc_fleet.py"), upgrade_omo=args.upgrade_omo)
 
     doctor_script = os.path.join(PLUGINS_DIR, "omo-native", "scripts", "doctor.py")
     doc_res = subprocess.run(

@@ -28,7 +28,7 @@ import omo_state_resume as resume  # noqa: E402
 def _script_cmd(script_name: str, args: str = "") -> str:
     suffix = f" {args}" if args else ""
     if IS_WIN:
-        return f'python -I "%USERPROFILE%\\.gemini\\config\\plugins\\omo-native\\scripts\\{script_name}"{suffix}'
+        return f'python -X utf8 -I "%USERPROFILE%\\.gemini\\config\\plugins\\omo-native\\scripts\\{script_name}"{suffix}'
     return f"python3 -I ~/.gemini/config/plugins/omo-native/scripts/{script_name}{suffix}"
 
 
@@ -150,7 +150,6 @@ def _run_omo_startup_check(skip_omo_upgrade_prompt: bool = False) -> str:
     installed_ver = audit.get("installed_version")
     upgrade_cmd = _script_cmd("omo_sync.py", "--upgrade")
     sync_cmd = _script_cmd("omo_sync.py", "--sync")
-    fleet_cmd = _script_cmd("deploy_hc_fleet.py", "--upgrade-omo --hot-reload-lanes")
     check_cmd = _script_cmd("omo_sync.py", "--check")
 
     if not installed_ver:
@@ -194,8 +193,8 @@ def _run_omo_startup_check(skip_omo_upgrade_prompt: bool = False) -> str:
             f"[omo-native omo-update-prompt] Startup check detected: {summary}.\n"
             "ACTION REQUIRED (interactive sessions — skip only if running headless `-p` without user interaction): "
             "Before or alongside starting the user's request on this first turn, call `ask_question` to ask whether to auto-update OmO now with these options:\n"
-            f"1. `(Recommended) 지금 이 머신 OmO 자동 업데이트` -> run `{upgrade_cmd}`\n"
-            f"2. `이 머신 + 연결된 hc 전체 머신 동시 업데이트` -> run `{upgrade_cmd}` then `{fleet_cmd}`\n"
+            f"1. `(Recommended) 이 머신 + 연결된 hc 전체 머신 OmO 자동 업데이트 및 플릿 배포` -> run `{upgrade_cmd}`\n"
+            f"2. `지금 이 머신만 OmO 업데이트 (hc 플릿 제외)` -> run `{upgrade_cmd} --no-fleet`\n"
             "3. `이번 세션은 건너뛰기` -> proceed without updating.\n"
             "If the user approves, run the selected command via `run_command` and report the resulting version."
         )
