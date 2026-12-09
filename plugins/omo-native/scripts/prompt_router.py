@@ -84,6 +84,7 @@ def route_prompt(last_input: str, conv_id: str) -> Optional[str]:
                 f'Register durable Goal via `{loop_cmd} create-goals --session "{conv_id}" --brief "<task>" --when-to-stop "<observable condition>"`.'
             )
     if ULW_LOOP_RE.search(cleaned):
+        hook_state.write_turn_state(conv_id, "ultrawork_armed", {"armed": True})
         matched.append(
             f'- `agy-goal-loop`: Attach to native `/goal`{_builtin_refs("agy-goal-loop")} and layer durable `.omo/ulw-loop/` checkpoints via `{loop_cmd} ... --session "{conv_id}"`.'
         )
@@ -169,30 +170,44 @@ def extract_active_keywords(last_input: str) -> List[str]:
     return found[:3]
 
 
-def _has_running_goal_loop(conv_id: str, roots: List[str]) -> bool:
+def _goal_loop_state(conv_id: str, roots: List[str]) -> str:
     safe = omo_state_resume.safe_name(conv_id)
+    saw_goal = False
     for root in roots:
         for cand in (safe, conv_id):
             gp = os.path.join(root, ".omo", "ulw-loop", cand, "goals.json")
             if not os.path.isfile(gp):
                 continue
+            saw_goal = True
             try:
                 with open(gp, encoding="utf-8", errors="ignore") as f:
                     data = json.load(f)
                 if isinstance(data, dict) and str(data.get("driverStatus") or "").strip().lower() in ("active", "running"):
                     agg = data.get("aggregateCompletion")
-                    if isinstance(agg, dict) and str(agg.get("status") or "").strip().lower() == "complete":
-                        continue
-                    return True
+                    if not (isinstance(agg, dict) and str(agg.get("status") or "").strip().lower() == "complete"):
+                        return "running"
             except (OSError, json.JSONDecodeError):
                 continue
-    return False
+    return "stopped" if saw_goal else "none"
+
+
+def _has_running_goal_loop(conv_id: str, roots: List[str]) -> bool:
+    return _goal_loop_state(conv_id, roots) == "running"
 
 
 def sync_active_keywords(conv_id: str, cwd: str, last_input: str, roots: List[str]) -> Optional[str]:
-    """Persist active OmO keywords for statusline rainbow display and return inline banner if newly armed."""
+    """Persist active OmO keywords for statusline mode display and return inline banner if newly armed."""
     kws = extract_active_keywords(last_input)
-    eff = kws if kws else (["ULTRAWORK"] if _has_running_goal_loop(conv_id, roots) else [])
+    loop_state = _goal_loop_state(conv_id, roots)
+    explicit_ulw = any(k in ("ULW", "ULTRAWORK", "ULW-LOOP") for k in kws)
+    if loop_state == "stopped" and not explicit_ulw:
+        hook_state.write_turn_state(conv_id, "ultrawork_armed", {"armed": False})
+    armed = bool((hook_state.read_turn_state(conv_id, "ultrawork_armed") or {}).get("armed"))
+    ulw_on = loop_state == "running" or armed
+    if kws:
+        eff = list(kws) + (["ULTRAWORK"] if (ulw_on and not explicit_ulw) else [])
+    else:
+        eff = ["ULTRAWORK"] if ulw_on else []
     payload = {"keywords": ",".join(eff), "ts": time.time(), "convId": conv_id, "cwd": cwd}
     try:
         hook_state.write_turn_state(conv_id, "active_keyword", payload)

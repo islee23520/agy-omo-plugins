@@ -155,3 +155,59 @@ def test_statusline_slash_routes_stay_orthogonal_to_native() -> None:
     assert routed_qb is not None and "ask_question" in routed_qb
     assert prompt_router.route_prompt("/statusline", "conv-sl") is None
     assert prompt_router.extract_routed_slash_commands("/statusline") == []
+
+
+def test_omo_original_mode_badges_and_ultrawork_armed_persistence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hook_state  # noqa: PLC0415
+
+    surf = tmp_path / "surface"
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setattr(hook_state, "SURFACE_BASE", str(surf))
+    monkeypatch.setattr(prompt_router.hook_state, "SURFACE_BASE", str(surf))
+
+    repo = tmp_path / "repo-modes"
+    (repo / ".git").mkdir(parents=True)
+    cid = "conv-armed"
+
+    # Turn 1 arms ultrawork -> Turn 2 plain follow-up keeps ultrawork armed -> Turn 3 adds dag badge
+    prompt_router.route_prompt("ulw 작업해줘", cid)
+    prompt_router.sync_active_keywords(cid, str(repo), "ulw 작업해줘", [str(repo)])
+    prompt_router.sync_active_keywords(cid, str(repo), "응 계속 진행해", [str(repo)])
+    r_armed = statusline.render({"terminal_width": 120, "conversation_id": cid, "cwd": str(repo)})
+    assert "⚡ ultraworking" in r_armed
+
+    prompt_router.sync_active_keywords(cid, str(repo), "mass-ulw 로 돌려", [str(repo)])
+    r_dag = statusline.render({"terminal_width": 120, "conversation_id": cid, "cwd": str(repo)})
+    assert "⚡ ultraworking" in r_dag and "◌ dag" in r_dag
+
+    # Active ulw-loop goal + empty DAG run fallback + paused subagent + slash mode badges
+    (repo / ".omo" / "ulw-loop" / "conv-goal").mkdir(parents=True)
+    (repo / ".omo" / "ulw-loop" / "conv-goal" / "goals.json").write_text(
+        json.dumps({"driverStatus": "active", "goals": [{"id": "G001", "status": "in_progress", "title": "Complete parity"}]}),
+        encoding="utf-8",
+    )
+    (repo / ".omo" / "dags" / "runs").mkdir(parents=True)
+    (repo / ".omo" / "dags" / "runs" / "empty.json").write_text(json.dumps({"name": "empty", "status": "running", "nodes": {}}), encoding="utf-8")
+    r_goal = statusline.render({
+        "terminal_width": 120,
+        "conversation_id": "conv-goal",
+        "cwd": str(repo),
+        "subagents": [{"name": "worker-1", "role": "Paused task", "status": "paused"}],
+    })
+    assert "⚡ ultraworking" in r_goal and "goal G001 0/1" in r_goal and "▸ goal G001:" in r_goal
+    assert "◌ tracking 1 dag run" in r_goal and "‖ worker-1" in r_goal
+
+    for prompt, expected in (
+        ("/goal", "◎ goal"),
+        ("/teamwork", "◉ team"),
+        ("/boost", "✦ boost"),
+        ("ulw-research", "◎ researching"),
+    ):
+        cid_m = f"conv-{expected}"
+        prompt_router.sync_active_keywords(cid_m, str(repo), prompt, [str(repo)])
+        assert expected in statusline.render({"terminal_width": 120, "conversation_id": cid_m, "cwd": str(repo)})

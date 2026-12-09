@@ -240,8 +240,7 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
         sub_usd = _as_num(cost.get("subagent_usd"))
         cost_part = f"${fmt_usd(total_usd)}" + (f" {DIM}(sub ${fmt_usd(sub_usd)}){RESET}" if (sub_usd is not None and sub_usd > 0) else "")
 
-    kws = _load_active_keywords(data, max_items=1 if avail < 75 else 2)
-    kw_part: Optional[str] = rainbow_text("✦ " + "·".join(kws)) if kws else None
+    kws = _load_active_keywords(data, max_items=3)
 
     qmode = str(prefs.get("quota_mode") or "bars")
     bw = statusline_prefs.bar_width_for(qmode, avail)
@@ -250,16 +249,15 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
     agent_chips = statusline_agents.render_agent_chips(bar_width=bw) if prefs.get("show_agents", True) else []
 
     if qmode == "detail":
-        top_items = [p for p in (kw_part, ctx_part, tok_part, cost_part) if p is not None]
+        top_items = [p for p in (ctx_part, tok_part, cost_part) if p is not None]
         head_lines = statusline_prefs.pack_sections([(top_items, statusline_prefs.PIPE_SEP)], avail) if top_items else []
         if quota_chips or agent_chips:
             head_lines.extend(statusline_prefs.pack_sections([([f"{CYAN}quota{RESET}"], statusline_prefs.PIPE_SEP), (quota_chips, statusline_prefs.DOT_SEP), (agent_chips, statusline_prefs.DOT_SEP), ([f"{DIM}/sl{RESET}"], statusline_prefs.PIPE_SEP)], avail))
     else:
-        meta = [p for p in (kw_part, ctx_part, tok_part) if p is not None]
+        meta = [p for p in (ctx_part, tok_part) if p is not None]
         head_lines = statusline_prefs.pack_sections([(meta, statusline_prefs.PIPE_SEP), (quota_chips, statusline_prefs.DOT_SEP), (agent_chips, statusline_prefs.DOT_SEP), ([cost_part] if cost_part else [], statusline_prefs.PIPE_SEP)], avail)
 
-    has_ulw_kw = any(k in ("ULW", "ULTRAWORK", "ULW-LOOP") for k in kws)
-    extra = statusline_omo.render_omo_lines(data, eff_width, has_ulw_kw=has_ulw_kw, show_mem=bool(prefs.get("show_mem", True))) if prefs.get("show_omo", True) else []
+    extra = statusline_omo.render_omo_lines(data, eff_width, active_kws=kws, show_mem=bool(prefs.get("show_mem", True))) if prefs.get("show_omo", True) else []
     all_lines = [*head_lines, *extra]
     return "\n".join([statusline_prefs.strip_ansi(ln) for ln in all_lines] if statusline_prefs.no_color() else all_lines)
 

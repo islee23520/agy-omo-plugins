@@ -10,9 +10,17 @@ import unicodedata
 from typing import Dict, List, Mapping, Optional, Tuple, Union
 
 ESC = "\u001b["
-RESET, DIM, GREEN, YELLOW, RED, CYAN = ESC + "0m", ESC + "2m", ESC + "32m", ESC + "33m", ESC + "31m", ESC + "36m"
+RESET, DIM, GREEN, YELLOW, RED, CYAN, MAGENTA = ESC + "0m", ESC + "2m", ESC + "32m", ESC + "33m", ESC + "31m", ESC + "36m", ESC + "35m"
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 PIPE_SEP, DOT_SEP = f" {DIM}│{RESET} ", f" {DIM}·{RESET} "
+
+ULW_FRAMES: Tuple[str, ...] = ("⚡ ultraworking\u2800\u2800\u2800", "⚡ ultraworking.\u2800\u2800", "⚡ ultraworking..\u2800", "⚡ ultraworking...")
+MODE_BADGES: Dict[str, Tuple[str, str]] = {
+    "ULW-PLAN": (CYAN, "◇ planning"), "PLAN": (CYAN, "◇ planning"), "GRILL-ME": (CYAN, "◇ planning"),
+    "ULW-RESEARCH": (CYAN, "◎ researching"), "HYPERPLAN": (MAGENTA, "◈ hyperplan"),
+    "TEAMMODE": (CYAN, "◉ team"), "TEAMWORK": (CYAN, "◉ team"), "SWARM": (CYAN, "◉ team"), "TEAM": (CYAN, "◉ team"),
+    "REVIEW-WORK": (GREEN, "✓ reviewing"), "BOOST": (MAGENTA, "✦ boost"),
+}
 
 VALID_MODES: Tuple[str, ...] = ("bars", "compact", "detail", "off")
 CYCLE_MODES: Tuple[str, ...] = ("bars", "detail", "compact", "off")
@@ -98,6 +106,30 @@ def render_bar(rem_pct: int, width: int = 5) -> str:
         return f_str + e_str
     col = RED if clamped < 20 else (YELLOW if clamped < 50 else GREEN)
     return (f"{col}{f_str}{RESET}" if f_str else "") + (f"{DIM}{e_str}{RESET}" if e_str else "")
+
+
+def format_mode_chips(active_kws: List[str], now: float, has_loop: bool, is_armed: bool, has_dag: bool, has_plan: bool) -> List[str]:
+    """Render `omo.dev`-native mode chips (`⚡ ultraworking...`, `◇ planning`, `◎ goal`, `◌ dag`, etc.)."""
+    chips: List[str] = []
+    seen_labels: set[str] = set()
+    ulw_active = has_loop or is_armed or any(k in ("ULW", "ULTRAWORK", "ULW-LOOP") for k in active_kws)
+    if ulw_active:
+        chips.append(f"{YELLOW}{ULW_FRAMES[int(now * 3.125) % 4]}{RESET}")
+    if not has_loop and "GOAL" in active_kws:
+        chips.append(f"{CYAN}◎ goal{RESET}")
+    if not has_dag and any(k in ("MASS-ULW", "DAG") for k in active_kws):
+        chips.append(f"{CYAN}◌ dag{RESET}")
+    if not has_plan and "ULW-EXECUTE" in active_kws:
+        chips.append(f"{CYAN}▸ executing{RESET}")
+    skip = {"ULW", "ULTRAWORK", "ULW-LOOP", "GOAL", "MASS-ULW", "DAG", "ULW-EXECUTE"}
+    for kw in active_kws:
+        if kw in skip:
+            continue
+        col, lbl = MODE_BADGES.get(kw, (CYAN, f"✦ {kw.lower()}"))
+        if lbl not in seen_labels:
+            seen_labels.add(lbl)
+            chips.append(f"{col}{lbl}{RESET}")
+    return chips
 
 
 def pack_sections(sections: List[Tuple[List[str], str]], avail: int) -> List[str]:

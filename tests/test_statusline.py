@@ -117,6 +117,7 @@ def test_rainbow_keyword_gradient_and_active_keyword_statusline(
     assert statusline.rainbow_text("ULTRAWORK") == "ULTRAWORK"
     monkeypatch.delenv("NO_COLOR", raising=False)
 
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
     surf = tmp_path / "surface"
     monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
     cid = "conv-rainbow-1"
@@ -131,8 +132,8 @@ def test_rainbow_keyword_gradient_and_active_keyword_statusline(
         "context_window": {"total_input_tokens": 1000, "total_output_tokens": 200, "context_window_size": 100000},
     }
     rendered = statusline.render(payload)
-    assert "\u001b[1;38;2;" in rendered
-    assert "ULTRAWORK·ULW-PLAN" in re.sub(r"\x1b\[[0-9;]*m", "", rendered)
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
+    assert "⚡ ultraworking" in plain and "◇ planning" in plain
 
     # Stale keyword (>30 min) is ignored; fresh cwd fallback works when conversation_id omitted
     kw_file.write_text(json.dumps({"keywords": "ULTRAWORK", "ts": time.time() - 3600}), encoding="utf-8")
@@ -144,7 +145,7 @@ def test_rainbow_keyword_gradient_and_active_keyword_statusline(
     cwd_file.write_text(json.dumps({"keywords": "HYPERPLAN", "ts": time.time()}), encoding="utf-8")
 
     rendered_cwd = statusline.render({"terminal_width": 120, "cwd": str(work), "context_window": {}})
-    assert "HYPERPLAN" in re.sub(r"\x1b\[[0-9;]*m", "", rendered_cwd)
+    assert "◈ hyperplan" in re.sub(r"\x1b\[[0-9;]*m", "", rendered_cwd)
 
 
 def test_pi_style_multiline_statusline_omo_indicators_and_cap(
@@ -248,14 +249,15 @@ def test_pi_style_multiline_statusline_omo_indicators_and_cap(
     rendered = statusline.render(payload)
     lines = rendered.splitlines()
     assert len(lines) >= 7
-    assert "ULTRAWORK" in lines[0] and "codex 7d 90%" in lines[0] and "claude ready" in lines[0]
-    assert "ultraworking" not in rendered
+    assert "codex 7d 90%" in lines[0] and "claude ready" in lines[0] and "ULTRAWORK" not in lines[0]
     assert "🪨" not in rendered and "📋" not in rendered and "☑" not in rendered
-    assert "⚡ G001 0/2" in lines[1] and "plan:seoul-charakuru-hig… 1/3" in lines[1]
-    assert "todo 1/2" in lines[1] and "sub 3" in lines[1] and "sub:3/4" not in lines[1]
-    assert "hc 2" in lines[1] and "dag 1" in lines[1] and "wf 1" in lines[1] and "bg 2" in lines[1]
-    assert "(+4)" not in lines[1] and "kibitz:1" in lines[1]
-    assert "▶ build running wave 2/2 · 1/3 done, 1 running" in rendered
+    assert "⚡ ultraworking" in lines[1] and "goal G001 0/2" in lines[1]
+    assert "▶ dag 1" in lines[1] and "▶ wf 1" in lines[1]
+    assert "plan:seoul-charakuru-hig… 1/3" in lines[1]
+    assert "todo 1/2" in rendered and "sub 3" in rendered and "sub:3/4" not in rendered
+    assert "hc 2" in rendered and "bg 2" in rendered
+    assert "(+4)" not in rendered and "kibitz:1" in rendered
+    assert "▶ build running wave 2/2 1/3 done, 1 running" in rendered
     assert "  ▶ n2 · deep-worker" in rendered
     assert "  ◌ n3 · qa-executor · waiting" in rendered
     assert "completed" not in rendered and "+6 more" in lines[-1]
@@ -287,4 +289,4 @@ def test_pi_style_multiline_statusline_omo_indicators_and_cap(
         capture_output=True, text=True, timeout=10,
     )
     assert res.returncode == 0
-    assert "⚡ G001 0/2" in res.stdout and "▶ build running" in res.stdout and "Nightly Audit" in res.stdout and "codex 7d 90%" in res.stdout
+    assert "⚡ ultraworking" in res.stdout and "goal G001 0/2" in res.stdout and "▶ build running" in res.stdout and "Nightly Audit" in res.stdout and "codex 7d 90%" in res.stdout
