@@ -643,7 +643,7 @@ def test_probe_live_hc_children_and_strict_isolation(tmp_path: Path, monkeypatch
     assert "hc 4" in out
     assert "gate2-w1a-1516: Inspecting base merged PRs" in out
     assert "hvg-r10-hair: Checking standalone neck metric" in out
-    assert "remote-check: Remote audit · claude/sonnet@pangyo" in out
+    assert "remote-check: Remote audit · unspecified-low · claude-worker@pangyo" in out
     assert "  " in out and "sub-flake: Run 10x flake loop" in out
     assert "other-session-lane" not in out and "charakuru-v2-server" not in out
 
@@ -685,3 +685,92 @@ def test_merge_hc_lanes_and_mcp_send_wait_updates(tmp_path: Path, monkeypatch: p
     assert not err2
     doc2 = json.loads((surf / "_hc_lanes.json").read_text(encoding="utf-8"))
     assert doc2["lanes"]["t88"]["status"] == "done"
+
+
+def test_exact_model_category_extraction_subagents_and_hc_launch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import claude_statusline_bridge
+    import statusline_hc_lanes
+
+    surf = tmp_path / "surface"
+    surf.mkdir()
+    mpath = tmp_path / "hc-claude-models.json"
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "empty-mem"))
+    monkeypatch.setenv("OMO_CLAUDE_MODELS_PATH", str(mpath))
+    monkeypatch.setenv("NO_COLOR", "1")
+
+    # 1. Claude statusline bridge persists per-terminal and family-alias exact model IDs
+    monkeypatch.setenv("HC_TERMINAL_ID", "t28f")
+    assert claude_statusline_bridge.save_model_info({"model": {"id": "claude-opus-5-5", "display_name": "Opus 5.5"}}) is True
+    monkeypatch.setenv("HC_TERMINAL_ID", "t1w8")
+    monkeypatch.setattr(statusline_hc_lanes, "_find_hc_bin", lambda: "/usr/bin/hc")
+
+    now_ms = int(time.time() * 1000)
+    ls_payload = {
+        "terminals": [
+            {"address": "t1zg", "agent": "codex", "name": "r10g-critic-c-male", "template": "codex-reviewer", "state": "live", "status": "working", "parent": "t1w8"},
+            {"address": "t28f", "agent": "claude-code", "name": "plan-audit", "template": "claude-reviewer", "labels": {"category": "plan-reviewer"}, "state": "live", "status": "working", "parent": "t1w8"},
+            {"address": "t29a", "agent": "codex", "name": "deep-impl", "template": "codex-sol", "labels": {"category": "ultrabrain"}, "state": "live", "status": "working", "parent": "t1w8"},
+        ]
+    }
+    details = {
+        "t1zg": {"address": "t1zg", "name": "r10g-critic-c-male", "template": "codex-reviewer", "agent": "codex", "argv": ["sh", "-c", 'codex --no-daemon -m gpt-6.2-astra -c model_reasoning_effort="high"'], "status": {"state": "working"}, "title": "⠼ 검토하고 승인 여부 보고 | person-0998", "created_ms": now_ms - 60000, "status_ms": now_ms - 17000},
+        "t28f": {"address": "t28f", "name": "plan-audit", "template": "claude-reviewer", "agent": "claude-code", "labels": {"category": "plan-reviewer"}, "argv": ["sh", "-c", "claude --model opus"], "status": {"state": "working", "msg": "Checking diff"}, "created_ms": now_ms - 45000, "status_ms": now_ms - 10000},
+        "t29a": {"address": "t29a", "name": "deep-impl", "template": "codex-sol", "agent": "codex", "labels": {"category": "ultrabrain"}, "argv": ["sh", "-c", 'codex --no-daemon -m gpt-6.2-sol -c model_reasoning_effort="medium"'], "status": {"state": "working"}, "title": "Fix race", "created_ms": now_ms - 30000, "status_ms": now_ms - 5000},
+    }
+
+    def _fake_run(cmd, **_kw):  # type: ignore[no-untyped-def]
+        if cmd[1] == "ls":
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(ls_payload), "")
+        if cmd[1] == "get":
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(details[cmd[2]]), "")
+        if cmd[1] == "read":
+            scr = "◦ Working (1m 21s • esc to interrupt)\n  GPT-6.2-Astra high · Context 97% left\n" if cmd[-1] == "t1zg" else ""
+            return subprocess.CompletedProcess(cmd, 0, scr, "")
+        return subprocess.CompletedProcess(cmd, 1, "", "")
+
+    monkeypatch.setattr(statusline_hc_lanes.subprocess, "run", _fake_run)
+    statusline_hc_lanes.probe_live_hc_children("t1w8", cache_path=str(surf / "_hc_live_t1w8.json"))
+
+    out = statusline.render({
+        "terminal_width": 180,
+        "cwd": str(tmp_path),
+        "conversation_id": "conv-exact",
+        "subagents": [{"name": "multimodal-looker", "model": "Gemini 4 Hydrogen (High)", "role": "Blind Critic A R10g Male", "status": "running"}],
+    })
+    assert "multimodal-looker · Gemini 4 Hydrogen (High) · Blind Critic A R10g Male · running" in out
+    assert "r10g-critic-c-male: 검토하고 승인 여부 보고 · gate-reviewer · gpt-6.2-astra (high) · working · t1zg" in out
+    assert "plan-audit: Checking diff · plan-reviewer · claude-opus-5-5 · working · t28f" in out
+    assert "deep-impl: Fix race · ultrabrain · gpt-6.2-sol (medium) · working · t29a" in out
+
+    # 2. hc_launch passes --label category=... and persists exact category & model into _hc_lanes.json
+    scripts_dir = REPO_ROOT / "plugins" / "omo-native" / "scripts"
+    sys.path.insert(0, str(scripts_dir))
+    for mod_name in ("hook_state", "hc_lane_runner", "hc_lanes"):
+        mod = sys.modules.get(mod_name)
+        if mod is not None and not str(getattr(mod, "__file__", "")).startswith(str(scripts_dir)):
+            sys.modules.pop(mod_name, None)
+    import hc_lanes  # noqa: PLC0415
+    import hook_state  # noqa: PLC0415
+
+    seen_cmds: list[list[str]] = []
+    monkeypatch.setattr(hook_state, "SURFACE_BASE", str(surf))
+    monkeypatch.setattr(hc_lanes, "find_binary", lambda n: "/usr/bin/hc" if n == "hc" else None)
+    monkeypatch.setattr(hc_lanes.hc_lane_runner, "hc_templates_catalog", lambda _b=None: [{"name": "codex-sol", "model": "gpt-6.2-sol", "effort": "medium", "harness": "codex", "readOnly": False}])
+    monkeypatch.setattr(hc_lanes.mp, "get_astra_policy", lambda: {"mode": "restrained"})
+
+    def _fake_launch_run(cmd, **_kw):  # type: ignore[no-untyped-def]
+        seen_cmds.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({"address": "t99", "ok": True}), "")
+
+    monkeypatch.setattr(hc_lanes.subprocess, "run", _fake_launch_run)
+    res = hc_lanes.hc_launch(template="codex-sol", prompt="Implement feature X", cwd=str(tmp_path), category="deep-low", conv_id="conv-exact")
+    assert res["ok"] is True
+    assert "--label" in seen_cmds[0] and "category=deep-low" in seen_cmds[0]
+    lanes_doc = json.loads((surf / "_hc_lanes.json").read_text(encoding="utf-8"))
+    assert lanes_doc["lanes"]["t99"]["category"] == "deep-low"
+    assert lanes_doc["lanes"]["t99"]["model"] == "gpt-6.2-sol (medium)"

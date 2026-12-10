@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Non-blocking live `hc` (`herdr-core`) child-lane probe, cache, and merger for statusline."""
+"""Non-blocking live `hc` (`herdr-core`) child-lane probe and exact model/category extractor."""
 from __future__ import annotations
 
+import glob
 import json
 import os
 import re
@@ -15,6 +16,7 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
+from statusline_hc_format import DONE_RETAIN_SEC, INACTIVE_STATUSES, fmt_hc_row, merge_hc_lanes  # noqa: E402, F401
 import statusline_prefs  # noqa: E402
 import statusline_quota_cache as qc  # noqa: E402
 
@@ -22,25 +24,27 @@ Scalar = Union[None, bool, int, float, str]
 JsonVal = Union[Scalar, list, dict]
 JsonMap = Dict[str, JsonVal]
 
-LIVE_TTL_SEC, LIVE_COOLDOWN_SEC, LIVE_MAX_AGE_SEC, DONE_RETAIN_SEC, MAX_ENRICH, MAX_DEPTH = 4.0, 3.0, 120.0, 1800.0, 6, 3
+LIVE_TTL_SEC, LIVE_COOLDOWN_SEC, LIVE_MAX_AGE_SEC, MAX_ENRICH, MAX_DEPTH = 4.0, 3.0, 120.0, 6, 3
 AGENT_APPS = frozenset({"claude-code", "claude", "codex", "antigravity", "agy", "omo", "opencode", "gemini", "aider", "amp", "cursor"})
-GENERIC_TITLES = frozenset({"codex", "claude", "claude code", "antigravity", "agy", "node", "cmd", "cmd.exe", "pwsh", "pwsh.exe", "powershell", "powershell.exe", "bash", "zsh", "sh", "sh.exe"})
-TMPL_MODELS: Dict[str, str] = {
-    "codex-astra": "codex/astra", "codex-reviewer": "codex/astra", "codex-sol": "codex/sol", "codex-quick": "codex/luna",
-    "claude-opus": "claude/opus", "claude-architect": "claude/opus", "claude-reviewer": "claude/opus",
-    "claude-worker": "claude/sonnet", "claude-quick": "claude/haiku",
+GENERIC_TITLES = frozenset({"codex", "claude", "claude code", "antigravity", "agy", "execute", "node", "cmd", "cmd.exe", "pwsh", "pwsh.exe", "powershell", "powershell.exe", "bash", "zsh", "sh", "sh.exe"})
+GENERIC_SPINNERS = frozenset({"working", "thinking", "running", "processing"})
+TMPL_CATEGORIES: Dict[str, str] = {
+    "codex-reviewer": "gate-reviewer", "claude-reviewer": "gate-reviewer", "claude-architect": "architect",
+    "codex-astra": "deep-high", "codex-sol": "deep-low", "codex-quick": "quick", "claude-quick": "quick",
+    "claude-opus": "unspecified-high", "claude-worker": "unspecified-low", "agy-carbon": "visual-engineering",
+    "agy-orch": "orchestrator", "agy-neon": "orchestrator", "agy-lane": "orchestrator",
 }
-INACTIVE_STATUSES = frozenset({"done", "completed", "failed", "blocked", "idle"})
 SPINNER_LINE_RE = re.compile(r"^[◦•✶✻✢✽·⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+(.+?)\s*\(\d+[smhd].*?\)")
 SPINNER_LEAD_RE = re.compile(r"^[◦•✶✻✢✽·⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏\s]+")
 MODEL_ARG_RE = re.compile(r"(?:^|\s)(?:-m|--model)\s+([^\s\"']+|\"[^\"]+\"|'[^']+')")
+EFFORT_ARG_RE = re.compile(r"(?:model_reasoning_effort\s*=\s*[\"']?([a-z0-9_-]+)[\"']?|--effort\s+([a-z0-9_-]+))")
+CODEX_BAR_RE = re.compile(r"^\s*(GPT-[0-9A-Za-z._-]+(?:\s+(?:low|medium|high|xhigh|max))?)\s+·\s+Context", re.MULTILINE | re.IGNORECASE)
 
 
 def _win_flags(detached: bool = False) -> Dict[str, int]:
     if os.name != "nt":
         return {}
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | (getattr(subprocess, "DETACHED_PROCESS", 0x00000008) if detached else 0)
-    return {"creationflags": flags}
+    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | (getattr(subprocess, "DETACHED_PROCESS", 0x00000008) if detached else 0)}
 
 
 def _find_hc_bin() -> Optional[str]:
@@ -50,11 +54,7 @@ def _find_hc_bin() -> Optional[str]:
         if found:
             return found
     home = os.path.expanduser("~")
-    if is_win:
-        la = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
-        cands = (os.path.join(la, "Programs", "herdr-core", "hc.exe"), os.path.join(home, ".local", "bin", "hc.exe"), os.path.join(home, ".bun", "bin", "hc.exe"))
-    else:
-        cands = (os.path.join(home, ".local", "bin", "hc"), "/opt/homebrew/bin/hc", "/usr/local/bin/hc")
+    cands = (os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local"), "Programs", "herdr-core", "hc.exe"), os.path.join(home, ".local", "bin", "hc.exe"), os.path.join(home, ".bun", "bin", "hc.exe")) if is_win else (os.path.join(home, ".local", "bin", "hc"), "/opt/homebrew/bin/hc", "/usr/local/bin/hc")
     return next((p for p in cands if os.path.isfile(p) and (is_win or os.access(p, os.X_OK))), None)
 
 
@@ -69,15 +69,9 @@ def _norm_status(raw: JsonVal) -> str:
     return "done" if s in ("finished", "completed") else ("failed" if s == "error" else (s or "idle"))
 
 
-def _is_agent_terminal(term: JsonMap) -> bool:
-    return bool(str(term.get("template") or "").strip() or term.get("status") is not None or str(term.get("agent") or "").strip().lower() in AGENT_APPS)
-
-
 def _collect_descendants(terminals: List[JsonMap], parent_id: str) -> List[Tuple[int, JsonMap]]:
     live = [t for t in terminals if isinstance(t, dict) and str(t.get("state") or "").lower() == "live" and t.get("address")]
-    queue: List[Tuple[int, str]] = [(1, parent_id)]
-    visited: Set[str] = {parent_id}
-    out: List[Tuple[int, JsonMap]] = []
+    queue, visited, out = [(1, parent_id)], {parent_id}, []
     while queue:
         depth, pid = queue.pop(0)
         for t in live:
@@ -85,44 +79,86 @@ def _collect_descendants(terminals: List[JsonMap], parent_id: str) -> List[Tuple
             if not addr or addr in visited or not p or (p != pid and not p.endswith("/" + pid)):
                 continue
             visited.add(addr)
-            if _is_agent_terminal(t):
+            if str(t.get("template") or "").strip() or t.get("status") is not None or str(t.get("agent") or "").strip().lower() in AGENT_APPS:
                 out.append((depth, t))
             if depth < MAX_DEPTH:
                 queue.append((depth + 1, addr))
     return out
 
 
-def _extract_model(term: JsonMap, detail: Optional[JsonMap]) -> str:
-    src = detail if isinstance(detail, dict) else term
-    tmpl = str(src.get("template") or term.get("template") or "").strip()
-    if tmpl in TMPL_MODELS:
-        return TMPL_MODELS[tmpl]
-    app = str(src.get("agent") or term.get("agent") or "").strip().lower()
-    fg = src.get("foreground") if isinstance(src.get("foreground"), dict) else {}
-    for raw_argv in (fg.get("argv"), src.get("argv")):
-        if isinstance(raw_argv, list) and raw_argv:
-            m = MODEL_ARG_RE.search(" ".join(str(x) for x in raw_argv))
-            if m:
-                mdl = m.group(1).strip("\"'")
-                return f"{app}/{mdl}" if (app in ("codex", "claude", "agy") and "/" not in mdl) else mdl
-    return tmpl or app or "hc"
-
-
-def _read_screen_activity(hc_bin: str, addr: str) -> str:
-    try:
-        res = subprocess.run([hc_bin, "read", "--lines", "14", addr], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2.0, **_win_flags())
-    except (OSError, subprocess.SubprocessError):
+def _claude_jsonl_model(alias: str) -> str:
+    chome = os.environ.get("OMO_CLAUDE_HOME", "").strip()
+    if not chome and os.environ.get("PYTEST_CURRENT_TEST", "").strip():
         return ""
-    if res.returncode != 0 or not res.stdout:
-        return ""
-    for ln in reversed(res.stdout.splitlines()):
-        m = SPINNER_LINE_RE.match(ln.strip())
-        if m:
-            return " ".join(m.group(1).split())
+    root = chome or os.path.join(os.path.expanduser("~"), ".claude")
+    files = sorted(glob.glob(os.path.join(root, "projects", "*", "*.jsonl")), key=os.path.getmtime, reverse=True)[:3]
+    for fp in files:
+        try:
+            with open(fp, "r", encoding="utf-8", errors="ignore") as f:
+                chunk = f.read(65536)
+        except OSError:
+            continue
+        for m in re.finditer(r'"model"\s*:\s*"(claude-[^"]+)"', chunk):
+            if alias in m.group(1).lower():
+                return m.group(1)
     return ""
 
 
-def _extract_activity(hc_bin: str, addr: str, term: JsonMap, detail: Optional[JsonMap], norm_st: str) -> str:
+def _resolve_claude_alias(alias: str, bare_addr: str, cld_cache: Optional[JsonMap], now: float) -> str:
+    terms = cld_cache.get("terminals") if isinstance(cld_cache, dict) and isinstance(cld_cache.get("terminals"), dict) else {}
+    ent = terms.get(bare_addr)
+    if isinstance(ent, dict) and ent.get("id") and (now - float(ent.get("ts") or 0.0)) < 21600:
+        return str(ent["id"])
+    aliases = cld_cache.get("aliases") if isinstance(cld_cache, dict) and isinstance(cld_cache.get("aliases"), dict) else {}
+    if isinstance(aliases.get(alias), str) and aliases[alias].strip():
+        return aliases[alias].strip()
+    return _claude_jsonl_model(alias) or f"claude-{alias}"
+
+
+def _extract_model(term: JsonMap, detail: Optional[JsonMap], screen_text: str, cld_cache: Optional[JsonMap], now: float) -> str:
+    src = detail if isinstance(detail, dict) else term
+    bare = str(src.get("address") or term.get("address") or "").split("/")[-1]
+    terms = cld_cache.get("terminals") if isinstance(cld_cache, dict) and isinstance(cld_cache.get("terminals"), dict) else {}
+    ent = terms.get(bare)
+    if isinstance(ent, dict) and str(ent.get("id") or "").strip() and (now - float(ent.get("ts") or 0.0)) < 21600:
+        return str(ent["id"]).strip()
+    fg = src.get("foreground") if isinstance(src.get("foreground"), dict) else {}
+    for raw_argv in (fg.get("argv"), src.get("argv")):
+        if isinstance(raw_argv, list) and raw_argv:
+            cmd_s = " ".join(str(x) for x in raw_argv)
+            mm, em = MODEL_ARG_RE.search(cmd_s), EFFORT_ARG_RE.search(cmd_s)
+            eff = ((em.group(1) or em.group(2) or "").strip() if em else "")
+            if mm:
+                mdl = mm.group(1).strip("\"'").rsplit("/", 1)[-1]
+                if mdl.lower() in ("opus", "sonnet", "haiku"):
+                    mdl = _resolve_claude_alias(mdl.lower(), bare, cld_cache, now)
+                return f"{mdl} ({eff})" if (eff and eff.lower() not in mdl.lower()) else mdl
+    bm = CODEX_BAR_RE.search(screen_text or "")
+    if bm:
+        parts = bm.group(1).split()
+        return f"{parts[0].lower()} ({parts[1].lower()})" if len(parts) > 1 else parts[0].lower()
+    return str(src.get("template") or term.get("template") or src.get("agent") or term.get("agent") or "hc").strip()
+
+
+def _extract_category(term: JsonMap, detail: Optional[JsonMap]) -> str:
+    for obj in (detail, term):
+        lbl = obj.get("labels") if isinstance(obj, dict) else None
+        if isinstance(lbl, dict) and str(lbl.get("category") or "").strip():
+            return str(lbl["category"]).strip()
+    src = detail if isinstance(detail, dict) else term
+    tmpl = str(src.get("template") or term.get("template") or "").strip()
+    return TMPL_CATEGORIES.get(tmpl, tmpl)
+
+
+def _read_screen(hc_bin: str, addr: str) -> str:
+    try:
+        res = subprocess.run([hc_bin, "read", "--lines", "14", addr], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2.0, **_win_flags())
+        return res.stdout if res.returncode == 0 and res.stdout else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _extract_activity(term: JsonMap, detail: Optional[JsonMap], screen_text: str) -> str:
     src = detail if isinstance(detail, dict) else term
     st_obj = src.get("status") if isinstance(src.get("status"), dict) else (term.get("status") if isinstance(term.get("status"), dict) else None)
     if st_obj and str(st_obj.get("msg") or "").strip():
@@ -133,11 +169,15 @@ def _extract_activity(hc_bin: str, addr: str, term: JsonMap, detail: Optional[Js
             txt = " ".join(str(r.get("title") or r.get("msg") or "").split())
             if txt:
                 return txt
-    if norm_st in ("working", "running", "waiting"):
-        scr = _read_screen_activity(hc_bin, addr)
-        if scr:
-            return scr
+    for ln in reversed((screen_text or "").splitlines()):
+        m = SPINNER_LINE_RE.match(ln.strip())
+        if m:
+            txt = " ".join(m.group(1).split())
+            if txt and txt.lower().rstrip(".") not in GENERIC_SPINNERS:
+                return txt
     title = SPINNER_LEAD_RE.sub("", " ".join(str(src.get("title") or "").split())).strip()
+    if " | " in title:
+        title = title.rsplit(" | ", 1)[0].strip()
     if title and title.lower() not in GENERIC_TITLES:
         return title
     where = str(src.get("where") or term.get("where") or "")
@@ -157,7 +197,7 @@ def _run_hc_json(hc_bin: str, args: List[str], timeout: float) -> Optional[JsonV
 
 
 def probe_live_hc_children(parent_id: str, cache_path: Optional[str] = None) -> List[JsonMap]:
-    """Query `hc ls` + `hc get` (+ screen fallback) for live descendant lanes of `parent_id`."""
+    """Query `hc ls` + `hc get` (+ screen fallback) for live descendant lanes with exact model/category."""
     hc_bin = _find_hc_bin() if parent_id else None
     ls_obj = _run_hc_json(hc_bin, ["ls", "--json"], 5.0) if hc_bin else None
     raw_terms = (ls_obj.get("terminals") if isinstance(ls_obj, dict) else ls_obj) if ls_obj is not None else None
@@ -166,6 +206,9 @@ def probe_live_hc_children(parent_id: str, cache_path: Optional[str] = None) -> 
     desc = _collect_descendants([t for t in raw_terms if isinstance(t, dict)], parent_id)
     prio = lambda st: 0 if st not in INACTIVE_STATUSES else (1 if st in ("failed", "blocked") else 2)
     desc.sort(key=lambda item: (prio(_norm_status(item[1].get("status"))), item[0], str(item[1].get("address") or "")))
+    m_ov = os.environ.get("OMO_CLAUDE_MODELS_PATH", "").strip()
+    rl_p = qc.claude_rate_limits_path()
+    cld_cache = qc.read_json(m_ov or (os.path.join(os.path.dirname(rl_p), "hc-claude-models.json") if rl_p else None))
     now, lanes = time.time(), []
     for depth, term in desc[:MAX_ENRICH]:
         addr = str(term.get("address") or "")
@@ -173,14 +216,15 @@ def probe_live_hc_children(parent_id: str, cache_path: Optional[str] = None) -> 
         det = (det_raw.get("terminal") if isinstance(det_raw.get("terminal"), dict) else det_raw) if isinstance(det_raw, dict) else None
         src = det if isinstance(det, dict) else term
         norm_st = _norm_status(src.get("status") if src.get("status") is not None else term.get("status"))
-        name = str(src.get("name") or term.get("name") or "").strip()
-        act = _extract_activity(hc_bin, addr, term, det, norm_st)
+        scr = _read_screen(hc_bin, addr) if norm_st in ("working", "running", "waiting") else ""
+        name, act = str(src.get("name") or term.get("name") or "").strip(), _extract_activity(term, det, scr)
         c_ms, s_ms = src.get("created_ms"), src.get("status_ms")
         st_at = (float(s_ms) / 1000.0) if qc._is_finite_num(s_ms) and float(s_ms) > 0 else now
         lanes.append({
             "lane_id": addr, "name": name, "template": str(src.get("template") or term.get("template") or ""),
-            "model": _extract_model(term, det), "machine": addr.split("/", 1)[0] if "/" in addr else "local",
-            "status": norm_st, "activity": act, "task": act or name, "cwd": str(src.get("cwd") or term.get("cwd") or ""),
+            "category": _extract_category(term, det), "model": _extract_model(term, det, scr, cld_cache, now),
+            "machine": addr.split("/", 1)[0] if "/" in addr else "local", "status": norm_st, "activity": act,
+            "task": act or name, "cwd": str(src.get("cwd") or term.get("cwd") or ""),
             "started_at": (float(c_ms) / 1000.0) if qc._is_finite_num(c_ms) and float(c_ms) > 0 else st_at,
             "status_at": st_at, "ts": now, "depth": depth, "live": True,
         })
@@ -226,55 +270,6 @@ def load_live_hc_lanes(base: str, now: Optional[float] = None, hc_tid: Optional[
         return []
     raw_lanes = obj.get("lanes") if obj else None
     return [ln for ln in raw_lanes if isinstance(ln, dict)] if isinstance(raw_lanes, list) else []
-
-
-def _lane_key(ln: JsonMap) -> str:
-    lid, mach = str(ln.get("lane_id") or "").strip(), str(ln.get("machine") or "local").strip()
-    return lid if ("/" in lid or not mach or mach == "local") else f"{mach}/{lid}"
-
-
-def merge_hc_lanes(file_lanes: List[JsonMap], live_lanes: List[JsonMap], now: float) -> List[JsonMap]:
-    """Merge `_hc_lanes.json` records with live `hc` children, deduplicating and sorting active-first."""
-    merged: Dict[str, JsonMap] = {_lane_key(ln): dict(ln) for ln in file_lanes if isinstance(ln, dict) and ln.get("lane_id")}
-    for lv in live_lanes:
-        if not isinstance(lv, dict) or not lv.get("lane_id"):
-            continue
-        st, sat = str(lv.get("status") or "idle").lower(), float(lv.get("status_at") or lv.get("ts") or 0.0)
-        if st in ("done", "completed", "idle") and sat > 0.0 and (now - sat) > DONE_RETAIN_SEC:
-            continue
-        k = _lane_key(lv)
-        prev = merged.get(k) or {}
-        entry = dict(prev)
-        entry.update({fld: lv[fld] for fld in ("lane_id", "name", "template", "model", "machine", "status", "activity", "cwd", "status_at", "ts", "depth", "live") if lv.get(fld) not in (None, "")})
-        entry["task"] = str(lv.get("activity") or prev.get("task") or lv.get("name") or "")
-        entry["started_at"] = min(float(prev.get("started_at") or now), float(lv.get("started_at") or now)) if prev.get("started_at") else float(lv.get("started_at") or now)
-        merged[k] = entry
-    rank = lambda v: 0 if str(v.get("status") or "").lower() not in INACTIVE_STATUSES else (1 if str(v.get("status") or "").lower() in ("failed", "blocked") else 2)
-    return sorted(merged.values(), key=lambda v: (rank(v), int(v.get("depth") or 1), -float(v.get("status_at") or v.get("ts") or 0.0)))
-
-
-def fmt_hc_row(ln: JsonMap, spin: str, now: float, avail: int = 120) -> str:
-    """Format a single `hc` child-lane statusline row with live activity, model, status, and duration."""
-    from statusline_prefs import CYAN, DIM, GREEN, RED, RESET, YELLOW  # noqa: PLC0415
-    import statusline_omo  # noqa: PLC0415
-
-    raw_st = str(ln.get("status") or "running").lower()
-    st_lbl = "done" if raw_st == "completed" else raw_st
-    col = GREEN if st_lbl == "done" else (RED if st_lbl in ("failed", "blocked") else (DIM if st_lbl == "idle" else YELLOW))
-    icon = {"done": "✓", "failed": "✗", "blocked": "⊟", "idle": "·"}.get(st_lbl, spin)
-    mdl, mach = str(ln.get("model") or ln.get("template") or "hc"), str(ln.get("machine") or "local")
-    agent = f"{mdl}@{mach}" if mach and mach != "local" else mdl
-    nm, act, raw_tsk = str(ln.get("name") or "").strip(), str(ln.get("activity") or "").strip(), str(ln.get("task") or "").strip()
-    desc = f"{nm}: {act}" if (nm and act and nm.lower() not in act.lower()) else (act or raw_tsk or nm)
-    tsk, lid = statusline_omo._short(desc, max(28, min(72, avail - 46))), statusline_omo._short(str(ln.get("lane_id") or ""), 14)
-    if ln.get("live"):
-        dur = statusline_omo._fmt_dur(now - float(ln.get("status_at") or ln.get("ts") or now), exact=False) if st_lbl in ("done", "failed", "blocked", "idle") else statusline_omo._fmt_dur(now - float(ln.get("status_at") or ln.get("started_at") or now), exact=True)
-    else:
-        dur = statusline_omo._fmt_dur((float(ln.get("completed_at") or now) if st_lbl in ("done", "failed", "blocked") else now) - float(ln.get("started_at") or now), exact=True)
-    indent = "  " if int(ln.get("depth") or 1) > 1 else ""
-    head = f"{indent}{col}{icon}{RESET} {tsk}" if tsk else f"{indent}{col}{icon}{RESET} {CYAN}{statusline_omo._short(agent, 22)}{RESET}"
-    rest = [p for p in ((f"{CYAN}{statusline_omo._short(agent, 22)}{RESET}" if tsk else ""), f"{col}{st_lbl}{RESET}", f"{DIM}{lid}{RESET}" if lid else "", f"{DIM}{dur}{RESET}") if p]
-    return f"{head} {DIM}·{RESET} " + f" {DIM}·{RESET} ".join(rest)
 
 
 def main(argv: List[str]) -> int:

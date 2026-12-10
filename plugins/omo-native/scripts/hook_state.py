@@ -243,7 +243,7 @@ def write_turn_state(conv_id: str, name: str, data: Dict[str, JsonScalar]) -> st
 
 def update_hc_lane_state(
     lane_id: str, template: str = "", machine: str = "local", status: str = "running",
-    cwd: str = "", conv_id: str = "", model: str = "", task: str = "",
+    cwd: str = "", conv_id: str = "", model: str = "", task: str = "", category: str = "",
 ) -> None:
     """Record or clear an active `hc` child lane in `_hc_lanes.json` for live statusline tracking."""
     base = os.environ.get("OMO_SURFACE_BASE", "").strip() or SURFACE_BASE
@@ -270,7 +270,7 @@ def update_hc_lane_state(
         lanes[lane_id] = {
             "lane_id": lane_id, "template": template or str(prev.get("template") or ""), "model": model or str(prev.get("model") or ""),
             "task": (" ".join(str(task).split())[:64] if task else str(prev.get("task") or "")), "machine": machine or str(prev.get("machine") or "local"),
-            "status": status, "cwd": cwd or str(prev.get("cwd") or ""), "conv_id": eff_cid,
+            "status": status, "cwd": cwd or str(prev.get("cwd") or ""), "conv_id": eff_cid, "category": category or str(prev.get("category") or ""),
             "started_at": float(prev.get("started_at") or now), "ts": now, "completed_at": now if status.lower() in term_st else 0.0,
         }
     try:

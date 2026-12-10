@@ -12,6 +12,7 @@ import time
 import unicodedata
 from typing import Dict, List, Optional, Tuple, Union
 
+import statusline_hc_format
 import statusline_hc_lanes
 import statusline_prefs
 from statusline_prefs import CYAN, DIM, GREEN, MAGENTA, RED, RESET, YELLOW
@@ -216,7 +217,7 @@ def _dag_rows(roots: List[str], now: float, conv_id: str = "") -> Tuple[int, boo
             ts0, ts1 = _iso_ts(v.get("started_at")), _iso_ts(v.get("completed_at"))
             tail = _fmt_dur((ts1 or now) - ts0, exact=True) if ts0 else ("waiting" if st in ("pending", "scheduled") else st)
             st_tag = st if (ts0 and st in ("running", "failed")) else ""
-            meta = f" {DIM}·{RESET} ".join(p for p in (_short(rt, 16) if rt else "", _short(mdl, 18) if mdl else "", att, st_tag, tail) if p)
+            meta = f" {DIM}·{RESET} ".join(p for p in (_short(rt, 24) if rt else "", _short(mdl, 30) if mdl else "", att, st_tag, tail) if p)
             col = RED if st == "failed" else (GREEN if st == "completed" else (YELLOW if st == "running" else DIM))
             rows.append(f"  {col}{ADE.get(st, '◌')}{RESET} {_short(nid, 16)}" + (f" {DIM}·{RESET} {meta}" if meta else ""))
         if len(vals) > 4:
@@ -227,14 +228,11 @@ def _dag_rows(roots: List[str], now: float, conv_id: str = "") -> Tuple[int, boo
 
 
 def _fmt_hc_row(ln: JsonMap, spin: str, now: float, avail: int = 120) -> str:
-    return statusline_hc_lanes.fmt_hc_row(ln, spin, now, avail)
+    return statusline_hc_format.fmt_hc_row(ln, spin, now, avail)
 
 
-def _fmt_sub_row(s: JsonMap, spin: str) -> str:
-    st = str(s.get("status") or "running").lower()
-    col, icon = (DIM, "‖") if st == "paused" else (YELLOW, spin)
-    parts = [p for p in (_short(str(s.get("model") or ""), 18) if s.get("model") else "", _short(str(s.get("role") or st), 24), st if s.get("role") else "") if p]
-    return f"{col}{icon}{RESET} {_short(str(s.get('name') or 'subagent'), 16)} {DIM}·{RESET} " + f" {DIM}·{RESET} ".join(parts)
+def _fmt_sub_row(s: JsonMap, spin: str, avail: int = 120) -> str:
+    return statusline_hc_format.fmt_sub_row(s, spin, avail)
 
 
 def render_omo_lines(data: JsonMap, width: Union[int, float] = 120, active_kws: Optional[List[str]] = None, show_mem: bool = True) -> List[str]:
@@ -249,7 +247,7 @@ def render_omo_lines(data: JsonMap, width: Union[int, float] = 120, active_kws: 
     term_st, inactive_st = ("done", "completed", "failed", "blocked"), ("done", "completed", "failed", "blocked", "idle")
     hc_file = [v for v in (hdoc.get("lanes") if hdoc and isinstance(hdoc.get("lanes"), dict) else {}).values() if isinstance(v, dict) and bool(cid) and bool(v.get("conv_id")) and _sid_matches(str(v.get("conv_id")), cid) and (now - float(v.get("ts") or 0)) < (120 if str(v.get("status") or "").lower() in term_st else 1800)]
     live_hc = statusline_hc_lanes.load_live_hc_lanes(base, now=now) if cid else []
-    hc_lanes = statusline_hc_lanes.merge_hc_lanes(hc_file, live_hc, now)
+    hc_lanes = statusline_hc_format.merge_hc_lanes(hc_file, live_hc, now)
     wfs = [v for v in (wdoc.get("workflows") if wdoc and isinstance(wdoc.get("workflows"), dict) else {}).values() if isinstance(v, dict) and v.get("status") == "running" and (now - float(v.get("ts") or 0)) < 1800 and bool(cid) and bool(v.get("conv_id")) and _sid_matches(str(v.get("conv_id")), cid)]
     subs = [s for s in (data.get("subagents") or []) if isinstance(s, dict) and str(s.get("status") or "").lower() in ("running", "paused")] if isinstance(data.get("subagents"), list) else []
     task_n = int(data.get("task_count") or 0) if isinstance(data.get("task_count"), int) else 0
@@ -267,7 +265,7 @@ def render_omo_lines(data: JsonMap, width: Union[int, float] = 120, active_kws: 
 
     rows = list(dag_rows)
     rows.extend(f"{YELLOW}{ADE['running']}{RESET} {_short(str(wf.get('name') or 'workflow'), 24)} {YELLOW}running{RESET}" + (f" {DIM}·{RESET} {_short(' → '.join(str(p) for p in (wf.get('phases') or [])[:4]), 30)}" if wf.get("phases") else "") + f" {DIM}·{RESET} {_fmt_dur(now - float(wf.get('started_at') or now), exact=True)}" for wf in wfs[:2])
-    rows.extend(_fmt_sub_row(s, spin) for s in subs)
+    rows.extend(_fmt_sub_row(s, spin, avail) for s in subs)
     rows.extend(_fmt_hc_row(ln, spin, now, avail) for ln in hc_lanes)
     todo_lim = max(16, avail - 3)
     if todos and todos[2]:

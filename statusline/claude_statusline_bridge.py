@@ -52,6 +52,13 @@ def _rate_limits_path() -> str:
     return os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "cache", "claude-rate-limits.json")
 
 
+def _models_cache_path() -> str:
+    ov = os.environ.get("OMO_CLAUDE_MODELS_PATH", "").strip()
+    if ov:
+        return ov
+    return os.path.join(os.path.dirname(_rate_limits_path()), "hc-claude-models.json")
+
+
 def _chain_config_path() -> str:
     ov = os.environ.get("OMO_CLAUDE_STATUSLINE_CHAIN_PATH", "").strip()
     if ov:
@@ -91,6 +98,45 @@ def extract_rate_limits(payload: JsonVal, now: Optional[float] = None) -> Option
             out[k] = win
             found = True
     return out if found else None
+
+
+def save_model_info(payload: JsonVal, now: Optional[float] = None) -> bool:
+    """Persist exact Claude Code `model.id` per `$HC_TERMINAL_ID` and family alias (`opus`/`sonnet`/`haiku`)."""
+    m_obj = payload.get("model") if isinstance(payload, dict) else None
+    mid = str(m_obj.get("id") or "").strip() if isinstance(m_obj, dict) else ""
+    if not mid:
+        return False
+    dname = str(m_obj.get("display_name") or "").strip() if isinstance(m_obj, dict) else ""
+    cur_now = time.time() if now is None else float(now)
+    mpath = _models_cache_path()
+    doc: JsonMap = {}
+    if os.path.isfile(mpath):
+        try:
+            with open(mpath, "r", encoding="utf-8", errors="ignore") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                doc = loaded
+        except (OSError, ValueError):
+            doc = {}
+    raw_terms = doc.get("terminals")
+    terms: Dict[str, JsonMap] = {
+        k: v for k, v in raw_terms.items()
+        if isinstance(k, str) and isinstance(v, dict) and (cur_now - float(v.get("ts") or 0.0)) < 86400
+    } if isinstance(raw_terms, dict) else {}
+    raw_aliases = doc.get("aliases")
+    aliases: Dict[str, str] = {str(k): str(v) for k, v in raw_aliases.items() if isinstance(v, str)} if isinstance(raw_aliases, dict) else {}
+    hc_tid = os.environ.get("HC_TERMINAL_ID", "").strip()
+    if hc_tid:
+        terms[hc_tid] = {"id": mid, "display_name": dname, "ts": cur_now}
+    low = mid.lower()
+    for al in ("opus", "sonnet", "haiku"):
+        if al in low:
+            aliases[al] = mid
+    try:
+        _atomic_write_json(mpath, {"ts": cur_now, "terminals": terms, "aliases": aliases})
+        return True
+    except OSError:
+        return False
 
 
 def save_rate_limits(payload: JsonVal, now: Optional[float] = None) -> bool:
@@ -138,7 +184,9 @@ def main() -> int:
         return 0
     if raw.strip():
         try:
-            save_rate_limits(json.loads(raw))
+            parsed = json.loads(raw)
+            save_rate_limits(parsed)
+            save_model_info(parsed)
         except ValueError:
             raw = raw
     chained = _run_chained_command(raw)

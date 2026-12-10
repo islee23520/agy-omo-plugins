@@ -10,12 +10,7 @@ import subprocess
 import sys
 import time
 import uuid
-from typing import Dict, Final, List, Optional, Tuple
-
-if sys.version_info >= (3, 8):
-    from typing import TypedDict
-else:  # pragma: no cover
-    from typing_extensions import TypedDict
+from typing import Dict, Final, List, Optional, Tuple, TypedDict
 
 from harness_probe import HOME, IS_WIN, _extended_env
 import hook_state
@@ -225,13 +220,13 @@ def _pick_template(catalog: List[HcTemplateInfo], selected: str, read_only: bool
     return str(matches[0]["name"])
 
 
-def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Optional[str], model: Optional[str], effort: Optional[str], read_only: bool, unsafe: bool, recommended_template: Optional[str], machine: Optional[str] = None, resume_id: Optional[str] = None, timeout_seconds: int = 300, keep_lane: bool = True, explicit_override: bool = False, conv_id: Optional[str] = None) -> Dict[str, object]:  # noqa: OBJECT_OK
+def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Optional[str], model: Optional[str], effort: Optional[str], read_only: bool, unsafe: bool, recommended_template: Optional[str], machine: Optional[str] = None, resume_id: Optional[str] = None, timeout_seconds: int = 300, keep_lane: bool = True, explicit_override: bool = False, conv_id: Optional[str] = None, category: Optional[str] = None) -> Dict[str, object]:  # noqa: OBJECT_OK
     """Launch or resume a persistent interactive `hc` child lane and return screen output + lane address."""
-    t0 = time.monotonic()
-    target_machine = machine if (machine and machine != "local") else None
+    t0, target_machine, eff_cat = time.monotonic(), machine if (machine and machine != "local") else None, (category or role or "").strip()
+    eff_conv = str(conv_id or os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()
     if resume_id:
-        eff_conv = str(conv_id or os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()
-        hook_state.update_hc_lane_state(resume_id, machine=target_machine or "local", status="running", cwd=work_dir or "", conv_id=eff_conv, model=(f"{selected}/{model}" if model else (recommended_template or selected)), task=" ".join(str(prompt or "").split())[:56])
+        res_mdl = f"{model} ({effort})" if (model and effort and effort.lower() not in model.lower()) else (model or recommended_template or selected)
+        hook_state.update_hc_lane_state(resume_id, machine=target_machine or "local", status="running", cwd=work_dir or "", conv_id=eff_conv, model=res_mdl, task=" ".join(str(prompt or "").split())[:56], category=eff_cat)
         s_res = hc_send(hc_bin, resume_id, prompt, wait=True, timeout_seconds=timeout_seconds)
         hook_state.update_hc_lane_state(resume_id, status=("done" if s_res.get("ok") else "failed"), conv_id=eff_conv)
         out = _hc_read_screen(hc_bin, resume_id, lines=200)
@@ -245,6 +240,8 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
         cmd.extend(["--cwd", work_dir])
     if target_machine:
         cmd.extend(["--on", target_machine])
+    if eff_cat:
+        cmd.extend(["--label", f"category={eff_cat}"])
     if chosen_tmpl:
         cmd.extend([chosen_tmpl, prompt])
     else:
@@ -259,8 +256,10 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
     first_msg = l_data.get("first_message")
     if isinstance(first_msg, dict) and first_msg.get("sent") is False:
         return {"ok": False, "blocked": True, "executionMode": "hc-lane", "harness": selected, "template": chosen_tmpl, "laneAddress": addr, "firstMessage": first_msg, "output": _hc_read_screen(hc_bin, addr, lines=60), "elapsedMs": int((time.monotonic() - t0) * 1000)}
-    eff_conv = str(conv_id or os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()
-    hook_state.update_hc_lane_state(addr, template=chosen_tmpl or selected, machine=target_machine or "local", status="running", cwd=work_dir or "", conv_id=eff_conv, model=(f"{selected}/{model}" if model else (chosen_tmpl or selected)), task=" ".join(str(prompt or "").split())[:56])
+    cat_item = next((t for t in catalog if t.get("name") == chosen_tmpl), {}) if chosen_tmpl else {}
+    dm, de = model or str(cat_item.get("model") or ""), effort or str(cat_item.get("effort") or "")
+    exact_mdl = f"{dm} ({de})" if (dm and de and de.lower() not in dm.lower()) else (dm or chosen_tmpl or selected)
+    hook_state.update_hc_lane_state(addr, template=chosen_tmpl or selected, machine=target_machine or "local", status="running", cwd=work_dir or "", conv_id=eff_conv, model=exact_mdl, task=" ".join(str(prompt or "").split())[:56], category=eff_cat)
     if not chosen_tmpl:
         hc_wait(hc_bin, address=addr, timeout_seconds=45)
         s_res = hc_send(hc_bin, addr, prompt, wait=False)

@@ -162,15 +162,12 @@ def _run_remote(
     return {"ok": res.returncode == 0, "harness": harness, "machine": machine, "exitCode": res.returncode, "output": out_raw, "elapsedMs": elapsed_ms}
 
 
-_TMPL_MODELS: dict[str, str] = {
-    "codex-astra": "codex/astra", "codex-reviewer": "codex/astra", "codex-sol": "codex/sol", "codex-quick": "codex/luna",
-    "claude-opus": "claude/opus", "claude-architect": "claude/opus", "claude-reviewer": "claude/opus",
-    "claude-worker": "claude/sonnet", "claude-quick": "claude/haiku",
-}
-
-
-def _template_model_label(template: str) -> str:
-    return _TMPL_MODELS.get(template, template)
+def _template_model_label(template: str, hc_bin: Optional[str] = None) -> str:
+    for item in hc_lane_runner.hc_templates_catalog(hc_bin):
+        if item.get("name") == template and str(item.get("model") or "").strip():
+            mdl, eff = str(item["model"]).strip(), str(item.get("effort") or "").strip()
+            return f"{mdl} ({eff})" if (eff and eff.lower() not in mdl.lower()) else mdl
+    return template
 
 
 def _task_summary(name: str | None, prompt: str) -> str:
@@ -225,6 +222,8 @@ def hc_launch(
         cmd.extend(["--cwd", cwd])
     if machine and machine != "local":
         cmd.extend(["--on", machine])
+    if category:
+        cmd.extend(["--label", f"category={category}"])
     cmd.extend([template, prompt])
     res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, env=_extended_env())
     raw = (res.stdout or "").strip()
@@ -236,7 +235,7 @@ def hc_launch(
             if addr:
                 parsed.setdefault("laneAddress", addr)
                 eff_conv = str(conv_id or os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()
-                hook_state.update_hc_lane_state(addr, template=template, machine=machine or "local", status="running", cwd=os.path.abspath(cwd or os.getcwd()), conv_id=eff_conv, model=_template_model_label(template), task=_task_summary(name, prompt))
+                hook_state.update_hc_lane_state(addr, template=template, machine=machine or "local", status="running", cwd=os.path.abspath(cwd or os.getcwd()), conv_id=eff_conv, model=_template_model_label(template, hc_bin), task=_task_summary(name, prompt), category=category or "")
             first_msg = parsed.get("first_message")
             if isinstance(first_msg, dict) and first_msg.get("sent") is False:
                 parsed["ok"] = False

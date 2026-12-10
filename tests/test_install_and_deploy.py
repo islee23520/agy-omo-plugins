@@ -157,10 +157,11 @@ def test_windows_statusline_command_has_no_double_quotes(monkeypatch: pytest.Mon
     assert '"' not in cmd
     assert r"%USERPROFILE%\.gemini\antigravity-cli\statusline.py" in cmd
     assert ".gemini/antigravity-cli/statusline.py" in writes
+    assert ".gemini/antigravity-cli/statusline_hc_format.py" in writes
     assert ".gemini/antigravity-cli/statusline_hc_lanes.py" in writes
     assert ".gemini/antigravity-cli/statusline_omo.py" in writes
     wkeys = list(writes.keys())
-    assert wkeys.index(".gemini/antigravity-cli/statusline_hc_lanes.py") < wkeys.index(".gemini/antigravity-cli/statusline_omo.py") < wkeys.index(".gemini/antigravity-cli/statusline.py")
+    assert wkeys.index(".gemini/antigravity-cli/statusline_hc_format.py") < wkeys.index(".gemini/antigravity-cli/statusline_hc_lanes.py") < wkeys.index(".gemini/antigravity-cli/statusline_omo.py") < wkeys.index(".gemini/antigravity-cli/statusline.py")
     assert ".gemini/antigravity-cli/statusline_agents.py" in writes
     assert ".gemini/antigravity-cli/statusline_prefs.py" in writes
     assert ".gemini/antigravity-cli/statusline_ctl.py" in writes
@@ -184,10 +185,11 @@ def test_unix_deploy_cli_shim_copies_statusline_py_without_jq(monkeypatch: pytes
     assert isinstance(cfg, dict)
     assert cfg["command"] == "~/.gemini/antigravity-cli/statusline.py"
     assert ".gemini/antigravity-cli/statusline.py" in writes
+    assert ".gemini/antigravity-cli/statusline_hc_format.py" in writes
     assert ".gemini/antigravity-cli/statusline_hc_lanes.py" in writes
     assert ".gemini/antigravity-cli/statusline_omo.py" in writes
     wkeys = list(writes.keys())
-    assert wkeys.index(".gemini/antigravity-cli/statusline_hc_lanes.py") < wkeys.index(".gemini/antigravity-cli/statusline_omo.py") < wkeys.index(".gemini/antigravity-cli/statusline.py")
+    assert wkeys.index(".gemini/antigravity-cli/statusline_hc_format.py") < wkeys.index(".gemini/antigravity-cli/statusline_hc_lanes.py") < wkeys.index(".gemini/antigravity-cli/statusline_omo.py") < wkeys.index(".gemini/antigravity-cli/statusline.py")
     assert ".gemini/antigravity-cli/statusline_agents.py" in writes
     assert ".gemini/antigravity-cli/statusline_prefs.py" in writes
     assert ".gemini/antigravity-cli/statusline_ctl.py" in writes
@@ -210,6 +212,7 @@ def test_install_statusline_writes_script_and_settings_on_win_and_unix(
         assert dst == str(expected_dst)
         assert expected_dst.is_file()
         assert expected_dst.read_bytes() == (REPO_ROOT / "statusline" / "statusline.py").read_bytes()
+        assert (cli_dir / "statusline_hc_format.py").read_bytes() == (REPO_ROOT / "statusline" / "statusline_hc_format.py").read_bytes()
         assert (cli_dir / "statusline_hc_lanes.py").read_bytes() == (REPO_ROOT / "statusline" / "statusline_hc_lanes.py").read_bytes()
         assert (cli_dir / "statusline_omo.py").read_bytes() == (REPO_ROOT / "statusline" / "statusline_omo.py").read_bytes()
         assert (cli_dir / "statusline_agents.py").read_bytes() == (REPO_ROOT / "statusline" / "statusline_agents.py").read_bytes()

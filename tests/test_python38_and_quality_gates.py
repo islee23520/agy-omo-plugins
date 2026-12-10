@@ -90,6 +90,7 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/hc_lanes.py",
     "plugins/omo-native/scripts/omo_memory_runner.py",
     "statusline/statusline.py",
+    "statusline/statusline_hc_format.py",
     "statusline/statusline_hc_lanes.py",
     "statusline/statusline_omo.py",
     "statusline/statusline_agents.py",
