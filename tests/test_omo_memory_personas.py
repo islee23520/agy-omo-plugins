@@ -276,3 +276,37 @@ def test_usage_ledgers_save_nudge_needs_human_and_sleeptime_signals(
     assert "memory-discipline/SKILL.md" not in noisy
     explicit = "\n".join(omo_memory_recall.collect_recalled_memories(ident, "s-explicit", "check memory-discipline skill note", max_items=3))
     assert "memory-discipline/SKILL.md" in explicit
+
+
+def test_omo_memory_mcp_parameter_aliases_and_long_agreement_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import omo_memory_mcp  # noqa: PLC0415
+
+    monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "omo-mem"))
+    proj = tmp_path / "alias-proj"
+    (proj / ".git").mkdir(parents=True)
+
+    # 1. omo_memory_record_fact accepts `fact` alias instead of `text`
+    res_fact = omo_memory_mcp.handle_call("omo_memory_record_fact", {"scope": "project", "fact": "Alias port 9090 bound.", "date": "2026-12-10", "cwd": str(proj)})
+    assert res_fact["ok"] is True and res_fact["file_path"] == "notes/facts/2026-12.md"
+
+    # 2. omo_memory_read accepts `path` alias instead of `file_path`
+    res_read = omo_memory_mcp.handle_call("omo_memory_read", {"path": "notes/facts/2026-12.md", "cwd": str(proj)})
+    assert "Alias port 9090 bound." in res_read["content"]
+
+    # 3. omo_memory_record_agreement accepts `agreement`/`scope` aliases and multi-clause text > 240 chars
+    long_rule = "Standing Session Rules: " + "; ".join(f"({i}) Always verify gateway and emulator parity end-to-end before merge" for i in range(1, 7))
+    assert len(long_rule) > 240
+    res_agr = omo_memory_mcp.handle_call("omo_memory_record_agreement", {"agreement": long_rule, "scope": "project", "cwd": str(proj)})
+    assert res_agr["ok"] is True
+
+    # 4. omo_memory accepts `action: "status"` and `action: "read"` with `path`
+    res_st = omo_memory_mcp.handle_call("omo_memory", {"action": "status", "cwd": str(proj)})
+    assert res_st["initialized"] is True and res_st["total_notes"] >= 1
+    res_r2 = omo_memory_mcp.handle_call("omo_memory", {"action": "read", "path": "notes/facts/2026-12.md", "cwd": str(proj)})
+    assert "Alias port 9090 bound." in res_r2["content"]
+
+    # 5. omo_memory_nudge accepts `file_path` alias instead of `path`
+    res_ndg = omo_memory_mcp.handle_call("omo_memory_nudge", {"file_path": "notes/facts/2026-12.md", "hint": "Alias port 9090 is recorded in project facts.", "session_id": "s-alias", "cwd": str(proj)})
+    assert res_ndg["ok"] is True

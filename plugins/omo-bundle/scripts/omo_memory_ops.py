@@ -93,8 +93,8 @@ def record_agreement(identity: Dict[str, object], action: str, text: Optional[st
         os.makedirs(os.path.dirname(full), mode=0o700, exist_ok=True)
         if act == "new":
             clean_txt = " ".join(str(text or "").split())
-            if not clean_txt or len(clean_txt) > 240:
-                raise MemoryOpsError("Agreement text must be 1..240 chars.")
+            if not clean_txt or len(clean_txt) > 1200:
+                raise MemoryOpsError("Agreement text must be 1..1200 chars.")
             core.check_no_secrets(clean_txt)
             aid = hashlib.sha256(clean_txt.encode("utf-8")).hexdigest()[:8]
             scope_lbl = "project" if applies == "project" else "global"
@@ -117,7 +117,7 @@ def record_agreement(identity: Dict[str, object], action: str, text: Optional[st
             if text and str(text).strip():
                 core.check_no_secrets(str(text))
                 prefix = new_ln.split(")", 1)[0] + ") " if ")" in new_ln else f"- [{aid}] (count: {count_val}) "
-                new_ln = prefix + " ".join(str(text).split())[:240]
+                new_ln = prefix + " ".join(str(text).split())[:1200]
             lines[found_idx] = new_ln
             updated = "\n".join(lines) + "\n"
             commit_msg = f"agreement reaffirm [{aid}] (count={count_val})"

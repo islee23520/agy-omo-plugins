@@ -192,8 +192,8 @@ def _handle_agreements(identity: dict, params: dict, reason: str) -> dict:  # no
 
     if action == "add":
         txt = " ".join(str(params.get("text") or "").split())
-        if not txt or len(txt) > 240:
-            raise MemoryError("Agreement text must be 1..240 chars.")
+        if not txt or len(txt) > 1200:
+            raise MemoryError("Agreement text must be 1..1200 chars.")
         check_no_secrets(txt)
         aid = hashlib.sha256(txt.encode("utf-8")).hexdigest()[:8]
         scope_lbl = "project" if str(params.get("applies") or "global").strip().lower() == "project" else "global"

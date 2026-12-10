@@ -21,6 +21,14 @@ class UnknownMemoryToolError(Exception):
     """Raised when an unknown `omo-memory` MCP tool is requested."""
 
 
+def _first(args, *keys):
+    for k in keys:
+        val = args.get(k)
+        if val is not None and (not isinstance(val, str) or val.strip()):
+            return val
+    return None
+
+
 def _resolve(args):
     return core.resolve_identity(cwd=args.get("cwd") or os.getcwd(), agent_id=args.get("agent_id"))
 
@@ -28,15 +36,18 @@ def _resolve(args):
 def handle_call(name, args):
     identity = _resolve(args)
     if name == "omo_memory":
-        cmd = str(args.get("command") or "").strip()
-        if cmd == "log":
+        cmd = str(_first(args, "command", "action", "cmd") or "").strip().lower()
+        if cmd in ("log", "status"):
             return core.memory_status(identity, include_log=True)
+        fp = _first(args, "file_path", "path", "file", "key")
+        if cmd == "read":
+            return core.read_note(identity, fp, args.get("start_line"), args.get("end_line"))
         reason = str(args.get("reason") or ("omo memory %s" % cmd))
         return core.mutate_memory(
             identity,
             cmd,
             reason,
-            file_path=args.get("file_path"),
+            file_path=fp,
             old_path=args.get("old_path"),
             new_path=args.get("new_path"),
             old_string=args.get("old_string"),
@@ -44,18 +55,18 @@ def handle_call(name, args):
             insert_line=args.get("insert_line"),
             insert_text=args.get("insert_text"),
             description=args.get("description"),
-            file_text=args.get("file_text"),
+            file_text=_first(args, "file_text", "content"),
             source=args.get("source"),
             user_quote=args.get("user_quote"),
             agreements_action=args.get("agreements_action"),
-            applies=args.get("applies"),
-            text=args.get("text"),
+            applies=_first(args, "applies", "scope"),
+            text=_first(args, "text", "agreement", "fact", "rule", "content"),
             agreement_id=args.get("agreement_id"),
         )
     if name == "omo_memory_read":
-        return core.read_note(identity, args.get("file_path"), args.get("start_line"), args.get("end_line"))
+        return core.read_note(identity, _first(args, "file_path", "path", "file", "key"), args.get("start_line"), args.get("end_line"))
     if name == "omo_memory_search":
-        return core.search_notes(identity, args.get("query"), bool(args.get("all_agents", False)), int(args.get("limit") or 25))
+        return core.search_notes(identity, _first(args, "query", "q", "text"), bool(args.get("all_agents", False)), int(args.get("limit") or 25))
     if name == "omo_memory_people":
         return core.people_info(identity, args.get("name"))
     if name == "omo_memory_status":
@@ -64,7 +75,7 @@ def handle_call(name, args):
         return ops.record_fact(
             identity,
             scope=str(args.get("scope") or "project"),
-            text=str(args.get("text") or ""),
+            text=str(_first(args, "text", "fact", "content", "summary") or ""),
             date=args.get("date"),
             source=str(args.get("source") or "agent"),
             user_quote=args.get("user_quote"),
@@ -73,10 +84,10 @@ def handle_call(name, args):
     if name == "omo_memory_record_agreement":
         return ops.record_agreement(
             identity,
-            action=str(args.get("action") or "new"),
-            text=args.get("text"),
+            action=str(_first(args, "action", "command") or "new"),
+            text=_first(args, "text", "agreement", "rule", "content", "summary"),
             agreement_id=args.get("agreement_id"),
-            applies=str(args.get("applies") or "global"),
+            applies=str(_first(args, "applies", "scope") or "global"),
             date=args.get("date"),
         )
     if name == "omo_memory_prepare_run":
@@ -94,7 +105,7 @@ def handle_call(name, args):
         )
     if name == "omo_memory_nudge":
         sid = str(args.get("session_id") or os.environ.get("AGY_CONVERSATION_ID") or "default")
-        return recall.queue_kibitzer_nudge(identity, sid, str(args.get("path") or ""), str(args.get("hint") or ""))
+        return recall.queue_kibitzer_nudge(identity, sid, str(_first(args, "path", "file_path") or ""), str(_first(args, "hint", "text", "note") or ""))
     if name == "omo_memory_admin":
         return _handle_admin(identity, args)
     raise UnknownMemoryToolError("Unknown tool: %s" % name)
