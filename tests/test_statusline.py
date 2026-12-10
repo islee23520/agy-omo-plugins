@@ -145,7 +145,7 @@ def test_rainbow_keyword_gradient_and_active_keyword_statusline(
     plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
     assert "⚡ ultraworking" in plain and "◇ planning" in plain
 
-    # Stale keyword (>30 min) is ignored; fresh cwd fallback works when conversation_id omitted
+    # Stale keyword (>30 min) is ignored; missing conversation_id fails closed (never falls back to _cwd_keywords)
     kw_file.write_text(json.dumps({"keywords": "ULTRAWORK", "ts": time.time() - 3600}), encoding="utf-8")
     work = tmp_path / "proj"
     work.mkdir()
@@ -155,7 +155,7 @@ def test_rainbow_keyword_gradient_and_active_keyword_statusline(
     cwd_file.write_text(json.dumps({"keywords": "HYPERPLAN", "ts": time.time()}), encoding="utf-8")
 
     rendered_cwd = statusline.render({"terminal_width": 120, "cwd": str(work), "context_window": {}})
-    assert "◈ hyperplan" in re.sub(r"\x1b\[[0-9;]*m", "", rendered_cwd)
+    assert "hyperplan" not in re.sub(r"\x1b\[[0-9;]*m", "", rendered_cwd)
 
 
 def test_pi_style_multiline_statusline_omo_indicators_and_cap(
@@ -183,11 +183,13 @@ def test_pi_style_multiline_statusline_omo_indicators_and_cap(
         json.dumps({"driverStatus": "active", "goals": [{"id": "G001", "status": "in_progress", "title": "Ship OMO UI"}, {"id": "G002", "status": "pending", "title": "Deploy"}]}),
         encoding="utf-8",
     )
+    cid = "conv-pi"
     (omo / "dags" / "runs").mkdir(parents=True)
     (omo / "dags" / "runs" / "build.json").write_text(
         json.dumps({
             "key": "build",
             "name": "build",
+            "conv_id": cid,
             "nodes": {
                 "n1": {"status": "completed", "route": "explore", "wave": 1, "started_at": "2026-12-09T09:00:00Z", "completed_at": "2026-12-09T09:00:12Z"},
                 "n2": {"status": "running", "route": "deep-worker", "wave": 2, "started_at": "2026-12-09T09:00:13Z"},
@@ -197,7 +199,6 @@ def test_pi_style_multiline_statusline_omo_indicators_and_cap(
         encoding="utf-8",
     )
 
-    cid = "conv-pi"
     ck = hashlib.sha256(cid.encode("utf-8")).hexdigest()[:24]
     (surf / ck).mkdir()
     (surf / ck / "active_keyword.json").write_text(json.dumps({"keywords": "ULTRAWORK", "ts": time.time()}), encoding="utf-8")
@@ -208,8 +209,8 @@ def test_pi_style_multiline_statusline_omo_indicators_and_cap(
     (surf / ck / "resume_state.json").write_text(json.dumps({"memStepsSinceReflection": 4}), encoding="utf-8")
     (surf / "_hc_lanes.json").write_text(
         json.dumps({"lanes": {
-            "t1": {"lane_id": "t1", "template": "codex-sol", "machine": "local", "status": "running", "started_at": time.time() - 12, "ts": time.time()},
-            "t2": {"lane_id": "t2", "template": "claude-worker", "machine": "local", "status": "running", "started_at": time.time() - 5, "ts": time.time()},
+            "t1": {"lane_id": "t1", "template": "codex-sol", "machine": "local", "status": "running", "cwd": str(repo), "conv_id": cid, "started_at": time.time() - 12, "ts": time.time()},
+            "t2": {"lane_id": "t2", "template": "claude-worker", "machine": "local", "status": "running", "cwd": str(repo), "conv_id": cid, "started_at": time.time() - 5, "ts": time.time()},
         }}),
         encoding="utf-8",
     )
@@ -294,7 +295,7 @@ def test_pi_style_multiline_statusline_omo_indicators_and_cap(
     # Another session does NOT inherit conv-pi's loop, bound boulder, workflow, or active todos
     other = dict(payload, conversation_id="conv-other", subagents=[], task_count=0)
     other_rendered = statusline.render(other)
-    assert "G001" not in other_rendered and "seoul-charakuru" not in other_rendered and "todo " not in other_rendered and "wf " not in other_rendered
+    assert "G001" not in other_rendered and "seoul-charakuru" not in other_rendered and "plan:" not in other_rendered and "todo " not in other_rendered and "wf " not in other_rendered
 
     res = subprocess.run(
         [sys.executable, "-X", "utf8", "-I", str(STATUSLINE_DIR / "statusline.py")],
@@ -351,3 +352,231 @@ def test_agent_fallback_without_readiness_and_claude_usage_cache(
                 s["ts"] = 0.0
     cache_file.write_text(json.dumps(cached), encoding="utf-8")
     assert "claude 7d 250k" in statusline.render({"terminal_width": 130, "quota": {}})
+
+
+def test_statusline_isolates_stale_and_unrelated_session_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import datetime as dt
+
+    surf = tmp_path / "surface"
+    surf.mkdir()
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "empty-mem"))
+    monkeypatch.setenv("NO_COLOR", "1")
+
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    omo = repo / ".omo"
+    (omo / "plans").mkdir(parents=True)
+    (omo / "plans" / "unbound.md").write_text("- [ ] Unbound task\n", encoding="utf-8")
+    (omo / "plans" / "bound-b.md").write_text("- [ ] Bound B task\n", encoding="utf-8")
+    (omo / "plans" / "done.md").write_text("- [x] Done task\n", encoding="utf-8")
+    (omo / "dags" / "runs").mkdir(parents=True)
+
+    # 1. Unbound .omo/plans/*.md does NOT render when boulder.json is absent, completed, unbound, or other-session;
+    #    v2 boulder.json non-active_work_id entry DOES render when bound to the current session.
+    assert "plan:" not in statusline.render({"terminal_width": 120, "cwd": str(repo), "conversation_id": "conv-a"})
+    (omo / "boulder.json").write_text(
+        json.dumps({
+            "schema_version": 2,
+            "active_work_id": "done-work",
+            "works": {
+                "done-work": {"active_plan": ".omo/plans/done.md", "plan_name": "done-work", "session_ids": ["conv-a"], "status": "completed"},
+                "unbound-work": {"active_plan": ".omo/plans/unbound.md", "plan_name": "unbound-work", "session_ids": [], "status": "active"},
+                "work-b": {"active_plan": ".omo/plans/bound-b.md", "plan_name": "work-b", "session_ids": ["agy:conv-b"], "status": "active"},
+            },
+        }),
+        encoding="utf-8",
+    )
+    assert "plan:" not in statusline.render({"terminal_width": 120, "cwd": str(repo), "conversation_id": "conv-a"})
+    assert "plan:work-b 0/1" in statusline.render({"terminal_width": 120, "cwd": str(repo), "conversation_id": "conv-b"})
+
+    # 2. Stale DAG runs, fresh empty status=None/running untagged DAGs, and fresh untagged running/failed DAGs do NOT leak;
+    #    fresh DAG tagged with conv_id renders ONLY for its owning session.
+    now_dt = dt.datetime.now(dt.timezone.utc)
+    stale_iso = (now_dt - dt.timedelta(hours=2)).isoformat()
+    fresh_iso = now_dt.isoformat()
+    (omo / "dags" / "runs" / "stale-running.json").write_text(
+        json.dumps({"name": "Stale Run", "updated_at": stale_iso, "nodes": {"n1": {"status": "running"}}}), encoding="utf-8"
+    )
+    (omo / "dags" / "runs" / "stale-failed.json").write_text(
+        json.dumps({"name": "Stale Fail", "updated_at": stale_iso, "nodes": {"n1": {"status": "failed"}}}), encoding="utf-8"
+    )
+    (omo / "dags" / "runs" / "empty-none.json").write_text(
+        json.dumps({"name": "Empty None", "status": None, "updated_at": fresh_iso, "nodes": {}}), encoding="utf-8"
+    )
+    (omo / "dags" / "runs" / "untagged-empty-run.json").write_text(
+        json.dumps({"name": "Untagged Empty Run", "status": "running", "updated_at": fresh_iso, "nodes": {}}), encoding="utf-8"
+    )
+    (omo / "dags" / "runs" / "untagged-running.json").write_text(
+        json.dumps({"name": "Untagged Running", "updated_at": fresh_iso, "nodes": {"n1": {"status": "running"}}}), encoding="utf-8"
+    )
+    (omo / "dags" / "runs" / "untagged-fail.json").write_text(
+        json.dumps({"name": "Untagged Fail", "updated_at": fresh_iso, "nodes": {"n1": {"status": "failed"}}}), encoding="utf-8"
+    )
+    (omo / "dags" / "runs" / "owned-a.json").write_text(
+        json.dumps({"name": "Owned A", "conv_id": "conv-a", "updated_at": fresh_iso, "nodes": {"n1": {"status": "failed"}}}),
+        encoding="utf-8",
+    )
+    r_a = statusline.render({"terminal_width": 120, "cwd": str(repo), "conversation_id": "conv-a"})
+    r_b = statusline.render({"terminal_width": 120, "cwd": str(repo), "conversation_id": "conv-b"})
+    assert "Owned A" in r_a and "dag 1" in r_a
+    for leak in ("Stale Run", "Stale Fail", "Empty None", "Untagged Empty Run", "Untagged Running", "Untagged Fail"):
+        assert leak not in r_a and leak not in r_b
+    assert "Owned A" not in r_b and "dag " not in r_b
+
+    # 3. Sibling _cwd_keywords and _cwd_todos do NOT leak to a conversation_id or an empty-session tab
+    cwd_hash = hashlib.sha256(str(repo.resolve()).encode("utf-8")).hexdigest()[:12]
+    (surf / "_cwd_keywords").mkdir(parents=True, exist_ok=True)
+    (surf / "_cwd_keywords" / f"{cwd_hash}.json").write_text(
+        json.dumps({"keywords": "ULTRAWORK,BOOST", "ts": time.time(), "convId": "conv-other"}), encoding="utf-8"
+    )
+    (surf / "_cwd_todos").mkdir(parents=True, exist_ok=True)
+    (surf / "_cwd_todos" / f"{cwd_hash}.json").write_text(
+        json.dumps({"convId": "conv-other", "incomplete_json": json.dumps([{"title": "Sibling Todo", "status": "in_progress"}]), "incomplete_count": 1, "total": 2, "ts": time.time()}),
+        encoding="utf-8",
+    )
+    (omo / "ulw-loop" / "conv-other").mkdir(parents=True)
+    (omo / "ulw-loop" / "conv-other" / "goals.json").write_text(
+        json.dumps({"driverStatus": "active", "goals": [{"id": "G009", "status": "in_progress", "title": "Other Goal"}]}),
+        encoding="utf-8",
+    )
+    (surf / "_active_workflows.json").write_text(
+        json.dumps({"workflows": {"conv-other": {"conv_id": "conv-other", "name": "Other WF", "status": "running", "started_at": time.time(), "ts": time.time()}}}),
+        encoding="utf-8",
+    )
+    r_fresh = statusline.render({"terminal_width": 120, "cwd": str(repo), "conversation_id": "conv-clean"})
+    assert "ultraworking" not in r_fresh and "boost" not in r_fresh and "Sibling Todo" not in r_fresh
+
+    # 4. _hc_lanes.json entries without conv_id (even with matching/empty cwd) or with another conv_id do NOT leak;
+    #    matching conv_id (including remote machine with remote cwd) renders ONLY for its owning session.
+    other_repo = tmp_path / "other-repo"
+    other_repo.mkdir()
+    (surf / "_hc_lanes.json").write_text(
+        json.dumps({"lanes": {
+            "untagged-same-cwd": {"lane_id": "t0", "template": "codex-astra", "machine": "local", "status": "running", "cwd": str(repo), "conv_id": "", "started_at": time.time(), "ts": time.time()},
+            "untagged-empty-cwd": {"lane_id": "t0b", "template": "agy-orch", "machine": "local", "status": "running", "cwd": "", "started_at": time.time(), "ts": time.time()},
+            "other-cwd": {"lane_id": "t1", "template": "codex-sol", "machine": "local", "status": "running", "cwd": str(other_repo), "conv_id": "conv-other", "started_at": time.time(), "ts": time.time()},
+            "other-conv": {"lane_id": "t2", "template": "claude-worker", "machine": "local", "status": "running", "cwd": str(repo), "conv_id": "conv-b", "started_at": time.time(), "ts": time.time()},
+            "own-lane": {"lane_id": "t3", "template": "codex-quick", "machine": "local", "status": "running", "cwd": str(repo), "conv_id": "conv-a", "started_at": time.time(), "ts": time.time()},
+            "own-remote": {"lane_id": "pangyo/t4", "template": "claude-opus", "machine": "pangyo", "status": "running", "cwd": "D:/remote/proj", "conv_id": "conv-a", "started_at": time.time(), "ts": time.time()},
+        }}),
+        encoding="utf-8",
+    )
+    r_lanes = statusline.render({"terminal_width": 140, "cwd": str(repo), "conversation_id": "conv-a"})
+    assert "hc 2" in r_lanes and "codex-quick" in r_lanes and "claude-opus@pangyo" in r_lanes
+    for leak in ("codex-astra", "agy-orch", "codex-sol", "claude-worker"):
+        assert leak not in r_lanes
+
+    # 5. Missing session_id/conversation_id (new/idle tab) fails closed across ALL session-scoped sections
+    r_nosid = statusline.render({"terminal_width": 140, "cwd": str(repo)})
+    for leak in ("ultraworking", "boost", "goal", "G009", "plan:", "work-b", "todo", "Sibling Todo", "dag", "Owned A", "wf", "Other WF", "hc ", "codex-quick", "codex-astra"):
+        assert leak not in r_nosid, f"unexpected cross-session leak without session_id: {leak!r} in {r_nosid!r}"
+
+
+def test_mcp_meta_conv_id_tags_and_clears_hc_lanes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    surf = tmp_path / "surface"
+    surf.mkdir()
+    scripts_dir = REPO_ROOT / "plugins" / "omo-native" / "scripts"
+    sys.path.insert(0, str(scripts_dir))
+    for mod_name in ("hook_state", "hc_lanes", "external_agents", "external_agents_mcp", "relay_threads", "relay_mcp"):
+        mod = sys.modules.get(mod_name)
+        if mod is not None and not str(getattr(mod, "__file__", "")).startswith(str(scripts_dir)):
+            sys.modules.pop(mod_name, None)
+    import external_agents_mcp  # noqa: PLC0415
+    import hook_state  # noqa: PLC0415
+    import relay_mcp  # noqa: PLC0415
+    import relay_threads  # noqa: PLC0415
+
+    monkeypatch.setattr(hook_state, "SURFACE_BASE", str(surf))
+    assert hook_state.extract_mcp_conv_id({"_meta": {"antigravity.google/root_conversation_id": "conv-root-99"}}) == "conv-root-99"
+
+    def _fake_launch(**kw):  # type: ignore[no-untyped-def]
+        hook_state.update_hc_lane_state("t77", template=kw["template"], machine="local", status="running", cwd=kw.get("cwd") or "", conv_id=kw.get("conv_id") or "")
+        return {"ok": True, "laneAddress": "t77"}
+
+    monkeypatch.setattr(external_agents_mcp.ea, "hc_launch", _fake_launch)
+    is_err, res = external_agents_mcp._handle_call("hc_launch", {"template": "codex-sol", "prompt": "hi", "cwd": str(tmp_path)}, conv_id="conv-root-99")
+    assert not is_err and res["ok"]
+    lanes_doc = json.loads((surf / "_hc_lanes.json").read_text(encoding="utf-8"))
+    assert lanes_doc["lanes"]["t77"]["conv_id"] == "conv-root-99"
+
+    monkeypatch.setattr(relay_threads, "find_binary", lambda name: "/usr/bin/hc")
+    monkeypatch.setattr(relay_threads, "_run_thread_json", lambda *_a, **_kw: {"ok": True, "address": "t77"})
+    monkeypatch.setattr(relay_threads.hc_lanes, "hc_launch", lambda **kw: _fake_launch(**kw))
+    is_err2, _ = relay_mcp._handle_call("relay_thread_create", {"template": "claude-worker", "prompt": "hi", "cwd": str(tmp_path)}, conv_id="conv-relay-1")
+    assert not is_err2
+    lanes_doc2 = json.loads((surf / "_hc_lanes.json").read_text(encoding="utf-8"))
+    assert lanes_doc2["lanes"]["t77"]["conv_id"] == "conv-relay-1"
+
+    relay_threads.thread_close("t77")
+    lanes_doc3 = json.loads((surf / "_hc_lanes.json").read_text(encoding="utf-8"))
+    assert "t77" not in lanes_doc3["lanes"]
+
+
+def test_statusline_shows_allocated_model_task_and_status_and_guards_untagged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import datetime as dt
+
+    surf = tmp_path / "surface"
+    surf.mkdir()
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "empty-mem"))
+    monkeypatch.setenv("NO_COLOR", "1")
+
+    scripts_dir = REPO_ROOT / "plugins" / "omo-native" / "scripts"
+    sys.path.insert(0, str(scripts_dir))
+    for mod_name in ("hook_state",):
+        mod = sys.modules.get(mod_name)
+        if mod is not None and not str(getattr(mod, "__file__", "")).startswith(str(scripts_dir)):
+            sys.modules.pop(mod_name, None)
+    import hook_state  # noqa: PLC0415
+
+    # 1. Untagged update_hc_lane_state never writes; default surface path is guarded under PYTEST_CURRENT_TEST
+    hook_state.update_hc_lane_state("t-untagged", template="codex-sol", conv_id="", model="codex/sol", task="Should not write")
+    assert not (surf / "_hc_lanes.json").exists()
+
+    now = time.time()
+    hook_state.update_hc_lane_state("t-run", template="claude-worker", machine="local", status="running", cwd=str(tmp_path), conv_id="conv-view", model="claude/sonnet", task="Refactor quota router")
+    hook_state.update_hc_lane_state("t-done", template="codex-sol", machine="pangyo", status="done", cwd=str(tmp_path), conv_id="conv-view", model="codex/sol", task="Audit session isolation")
+    hook_state.update_hc_lane_state("t-fail", template="claude-opus", machine="local", status="failed", cwd=str(tmp_path), conv_id="conv-view", model="claude/opus", task="Verify cache")
+    lanes_doc = json.loads((surf / "_hc_lanes.json").read_text(encoding="utf-8"))
+    lanes_doc["lanes"]["t-expired"] = {
+        "lane_id": "t-expired", "template": "codex-quick", "model": "codex/luna", "task": "Old expired job",
+        "machine": "local", "status": "done", "cwd": str(tmp_path), "conv_id": "conv-view",
+        "started_at": now - 300, "completed_at": now - 150, "ts": now - 150,
+    }
+    (surf / "_hc_lanes.json").write_text(json.dumps(lanes_doc), encoding="utf-8")
+
+    out_hc = statusline.render({"terminal_width": 160, "cwd": str(tmp_path), "conversation_id": "conv-view"})
+    assert "Refactor quota router · claude/sonnet · running · t-run" in out_hc
+    assert "✓ Audit session isolation · codex/sol@pangyo · done · t-done" in out_hc
+    assert "✗ Verify cache · claude/opus · failed · t-fail" in out_hc
+    assert "Old expired job" not in out_hc
+    assert "Refactor quota router" not in statusline.render({"terminal_width": 160, "cwd": str(tmp_path), "conversation_id": "conv-other"})
+
+    # DAG with model & status + subagent with model, role & status
+    repo = tmp_path / "repo"
+    (repo / ".omo" / "dags" / "runs").mkdir(parents=True)
+    (repo / ".omo" / "dags" / "runs" / "d1.json").write_text(
+        json.dumps({
+            "name": "alloc-dag", "conv_id": "conv-view", "updated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "nodes": {"n1": {"status": "running", "route": "deep-low", "model": "claude/sonnet", "started_at": dt.datetime.now(dt.timezone.utc).isoformat()}},
+        }),
+        encoding="utf-8",
+    )
+
+    out = statusline.render({
+        "terminal_width": 160,
+        "cwd": str(repo),
+        "conversation_id": "conv-view",
+        "subagents": [{"name": "worker-sub", "model": "gpt-6.2-sol", "role": "Implement filter", "status": "running"}],
+    })
+    assert "worker-sub · gpt-6.2-sol · Implement filter · running" in out
+    assert "▶ n1 · deep-low · claude/sonnet · running" in out

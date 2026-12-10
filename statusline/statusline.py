@@ -199,22 +199,13 @@ def _load_active_keywords(data: PayloadMap, max_items: int = 2) -> List[str]:
         if isinstance(v, str) and v.strip():
             h = hashlib.sha256(v.strip().encode("utf-8", errors="replace")).hexdigest()[:24]
             conv_cands.append(os.path.join(base, h, "active_keyword.json"))
+    if not conv_cands:
+        return []
     best_ts, best_kws = 0.0, []
     for path in conv_cands:
         ts, kws = _read_kw_file(path, now)
         if ts > best_ts:
             best_ts, best_kws = ts, kws
-    if best_ts > 0.0:
-        return best_kws[:max_items]
-    ws = data.get("workspace")
-    ws_cwd = ws.get("current_dir") if isinstance(ws, dict) else None
-    for v in (data.get("cwd"), ws_cwd):
-        if isinstance(v, str) and v.strip():
-            norm = os.path.normcase(os.path.realpath(v.strip()))
-            ch = hashlib.sha256(norm.encode("utf-8", errors="replace")).hexdigest()[:12]
-            ts, kws = _read_kw_file(os.path.join(base, "_cwd_keywords", f"{ch}.json"), now)
-            if ts > best_ts:
-                best_ts, best_kws = ts, kws
     return best_kws[:max_items]
 
 

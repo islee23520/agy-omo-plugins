@@ -47,7 +47,7 @@ def _read_json(path):
 class DagCache:
     """Fingerprint-addressed node cache and run journal for `run_workflow` DAGs."""
 
-    def __init__(self, key, cwd=None, name=None):
+    def __init__(self, key, cwd=None, name=None, conv_id=None):
         import omo_workspace_scan as ws_scan  # noqa: PLC0415
 
         self.key = str(key or "default")
@@ -55,6 +55,7 @@ class DagCache:
         resolved = ws_scan.resolve_omo_root(raw_cwd) if not os.path.isdir(os.path.join(raw_cwd, ".omo")) else raw_cwd
         self.cwd = resolved if os.path.isdir(os.path.join(resolved, ".omo")) else raw_cwd
         self.name = name or self.key
+        self.conv_id = str(conv_id or os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()
         self.base_dir = os.path.join(self.cwd, ".omo", "dags")
         self.runs_dir = os.path.join(self.base_dir, "runs")
         self.path = os.path.join(self.runs_dir, f"{_safe_name(self.key)}.json")
@@ -67,11 +68,13 @@ class DagCache:
                 if isinstance(data, dict) and isinstance(data.get("nodes"), dict):
                     if self.name and not data.get("name"):
                         data["name"] = self.name
+                    if self.conv_id and not data.get("conv_id"):
+                        data["conv_id"] = self.conv_id
                     return data
             except (OSError, json.JSONDecodeError) as exc:
                 sys.stderr.write(f"dag_store cache init fallback ({self.path}): {exc}\n")
         now = _utc_now()
-        data = {"key": self.key, "name": self.name, "created_at": now, "updated_at": now, "nodes": {}}
+        data = {"key": self.key, "name": self.name, "created_at": now, "updated_at": now, "nodes": {}, **({"conv_id": self.conv_id} if self.conv_id else {})}
         _atomic_write_json(self.path, data)
         return data
 

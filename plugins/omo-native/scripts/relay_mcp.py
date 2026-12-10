@@ -23,7 +23,7 @@ class UnknownToolError(Exception):
 TOOLS = relay_mcp_tools.build_relay_mcp_tools()
 
 
-def _handle_call(name: str, args: dict[str, object]) -> tuple[bool, dict[str, object]]:  # noqa: OBJECT_OK
+def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple[bool, dict[str, object]]:  # noqa: OBJECT_OK
     if name == "relay_list_machines":
         res = relay.list_machines()
         return not bool(res.get("ok")), res
@@ -93,6 +93,7 @@ def _handle_call(name: str, args: dict[str, object]) -> tuple[bool, dict[str, ob
             machine=args.get("machine") if isinstance(args.get("machine"), str) else None,
             allow_agy_orchestrator=bool(args.get("allowAgyOrchestrator", False)),
             orchestrator_reason=args.get("orchestratorReason") if isinstance(args.get("orchestratorReason"), str) else None,
+            conv_id=conv_id or None,
         )
         return not bool(res.get("ok")), res
     if name == "relay_thread_read":
@@ -143,8 +144,9 @@ def main() -> None:
         elif method == "tools/call":
             tname = str(params.get("name") or "")
             targs = params.get("arguments") or {}
+            conv_id = hook_state.extract_mcp_conv_id(params)
             try:
-                is_err, payload = _handle_call(tname, targs)
+                is_err, payload = _handle_call(tname, targs, conv_id=conv_id)
                 res = {"isError": is_err, "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}]}
             except (UnknownToolError, ValueError, TypeError, OSError, subprocess.SubprocessError) as exc:
                 res = {"isError": True, "content": [{"type": "text", "text": json.dumps({"ok": False, "error": str(exc)})}]}

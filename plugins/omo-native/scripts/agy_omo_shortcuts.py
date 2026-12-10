@@ -31,6 +31,8 @@ SHORTCUT_NAMES: Final[frozenset[str]] = frozenset({
     "fleet",
     "unpublished",
     "query",
+    "memory",
+    "init-deep",
 })
 
 PY_SCRIPT_MAP: Final[Dict[str, str]] = {
@@ -42,6 +44,7 @@ PY_SCRIPT_MAP: Final[Dict[str, str]] = {
     "sync": "omo_sync.py",
     "reload": "hot_reload_lanes.py",
     "fleet": "deploy_hc_fleet.py",
+    "init-deep": "init_deep_advisor.py",
 }
 
 _GH_EVAL_RUNNER: Final[str] = (
@@ -129,6 +132,15 @@ def dispatch_shortcut(cmd: str, rest: List[str], script_dir: str) -> int:
     key = (cmd or "").strip().lower()
     if key in PY_SCRIPT_MAP:
         return _run_py(os.path.join(script_dir, PY_SCRIPT_MAP[key]), rest, key)
+
+    if key == "memory":
+        home = os.path.expanduser("~")
+        cands = (
+            os.path.join(os.path.dirname(os.path.dirname(script_dir)), "omo-bundle", "scripts", "omo_memory_admin.py"),
+            os.path.join(home, ".gemini", "config", "plugins", "omo-bundle", "scripts", "omo_memory_admin.py"),
+        )
+        target = next((c for c in cands if os.path.isfile(c)), cands[0])
+        return _run_py(target, rest, key)
 
     if key == "unpublished":
         target = os.path.join(

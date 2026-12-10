@@ -223,7 +223,7 @@ def test_omo_original_mode_badges_and_ultrawork_armed_persistence(
         encoding="utf-8",
     )
     (repo / ".omo" / "dags" / "runs").mkdir(parents=True)
-    (repo / ".omo" / "dags" / "runs" / "empty.json").write_text(json.dumps({"name": "empty", "status": "running", "nodes": {}}), encoding="utf-8")
+    (repo / ".omo" / "dags" / "runs" / "empty.json").write_text(json.dumps({"name": "empty", "conv_id": "conv-goal", "status": "running", "nodes": {}}), encoding="utf-8")
     r_goal = statusline.render({
         "terminal_width": 120,
         "conversation_id": "conv-goal",

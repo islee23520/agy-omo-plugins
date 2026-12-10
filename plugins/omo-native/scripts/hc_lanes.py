@@ -162,6 +162,22 @@ def _run_remote(
     return {"ok": res.returncode == 0, "harness": harness, "machine": machine, "exitCode": res.returncode, "output": out_raw, "elapsedMs": elapsed_ms}
 
 
+_TMPL_MODELS: dict[str, str] = {
+    "codex-astra": "codex/astra", "codex-reviewer": "codex/astra", "codex-sol": "codex/sol", "codex-quick": "codex/luna",
+    "claude-opus": "claude/opus", "claude-architect": "claude/opus", "claude-reviewer": "claude/opus",
+    "claude-worker": "claude/sonnet", "claude-quick": "claude/haiku",
+}
+
+
+def _template_model_label(template: str) -> str:
+    return _TMPL_MODELS.get(template, template)
+
+
+def _task_summary(name: str | None, prompt: str) -> str:
+    first_ln = next((ln.strip() for ln in str(prompt or "").splitlines() if ln.strip()), "")
+    return " ".join(first_ln.split())[:56] if first_ln else str(name or "").strip()[:56]
+
+
 def hc_launch(
     template: str,
     prompt: str,
@@ -171,6 +187,7 @@ def hc_launch(
     allow_agy_orchestrator: bool = False,
     orchestrator_reason: str | None = None,
     category: str | None = None,
+    conv_id: str | None = None,
 ) -> dict[str, object]:  # noqa: OBJECT_OK
     """Launch a persistent `hc run --bg` worker/reviewer lane with subordinate-agy & Astra guardrails."""
     if template in AGY_ORCHESTRATOR_TEMPLATES:
@@ -218,7 +235,8 @@ def hc_launch(
             addr = f"{machine}/{raw_id}" if (machine and machine != "local" and raw_id and "/" not in raw_id) else raw_id
             if addr:
                 parsed.setdefault("laneAddress", addr)
-                hook_state.update_hc_lane_state(addr, template=template, machine=machine or "local", status="running")
+                eff_conv = str(conv_id or os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()
+                hook_state.update_hc_lane_state(addr, template=template, machine=machine or "local", status="running", cwd=os.path.abspath(cwd or os.getcwd()), conv_id=eff_conv, model=_template_model_label(template), task=_task_summary(name, prompt))
             first_msg = parsed.get("first_message")
             if isinstance(first_msg, dict) and first_msg.get("sent") is False:
                 parsed["ok"] = False

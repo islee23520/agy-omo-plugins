@@ -133,7 +133,7 @@ def _exec_harness(selected: str, bin_path: str, work_dir: str, prompt: str, read
     return proc.returncode, sid, output_text or (proc.stderr or "").strip(), (proc.stderr or "").strip()
 
 
-def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = "", cwd: str | None = None, model: str | None = None, effort: str | None = None, machine: str | None = None, resume_id: str | None = None, timeout_seconds: int = 300, fallback: str = "cross", unsafe: bool = False, category: str | None = None, json_schema: str | None = None, execution_mode: str = "auto", keep_lane: bool = True) -> dict[str, object]:  # noqa: OBJECT_OK
+def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = "", cwd: str | None = None, model: str | None = None, effort: str | None = None, machine: str | None = None, resume_id: str | None = None, timeout_seconds: int = 300, fallback: str = "cross", unsafe: bool = False, category: str | None = None, json_schema: str | None = None, execution_mode: str = "auto", keep_lane: bool = True, conv_id: str | None = None) -> dict[str, object]:  # noqa: OBJECT_OK
     """Execute a scoped subagent task (via interactive `hc` child lane when `hc` is installed)."""
     if harness not in VALID_HARNESSES:
         return {"ok": False, "error": f"Unsupported harness '{harness}'. Choose one of: {sorted(VALID_HARNESSES)}"}
@@ -180,7 +180,7 @@ def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = ""
                     return {"ok": False, "blocked": True, "policy": "astra-concurrency-limit", "error": f"Active Astra hc lanes ({active}) reached omo.jsonc limit ({cap})."}
                 selected, eff_model, eff_effort, rec_tmpl = ("claude", "opus", "high", "claude-reviewer" if read_only else "claude-opus") if find_binary("claude") else ("codex", resolve_codex_model("sol"), "high", "codex-sol")
                 fallback_used, fallback_reason = True, f"astra-concurrency-limit ({active}/{cap}) -> {selected}/{eff_model}"
-        lane = hc_lane_runner.hc_run_lane(hc_bin, selected, eff_role, prompt, work_dir, eff_model, eff_effort, read_only, eff_unsafe, rec_tmpl, machine=machine, resume_id=resume_id, timeout_seconds=timeout_seconds, keep_lane=keep_lane, explicit_override=bool(model or effort))
+        lane = hc_lane_runner.hc_run_lane(hc_bin, selected, eff_role, prompt, work_dir, eff_model, eff_effort, read_only, eff_unsafe, rec_tmpl, machine=machine, resume_id=resume_id, timeout_seconds=timeout_seconds, keep_lane=keep_lane, explicit_override=bool(model or effort), conv_id=conv_id)
         lane.setdefault("requestedHarness", harness)
         lane.setdefault("category", category)
         lane.setdefault("fallbackUsed", fallback_used)

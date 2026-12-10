@@ -121,8 +121,9 @@ NATURAL_PLAN_INTENT_RE: Final[re.Pattern[str]] = re.compile(
 SLASH_CMD_RE: Final[re.Pattern[str]] = re.compile(r"^\s*/(?:skill:)?([a-z][a-z0-9-]{1,40})(?:\s+(.*))?$", re.IGNORECASE)
 
 HIGHLIGHT_SLASH: Final[frozenset[str]] = frozenset({
-    "dream", "reflect", "facts", "kibitzer", "palace", "memory", "people", "agreements", "side-panel-diff", "dag", "doctor", "remote", "hc", "team",
-    "teamwork", "swarm", "boost", "goal", "plan", "grill-me", "sl", "quota-bar",
+    "dream", "reflect", "facts", "kibitzer", "palace", "memory", "remember", "memfs", "memory-repository",
+    "memory-doctor", "recompile", "sleeptime", "people", "agreements", "side-panel-diff", "dag", "doctor",
+    "remote", "hc", "team", "teamwork", "swarm", "boost", "goal", "plan", "grill-me", "sl", "quota-bar",
 })
 KEYWORD_TTL_SECONDS: Final[int] = 1800
 
@@ -136,21 +137,24 @@ def py_cmd(script_name: str, args: str = "") -> str:
 
 
 SLASH_COMMAND_ROUTES: Final[dict[str, str]] = {
-    "memory": "Call `omo-bundle_omo-memory` (`omo_memory_status`, `omo_memory_read`, `omo_memory_search`) to inspect live memfs.",
+    "memory": "Inspect committed memfs (`omo_memory_status`, `omo_memory_read`, `omo_memory_search`), or run subcommands via `omo_memory_admin` / `agy-omo memory` (`adopt`, `doctor [--fix] [--json]`, `unlock <lock> [--force]`).",
     "remember": "Call `omo-bundle_omo-memory` `omo_memory_record_fact` or `omo_memory` to commit durable facts (never secrets).",
-    "memfs": "Inspect or edit git-backed memfs blocks via `omo-bundle_omo-memory` (`omo_memory`, `omo_memory_read`, `omo_memory_status`).",
-    "memory-repository": "Inspect memfs repo layout and sync status via `omo-bundle_omo-memory` (`omo_memory_status`).",
-    "recompile": "Call `omo_memory_prepare_run(persona='kibitzer')` then `invoke_subagent(TypeName='kibitzer')` with `personaContext`, applying edits via `omo-bundle_omo-memory`.",
+    "memfs": "Manage git-backed memfs (`status|init|sync|repair|reset|backup|restore|diff|tokens`) via `omo_memory` / `omo_memory_admin` or `agy-omo memory memfs ...`.",
+    "memory-repository": "Manage memfs remote mirror (`status|set <url>|unset|push`) via `omo_memory_admin(action='repo_*')` or `agy-omo memory repo ...`.",
+    "memory-doctor": "Run deterministic memory health checks (repo, locks, tokens, projection, wikilinks, skill frontmatter) via `omo_memory_admin(action='doctor')` or `agy-omo memory doctor [--fix] [--json]`.",
+    "recompile": "Bust OmO's memfs projection cache via `omo_memory_admin(action='recompile')` (or `agy-omo memory recompile`) so the next turn recompiles from HEAD.",
     "people": "Inspect or update people graph notes via `omo-bundle_omo-memory` (`omo_memory_people`, `omo_memory_record_fact`).",
-    "agreements": "Call `omo_memory_record_agreement` or run `omo_memory_prepare_run(persona='facts')` -> `invoke_subagent(TypeName='facts')` with `personaContext`.",
+    "agreements": "Manage `system/agreements.md` (`list | add [--project] <text> | ack <id> | drop <id>`) via `omo_memory(command='agreements', ...)` or `agy-omo memory agreements ...`.",
     "init": "Initialize memfs (`omo_memory(command='init')`) or project `AGENTS.md` (`init-deep` skill).",
-    "dream": "Call `omo-bundle_omo-memory` `omo_memory_prepare_run(persona='dream')`, then `invoke_subagent(TypeName='dream')` passing `personaContext` + run tool bindings (`omo_memory*`).",
-    "reflect": "Call `omo-bundle_omo-memory` `omo_memory_prepare_run(persona='reflection')`, then `invoke_subagent(TypeName='reflection')` passing `personaContext`.",
-    "sleeptime": "Call `omo_memory_prepare_run(persona='dream')` -> `invoke_subagent(TypeName='dream')` (and `reflection`) with `personaContext`.",
-    "facts": "Call `omo_memory_prepare_run(persona='facts')`, then `invoke_subagent(TypeName='facts')` passing `personaContext` so extracted items commit via `omo_memory_record_fact` / `omo_memory_record_agreement`.",
+    "dream": "Call `omo_memory_prepare_run(persona='dream', ...)` (supporting `--recent N`, `--conversation <ids>`, `--to <doc>`, `focus`), then `invoke_subagent(TypeName='dream')` passing `personaContext`.",
+    "reflect": "Call `omo_memory_prepare_run(persona='reflection', ...)` (supporting `--recent N`, `--conversation <ids>`, `focus`), then `invoke_subagent(TypeName='reflection')` passing `personaContext`.",
+    "sleeptime": "Show resolved sleeptime settings (`reflection`, `dream`, `nudge`, `facts`, `recall`, `projection`) via `omo_memory_admin(action='sleeptime')` or `agy-omo memory sleeptime`.",
+    "facts": "Show facts ledger & inventory via `omo_memory_admin(action='facts_status')` / `agy-omo memory facts`, or run `omo_memory_prepare_run(persona='facts')` -> `invoke_subagent(TypeName='facts')` for `/facts retry`.",
     "kibitzer": "Call `omo_memory_prepare_run(persona='kibitzer')`, then `invoke_subagent(TypeName='kibitzer')` passing `personaContext` (strictly read-only).",
     "search": "Complement native `/codesearch` with memfs (`omo_memory_search`), past transcripts (`omo-native_sessions` `sessions_search`), and structural AST (`omo-bundle_ast-grep`).",
-    "doctor": "Run `agy-omo doctor` and `agy-omo sync --check` to diagnose OmO Native adapters and fleet health.",
+    "doctor": "Run `agy-omo doctor`, `agy-omo sync --check`, and `agy-omo memory doctor` to diagnose OmO Native adapters, memory repo, and fleet health.",
+    "give-me-tips": "Explain any Antigravity or OmO feature/tip from live plugin scripts and settings (`give-me-tips` skill).",
+    "onboarding": "Guide workspace setup: `agy-omo status`, memfs init, `init-deep`, `/sl`, and `hc` fleet sync (`onboarding` skill).",
     "tasks": "Complement native `/tasks` with `manage_task(Action='list')`, `manage_subagents(Action='list')`, and `.omo/` ledgers via `agy-omo ledger`.",
     "task-kill": "Terminate background tasks/subagents via `manage_task(Action='kill', ...)` or `manage_subagents(Action='kill', ...)`.",
     "dag": "Inspect or run dependency DAGs via native `run_workflow` + `agy-omo dag` (`agy-dag` skill).",

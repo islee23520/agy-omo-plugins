@@ -15,6 +15,7 @@ if SCRIPT_DIR not in sys.path:
 import claim_receipt  # noqa: E402
 import hook_state  # noqa: E402
 import omo_config  # noqa: E402
+import omo_resume_render as rr  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
 import todo_resume  # noqa: E402
 
@@ -219,6 +220,8 @@ def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[
         todo_resume.mark_interrupted(conv_id, str(term or "ABORTED"))
         return {}
     if term not in ("NO_TOOL_CALL", None, "") or payload.get("fullyIdle") is False or payload.get("willRetry") is True:
+        return {}
+    if payload.get("hasPendingQuestion") is True or rr.has_unanswered_question_or_abort(str(payload.get("transcriptPath") or "")):
         return {}
     try:
         if int(payload.get("executionNum") or 0) >= 15:

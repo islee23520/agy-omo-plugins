@@ -22,6 +22,7 @@ if SCRIPT_DIR not in sys.path:
 import claim_receipt  # noqa: E402
 import hook_state  # noqa: E402
 import hook_stop  # noqa: E402
+import init_deep_advisor  # noqa: E402
 import omo_config  # noqa: E402
 import omo_config_audit  # noqa: E402
 import omo_memory_bridge as mem_bridge  # noqa: E402
@@ -221,6 +222,16 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
             contract_msg = omo_config_audit.format_active_contract_reminder(roots, conv_id, cwd=mem_cwd)
             if contract_msg:
                 messages.append(contract_msg)
+        if (
+            roots
+            and not state.get("initDeepAdvised")
+            and init_deep_advisor.is_interactive_session(payload)
+            and not omo_config.is_hook_disabled("init-deep-advisor", cwd=mem_cwd)
+        ):
+            adv_msg = init_deep_advisor.should_advise(roots, mark_proposed=False, require_confirmed=True)
+            state["initDeepAdvised"] = True
+            if adv_msg:
+                messages.append(adv_msg)
         if not omo_config.is_hook_disabled("skill-router", cwd=mem_cwd):
             routed = prompt_router.route_prompt(last_input, conv_id, cwd=mem_cwd)
             if routed:

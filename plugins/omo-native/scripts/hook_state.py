@@ -212,13 +212,11 @@ def has_read_flag(conv_id: str, abs_path: str) -> bool:
 
 def mark_read_flag(conv_id: str, abs_path: str) -> str:
     """Create 0-byte read marker flag atomically for `abs_path`."""
-    reads_dir = os.path.join(conv_dir(conv_id), "reads")
-    flag = os.path.join(reads_dir, f"{path_hash16(abs_path)}.flag")
+    flag = os.path.join(conv_dir(conv_id), "reads", f"{path_hash16(abs_path)}.flag")
     if os.path.isfile(flag):
         return flag
     tmp = f"{flag}.{os.getpid()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    os.close(fd)
+    os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
     os.replace(tmp, flag)
     return flag
 
@@ -243,32 +241,54 @@ def write_turn_state(conv_id: str, name: str, data: Dict[str, JsonScalar]) -> st
     return path
 
 
-def update_hc_lane_state(lane_id: str, template: str = "", machine: str = "local", status: str = "running") -> None:
+def update_hc_lane_state(
+    lane_id: str, template: str = "", machine: str = "local", status: str = "running",
+    cwd: str = "", conv_id: str = "", model: str = "", task: str = "",
+) -> None:
     """Record or clear an active `hc` child lane in `_hc_lanes.json` for live statusline tracking."""
-    if not lane_id:
+    base = os.environ.get("OMO_SURFACE_BASE", "").strip() or SURFACE_BASE
+    if not lane_id or (os.environ.get("PYTEST_CURRENT_TEST", "").strip() and base == os.path.join(tempfile.gettempdir(), "omo-native-surface")):
         return
-    path = os.path.join(SURFACE_BASE, "_hc_lanes.json")
-    now = time.time()
+    path, now, term_st = os.path.join(base, "_hc_lanes.json"), time.time(), ("done", "completed", "failed", "blocked")
     lanes: Dict[str, Dict[str, JsonScalar]] = {}
     if os.path.isfile(path):
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as f:
                 loaded = json.load(f)
             if isinstance(loaded, dict) and isinstance(loaded.get("lanes"), dict):
-                lanes = {k: v for k, v in loaded["lanes"].items() if isinstance(v, dict) and (now - float(v.get("ts") or 0.0)) < 1800}
+                lanes = {k: v for k, v in loaded["lanes"].items() if isinstance(v, dict) and v.get("conv_id") and (now - float(v.get("ts") or 0.0)) < (120 if str(v.get("status") or "").lower() in term_st else 1800)}
         except (OSError, ValueError):
             lanes = {}
-    if status in ("killed", "removed", "done"):
+    if status in ("killed", "removed"):
         lanes.pop(lane_id, None)
         lanes.pop(lane_id.split("/")[-1], None)
     else:
         prev = lanes.get(lane_id) or {}
-        lanes[lane_id] = {"lane_id": lane_id, "template": template, "machine": machine or "local", "status": status, "started_at": float(prev.get("started_at") or now), "ts": now}
+        eff_cid = conv_id or str(prev.get("conv_id") or "")
+        if not eff_cid:
+            return
+        lanes[lane_id] = {
+            "lane_id": lane_id, "template": template or str(prev.get("template") or ""), "model": model or str(prev.get("model") or ""),
+            "task": (" ".join(str(task).split())[:64] if task else str(prev.get("task") or "")), "machine": machine or str(prev.get("machine") or "local"),
+            "status": status, "cwd": cwd or str(prev.get("cwd") or ""), "conv_id": eff_cid,
+            "started_at": float(prev.get("started_at") or now), "ts": now, "completed_at": now if status.lower() in term_st else 0.0,
+        }
     try:
-        _safe_makedirs(SURFACE_BASE)
+        _safe_makedirs(base)
         tmp = f"{path}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"lanes": lanes}, f, ensure_ascii=False)
         os.replace(tmp, path)
     except OSError as exc:
         sys.stderr.write(f"warning: hc lane state update skipped: {exc}\n")
+
+
+def extract_mcp_conv_id(params: object) -> str:  # noqa: OBJECT_OK
+    """Extract owning conversation/session ID from MCP `params._meta` or env fallback."""
+    meta = params.get("_meta") if isinstance(params, dict) else None
+    if isinstance(meta, dict):
+        for key in ("antigravity.google/root_conversation_id", "conversation_id", "conversationId", "session_id", "sessionId"):
+            val = meta.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    return str(os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()

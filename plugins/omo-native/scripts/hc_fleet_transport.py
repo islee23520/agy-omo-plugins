@@ -58,7 +58,8 @@ def _resolve_remote_path(machine: str, rel_path: str) -> str:
     os_kind = _REMOTE_OS_CACHE.get(machine) or detect_os(machine)
     if os_kind == "windows":
         home = detect_remote_home(machine, "windows").rstrip("/\\")
-        return f"{home}\\{rel_path.replace('/', '\\').lstrip('\\')}"
+        win_rel = rel_path.replace("/", "\\").lstrip("\\")
+        return f"{home}\\{win_rel}"
     return rel_path
 
 

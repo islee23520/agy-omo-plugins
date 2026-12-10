@@ -11,6 +11,7 @@ from typing import Dict, Final, List, NamedTuple, Optional, Tuple, Union
 
 import claim_receipt
 import hook_state
+import init_deep_advisor
 import omo_config
 import omo_config_audit
 import omo_memory_bridge as mem_bridge
@@ -59,8 +60,9 @@ def payload_to_tool_input(payload: PayloadMap) -> HookToolInput:
     tool_name = str(tc.get("name") or "") if isinstance(tc, dict) else ""
     raw_args = tc.get("args") if isinstance(tc, dict) and isinstance(tc.get("args"), dict) else {}
     flat_args: ToolArgsMap = dict(raw_args)
-    if isinstance(raw_args.get("steps"), list):
-        flat_args["steps_json"] = json.dumps(raw_args["steps"], ensure_ascii=False)
+    for lk, dk in (("steps", "steps_json"), ("questions", "questions_json")):
+        if isinstance(raw_args.get(lk), list):
+            flat_args[dk] = json.dumps(raw_args[lk], ensure_ascii=False)
     if isinstance(raw_args.get("paths"), list) and raw_args["paths"]:
         flat_args["paths_list"] = "\n".join(str(p) for p in raw_args["paths"] if str(p).strip())
     if tool_name == "call_mcp_tool" and isinstance(raw_args.get("Arguments"), dict):
@@ -197,6 +199,11 @@ def track_workflow_start(inp: HookToolInput) -> None:
 def process_post_tool(inp: HookToolInput) -> None:
     """Process `PostToolUse` guardrails and receipt recording (strictly `{}` output)."""
     tool = inp.tool_name
+    if tool == "ask_question" and not inp.error:
+        qtxt = (inp.args.get("questions_json") or inp.args.get("questions") or "").lower()
+        if "init-deep" in qtxt or "agents.md" in qtxt:
+            init_deep_advisor.mark_proposed(inp.cwd, confirmed=True)
+        return
     if tool == "run_workflow":
         ws_scan.update_workflow_state(hook_state.SURFACE_BASE, inp.conv_id, "", status="completed")
     if tool in ("read_file", "view_file"):
@@ -205,10 +212,9 @@ def process_post_tool(inp: HookToolInput) -> None:
             hook_state.mark_read_flag(inp.conv_id, target)
             mem_bridge.track_memfs_file_read(inp.cwd, target)
             hook_state.record_receipt(inp.conv_id, "check", {"command": tool, "categories": ["lookup"], "errored": False, "stepIdx": inp.step_idx})
-            if omo_config_audit.is_git_skill_path(target):
-                gm_dir = omo_config_audit.format_git_master_directives(cwd=inp.cwd)
-                if gm_dir:
-                    hook_state.queue_advisory(inp.conv_id, "git_master_attr", gm_dir)
+            gm_dir = omo_config_audit.format_git_master_directives(cwd=inp.cwd) if omo_config_audit.is_git_skill_path(target) else ""
+            if gm_dir:
+                hook_state.queue_advisory(inp.conv_id, "git_master_attr", gm_dir)
         return
     if (tool in LOOKUP_TOOLS or (tool == "call_mcp_tool" and ((inp.args.get("ServerName") or "").strip(), (inp.args.get("ToolName") or "").strip()) in MCP_LOOKUP_CALLS)) and not inp.error:
         hook_state.record_receipt(inp.conv_id, "check", {"command": tool, "categories": ["lookup"], "errored": False, "stepIdx": inp.step_idx})

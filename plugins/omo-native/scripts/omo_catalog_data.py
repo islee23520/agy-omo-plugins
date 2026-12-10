@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static classification tables and agent taxonomies for OmO 5.1.99 -> `agy`."""
+"""Static classification tables and agent taxonomies for OmO 5.1.101 -> `agy`."""
 from __future__ import annotations
 
 import sys
@@ -32,10 +32,10 @@ EXTENSION_CLASSIFICATION: Final[Dict[str, CatalogEntry]] = {
     "omo-task.js": _e("native_direct", "teamwork + swarm + invoke_subagent + run_workflow + omo_agents_sync.py", "Curated agents, categories, native teamwork/swarm/DAG orchestration"),
     "omo-computer-use.js": _e("native_direct", "omo-native_computer MCP (computer_use_mcp.py)", "Senpi desktop engine MCP"),
     "omo-computer-run-worker.mjs": _e("native_direct", "omo-native_computer MCP", "Desktop engine worker runtime"),
-    "omo-memory-memfs.js": _e("native_direct", "omo-bundle_omo-memory MCP (omo_memory_mcp.py)", "Git-backed persistent memfs"),
-    "omo-memory-commands.js": _e("native_direct", "omo-bundle_omo-memory + hook_pre_invoke.py", "Memory slash-command routing"),
+    "omo-memory-memfs.js": _e("native_direct", "omo-bundle_omo-memory MCP (omo_memory_mcp.py + omo_memory_admin.py)", "Git-backed persistent memfs & backup/restore/diff/tokens"),
+    "omo-memory-commands.js": _e("native_direct", "omo-native slash skills + omo-bundle_omo-memory + omo_memory_admin.py", "First-class memory slash skills & admin routing"),
     "omo-memory-palace.js": _e("native_direct", "omo-bundle_omo-memory + palace_diff_render.py", "Memory block inspection & local HTML palace"),
-    "omo-memory-doctor.js": _e("native_direct", "omo_memory_status + doctor.py", "Memory repository diagnostics"),
+    "omo-memory-doctor.js": _e("native_direct", "omo_memory_doctor.py + omo_memory_status + doctor.py", "Deterministic memory health checks & skill frontmatter repair"),
     "omo-recall-store.js": _e("native_direct", "omo-bundle_omo-memory", "Session recall & cross-session store"),
     "omo-claim-receipt.js": _e("native_direct", "claim_receipt.py + ulw_loop.py record-evidence", "Verified check receipts & Stop gate"),
     "omo-init-deep-advisor.js": _e("native_direct", "init_deep_advisor.py + init-deep skill", "Hierarchical AGENTS.md startup advisor"),
@@ -77,8 +77,8 @@ RUNTIME_CLASSIFICATION: Final[Dict[str, CatalogEntry]] = {
 SKILL_CLASSIFICATION: Final[Dict[str, CatalogEntry]] = {
     "omo-relay": _e("service_reimplemented", "omo-native_relay MCP + omo-relay-native skill", "Re-implemented natively over hc mesh"),
     "visualize": _e("service_reimplemented", "omo-native_visualize MCP (visualize_lint / render / open)", "Re-implemented locally with draft-guard & no-network check"),
-    "onboarding": _e("cloud_only_classified", "agy-omo status / doctor", "OmO TUI onboarding"),
-    "give-me-tips": _e("cloud_only_classified", "agy-omo doctor / harness", "OmO TUI tips"),
+    "onboarding": _e("service_reimplemented", "omo-native/skills/onboarding", "Native agy-omo guided workspace onboarding"),
+    "give-me-tips": _e("service_reimplemented", "omo-native/skills/give-me-tips", "Native agy-omo deep tip & mechanism explainer"),
     "x-search": _e("cloud_only_classified", "search_web", "Conditional xAI X/Twitter search"),
     "ultimate-browsing": _e("policy_restricted", "browser + bsk_assist + web-reader", "Original upstream execution and bypass delegation are disabled; aliases use permitted access only"),
 }

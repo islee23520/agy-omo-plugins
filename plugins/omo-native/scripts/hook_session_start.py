@@ -93,20 +93,9 @@ def _build_agent_matrix_message() -> str:
 
     policy_line = ""
     try:
-        import omo_model_policy as mp
+        import quota_allocator
 
-        pol = mp.get_astra_policy()
-        allowed_txt = ", ".join(pol["astraAllowedTargets"]) if pol["astraAllowedTargets"] else "NONE (all Astra blocked)"
-        policy_line = (
-            f"\n[omo-native model-policy] `~/.omo/omo.jsonc` Astra mode={pol['mode']} "
-            f"(profile={pol['modelProfile'] or 'default'}, max_concurrency={pol['astraMaxConcurrency']}, "
-            f"exclude_models={pol['excludeModels'] or 'none'}).\n"
-            "- AGY-first (OmO Guide #1 = Gemini 4 / Multimodal): `visual-engineering` (`pro`/Carbon), `writing` (`flash`/Hydrogen-High), `multimodal-looker` (`flash`/Neon) run directly on native `agy` (`invoke_subagent`).\n"
-            "- Claude-first (OmO Guide = Claude-only, no GPT): `artistry`, `architect`, `plan-consultant` run on `claude` Opus (fallback `agy` 3P Claude), never Codex/Astra.\n"
-            f"- Astra allowed targets: {allowed_txt}.\n"
-            "- Follow `~/.omo/omo.jsonc` model matching strictly; never delegate non-Astra categories or ad-hoc tasks to Astra. "
-            "Toggle anytime via `agy-omo config astra off|restrained [--fleet]` or `omo-native_agents` `model_policy`."
-        )
+        policy_line = quota_allocator.format_policy_and_quota_block()
     except (ImportError, OSError):
         policy_line = ""
 
@@ -256,8 +245,8 @@ def main() -> None:
                     f"{prev_todos['count']} unfinished step(s) in `update_steps`:\n{items_txt}\n"
                     f"Run `agy-omo -r {prev_todos['convId']}` to resume that exact conversation, or continue those steps here if appropriate."
                 )
-        if not omo_config.is_hook_disabled("init-deep-advisor", cwd=first_root):
-            advisor_msg = init_deep_advisor.should_advise(roots)
+        if not omo_config.is_hook_disabled("init-deep-advisor", cwd=first_root) and init_deep_advisor.is_interactive_session(payload):
+            advisor_msg = init_deep_advisor.should_advise(roots, mark_proposed=False, require_confirmed=True)
             if advisor_msg:
                 messages.append(advisor_msg)
 

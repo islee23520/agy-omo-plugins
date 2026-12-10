@@ -18,6 +18,7 @@ import hook_state  # noqa: E402
 import omo_agents_sync  # noqa: E402
 import omo_harness_catalog  # noqa: E402
 import omo_model_policy as mp  # noqa: E402
+import quota_allocator as qa  # noqa: E402
 
 
 class UnknownToolError(Exception):
@@ -34,7 +35,7 @@ def _require_hc() -> str:
     return hc_bin
 
 
-def _handle_hc_lifecycle(name: str, args: dict[str, object]) -> tuple[bool, dict[str, object]]:  # noqa: OBJECT_OK
+def _handle_hc_lifecycle(name: str, args: dict[str, object], conv_id: str = "") -> tuple[bool, dict[str, object]]:  # noqa: OBJECT_OK
     if name == "hc_launch":
         res = ea.hc_launch(
             template=str(args.get("template") or ""),
@@ -45,6 +46,7 @@ def _handle_hc_lifecycle(name: str, args: dict[str, object]) -> tuple[bool, dict
             allow_agy_orchestrator=bool(args.get("allowAgyOrchestrator", False)),
             orchestrator_reason=args.get("orchestratorReason") if isinstance(args.get("orchestratorReason"), str) else None,
             category=args.get("category") if isinstance(args.get("category"), str) else None,
+            conv_id=conv_id or None,
         )
         return not bool(res.get("ok")), res
     if name == "hc_wait":
@@ -77,19 +79,27 @@ def _handle_hc_lifecycle(name: str, args: dict[str, object]) -> tuple[bool, dict
     return not bool(res.get("ok")), res
 
 
-def _handle_call(name: str, args: dict[str, object]) -> tuple[bool, dict[str, object]]:  # noqa: OBJECT_OK
+def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple[bool, dict[str, object]]:  # noqa: OBJECT_OK
     if name == "discover":
-        return False, ea.discover(include_remote=bool(args.get("includeRemote", False)))
+        out = dict(ea.discover(include_remote=bool(args.get("includeRemote", False))))
+        out["quotas"] = qa.read_harness_quotas()
+        return False, out
     if name == "probe":
         if args.get("clearCooldown"):
             ea.clear_cooldown()
-        return False, {"ok": True, "harnesses": ea.probe_harnesses(live_check=bool(args.get("liveCheck", False)))}
+        return False, {"ok": True, "harnesses": ea.probe_harnesses(live_check=bool(args.get("liveCheck", False))), "quotas": qa.read_harness_quotas()}
     if name == "route":
         cat = args.get("category")
+        role = str(args.get("role") or "implementer")
+        raw_cnt = args.get("count")
+        if raw_cnt is not None and int(str(raw_cnt)) >= 1:
+            alloc = qa.allocate_tasks(count=int(str(raw_cnt)), role=role, category=str(cat) if cat else None)
+            return not bool(alloc.get("ok")), alloc
         if cat:
-            res = ea.resolve_route(category=str(cat), fallback="cross")
+            res = dict(ea.resolve_route(category=str(cat), role=role, fallback="cross"))
+            res["quotas"] = qa.read_harness_quotas()
             return not bool(res.get("ok")), res
-        return False, {"ok": True, "routes": ea.routing_table()}
+        return False, {"ok": True, "routes": ea.routing_table(), "quotas": qa.read_harness_quotas()}
     if name == "run":
         keep = args.get("keepLane")
         res = ea.run_agent(
@@ -107,10 +117,11 @@ def _handle_call(name: str, args: dict[str, object]) -> tuple[bool, dict[str, ob
             json_schema=args.get("jsonSchema") if isinstance(args.get("jsonSchema"), str) else None,
             execution_mode=str(args.get("executionMode") or "auto"),
             keep_lane=True if keep is None else bool(keep),
+            conv_id=conv_id or None,
         )
         return not bool(res.get("ok")), res
     if name in ("hc_launch", "hc_wait", "hc_send", "hc_kill", "hc_status"):
-        return _handle_hc_lifecycle(name, args)
+        return _handle_hc_lifecycle(name, args, conv_id=conv_id)
     if name == "harness_catalog":
         catalog = omo_harness_catalog.build_catalog()
         agents_audit = omo_agents_sync.audit_agents()
@@ -173,8 +184,9 @@ def main() -> None:
         elif method == "tools/call":
             tname = str(params.get("name") or "")
             targs = params.get("arguments") or {}
+            conv_id = hook_state.extract_mcp_conv_id(params)
             try:
-                is_err, payload = _handle_call(tname, targs)
+                is_err, payload = _handle_call(tname, targs, conv_id=conv_id)
                 res = {"isError": is_err, "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}]}
             except (UnknownToolError, ValueError, TypeError, OSError, subprocess.SubprocessError) as exc:
                 res = {"isError": True, "content": [{"type": "text", "text": json.dumps({"ok": False, "error": str(exc)})}]}

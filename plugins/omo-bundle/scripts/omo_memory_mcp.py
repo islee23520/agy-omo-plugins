@@ -8,7 +8,10 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import omo_memory_admin as admin  # noqa: E402
 import omo_memory_core as core  # noqa: E402
+import omo_memory_doctor as mem_doc  # noqa: E402
+import omo_memory_memfs as memfs  # noqa: E402
 import omo_memory_ops as ops  # noqa: E402
 import omo_memory_recall as recall  # noqa: E402
 from omo_memory_mcp_schema import MEMORY_TOOLS as TOOLS  # noqa: E402
@@ -45,6 +48,7 @@ def handle_call(name, args):
             source=args.get("source"),
             user_quote=args.get("user_quote"),
             agreements_action=args.get("agreements_action"),
+            applies=args.get("applies"),
             text=args.get("text"),
             agreement_id=args.get("agreement_id"),
         )
@@ -77,11 +81,51 @@ def handle_call(name, args):
         )
     if name == "omo_memory_prepare_run":
         cwd = str(args.get("cwd") or os.getcwd())
-        return ops.prepare_persona_run(identity, persona=str(args.get("persona") or "reflection"), cwd=cwd, transcript_path=args.get("transcript_path"))
+        cids = args.get("conversation_ids")
+        return ops.prepare_persona_run(
+            identity,
+            persona=str(args.get("persona") or "reflection"),
+            cwd=cwd,
+            transcript_path=args.get("transcript_path"),
+            recent_sessions=args.get("recent_sessions"),
+            conversation_ids=cids if isinstance(cids, list) else None,
+            target_doc=args.get("target_doc"),
+            focus=args.get("focus"),
+        )
     if name == "omo_memory_nudge":
         sid = str(args.get("session_id") or os.environ.get("AGY_CONVERSATION_ID") or "default")
         return recall.queue_kibitzer_nudge(identity, sid, str(args.get("path") or ""), str(args.get("hint") or ""))
+    if name == "omo_memory_admin":
+        return _handle_admin(identity, args)
     raise UnknownMemoryToolError("Unknown tool: %s" % name)
+
+
+def _handle_admin(identity, args):
+    act = str(args.get("action") or "").strip().lower()
+    cwd = str(args.get("cwd") or os.getcwd())
+    dispatch = {
+        "doctor": lambda: mem_doc.run_memory_doctor(identity, fix=bool(args.get("fix", False))),
+        "adopt": lambda: memfs.adopt_external_edits(identity),
+        "unlock": lambda: mem_doc.unlock_lock(identity, lock_path=str(args.get("lock_path") or ""), force=bool(args.get("force", False))),
+        "memfs_diff": lambda: memfs.memfs_diff(identity),
+        "memfs_tokens": lambda: mem_doc.system_tokens_summary(identity),
+        "memfs_backup": lambda: memfs.memfs_backup(identity),
+        "memfs_restore": lambda: memfs.memfs_restore(identity, backup_name=str(args.get("backup_name") or "")),
+        "memfs_reset": lambda: memfs.memfs_reset(identity, force=bool(args.get("force", False))),
+        "memfs_repair": lambda: memfs.memfs_repair(identity),
+        "memfs_sync": lambda: memfs.memfs_sync(identity),
+        "repo_status": lambda: admin.memory_repository(identity, "status"),
+        "repo_set": lambda: admin.memory_repository(identity, "set", url=args.get("url")),
+        "repo_unset": lambda: admin.memory_repository(identity, "unset"),
+        "repo_push": lambda: admin.memory_repository(identity, "push"),
+        "recompile": lambda: admin.bust_projection_cache(identity),
+        "sleeptime": lambda: admin.resolved_sleeptime_settings(identity, cwd=cwd),
+        "facts_status": lambda: admin.facts_status(identity),
+    }
+    fn = dispatch.get(act)
+    if fn is None:
+        raise UnknownMemoryToolError("Unknown admin action: %s" % act)
+    return fn()
 
 
 def handle_message(message):

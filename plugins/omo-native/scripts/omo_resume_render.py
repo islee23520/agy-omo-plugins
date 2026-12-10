@@ -6,6 +6,8 @@ import os
 import re
 from typing import Dict, Final, List, Optional, Union
 
+import transcript_scan
+
 FENCE_OPEN_RE: Final[re.Pattern[str]] = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})(.*)$")
 FENCE_CLOSE_RE: Final[re.Pattern[str]] = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$")
 TOP_CHECKBOX_RE: Final[re.Pattern[str]] = re.compile(r"^[-*][ \t]*\[[ \t]*([xX~]?)[ \t]*\][ \t]+(.+)$")
@@ -213,3 +215,34 @@ def render_compaction_resume_message(
         "Resume from this checkpoint without re-planning completed work:\n"
         + "\n".join(own_lines)
     )
+
+
+def has_unanswered_question_or_abort(transcript_path: str) -> bool:
+    """Return True if the latest turn ended with an aborted reply or unanswered `ask_question`."""
+    if not transcript_path or not os.path.isfile(transcript_path):
+        return False
+    try:
+        _, raw_lines = transcript_scan.read_aligned_tail_lines(transcript_path, transcript_scan.COMPACT_TAIL_BYTES)
+    except OSError:
+        return False
+    answered_ids, answered_ask, checked_latest = set(), False, False
+    for obj in transcript_scan._iter_rev_dicts(raw_lines):
+        typ = str(obj.get("type") or "").upper()
+        if typ == "USER_INPUT" or str(obj.get("source") or "").upper() == "USER":
+            return False
+        if not checked_latest and typ == "PLANNER_RESPONSE":
+            checked_latest = True
+            if obj.get("aborted") is True or str(obj.get("stopReason") or "").lower() == "aborted" or str(obj.get("status") or "").upper() in ("CANCELED", "CANCELLED"):
+                return True
+        if "TOOL" in typ:
+            tcid = obj.get("tool_call_id") or obj.get("toolCallId")
+            if isinstance(tcid, str) and tcid:
+                answered_ids.add(tcid)
+            if str(obj.get("name") or obj.get("toolName") or "") == "ask_question":
+                answered_ask = True
+        for tc in (obj.get("tool_calls") if typ == "PLANNER_RESPONSE" and isinstance(obj.get("tool_calls"), list) else ()):
+            if isinstance(tc, dict) and tc.get("name") == "ask_question":
+                tcid = tc.get("id")
+                if (isinstance(tcid, str) and tcid not in answered_ids) or (not tcid and not answered_ask):
+                    return True
+    return False

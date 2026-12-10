@@ -2,7 +2,6 @@
 """Prompt router for `omo.dev` slash commands and OmO native keyword triggers."""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -224,10 +223,6 @@ def sync_active_keywords(conv_id: str, cwd: str, last_input: str, roots: List[st
     payload = {"keywords": ",".join(eff), "ts": time.time(), "convId": conv_id, "cwd": cwd}
     try:
         hook_state.write_turn_state(conv_id, "active_keyword", payload)
-        norm_cwd = os.path.normcase(os.path.realpath(cwd or os.path.expanduser("~")))
-        cwd_key = hashlib.sha256(norm_cwd.encode("utf-8", errors="replace")).hexdigest()[:12]
-        cwd_path = os.path.join(hook_state.SURFACE_BASE, "_cwd_keywords", f"{cwd_key}.json")
-        hook_state.atomic_write_json(cwd_path, payload)
     except OSError as exc:
         sys.stderr.write(f"warning: active keyword persist skipped: {exc}\n")
     if kws:

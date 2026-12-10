@@ -35,6 +35,7 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/omo_agents_sync.py",
     "plugins/omo-native/scripts/agent_routing_data.py",
     "plugins/omo-native/scripts/agent_routing.py",
+    "plugins/omo-native/scripts/quota_allocator.py",
     "plugins/omo-native/scripts/omo_model_policy.py",
     "plugins/omo-native/scripts/engine_installer.py",
     "plugins/omo-native/scripts/mcp_stdio_proxy.py",
@@ -100,6 +101,9 @@ V240_PYTHON_FILES = (
     "install.py",
     "plugins/omo-native/skills/get-unpublished-changes/scripts/unpublished_changes.py",
     "plugins/omo-bundle/scripts/omo_memory_ops.py",
+    "plugins/omo-bundle/scripts/omo_memory_doctor.py",
+    "plugins/omo-bundle/scripts/omo_memory_memfs.py",
+    "plugins/omo-bundle/scripts/omo_memory_admin.py",
     "plugins/omo-bundle/scripts/omo_memory_recall.py",
     "plugins/omo-bundle/scripts/omo_memory_mcp_schema.py",
     "plugins/omo-bundle/scripts/omo_memory_mcp.py",
@@ -137,6 +141,12 @@ def test_all_plugin_python_files_parse_under_python_38_floor() -> None:
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "isinstance":
                 if len(node.args) >= 2 and isinstance(node.args[1], ast.BinOp) and isinstance(node.args[1].op, ast.BitOr):
                     failures.append(f"{path}:{node.lineno}: isinstance(..., A | B) fails on Python <3.10")
+            if isinstance(node, ast.JoinedStr):
+                for val in node.values:
+                    if isinstance(val, ast.FormattedValue):
+                        seg = ast.get_source_segment(src, val) or ""
+                        if "\\" in seg:
+                            failures.append(f"{path}:{val.lineno}: backslash in f-string expression fails on Python <3.12")
     assert failures == []
 
 

@@ -196,7 +196,8 @@ def _handle_agreements(identity: dict, params: dict, reason: str) -> dict:  # no
             raise MemoryError("Agreement text must be 1..240 chars.")
         check_no_secrets(txt)
         aid = hashlib.sha256(txt.encode("utf-8")).hexdigest()[:8]
-        updated = current.rstrip("\n") + f"\n- [{aid}] (global; since {datetime.date.today().isoformat()}; status: active) {txt}\n"
+        scope_lbl = "project" if str(params.get("applies") or "global").strip().lower() == "project" else "global"
+        updated = current.rstrip("\n") + f"\n- [{aid}] ({scope_lbl}; since {datetime.date.today().isoformat()}; status: active) {txt}\n"
     elif action in ("ack", "drop"):
         aid = str(params.get("agreement_id") or "").strip()
         if not aid:
@@ -207,7 +208,10 @@ def _handle_agreements(identity: dict, params: dict, reason: str) -> dict:  # no
                 found = True
                 if action == "drop":
                     continue
-                line = line.replace("status: active", "status: acked")
+                if "status: needs-human" in line or "status: needs_human" in line:
+                    line = line.replace("status: needs-human", "status: active").replace("status: needs_human", "status: active")
+                else:
+                    line = line.replace("status: active", "status: acked")
             new_lines.append(line)
         if not found:
             raise MemoryError(f"No agreement with id {aid}")
@@ -219,6 +223,8 @@ def _handle_agreements(identity: dict, params: dict, reason: str) -> dict:  # no
         f.write(updated)
     if git_run(repo, ["add", "--", rel]).returncode != 0:
         raise MemoryError("git add failed")
+    if not git_run(repo, ["diff", "--cached", "--name-only"]).stdout.strip():
+        return {"ok": True, "changed": False, "action": action, "agent_id": identity["agent_id"], "head": (head_sha(repo) or "")[:8]}
     if git_run(repo, git_commit_args(identity["agent_id"], reason or f"agreements {action}")).returncode != 0:
         raise MemoryError("git commit failed")
     return {"ok": True, "action": action, "agent_id": identity["agent_id"], "head": (head_sha(repo) or "")[:8]}

@@ -86,7 +86,7 @@ def _has_ancestor_agents_md(root: str, directory: str) -> bool:
         if os.path.isfile(os.path.join(cur, "AGENTS.md")):
             return True
         if cur == root_abs:
-            return os.path.isfile(os.path.join(root_abs, "GEMINI.md"))
+            return False
         parent = os.path.dirname(cur)
         if parent == cur:
             return False

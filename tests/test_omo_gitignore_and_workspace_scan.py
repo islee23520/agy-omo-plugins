@@ -48,11 +48,11 @@ def test_gitignored_omo_recognized_from_subdir_and_worktree(
     (omo / "plans").mkdir(parents=True)
     (omo / "plans" / "feat.md").write_text("- [x] Step 1\n- [ ] Step 2\n", encoding="utf-8")
     (omo / "plans" / "extra.md").write_text("- [ ] Standalone todo\n", encoding="utf-8")
-    (omo / "boulder.json").write_text(json.dumps({"work_id": "w1", "active_plan": ".omo/plans/feat.md", "plan_name": "feat", "status": "active"}), encoding="utf-8")
+    (omo / "boulder.json").write_text(json.dumps({"work_id": "w1", "active_plan": ".omo/plans/feat.md", "plan_name": "feat", "session_ids": ["s1"], "status": "active"}), encoding="utf-8")
     (omo / "ulw-loop" / "s1").mkdir(parents=True)
     (omo / "ulw-loop" / "s1" / "goals.json").write_text(json.dumps({"driverStatus": "active", "goals": [{"id": "G001", "status": "pending", "title": "Goal"}]}), encoding="utf-8")
     (omo / "dags" / "runs").mkdir(parents=True)
-    (omo / "dags" / "runs" / "r1.json").write_text(json.dumps({"key": "r1", "nodes": {"a": {"status": "running"}}}), encoding="utf-8")
+    (omo / "dags" / "runs" / "r1.json").write_text(json.dumps({"key": "r1", "conv_id": "s1", "nodes": {"a": {"status": "running"}}}), encoding="utf-8")
     (omo / "notepads" / "feat").mkdir(parents=True)
     (omo / "notepads" / "feat" / "learnings.md").write_text("Note 1\n", encoding="utf-8")
     (omo / "drafts").mkdir(parents=True)
@@ -92,9 +92,9 @@ def test_gitignored_omo_recognized_from_subdir_and_worktree(
     assert b_out["result"]["works"][0]["plan_counts"]["unchecked"] == 1
     assert s_rc == 0 and s_out["result"]["gitignored"] is True
 
-    # Statusline renders gitignored .omo/ progress from subdir and worktree
+    # Statusline renders gitignored .omo/ progress from subdir and worktree for owning session
     for probe in (subdir, wt):
-        rendered = statusline.render({"terminal_width": 120, "cwd": str(probe), "context_window": {}})
+        rendered = statusline.render({"terminal_width": 120, "cwd": str(probe), "conversation_id": "s1", "context_window": {}})
         assert "plan:feat 1/2" in rendered and "▶ r1 running 0/1 done" in rendered
 
 

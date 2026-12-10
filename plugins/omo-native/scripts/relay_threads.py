@@ -13,6 +13,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import hc_lanes  # noqa: E402
+import hook_state  # noqa: E402
 from harness_probe import _extended_env, find_binary  # noqa: E402
 
 
@@ -50,11 +51,13 @@ def thread_create(
     machine: str | None = None,
     allow_agy_orchestrator: bool = False,
     orchestrator_reason: str | None = None,
+    conv_id: str | None = None,
 ) -> dict[str, object]:  # noqa: OBJECT_OK
     """Create a persistent `hc` thread, enforcing the no-subordinate-agy guardrail."""
     res = hc_lanes.hc_launch(
         template=template, prompt=prompt, cwd=cwd, name=name, machine=machine,
         allow_agy_orchestrator=allow_agy_orchestrator, orchestrator_reason=orchestrator_reason,
+        conv_id=conv_id,
     )
     if res.get("blocked"):
         res.setdefault("code", "policy_blocked")
@@ -98,4 +101,7 @@ def thread_close(address: str) -> dict[str, object]:  # noqa: OBJECT_OK
     hc_bin = find_binary("hc")
     if not hc_bin:
         return {"ok": False, "error": error_payload("unsupported", "hc binary not found.")}
-    return _run_thread_json(hc_bin, ["kill", "--json", address], address, 15)
+    res = _run_thread_json(hc_bin, ["kill", "--json", address], address, 15)
+    if res.get("ok"):
+        hook_state.update_hc_lane_state(address, status="killed")
+    return res

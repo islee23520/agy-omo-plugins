@@ -29,6 +29,7 @@ MEMORY_TOOLS = [
                 "source": {"type": "string", "enum": ["user", "agent", "inferred"]},
                 "user_quote": {"type": "string"},
                 "agreements_action": {"type": "string", "enum": ["list", "add", "ack", "drop"]},
+                "applies": {"type": "string", "enum": ["global", "project"]},
                 "text": {"type": "string"},
                 "agreement_id": {"type": "string"},
                 "cwd": {"type": "string"},
@@ -123,6 +124,10 @@ MEMORY_TOOLS = [
             "properties": {
                 "persona": {"type": "string", "enum": ["dream", "reflection", "facts", "kibitzer"]},
                 "transcript_path": {"type": "string"},
+                "recent_sessions": {"type": "integer"},
+                "conversation_ids": {"type": "array", "items": {"type": "string"}},
+                "target_doc": {"type": "string"},
+                "focus": {"type": "string"},
                 "cwd": {"type": "string"},
                 "agent_id": {"type": "string"},
             },
@@ -142,6 +147,35 @@ MEMORY_TOOLS = [
                 "agent_id": {"type": "string"},
             },
             "required": ["path", "hint"],
+        },
+    },
+    {
+        "name": "omo_memory_admin",
+        "description": (
+            "Run OmO 5.1.101 memory admin actions (`doctor`, `adopt`, `unlock`, `memfs_diff`, `memfs_tokens`, "
+            "`memfs_backup`, `memfs_restore`, `memfs_reset`, `memfs_repair`, `memfs_sync`, `repo_status`, "
+            "`repo_set`, `repo_unset`, `repo_push`, `recompile`, `sleeptime`, `facts_status`)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "doctor", "adopt", "unlock", "memfs_diff", "memfs_tokens", "memfs_backup",
+                        "memfs_restore", "memfs_reset", "memfs_repair", "memfs_sync", "repo_status",
+                        "repo_set", "repo_unset", "repo_push", "recompile", "sleeptime", "facts_status",
+                    ],
+                },
+                "fix": {"type": "boolean"},
+                "force": {"type": "boolean"},
+                "lock_path": {"type": "string"},
+                "backup_name": {"type": "string"},
+                "url": {"type": "string"},
+                "cwd": {"type": "string"},
+                "agent_id": {"type": "string"},
+            },
+            "required": ["action"],
         },
     },
 ]

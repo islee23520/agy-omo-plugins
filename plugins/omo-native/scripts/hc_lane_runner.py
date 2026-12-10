@@ -227,7 +227,7 @@ def _pick_template(catalog: List[HcTemplateInfo], selected: str, read_only: bool
     return str(matches[0]["name"])
 
 
-def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Optional[str], model: Optional[str], effort: Optional[str], read_only: bool, unsafe: bool, recommended_template: Optional[str], machine: Optional[str] = None, resume_id: Optional[str] = None, timeout_seconds: int = 300, keep_lane: bool = True, explicit_override: bool = False) -> Dict[str, object]:  # noqa: OBJECT_OK
+def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Optional[str], model: Optional[str], effort: Optional[str], read_only: bool, unsafe: bool, recommended_template: Optional[str], machine: Optional[str] = None, resume_id: Optional[str] = None, timeout_seconds: int = 300, keep_lane: bool = True, explicit_override: bool = False, conv_id: Optional[str] = None) -> Dict[str, object]:  # noqa: OBJECT_OK
     """Launch or resume a persistent interactive `hc` child lane and return screen output + lane address."""
     t0 = time.monotonic()
     target_machine = machine if (machine and machine != "local") else None
@@ -258,10 +258,13 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
     first_msg = l_data.get("first_message")
     if isinstance(first_msg, dict) and first_msg.get("sent") is False:
         return {"ok": False, "blocked": True, "executionMode": "hc-lane", "harness": selected, "template": chosen_tmpl, "laneAddress": addr, "firstMessage": first_msg, "output": _hc_read_screen(hc_bin, addr, lines=60), "elapsedMs": int((time.monotonic() - t0) * 1000)}
+    eff_conv = str(conv_id or os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()
+    hook_state.update_hc_lane_state(addr, template=chosen_tmpl or selected, machine=target_machine or "local", status="running", cwd=work_dir or "", conv_id=eff_conv, model=(f"{selected}/{model}" if model else (chosen_tmpl or selected)), task=" ".join(str(prompt or "").split())[:56])
     if not chosen_tmpl:
         hc_wait(hc_bin, address=addr, timeout_seconds=45)
         s_res = hc_send(hc_bin, addr, prompt, wait=False)
         if not s_res.get("ok"):
+            hook_state.update_hc_lane_state(addr, status="done")
             return {"ok": False, "executionMode": "hc-lane", "harness": selected, "laneAddress": addr, "error": s_res.get("error") or "Failed initial hc send", "output": _hc_read_screen(hc_bin, addr, lines=60), "elapsedMs": int((time.monotonic() - t0) * 1000)}
 
     w_res = hc_wait(hc_bin, address=addr, timeout_seconds=timeout_seconds)
@@ -273,6 +276,8 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
     ok = (status not in ("blocked", "error")) and (wait_reason != "timeout") and (bool(w_res.get("ok")) or status in ("idle", "done", "finished"))
     if not keep_lane:
         hc_kill(hc_bin, addr, remove=True)
+    else:
+        hook_state.update_hc_lane_state(addr, status=("done" if ok else "failed"))
     return {
         "ok": ok, "executionMode": "hc-lane", "harness": selected, "role": role, "template": chosen_tmpl,
         "resolvedModel": model, "resolvedEffort": effort, "laneAddress": addr, "sessionId": addr,

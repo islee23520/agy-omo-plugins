@@ -11,6 +11,7 @@ else:  # pragma: no cover
     from typing_extensions import TypedDict
 
 import omo_model_policy as mp
+import quota_allocator as qa
 from agent_routing_data import (  # noqa: F401
     AGY_GUIDE_FIRST_CATEGORIES,
     CATEGORY_ROUTING,
@@ -55,6 +56,8 @@ class RouteResult(TypedDict, total=False):
     astraAllowed: bool
     modelSource: str
     astraBlockedReason: Optional[str]
+    quotaRebalanced: bool
+    quotaReason: Optional[str]
 
 
 def resolve_agy_claude_model(claude_model: Optional[str], effort: Optional[str] = None) -> Optional[str]:
@@ -229,6 +232,13 @@ def resolve_route(
     fallback_reason: Optional[str] = None
     astra_blocked: Optional[str] = None
     bin_path = find_binary(selected) if (selected and _is_harness_usable(selected, probe)) else None
+    quota_rebalanced, quota_reason = False, None
+
+    if bin_path and harness == "auto" and not model and fallback != "none" and selected in ("codex", "claude"):
+        rebal = qa.maybe_rebalance_route(selected, f_h, (f_m, f_e, f_t), norm_category, eff_role, probe, _is_harness_usable, find_binary)
+        if rebal:
+            selected, sel_model, sel_effort, sel_tmpl, bin_path, quota_reason = rebal
+            quota_rebalanced, src = True, "quota-balance"
 
     if not bin_path and selected:
         selected, fb_m, fb_e, fb_t, bin_path, fallback_used, fallback_reason = _select_fallback(
@@ -255,25 +265,13 @@ def resolve_route(
         sel_model = resolve_codex_model(sel_model)
 
     return {
-        "ok": bool(bin_path),
-        "category": norm_category,
-        "role": eff_role,
-        "requestedHarness": harness,
-        "harness": selected,
-        "binPath": bin_path,
-        "resolvedModel": sel_model,
-        "resolvedEffort": sel_effort,
-        "agyClaudeFallbackModel": agy_claude_model,
-        "recommendedTemplate": sel_tmpl,
-        "nativeAgyTier": nat_tier,
-        "nativeAgyModel": nat_model,
-        "fallbackUsed": fallback_used,
-        "fallbackReason": fallback_reason,
-        "fallbackPolicy": fallback,
-        "astraPolicy": policy["mode"],
-        "astraAllowed": astra_allowed,
-        "modelSource": src,
-        "astraBlockedReason": astra_blocked,
+        "ok": bool(bin_path), "category": norm_category, "role": eff_role, "requestedHarness": harness,
+        "harness": selected, "binPath": bin_path, "resolvedModel": sel_model, "resolvedEffort": sel_effort,
+        "agyClaudeFallbackModel": agy_claude_model, "recommendedTemplate": sel_tmpl,
+        "nativeAgyTier": nat_tier, "nativeAgyModel": nat_model,
+        "fallbackUsed": fallback_used, "fallbackReason": fallback_reason, "fallbackPolicy": fallback,
+        "astraPolicy": policy["mode"], "astraAllowed": astra_allowed, "modelSource": src, "astraBlockedReason": astra_blocked,
+        "quotaRebalanced": quota_rebalanced, "quotaReason": quota_reason,
     }
 
 

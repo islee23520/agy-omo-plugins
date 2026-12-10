@@ -32,10 +32,14 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
         },
         {
             "name": "route",
-            "description": "Return the live OmO 5.1.99 category -> Codex/Claude/agy routing table.",
+            "description": "Return quota-aware OmO category routing or proportional multi-task allocation across Codex/Claude.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"category": {"type": "string", "enum": categories}},
+                "properties": {
+                    "category": {"type": "string", "enum": categories},
+                    "role": {"type": "string", "enum": ["implementer", "reviewer", "architect", "researcher", "quick"]},
+                    "count": {"type": "integer", "description": "Optional number of parallel tasks to allocate proportionally across Codex/Claude by remaining quota."},
+                },
             },
         },
         {

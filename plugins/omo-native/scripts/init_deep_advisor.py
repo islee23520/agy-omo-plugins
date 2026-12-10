@@ -148,7 +148,37 @@ def reset_repo_state(root: str) -> None:
                 sys.stderr.write(f"warning: could not remove {p}: {exc}\n")
 
 
-def should_advise(roots: List[str], now_ms: Optional[float] = None) -> Optional[str]:
+def is_interactive_session(payload: Optional[Dict[str, object]] = None) -> bool:  # noqa: OBJECT_OK
+    """Return False when running headless, in CI, or inside a subordinate subagent."""
+    for var in ("AGY_NON_INTERACTIVE", "AGY_HEADLESS", "OMO_SUBAGENT"):
+        if os.environ.get(var, "").strip() == "1":
+            return False
+    if os.environ.get("CI", "").strip().lower() in ("1", "true"):
+        return False
+    if isinstance(payload, dict) and (payload.get("isSubagent") is True or payload.get("nonInteractive") is True):
+        return False
+    return True
+
+
+def mark_proposed(root: str, confirmed: bool = True, now_ms: Optional[float] = None) -> Optional[str]:
+    """Record that an `init-deep` proposal was surfaced (`confirmed=True` after `ask_question` ran)."""
+    git_root = drift.find_git_root(root)
+    if not git_root:
+        return None
+    head_sha = drift.git_head_sha(git_root)
+    repo_hash = drift.repo_common_hash(git_root)
+    cur_ms = int(now_ms if now_ms is not None else time.time() * 1000)
+    path = _proposal_path(_resolve_state_dir(), repo_hash)
+    _write_json(path, {"lastProposedHead": head_sha, "lastProposedAt": cur_ms, "confirmedAsked": bool(confirmed)})
+    return path
+
+
+def should_advise(
+    roots: List[str],
+    now_ms: Optional[float] = None,
+    mark_proposed: bool = True,
+    require_confirmed: bool = False,
+) -> Optional[str]:
     """Return an interactive `/init-deep` advisory if coverage-gap or snapshot drift triggers."""
     if not roots:
         return None
@@ -173,9 +203,11 @@ def should_advise(roots: List[str], now_ms: Optional[float] = None) -> Optional[
         return None
 
     prop = _read_json(_proposal_path(sdir, repo_hash)) or {}
-    last_head = str(prop["lastProposedHead"]) if isinstance(prop.get("lastProposedHead"), str) else None
+    confirmed = prop.get("confirmedAsked") is True
+    raw_head = prop.get("lastProposedHead")
+    last_head = str(raw_head) if isinstance(raw_head, str) and (not require_confirmed or confirmed) else None
     last_at_raw = prop.get("lastProposedAt")
-    last_at = float(last_at_raw) if isinstance(last_at_raw, (int, float)) else 0.0
+    last_at = float(last_at_raw) if isinstance(last_at_raw, (int, float)) and (not require_confirmed or confirmed) else 0.0
 
     head_sha = drift.git_head_sha(git_root)
     if head_sha is None and last_at > 0 and (cur_ms - last_at) < COOLDOWN_MS:
@@ -185,10 +217,11 @@ def should_advise(roots: List[str], now_ms: Optional[float] = None) -> Optional[
     if res is None:
         return None
 
-    try:
-        _write_json(_proposal_path(sdir, repo_hash), {"lastProposedHead": head_sha, "lastProposedAt": int(cur_ms)})
-    except OSError:
-        return None
+    if mark_proposed:
+        try:
+            _write_json(_proposal_path(sdir, repo_hash), {"lastProposedHead": head_sha, "lastProposedAt": int(cur_ms), "confirmedAsked": False})
+        except OSError:
+            return None
 
     repo_name = os.path.basename(git_root) or git_root
     summary = _format_trigger_summary(res)
@@ -197,23 +230,28 @@ def should_advise(roots: List[str], now_ms: Optional[float] = None) -> Optional[
     return (
         f"[omo-native init-deep-advisor] Repository `{repo_name}` triggered `{res['trigger']}`: {summary} "
         f"(suggested mode: `{mode}`).\n"
-        "In an interactive session (skip if headless `-p`), offer `/init-deep` via `ask_question` with these 4 options:\n"
-        f"1. `(Recommended) 지금 /init-deep 실행 (AGENTS.md 계층 인덱스 생성/갱신)` -> follow the `init-deep` skill (`~/.gemini/config/plugins/omo-bundle/skills/init-deep/SKILL.md`), then run `{_script_cmd(f'record-snapshot --root {quoted_root} --mode {mode}')}`\n"
-        f"2. `이번만 건너뛰기 (7일 쿨다운)` -> run `{_script_cmd(f'skip --root {quoted_root}')}`\n"
-        f"3. `이 프로젝트에서는 다시 묻지 않기` -> run `{_script_cmd(f'decline-project --root {quoted_root}')}`\n"
-        f"4. `모든 프로젝트에서 다시 묻지 않기` -> run `{_script_cmd('decline-global')}`"
+        "ACTION REQUIRED (interactive sessions — skip only if headless `-p` without user interaction): "
+        "Before or alongside starting the user's request on this turn, call `ask_question` to offer `/init-deep` with these 4 options:\n"
+        f"1. `(Recommended) 지금 /init-deep 실행 (AGENTS.md 계층 인덱스 생성/갱신)` -> follow the `init-deep` skill (`~/.gemini/config/plugins/omo-bundle/skills/init-deep/SKILL.md`), then run `agy-omo init-deep record-snapshot --root {quoted_root} --mode {mode}`\n"
+        f"2. `이번만 건너뛰기 (7일 쿨다운)` -> run `agy-omo init-deep skip --root {quoted_root}`\n"
+        f"3. `이 프로젝트에서는 다시 묻지 않기` -> run `agy-omo init-deep decline-project --root {quoted_root}`\n"
+        "4. `모든 프로젝트에서 다시 묻지 않기` -> run `agy-omo init-deep decline-global`"
     )
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     """CLI entrypoint for recording user choices, inspecting status, or writing `.omo/init-deep.json`."""
     parser = argparse.ArgumentParser(description="OmO init-deep advisor state and drift inspector.")
-    parser.add_argument("action", choices=("status", "skip", "decline-project", "decline-global", "reset", "record-snapshot"))
+    parser.add_argument("action", choices=("status", "skip", "decline-project", "decline-global", "reset", "record-snapshot", "mark-proposed"))
     parser.add_argument("--root", default=os.getcwd(), help="Repository path (defaults to current working directory).")
     parser.add_argument("--mode", choices=("local", "committed"), default=None, help="Mode for record-snapshot.")
     args = parser.parse_args(argv)
 
     git_root = drift.find_git_root(args.root) or os.path.abspath(args.root)
+    if args.action == "mark-proposed":
+        p = mark_proposed(git_root, confirmed=True)
+        print(json.dumps({"ok": bool(p), "action": "mark-proposed", "path": p}))
+        return 0 if p else 1
     if args.action == "skip":
         p = record_skip(git_root)
         print(json.dumps({"ok": True, "action": "skip", "path": p}))

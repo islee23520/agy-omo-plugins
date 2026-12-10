@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import json
 import os
 import sys
 import tempfile
@@ -71,7 +72,17 @@ def project_memfs(cwd: str, state: dict, compacted: bool) -> Optional[str]:
         if not identity:
             return None
         sha = mem_core.head_sha(identity["repo"])
-        mem_key = f"{identity['agent_id']}:{sha}" if sha else None
+        nonce = ""
+        rc_path = os.path.join(str(identity["runtime"]), "recompile.json")
+        if os.path.isfile(rc_path):
+            try:
+                with open(rc_path, "r", encoding="utf-8", errors="replace") as rf:
+                    rc_data = json.load(rf)
+                if isinstance(rc_data, dict):
+                    nonce = str(rc_data.get("nonce") or "")
+            except (OSError, json.JSONDecodeError):
+                nonce = ""
+        mem_key = f"{identity['agent_id']}:{sha}:{nonce}" if sha else None
         if mem_key and (compacted or state.get("omoMemoryKey") != mem_key):
             state["omoMemoryKey"] = mem_key
             return mem_core.render_projection(identity) or None
