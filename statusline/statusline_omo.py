@@ -12,6 +12,7 @@ import time
 import unicodedata
 from typing import Dict, List, Optional, Tuple, Union
 
+import statusline_hc_lanes
 import statusline_prefs
 from statusline_prefs import CYAN, DIM, GREEN, MAGENTA, RED, RESET, YELLOW
 
@@ -225,18 +226,8 @@ def _dag_rows(roots: List[str], now: float, conv_id: str = "") -> Tuple[int, boo
     return len(dags) + empty_cnt, any_run, any_fail, rows
 
 
-def _fmt_hc_row(ln: JsonMap, spin: str, now: float) -> str:
-    raw_st = str(ln.get("status") or "running").lower()
-    st_lbl = "done" if raw_st == "completed" else raw_st
-    col = GREEN if st_lbl == "done" else (RED if st_lbl in ("failed", "blocked") else (DIM if st_lbl == "idle" else YELLOW))
-    icon = {"done": "✓", "failed": "✗", "blocked": "⊟", "idle": "·"}.get(st_lbl, spin)
-    mdl, mach = str(ln.get("model") or ln.get("template") or "hc"), str(ln.get("machine") or "local")
-    agent = f"{mdl}@{mach}" if mach and mach != "local" else mdl
-    tsk, lid = _short(str(ln.get("task") or ""), 28), _short(str(ln.get("lane_id") or ""), 14)
-    dur = _fmt_dur((float(ln.get("completed_at") or now) if st_lbl in ("done", "failed", "blocked") else now) - float(ln.get("started_at") or now), exact=True)
-    head = f"{col}{icon}{RESET} {tsk}" if tsk else f"{col}{icon}{RESET} {CYAN}{_short(agent, 22)}{RESET}"
-    rest = [p for p in ((f"{CYAN}{_short(agent, 22)}{RESET}" if tsk else ""), f"{col}{st_lbl}{RESET}", f"{DIM}{lid}{RESET}" if lid else "", f"{DIM}{dur}{RESET}") if p]
-    return f"{head} {DIM}·{RESET} " + f" {DIM}·{RESET} ".join(rest)
+def _fmt_hc_row(ln: JsonMap, spin: str, now: float, avail: int = 120) -> str:
+    return statusline_hc_lanes.fmt_hc_row(ln, spin, now, avail)
 
 
 def _fmt_sub_row(s: JsonMap, spin: str) -> str:
@@ -255,9 +246,10 @@ def render_omo_lines(data: JsonMap, width: Union[int, float] = 120, active_kws: 
     loop, plan, todos = _active_loop(roots, cid), _active_plan(roots, cid, max_len=min(20, max(10, avail // 5))), _load_todos(base, cid, roots)
     dag_cnt, dag_run, dag_fail, dag_rows = _dag_rows(roots, now, cid)
     hdoc, wdoc = _read_json(os.path.join(base, "_hc_lanes.json")), _read_json(os.path.join(base, "_active_workflows.json"))
-    term_st = ("done", "completed", "failed", "blocked")
-    hc_raw = [v for v in (hdoc.get("lanes") if hdoc and isinstance(hdoc.get("lanes"), dict) else {}).values() if isinstance(v, dict) and bool(cid) and bool(v.get("conv_id")) and _sid_matches(str(v.get("conv_id")), cid) and (now - float(v.get("ts") or 0)) < (120 if str(v.get("status") or "").lower() in term_st else 1800)]
-    hc_lanes = sorted(hc_raw, key=lambda v: (1 if str(v.get("status") or "").lower() in term_st else 0, -float(v.get("ts") or 0)))
+    term_st, inactive_st = ("done", "completed", "failed", "blocked"), ("done", "completed", "failed", "blocked", "idle")
+    hc_file = [v for v in (hdoc.get("lanes") if hdoc and isinstance(hdoc.get("lanes"), dict) else {}).values() if isinstance(v, dict) and bool(cid) and bool(v.get("conv_id")) and _sid_matches(str(v.get("conv_id")), cid) and (now - float(v.get("ts") or 0)) < (120 if str(v.get("status") or "").lower() in term_st else 1800)]
+    live_hc = statusline_hc_lanes.load_live_hc_lanes(base, now=now) if cid else []
+    hc_lanes = statusline_hc_lanes.merge_hc_lanes(hc_file, live_hc, now)
     wfs = [v for v in (wdoc.get("workflows") if wdoc and isinstance(wdoc.get("workflows"), dict) else {}).values() if isinstance(v, dict) and v.get("status") == "running" and (now - float(v.get("ts") or 0)) < 1800 and bool(cid) and bool(v.get("conv_id")) and _sid_matches(str(v.get("conv_id")), cid)]
     subs = [s for s in (data.get("subagents") or []) if isinstance(s, dict) and str(s.get("status") or "").lower() in ("running", "paused")] if isinstance(data.get("subagents"), list) else []
     task_n = int(data.get("task_count") or 0) if isinstance(data.get("task_count"), int) else 0
@@ -267,7 +259,7 @@ def render_omo_lines(data: JsonMap, width: Union[int, float] = 120, active_kws: 
     chips = statusline_prefs.format_mode_chips(active_kws or [], now, bool(loop), is_armed, dag_cnt > 0, bool(plan))
     goal_chip = (f"{CYAN}goal{RESET} {loop[0]} {GREEN}{loop[1]}/{loop[2]}{RESET}" + (f" {YELLOW}stale {loop[4]}{RESET}" if loop[4] > 0 else "")) if loop else None
     dag_chip = f"{RED if dag_fail and not dag_run else (YELLOW if dag_run else CYAN)}{'▶' if dag_run else ('✗' if dag_fail else '◌')} dag {dag_cnt}{RESET}" if dag_cnt else None
-    hc_act = sum(1 for ln in hc_lanes if str(ln.get("status") or "").lower() not in term_st)
+    hc_act = sum(1 for ln in hc_lanes if str(ln.get("status") or "").lower() not in inactive_st)
     hc_chip = f"hc {YELLOW}{hc_act}{RESET}" if hc_act > 0 else (f"hc {RED if any(str(ln.get('status') or '').lower() in ('failed', 'blocked') for ln in hc_lanes) else GREEN}{len(hc_lanes)}{RESET}" if hc_lanes else None)
     chips.extend(v for v in (goal_chip, dag_chip, f"{YELLOW}▶ wf {len(wfs)}{RESET}" if wfs else None, plan, f"todo {CYAN}{todos[0]}/{todos[1]}{RESET}" if todos else None, f"sub {YELLOW}{len(subs)}{RESET}" if subs else None, hc_chip, f"bg {CYAN}{task_n}{RESET}" if task_n > 0 else None, mem) if v)
     if not chips:
@@ -276,7 +268,7 @@ def render_omo_lines(data: JsonMap, width: Union[int, float] = 120, active_kws: 
     rows = list(dag_rows)
     rows.extend(f"{YELLOW}{ADE['running']}{RESET} {_short(str(wf.get('name') or 'workflow'), 24)} {YELLOW}running{RESET}" + (f" {DIM}·{RESET} {_short(' → '.join(str(p) for p in (wf.get('phases') or [])[:4]), 30)}" if wf.get("phases") else "") + f" {DIM}·{RESET} {_fmt_dur(now - float(wf.get('started_at') or now), exact=True)}" for wf in wfs[:2])
     rows.extend(_fmt_sub_row(s, spin) for s in subs)
-    rows.extend(_fmt_hc_row(ln, spin, now) for ln in hc_lanes)
+    rows.extend(_fmt_hc_row(ln, spin, now, avail) for ln in hc_lanes)
     todo_lim = max(16, avail - 3)
     if todos and todos[2]:
         rows.append(f"{CYAN}▸{RESET} {_short(todos[2], todo_lim)}")

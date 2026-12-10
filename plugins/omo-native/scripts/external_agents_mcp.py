@@ -51,25 +51,36 @@ def _handle_hc_lifecycle(name: str, args: dict[str, object], conv_id: str = "") 
         return not bool(res.get("ok")), res
     if name == "hc_wait":
         hc_bin = _require_hc()
+        addr = args.get("address") if isinstance(args.get("address"), str) else None
         res = hc_lane_runner.hc_wait(
             hc_bin,
-            address=args.get("address") if isinstance(args.get("address"), str) else None,
+            address=addr,
             children=args.get("children") if isinstance(args.get("children"), str) else None,
             timeout_seconds=int(str(args.get("timeoutSeconds") or 180)),
             output_pattern=args.get("outputPattern") if isinstance(args.get("outputPattern"), str) else None,
         )
+        if addr:
+            st_raw = str(res.get("status") or "").strip().lower()
+            wait_st = st_raw if st_raw in ("done", "completed", "failed", "blocked", "idle") else ("done" if res.get("ok") else "failed")
+            hook_state.update_hc_lane_state(addr, status=wait_st, conv_id=conv_id)
         return not bool(res.get("ok")), res
     if name == "hc_send":
-        hc_bin = _require_hc()
+        hc_bin, addr, text = _require_hc(), str(args.get("address") or ""), str(args.get("text") or "")
+        wait = bool(args.get("wait", False))
+        if addr:
+            first_ln = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+            hook_state.update_hc_lane_state(addr, status="running", conv_id=conv_id, task=" ".join(first_ln.split())[:56])
         res = hc_lane_runner.hc_send(
             hc_bin,
-            address=str(args.get("address") or ""),
-            text=str(args.get("text") or ""),
-            wait=bool(args.get("wait", False)),
+            address=addr,
+            text=text,
+            wait=wait,
             timeout_seconds=int(str(args.get("timeoutSeconds") or 180)),
             if_status=args.get("ifStatus") if isinstance(args.get("ifStatus"), str) else None,
             force=bool(args.get("force", False)),
         )
+        if wait and addr:
+            hook_state.update_hc_lane_state(addr, status=("done" if res.get("ok") else "failed"), conv_id=conv_id)
         return not bool(res.get("ok")), res
     if name == "hc_kill":
         hc_bin = _require_hc()

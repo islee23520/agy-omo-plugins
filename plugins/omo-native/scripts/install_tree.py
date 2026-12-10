@@ -31,6 +31,7 @@ STATUSLINE_HELPER_FILES: Final[Tuple[str, ...]] = (
     "statusline_quota_probes.py",
     "statusline_other_agents.py",
     "statusline_agents.py",
+    "statusline_hc_lanes.py",
     "statusline_omo.py",
     "statusline_ctl.py",
     "claude_statusline_bridge.py",

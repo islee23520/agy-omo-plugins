@@ -580,3 +580,108 @@ def test_statusline_shows_allocated_model_task_and_status_and_guards_untagged(
     })
     assert "worker-sub · gpt-6.2-sol · Implement filter · running" in out
     assert "▶ n1 · deep-low · claude/sonnet · running" in out
+
+
+def test_probe_live_hc_children_and_strict_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import statusline_hc_lanes
+
+    surf = tmp_path / "surface"
+    surf.mkdir()
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "empty-mem"))
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setattr(statusline_hc_lanes, "_find_hc_bin", lambda: "/usr/bin/hc")
+
+    now_ms = int(time.time() * 1000)
+    ls_payload = {
+        "terminals": [
+            {"address": "t1w8", "agent": "antigravity", "state": "live", "status": "working", "parent": None},
+            {"address": "t28f", "agent": "claude-code", "name": "gate2-w1a-1516", "template": "claude-reviewer", "state": "live", "status": "working", "parent": "t1w8"},
+            {"address": "t283", "agent": "claude-code", "name": "w1a-rework-1516", "template": "claude-opus", "state": "live", "status": "done", "parent": "t1w8"},
+            {"address": "t1zc", "agent": "codex", "name": "hvg-r10-hair", "template": "codex-sol", "state": "live", "status": "working", "parent": "windows/t1w8"},
+            {"address": "t1w7", "agent": "node", "name": "charakuru-v2-server", "state": "live", "parent": "t1w8"},
+            {"address": "pangyo/t26z", "agent": "claude-code", "name": "remote-check", "template": "claude-worker", "state": "live", "status": "working", "parent": "t1w8"},
+            {"address": "t290", "agent": "codex", "name": "sub-flake", "template": "codex-quick", "state": "live", "status": "working", "parent": "t28f"},
+            {"address": "t999", "agent": "codex", "name": "other-session-lane", "template": "codex-astra", "state": "live", "status": "working", "parent": "other-parent"},
+        ]
+    }
+    details = {
+        "t28f": {"address": "t28f", "name": "gate2-w1a-1516", "template": "claude-reviewer", "agent": "claude-code", "status": {"state": "working", "msg": "Inspecting base merged PRs"}, "records": {"r1": {"state": "working", "title": "Run R3 gates"}}, "created_ms": now_ms - 120000, "status_ms": now_ms - 15000},
+        "t283": {"address": "t283", "name": "w1a-rework-1516", "template": "claude-opus", "agent": "claude-code", "status": {"state": "done"}, "title": "PR #1516 background rework", "created_ms": now_ms - 600000, "status_ms": now_ms - 60000},
+        "t1zc": {"address": "t1zc", "name": "hvg-r10-hair", "template": "codex-sol", "agent": "codex", "status": {"state": "working"}, "title": "⠹ Execute | seoul-dengoku-charakuru", "created_ms": now_ms - 300000, "status_ms": now_ms - 45000},
+        "pangyo/t26z": {"address": "pangyo/t26z", "name": "remote-check", "template": "claude-worker", "agent": "claude-code", "status": {"state": "working"}, "where": "proj / Remote audit", "created_ms": now_ms - 90000, "status_ms": now_ms - 10000},
+        "t290": {"address": "t290", "name": "sub-flake", "template": "codex-quick", "agent": "codex", "status": {"state": "working"}, "title": "Run 10x flake loop", "created_ms": now_ms - 30000, "status_ms": now_ms - 5000},
+    }
+
+    def _fake_run(cmd, **_kw):  # type: ignore[no-untyped-def]
+        if cmd[1] == "ls":
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(ls_payload), "")
+        if cmd[1] == "get":
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(details[cmd[2]]), "")
+        if cmd[1] == "read":
+            scr = "  boards are rendering now.\n◦ Checking standalone neck metric (12m 33s • esc to interrupt)\n" if cmd[-1] == "t1zc" else ""
+            return subprocess.CompletedProcess(cmd, 0, scr, "")
+        return subprocess.CompletedProcess(cmd, 1, "", "")
+
+    monkeypatch.setattr(statusline_hc_lanes.subprocess, "run", _fake_run)
+    cpath = surf / "_hc_live_t1w8.json"
+    probed = statusline_hc_lanes.probe_live_hc_children("t1w8", cache_path=str(cpath))
+    ids = [ln["lane_id"] for ln in probed]
+    assert "t28f" in ids and "t1zc" in ids and "pangyo/t26z" in ids and "t290" in ids and "t283" in ids
+    assert "t1w7" not in ids and "t999" not in ids
+
+    monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
+    assert statusline_hc_lanes.load_live_hc_lanes(str(surf), trigger_refresh=False) == []
+
+    monkeypatch.setenv("HC_TERMINAL_ID", "t1w8")
+    out_nosid = statusline.render({"terminal_width": 160, "cwd": str(tmp_path)})
+    assert "Inspecting base merged PRs" not in out_nosid and "Checking standalone neck metric" not in out_nosid
+
+    out = statusline.render({"terminal_width": 160, "cwd": str(tmp_path), "conversation_id": "conv-live-1"})
+    assert "hc 4" in out
+    assert "gate2-w1a-1516: Inspecting base merged PRs" in out
+    assert "hvg-r10-hair: Checking standalone neck metric" in out
+    assert "remote-check: Remote audit · claude/sonnet@pangyo" in out
+    assert "  " in out and "sub-flake: Run 10x flake loop" in out
+    assert "other-session-lane" not in out and "charakuru-v2-server" not in out
+
+
+def test_merge_hc_lanes_and_mcp_send_wait_updates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import statusline_hc_lanes
+
+    now = time.time()
+    merged = statusline_hc_lanes.merge_hc_lanes(
+        [{"lane_id": "t28f", "template": "claude-reviewer", "machine": "local", "status": "running", "task": "Launch gate", "conv_id": "c1", "started_at": now - 400, "ts": now - 400}],
+        [{"lane_id": "t28f", "name": "gate2", "template": "claude-reviewer", "model": "claude/opus", "machine": "local", "status": "done", "activity": "All suites green", "started_at": now - 400, "status_at": now - 10, "ts": now, "depth": 1, "live": True}],
+        now,
+    )
+    assert len(merged) == 1
+    assert merged[0]["status"] == "done" and merged[0]["activity"] == "All suites green"
+
+    surf = tmp_path / "surface"
+    surf.mkdir()
+    scripts_dir = REPO_ROOT / "plugins" / "omo-native" / "scripts"
+    sys.path.insert(0, str(scripts_dir))
+    for mod_name in ("hook_state", "hc_lane_runner", "external_agents", "external_agents_mcp"):
+        mod = sys.modules.get(mod_name)
+        if mod is not None and not str(getattr(mod, "__file__", "")).startswith(str(scripts_dir)):
+            sys.modules.pop(mod_name, None)
+    import external_agents_mcp  # noqa: PLC0415
+    import hook_state  # noqa: PLC0415
+
+    monkeypatch.setattr(hook_state, "SURFACE_BASE", str(surf))
+    monkeypatch.setattr(external_agents_mcp.ea, "find_binary", lambda n: "/usr/bin/hc" if n == "hc" else None)
+    monkeypatch.setattr(external_agents_mcp.hc_lane_runner, "hc_send", lambda *_a, **_kw: {"ok": True, "exitCode": 0})
+    monkeypatch.setattr(external_agents_mcp.hc_lane_runner, "hc_wait", lambda *_a, **_kw: {"ok": True, "status": "done", "exitCode": 0})
+
+    err1, _ = external_agents_mcp._handle_call("hc_send", {"address": "t88", "text": "Fix failing test\nDetails", "wait": False}, conv_id="conv-mcp-1")
+    assert not err1
+    doc1 = json.loads((surf / "_hc_lanes.json").read_text(encoding="utf-8"))
+    assert doc1["lanes"]["t88"]["status"] == "running" and doc1["lanes"]["t88"]["task"] == "Fix failing test"
+
+    err2, _ = external_agents_mcp._handle_call("hc_wait", {"address": "t88"}, conv_id="conv-mcp-1")
+    assert not err2
+    doc2 = json.loads((surf / "_hc_lanes.json").read_text(encoding="utf-8"))
+    assert doc2["lanes"]["t88"]["status"] == "done"

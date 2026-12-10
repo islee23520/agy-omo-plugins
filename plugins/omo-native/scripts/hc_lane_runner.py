@@ -22,9 +22,7 @@ import hook_state
 
 AGY_ORCH_TMPLS: Final[frozenset[str]] = frozenset({"agy", "agy-orch", "agy-carbon", "agy-neon", "agy-lane"})
 MODEL_FLAG_RE: Final[re.Pattern[str]] = re.compile(r"(?:^|\s)(?:-m|--model)\s+([^\s\"']+|\"[^\"]+\"|'[^']+')")
-EFFORT_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:model_reasoning_effort\s*=\s*[\"']?([a-z0-9_-]+)[\"']?|--effort\s+([a-z0-9_-]+))"
-)
+EFFORT_RE: Final[re.Pattern[str]] = re.compile(r"(?:model_reasoning_effort\s*=\s*[\"']?([a-z0-9_-]+)[\"']?|--effort\s+([a-z0-9_-]+))")
 
 
 class HcLaneError(Exception):
@@ -232,7 +230,10 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
     t0 = time.monotonic()
     target_machine = machine if (machine and machine != "local") else None
     if resume_id:
+        eff_conv = str(conv_id or os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()
+        hook_state.update_hc_lane_state(resume_id, machine=target_machine or "local", status="running", cwd=work_dir or "", conv_id=eff_conv, model=(f"{selected}/{model}" if model else (recommended_template or selected)), task=" ".join(str(prompt or "").split())[:56])
         s_res = hc_send(hc_bin, resume_id, prompt, wait=True, timeout_seconds=timeout_seconds)
+        hook_state.update_hc_lane_state(resume_id, status=("done" if s_res.get("ok") else "failed"), conv_id=eff_conv)
         out = _hc_read_screen(hc_bin, resume_id, lines=200)
         return {"ok": bool(s_res.get("ok")), "executionMode": "hc-lane", "harness": selected, "role": role, "laneAddress": resume_id, "sessionId": resume_id, "machine": target_machine or "local", "cwd": work_dir, "output": out, "keepLane": keep_lane, "elapsedMs": int((time.monotonic() - t0) * 1000)}
 
