@@ -10,7 +10,8 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
-from statusline_prefs import CYAN, DIM, GREEN, MAGENTA, RED, RESET, YELLOW  # noqa: E402
+import statusline_prefs  # noqa: E402
+from statusline_prefs import CYAN, DIM, DOT_SEP, GREEN, MAGENTA, RED, RESET, YELLOW  # noqa: E402
 
 Scalar = Union[None, bool, int, float, str]
 JsonVal = Union[Scalar, list, dict]
@@ -20,9 +21,90 @@ INACTIVE_STATUSES = frozenset({"done", "completed", "failed", "blocked", "idle"}
 DONE_RETAIN_SEC = 1800.0
 
 
-def _short(text: str, max_len: int) -> str:
+def vis_short(text: str, max_cols: int) -> str:
+    """Truncate plain text to `max_cols` terminal display columns."""
     clean = " ".join(str(text or "").split())
-    return clean if len(clean) <= max_len else (clean[: max(1, max_len - 1)].rstrip("-_ ") or clean[: max_len - 1]) + "…"
+    limit = max(2, int(max_cols))
+    if statusline_prefs.vis_width(clean) <= limit:
+        return clean
+    out: List[str] = []
+    vis = 0
+    for ch in clean:
+        cw = statusline_prefs._char_width(ch)
+        if vis + cw > limit - 1:
+            break
+        out.append(ch)
+        vis += cw
+    raw = "".join(out)
+    return (raw.rstrip("-_ .…") or raw) + "…"
+
+
+_short = vis_short
+
+
+def wrap_text_row(prefix: str, text: str, avail: int, cont_indent: str = "  ", max_lines: int = 2) -> List[str]:
+    """Wrap plain `text` onto at most `max_lines` lines within `avail` display columns."""
+    clean = " ".join(str(text or "").split())
+    limit = max(20, int(avail))
+    if not clean:
+        return [statusline_prefs.vis_trunc(prefix.rstrip(), limit)] if prefix.strip() else []
+    if statusline_prefs.vis_width(prefix) + statusline_prefs.vis_width(clean) <= limit:
+        return [prefix + clean]
+    lines: List[str] = []
+    rem = clean
+    for line_idx in range(max(1, max_lines)):
+        cur_pre = prefix if line_idx == 0 else cont_indent
+        cap = max(6, limit - statusline_prefs.vis_width(cur_pre))
+        if statusline_prefs.vis_width(rem) <= cap:
+            lines.append(cur_pre + rem)
+            rem = ""
+            break
+        if line_idx == max(1, max_lines) - 1:
+            lines.append(cur_pre + vis_short(rem, cap))
+            rem = ""
+            break
+        vis, last_fit, last_sp, sp_vis = 0, 0, -1, 0
+        for idx, ch in enumerate(rem):
+            cw = statusline_prefs._char_width(ch)
+            if vis + cw > cap:
+                break
+            if ch == " ":
+                last_sp, sp_vis = idx, vis
+            vis += cw
+            last_fit = idx + 1
+        if last_sp > 0 and sp_vis >= cap // 2:
+            chunk, rem = rem[:last_sp].rstrip(), rem[last_sp:].lstrip()
+        else:
+            raw_chunk = rem[: max(1, last_fit)]
+            chunk = raw_chunk.rstrip() or raw_chunk
+            rem = rem[len(chunk) :].lstrip()
+        lines.append(cur_pre + chunk)
+        if not rem:
+            break
+    return lines
+
+
+def pack_row_parts(head: str, parts: List[str], avail: int, cont_indent: str = "  ", sep: str = DOT_SEP) -> List[str]:
+    """Pack `head` and metadata `parts` across lines without clipping at narrow widths."""
+    items = [p for p in parts if p]
+    limit = max(20, int(avail))
+    if not items:
+        return [statusline_prefs.vis_trunc(head, limit)]
+    full = head + sep + sep.join(items)
+    if statusline_prefs.vis_width(full) <= limit:
+        return [full]
+    lines: List[str] = []
+    cur = statusline_prefs.vis_trunc(head, limit)
+    c_cap = max(12, limit - statusline_prefs.vis_width(cont_indent))
+    for item in items:
+        cand = cur + sep + item
+        if statusline_prefs.vis_width(cand) <= limit:
+            cur = cand
+        else:
+            lines.append(cur)
+            cur = cont_indent + statusline_prefs.vis_trunc(item, c_cap)
+    lines.append(cur)
+    return lines
 
 
 def _fmt_dur(sec: float, exact: bool = False) -> str:
@@ -58,8 +140,8 @@ def merge_hc_lanes(file_lanes: List[JsonMap], live_lanes: List[JsonMap], now: fl
     return sorted(merged.values(), key=lambda v: (rank(v), int(v.get("depth") or 1), -float(v.get("status_at") or v.get("ts") or 0.0)))
 
 
-def fmt_hc_row(ln: JsonMap, spin: str, now: float, avail: int = 120) -> str:
-    """Format an `hc` child-lane statusline row with exact category, exact model, status, and duration."""
+def fmt_hc_row_lines(ln: JsonMap, spin: str, now: float, avail: int = 120) -> List[str]:
+    """Format an `hc` child-lane entry into width-aware lines preserving category, model, and status."""
     raw_st = str(ln.get("status") or "running").lower()
     st_lbl = "done" if raw_st == "completed" else raw_st
     col = GREEN if st_lbl == "done" else (RED if st_lbl in ("failed", "blocked") else (DIM if st_lbl == "idle" else YELLOW))
@@ -69,33 +151,56 @@ def fmt_hc_row(ln: JsonMap, spin: str, now: float, avail: int = 120) -> str:
     agent = f"{mdl}@{mach}" if mach and mach != "local" else mdl
     nm, act, raw_tsk = str(ln.get("name") or "").strip(), str(ln.get("activity") or "").strip(), str(ln.get("task") or "").strip()
     desc = f"{nm}: {act}" if (nm and act and nm.lower() not in act.lower()) else (act or raw_tsk or nm)
-    tsk_lim = max(24, min(64, avail - 62)) if cat else max(28, min(72, avail - 46))
-    tsk, lid = _short(desc, tsk_lim), _short(str(ln.get("lane_id") or ""), 14)
     if ln.get("live"):
         dur = _fmt_dur(now - float(ln.get("status_at") or ln.get("ts") or now), exact=False) if st_lbl in ("done", "failed", "blocked", "idle") else _fmt_dur(now - float(ln.get("status_at") or ln.get("started_at") or now), exact=True)
     else:
         dur = _fmt_dur((float(ln.get("completed_at") or now) if st_lbl in ("done", "failed", "blocked") else now) - float(ln.get("started_at") or now), exact=True)
+    limit = max(20, int(avail))
     indent = "  " if int(ln.get("depth") or 1) > 1 else ""
-    head = f"{indent}{col}{icon}{RESET} {tsk}" if tsk else f"{indent}{col}{icon}{RESET} {CYAN}{_short(agent, 36)}{RESET}"
+    cont = indent + "  "
+    c_lim = max(12, limit - statusline_prefs.vis_width(cont))
+    lid = vis_short(str(ln.get("lane_id") or ""), min(24, c_lim))
     rest = [
         p for p in (
-            f"{MAGENTA}{_short(cat, 26)}{RESET}" if cat else "",
-            f"{CYAN}{_short(agent, 36)}{RESET}" if tsk else "",
+            f"{MAGENTA}{vis_short(cat, min(26, c_lim))}{RESET}" if cat else "",
+            f"{CYAN}{vis_short(agent, min(36, c_lim))}{RESET}" if desc else "",
             f"{col}{st_lbl}{RESET}",
             f"{DIM}{lid}{RESET}" if lid else "",
             f"{DIM}{dur}{RESET}",
         ) if p
     ]
-    return f"{head} {DIM}·{RESET} " + f" {DIM}·{RESET} ".join(rest)
+    if desc:
+        lead = f"{indent}{col}{icon}{RESET} "
+        rest_w = statusline_prefs.vis_width(DOT_SEP + DOT_SEP.join(rest)) if rest else 0
+        if statusline_prefs.vis_width(lead) + statusline_prefs.vis_width(desc) + rest_w <= limit:
+            return [f"{lead}{desc}{DOT_SEP}" + DOT_SEP.join(rest)] if rest else [f"{lead}{desc}"]
+        head_lines = wrap_text_row(lead, vis_short(desc, max(32, c_lim * 2)), limit, cont_indent=cont, max_lines=2)
+        packed = pack_row_parts(head_lines[-1], rest, limit, cont_indent=cont)
+        return [*head_lines[:-1], *packed]
+    head = f"{indent}{col}{icon}{RESET} {CYAN}{vis_short(agent, min(36, max(12, limit - statusline_prefs.vis_width(indent) - 2)))}{RESET}"
+    return pack_row_parts(head, rest, limit, cont_indent=cont)
+
+
+def fmt_hc_row(ln: JsonMap, spin: str, now: float, avail: int = 120) -> str:
+    """Format an `hc` child-lane statusline row with exact category, exact model, status, and duration."""
+    return "\n".join(fmt_hc_row_lines(ln, spin, now, avail))
+
+
+def fmt_sub_row_lines(s: JsonMap, spin: str, avail: int = 120) -> List[str]:
+    """Format a native subagent entry into width-aware lines preserving model, role, and status."""
+    st = str(s.get("status") or "running").lower()
+    col, icon = (DIM, "‖") if st == "paused" else (YELLOW, spin)
+    limit = max(20, int(avail))
+    c_lim = max(12, limit - 2)
+    nm = vis_short(str(s.get("name") or "subagent"), min(28, c_lim))
+    mdl = vis_short(str(s.get("model") or ""), min(36, c_lim)) if s.get("model") else ""
+    role_raw = str(s.get("role") or st)
+    role_txt = vis_short(role_raw, min(56, c_lim))
+    head = f"{col}{icon}{RESET} {MAGENTA}{nm}{RESET}"
+    parts = [p for p in (f"{CYAN}{mdl}{RESET}" if mdl else "", role_txt, st if s.get("role") else "") if p]
+    return pack_row_parts(head, parts, limit, cont_indent="  ")
 
 
 def fmt_sub_row(s: JsonMap, spin: str, avail: int = 120) -> str:
     """Format a native subagent row showing full category/subagent name and full model name."""
-    st = str(s.get("status") or "running").lower()
-    col, icon = (DIM, "‖") if st == "paused" else (YELLOW, spin)
-    nm = _short(str(s.get("name") or "subagent"), 28)
-    mdl = _short(str(s.get("model") or ""), 36) if s.get("model") else ""
-    role_raw = str(s.get("role") or st)
-    role_txt = _short(role_raw, max(18, min(48, avail - len(nm) - len(mdl) - 22)))
-    parts = [p for p in (f"{CYAN}{mdl}{RESET}" if mdl else "", role_txt, st if s.get("role") else "") if p]
-    return f"{col}{icon}{RESET} {MAGENTA}{nm}{RESET} {DIM}·{RESET} " + f" {DIM}·{RESET} ".join(parts)
+    return "\n".join(fmt_sub_row_lines(s, spin, avail))

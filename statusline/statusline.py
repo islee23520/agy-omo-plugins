@@ -220,8 +220,8 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
             raw_w = int(os.environ.get("COLUMNS") or 120)
         except ValueError:
             raw_w = 120
-    eff_width: Number = max(32, raw_w)
-    avail = max(32, int(eff_width) - 2)
+    eff_width: Number = max(26, raw_w)
+    avail = max(24, int(eff_width) - 2)
 
     prefs = statusline_prefs.load_prefs()
     statusline_prefs.maybe_save_snapshot(data)

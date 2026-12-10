@@ -774,3 +774,112 @@ def test_exact_model_category_extraction_subagents_and_hc_launch(
     lanes_doc = json.loads((surf / "_hc_lanes.json").read_text(encoding="utf-8"))
     assert lanes_doc["lanes"]["t99"]["category"] == "deep-low"
     assert lanes_doc["lanes"]["t99"]["model"] == "gpt-6.2-sol (medium)"
+
+
+def test_narrow_width_wraps_task_rows_without_clipping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    surf = tmp_path / "surface"
+    surf.mkdir()
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "empty-mem"))
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
+
+    cid = "conv-narrow"
+    now = time.time()
+    (surf / "_hc_lanes.json").write_text(
+        json.dumps(
+            {
+                "lanes": {
+                    "t1zg": {
+                        "lane_id": "t1zg",
+                        "name": "r10g-critic-c-male",
+                        "category": "gate-reviewer",
+                        "model": "gpt-6.2-astra (high)",
+                        "machine": "local",
+                        "status": "working",
+                        "activity": "검토하고 승인 여부 보고하고 최종 결과 정리",
+                        "started_at": now - 64,
+                        "ts": now,
+                        "conv_id": cid,
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    cdir = surf / hashlib.sha256(cid.encode("utf-8")).hexdigest()[:24]
+    cdir.mkdir(parents=True)
+    (cdir / "active_todos.json").write_text(
+        json.dumps(
+            {
+                "ts": now,
+                "incomplete_count": 1,
+                "total": 2,
+                "incomplete_json": json.dumps(
+                    [{"title": "상태표시줄 좁은 화면에서 태스크 줄바꿈 및 열 너비 계산 수정", "status": "in_progress"}]
+                ),
+            }
+        ),
+        encoding="utf-8",
+    )
+    dag_dir = tmp_path / ".omo" / "dags" / "runs"
+    dag_dir.mkdir(parents=True)
+    (dag_dir / "dag-narrow.json").write_text(
+        json.dumps(
+            {
+                "name": "narrow-check-dag",
+                "status": "running",
+                "conv_id": cid,
+                "nodes": {
+                    "audit-step": {
+                        "status": "running",
+                        "route": "deep-high",
+                        "model": "gpt-6.2-astra",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    payload_base = {
+        "cwd": str(tmp_path),
+        "conversation_id": cid,
+        "quota": {},
+        "subagents": [
+            {
+                "name": "multimodal-looker",
+                "model": "Gemini 4 Hydrogen (High)",
+                "role": "Blind Critic A R10g Male 검토",
+                "status": "running",
+            }
+        ],
+    }
+
+    for width in (55, 70, 85, 100):
+        avail = width - 2
+        out = statusline.render({**payload_base, "terminal_width": width})
+        assert "……" not in out
+        for line in out.splitlines():
+            assert statusline_prefs.vis_width(line) <= avail, f"width={width}: line too wide: {line!r}"
+        for expected in (
+            "gate-reviewer",
+            "gpt-6.2-astra (high)",
+            "working",
+            "t1zg",
+            "multimodal-looker",
+            "Gemini 4 Hydrogen (High)",
+            "running",
+            "검토하고",
+            "최종 결과 정리",
+            "상태표시줄",
+        ):
+            assert expected in out, f"width={width} missing {expected!r} in:\n{out}"
+
+    wide_out = statusline.render({**payload_base, "terminal_width": 180})
+    assert "multimodal-looker · Gemini 4 Hydrogen (High) · Blind Critic A R10g Male 검토 · running" in wide_out
+    assert "r10g-critic-c-male: 검토하고 승인 여부 보고하고 최종 결과 정리 · gate-reviewer · gpt-6.2-astra (high) · working · t1zg" in wide_out

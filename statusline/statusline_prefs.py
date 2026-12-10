@@ -75,7 +75,7 @@ def strip_ansi(text: str) -> str:
 
 
 def _char_width(ch: str) -> int:
-    if unicodedata.combining(ch):
+    if unicodedata.combining(ch) or unicodedata.category(ch) in ("Mn", "Me", "Cf"):
         return 0
     return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
 
