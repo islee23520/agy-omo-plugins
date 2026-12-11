@@ -29,20 +29,13 @@ def _parse_bool(raw: str) -> Optional[bool]:
     return True if v in ("1", "true", "on", "yes", "y") else (False if v in ("0", "false", "off", "no", "n") else None)
 
 
-def _settings_path() -> str:
-    ov = os.environ.get("OMO_AGY_SETTINGS_PATH", "").strip()
-    return ov or os.path.join(os.path.dirname(statusline_prefs.prefs_path()), "settings.json")
-
-
 def _title_action(val: str, prefs: PrefsMap) -> Tuple[bool, PrefsMap, str]:
-    spath = _settings_path()
+    spath = os.environ.get("OMO_AGY_SETTINGS_PATH", "").strip() or os.path.join(os.path.dirname(statusline_prefs.prefs_path()), "settings.json")
     obj: Dict[str, object] = {}  # noqa: OBJECT_OK
     if os.path.isfile(spath):
         try:
-            with open(spath, "r", encoding="utf-8-sig") as f:
-                loaded = json.loads(f.read() or "{}")
-            if isinstance(loaded, dict):
-                obj = loaded
+            loaded = json.loads(open(spath, "r", encoding="utf-8-sig").read() or "{}")
+            obj = loaded if isinstance(loaded, dict) else {}
         except (OSError, ValueError):
             return False, prefs, f"failed to read {spath}"
     cur_t = obj.get("title")
@@ -204,14 +197,7 @@ def _render_preview() -> str:
 def _run_web_cli(args: List[str]) -> int:
     import statusline_web  # noqa: PLC0415
 
-    live, do_open = "--live" in args, "--open" in args
-    port = int(args[args.index("--port") + 1]) if ("--port" in args and args.index("--port") + 1 < len(args)) else 0
-    out_p = args[args.index("--out") + 1] if ("--out" in args and args.index("--out") + 1 < len(args)) else None
-    if live:
-        return statusline_web.serve_live(port=port, open_browser=do_open)
-    dest = statusline_web.generate_html(out_path=out_p, open_browser=do_open)
-    sys.stdout.write(f"[agy-omo statusline] generated studio HTML: {dest}\n")
-    return 0
+    return statusline_web.run_web_cli(args)
 
 
 def run_interactive() -> int:

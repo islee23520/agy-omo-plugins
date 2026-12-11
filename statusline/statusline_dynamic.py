@@ -75,6 +75,39 @@ def _state_badge(
     return f"{CYAN}{st.upper()}{RESET}" if st else None
 
 
+def _read_git_branch(cwd: str) -> str:
+    cur = os.path.abspath(cwd) if cwd else ""
+    for _ in range(6):
+        if not cur:
+            return ""
+        dot_git = os.path.join(cur, ".git")
+        head_p = ""
+        if os.path.isdir(dot_git):
+            head_p = os.path.join(dot_git, "HEAD")
+        elif os.path.isfile(dot_git):
+            try:
+                line = open(dot_git, "r", encoding="utf-8", errors="ignore").readline().strip()
+                if line.startswith("gitdir:"):
+                    gd = line[7:].strip()
+                    head_p = os.path.join(gd if os.path.isabs(gd) else os.path.abspath(os.path.join(cur, gd)), "HEAD")
+            except OSError:
+                return ""
+        if head_p and os.path.isfile(head_p):
+            try:
+                raw = open(head_p, "r", encoding="utf-8", errors="ignore").read().strip()
+                if raw.startswith("ref: "):
+                    ref = raw[5:].strip()
+                    return ref[11:] if ref.startswith("refs/heads/") else ref.rsplit("/", 1)[-1]
+                return raw[:7] if raw else ""
+            except OSError:
+                return ""
+        par = os.path.dirname(cur)
+        if par == cur:
+            break
+        cur = par
+    return ""
+
+
 def render_state_chips(
     data: JsonMap, spin: str, show_state: bool = True, show_vcs: bool = True,
     anim_style: str = "smooth", smooth_phase: int = 0,
@@ -112,10 +145,14 @@ def render_state_chips(
     if show_vcs:
         vcs = data.get("vcs")
         if isinstance(vcs, dict):
-            br = str(vcs.get("branch") or vcs.get("type") or "").strip()
-            if br:
+            br = str(vcs.get("branch") or "").strip()
+            vtype = str(vcs.get("type") or "").strip()
+            if not br and vtype.lower() == "git":
+                br = _read_git_branch(str(data.get("cwd") or ""))
+            lbl = br or vtype
+            if lbl:
                 star = f"{YELLOW}*{RESET}" if vcs.get("dirty") is True else ""
-                chips.append(f"{CYAN}⎇ {br}{RESET}{star}")
+                chips.append(f"{CYAN}⎇ {lbl}{RESET}{star}")
     return chips
 
 
