@@ -150,7 +150,7 @@ def install_statusline() -> str | None:
         if os.path.isfile(src_f):
             dst_f = os.path.join(AGY_CLI_DIR, fn)
             install_tree.atomic_copy2(src_f, dst_f)
-            if not IS_WIN and fn in ("statusline.py", "statusline.sh", "claude_statusline_bridge.py"):
+            if not IS_WIN and fn in ("statusline.py", "statusline.sh", "title.py", "claude_statusline_bridge.py"):
                 os.chmod(dst_f, 0o755)
     sl_cfg = fp.statusline_config_for_os("windows" if IS_WIN else "unix")
     fp.update_json_file(os.path.join(AGY_CLI_DIR, "settings.json"), lambda obj: fp.merge_agy_statusline(obj, sl_cfg))

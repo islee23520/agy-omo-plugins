@@ -10,35 +10,40 @@ import time
 import unicodedata
 from typing import Dict, List, Mapping, Optional, Tuple, Union
 
+import statusline_anim  # noqa: E402
+
 ESC = "\u001b["
 RESET, DIM, GREEN, YELLOW, RED, CYAN, MAGENTA = ESC + "0m", ESC + "2m", ESC + "32m", ESC + "33m", ESC + "31m", ESC + "36m", ESC + "35m"
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 PIPE_SEP, DOT_SEP = f" {DIM}│{RESET} ", f" {DIM}·{RESET} "
 
-ULW_FRAMES: Tuple[str, ...] = ("⚡ ultraworking\u2800\u2800\u2800", "⚡ ultraworking.\u2800\u2800", "⚡ ultraworking..\u2800", "⚡ ultraworking...")
-MODE_BADGES: Dict[str, Tuple[str, str]] = {
-    "ULW-PLAN": (CYAN, "◇ planning"), "PLAN": (CYAN, "◇ planning"), "GRILL-ME": (CYAN, "◇ planning"),
-    "ULW-RESEARCH": (CYAN, "◎ researching"), "HYPERPLAN": (MAGENTA, "◈ hyperplan"),
-    "TEAMMODE": (CYAN, "◉ team"), "TEAMWORK": (CYAN, "◉ team"), "SWARM": (CYAN, "◉ team"), "TEAM": (CYAN, "◉ team"),
-    "REVIEW-WORK": (GREEN, "✓ reviewing"), "BOOST": (MAGENTA, "✦ boost"),
-}
+ULW_FRAMES = statusline_anim.ULW_FRAMES
+MODE_BADGES = statusline_anim.MODE_BADGES
+format_mode_chips = statusline_anim.format_mode_chips
 
 VALID_MODES: Tuple[str, ...] = ("bars", "compact", "detail", "off")
 CYCLE_MODES: Tuple[str, ...] = ("bars", "detail", "compact", "off")
 VALID_WINDOWS: Tuple[str, ...] = ("weekly", "all", "5h")
 CYCLE_WINDOWS: Tuple[str, ...] = ("weekly", "all", "5h")
+VALID_PIPELINE_STYLES: Tuple[str, ...] = ("flow", "graph", "compact", "tree", "off")
+CYCLE_PIPELINE_STYLES: Tuple[str, ...] = ("flow", "graph", "compact", "tree", "off")
+VALID_ANIM_STYLES: Tuple[str, ...] = ("smooth", "minimal", "off")
+CYCLE_ANIM_STYLES: Tuple[str, ...] = ("smooth", "minimal", "off")
 BOOL_PREF_KEYS: Tuple[str, ...] = (
     "show_gemini", "show_3p", "show_codex", "show_claude", "show_other_agents", "show_agents",
     "show_copilot", "show_gemini_cli", "show_cursor", "show_opencode", "show_amp",
     "show_cost", "show_reset", "show_ctx", "show_tok", "show_omo", "show_mem",
+    "show_state", "show_vcs", "show_topology",
 )
 TOGGLE_KEYS: Tuple[str, ...] = (
     "quota", "window", "gemini", "3p", "codex", "claude", "other", "agents",
     "copilot", "gcli", "cursor", "opencode", "amp", "cost", "reset", "omo", "mem", "ctx", "tok",
+    "state", "vcs", "topology", "pipeline", "anim",
 )
 PREF_ALIASES: Dict[str, str] = {
     "other": "show_other_agents", "other_agents": "show_other_agents", "other-agents": "show_other_agents",
     "gcli": "show_gemini_cli", "gemini-cli": "show_gemini_cli", "cursor-agent": "show_cursor",
+    "graph": "pipeline_style", "topo": "show_topology",
 }
 
 PrefVal = Union[str, bool, int]
@@ -49,10 +54,12 @@ JsonMap = Dict[str, JsonVal]
 
 DEFAULTS: PrefsMap = {
     "quota_mode": "bars", "quota_window": "weekly", "bar_width": 0,
+    "pipeline_style": "flow", "anim_style": "smooth",
     "show_gemini": True, "show_3p": True, "show_codex": True, "show_claude": True,
     "show_other_agents": True, "show_agents": True,
     "show_copilot": True, "show_gemini_cli": True, "show_cursor": True, "show_opencode": True, "show_amp": True,
     "show_cost": True, "show_reset": True, "show_ctx": False, "show_tok": False, "show_omo": True, "show_mem": True,
+    "show_state": True, "show_vcs": True, "show_topology": True,
 }
 
 
@@ -132,33 +139,6 @@ def render_bar(rem_pct: int, width: int = 5) -> str:
     return (f"{col}{f_str}{RESET}" if f_str else "") + (f"{DIM}{e_str}{RESET}" if e_str else "")
 
 
-def format_mode_chips(
-    active_kws: List[str], now: float, has_loop: bool, is_armed: bool, has_dag: bool, has_plan: bool, ulw_frame: Optional[int] = None
-) -> List[str]:
-    """Render `omo.dev`-native mode chips (`⚡ ultraworking...`, `◇ planning`, `◎ goal`, `◌ dag`, etc.)."""
-    chips: List[str] = []
-    seen_labels: set[str] = set()
-    ulw_active = has_loop or is_armed or any(k in ("ULW", "ULTRAWORK", "ULW-LOOP") for k in active_kws)
-    if ulw_active:
-        ulw_idx = (int(ulw_frame) % len(ULW_FRAMES)) if ulw_frame is not None else (int(now * 3.125) % len(ULW_FRAMES))
-        chips.append(f"{YELLOW}{ULW_FRAMES[ulw_idx]}{RESET}")
-    if not has_loop and "GOAL" in active_kws:
-        chips.append(f"{CYAN}◎ goal{RESET}")
-    if not has_dag and any(k in ("MASS-ULW", "DAG") for k in active_kws):
-        chips.append(f"{CYAN}◌ dag{RESET}")
-    if not has_plan and "ULW-EXECUTE" in active_kws:
-        chips.append(f"{CYAN}▸ executing{RESET}")
-    skip = {"ULW", "ULTRAWORK", "ULW-LOOP", "GOAL", "MASS-ULW", "DAG", "ULW-EXECUTE"}
-    for kw in active_kws:
-        if kw in skip:
-            continue
-        col, lbl = MODE_BADGES.get(kw, (CYAN, f"✦ {kw.lower()}"))
-        if lbl not in seen_labels:
-            seen_labels.add(lbl)
-            chips.append(f"{col}{lbl}{RESET}")
-    return chips
-
-
 def pack_sections(sections: List[Tuple[List[str], str]], avail: int) -> List[str]:
     """Pack section chip groups onto lines within `avail` columns, wrapping cleanly at separators."""
     limit = max(20, int(avail))
@@ -199,6 +179,12 @@ def snapshot_path() -> str:
     return override or os.path.join(os.path.dirname(prefs_path()), "statusline-last.json")
 
 
+def focus_path() -> str:
+    """Return path to `statusline-focus.json` used for live pinned DAG/lane focus."""
+    override = os.environ.get("OMO_STATUSLINE_FOCUS_PATH", "").strip()
+    return override or os.path.join(os.path.dirname(prefs_path()), "statusline-focus.json")
+
+
 def _atomic_write_json(path: str, payload: Mapping[str, JsonVal]) -> None:
     parent = os.path.dirname(os.path.abspath(path))
     os.makedirs(parent, mode=0o700, exist_ok=True)
@@ -219,6 +205,12 @@ def _normalize_prefs(raw: Optional[Mapping[str, JsonVal]]) -> PrefsMap:
     qw = str(raw.get("quota_window") or "").strip().lower()
     if qw in VALID_WINDOWS:
         out["quota_window"] = qw
+    ps = str(raw.get("pipeline_style") or "").strip().lower()
+    if ps in VALID_PIPELINE_STYLES:
+        out["pipeline_style"] = ps
+    ans = str(raw.get("anim_style") or "").strip().lower()
+    if ans in VALID_ANIM_STYLES:
+        out["anim_style"] = ans
     bw = raw.get("bar_width")
     if isinstance(bw, int) and not isinstance(bw, bool):
         out["bar_width"] = max(0, min(12, bw))
@@ -252,11 +244,13 @@ def save_prefs(prefs: Mapping[str, JsonVal]) -> PrefsMap:
 
 
 def maybe_save_snapshot(data: Mapping[str, JsonVal]) -> None:
-    """Persist a throttled non-secret quota snapshot for live `agy-omo sl` previews."""
+    """Persist a throttled non-secret telemetry & quota snapshot for live previews."""
     if os.environ.get("PYTEST_CURRENT_TEST", "").strip() and not os.environ.get("OMO_STATUSLINE_SNAPSHOT_PATH", "").strip():
         return
     q = data.get("quota")
-    if not isinstance(q, dict) or not q:
+    has_q = isinstance(q, dict) and bool(q)
+    has_ctx = bool((isinstance(data.get("conversation_id"), str) and data.get("conversation_id")) or isinstance(data.get("agent_state"), str))
+    if not (has_q or has_ctx):
         return
     sp = snapshot_path()
     now = time.time()
@@ -264,9 +258,14 @@ def maybe_save_snapshot(data: Mapping[str, JsonVal]) -> None:
         if os.path.isfile(sp) and (now - os.path.getmtime(sp)) < 15.0:
             return
         cw = data.get("context_window")
-        snap: JsonMap = {"ts": now, "quota": q}
+        snap: JsonMap = {"ts": now}
+        if has_q:
+            snap["quota"] = q
         if isinstance(cw, dict):
             snap["context_window"] = {k: cw[k] for k in ("used_percentage", "context_window_size", "total_input_tokens", "total_output_tokens") if k in cw}
+        for fk in ("agent_state", "cycle_mode", "vcs", "sandbox", "artifact_count", "task_count", "pending_input_count", "tool_confirmation_pending", "exceeds_200k_tokens", "subagents", "cwd", "conversation_id", "model", "terminal_width"):
+            if fk in data and data[fk] is not None:
+                snap[fk] = data[fk]
         _atomic_write_json(sp, snap)
     except OSError:
         return

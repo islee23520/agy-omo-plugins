@@ -116,38 +116,36 @@ class DagCache:
         for nid, meta in items:
             if not nid or str(nid) in nodes:
                 continue
-            nodes[str(nid)] = {"status": "pending", "route": str(meta.get("route") or ""), "model": str(meta.get("model") or ""), "wave": meta.get("wave"), "created_at": _utc_now()}
-            changed = True
+            entry = {"status": "pending", "route": str(meta.get("route") or ""), "model": str(meta.get("model") or ""), "wave": meta.get("wave"), "created_at": _utc_now()}
+            if isinstance(meta.get("deps"), list):
+                entry["deps"] = [str(d) for d in meta["deps"]]
+            nodes[str(nid)], changed = entry, True
         if changed:
             self._save()
 
-    def mark_running(self, node_id, route="", model="", wave=None):
+    def mark_running(self, node_id, route="", model="", wave=None, deps=None):
         """Record a node as actively `running` with `started_at` timestamp."""
         self._reload()
         nodes = self._data.setdefault("nodes", {})
         prev = nodes.get(str(node_id)) if isinstance(nodes.get(str(node_id)), dict) else {}
         now = _utc_now()
-        nodes[str(node_id)] = {
-            **prev, "status": "running", "route": str(route or prev.get("route") or ""),
-            "model": str(model or prev.get("model") or ""), "wave": prev.get("wave") if wave is None else wave,
-            "started_at": now, "updated_at": now,
-        }
+        entry = {**prev, "status": "running", "route": str(route or prev.get("route") or ""), "model": str(model or prev.get("model") or ""), "wave": prev.get("wave") if wave is None else wave, "started_at": now, "updated_at": now}
+        if deps is not None:
+            entry["deps"] = [str(d) for d in deps]
+        nodes[str(node_id)] = entry
         self._save()
-        return nodes[str(node_id)]
+        return entry
 
-    def set(self, node_id, fingerprint, result, status="completed", error=None, route=None, model=None, wave=None):
+    def set(self, node_id, fingerprint, result, status="completed", error=None, route=None, model=None, wave=None, deps=None):
         """Persist a node's execution outcome atomically."""
         self._reload()
         nodes = self._data.setdefault("nodes", {})
         prev = nodes.get(str(node_id)) if isinstance(nodes.get(str(node_id)), dict) else {}
         now = _utc_now()
-        entry = {
-            "status": str(status), "fingerprint": str(fingerprint), "result": result, "error": error,
-            "route": str(route if route is not None else prev.get("route") or ""),
-            "model": str(model if model is not None else prev.get("model") or ""),
-            "wave": prev.get("wave") if wave is None else wave,
-            "completed_at": now, "updated_at": now,
-        }
+        entry = {"status": str(status), "fingerprint": str(fingerprint), "result": result, "error": error, "route": str(route if route is not None else prev.get("route") or ""), "model": str(model if model is not None else prev.get("model") or ""), "wave": prev.get("wave") if wave is None else wave, "completed_at": now, "updated_at": now}
+        eff_deps = [str(d) for d in deps] if deps is not None else prev.get("deps")
+        if isinstance(eff_deps, list):
+            entry["deps"] = eff_deps
         if prev.get("started_at"):
             entry["started_at"] = prev["started_at"]
         nodes[str(node_id)] = entry
@@ -232,54 +230,12 @@ def cmd_show(args):
     return meta
 
 
-def _cmd_node_check(args):
-    cache = DagCache(args.key, cwd=args.cwd)
-    hit, res = cache.get(args.id, args.fingerprint)
-    return {"hit": hit, "id": args.id, "fingerprint": args.fingerprint, "result": res}
-
-
-def _cmd_node_set(args):
-    cache = DagCache(args.key, cwd=args.cwd)
-    entry = cache.set(args.id, args.fingerprint, json.loads(args.result_json), status=args.status, error=args.error)
-    return {"id": args.id, "entry": entry}
-
-
-def _cmd_invalidate(args):
-    cache = DagCache(args.key, cwd=args.cwd)
-    nodes = [n.strip() for n in args.nodes.split(",") if n.strip()] if args.nodes else None
-    return {"removed": cache.invalidate(node_ids=nodes, failed_only=args.failed_only), "summary": cache.summary()}
-
-
-def main():
-    parser = argparse.ArgumentParser(description="Native agy DAG cache and library CLI.")
-    sub = parser.add_subparsers(dest="command", required=True)
-    for cname, spec in (
-        ("save", (("--name", True, None), ("--script", True, None), ("--description", False, ""), ("--cwd", False, None))),
-        ("list", (("--cwd", False, None),)),
-        ("show", (("--name", True, None), ("--cwd", False, None))),
-        ("run-init", (("--key", True, None), ("--name", False, None), ("--cwd", False, None))),
-        ("node-check", (("--key", True, None), ("--id", True, None), ("--fingerprint", True, None), ("--cwd", False, None))),
-        ("status", (("--key", True, None), ("--cwd", False, None))),
-        ("node-set", (("--key", True, None), ("--id", True, None), ("--fingerprint", True, None), ("--result-json", False, "null"), ("--error", False, None), ("--cwd", False, None))),
-    ):
-        sp = sub.add_parser(cname)
-        for flag, req, default in spec:
-            sp.add_argument(flag, required=req, default=default)
-        if cname == "node-set":
-            sp.add_argument("--status", required=True, choices=["completed", "failed", "skipped"])
-    p_inv = sub.add_parser("invalidate")
-    for f, k in (("--key", {"required": True}), ("--nodes", {"default": None}), ("--failed-only", {"action": "store_true"}), ("--cwd", {"default": None})):
-        p_inv.add_argument(f, **k)
-
-    args = parser.parse_args()
     handlers = {
-        "save": cmd_save,
-        "list": cmd_list,
-        "show": cmd_show,
+        "save": cmd_save, "list": cmd_list, "show": cmd_show,
         "run-init": lambda a: DagCache(a.key, cwd=a.cwd, name=a.name).summary(),
-        "node-check": _cmd_node_check,
-        "node-set": _cmd_node_set,
-        "invalidate": _cmd_invalidate,
+        "node-check": lambda a: (lambda hit, res: {"hit": hit, "id": a.id, "fingerprint": a.fingerprint, "result": res})(*DagCache(a.key, cwd=a.cwd).get(a.id, a.fingerprint)),
+        "node-set": lambda a: {"id": a.id, "entry": DagCache(a.key, cwd=a.cwd).set(a.id, a.fingerprint, json.loads(a.result_json), status=a.status, error=a.error)},
+        "invalidate": lambda a: (lambda c: {"removed": c.invalidate(node_ids=[n.strip() for n in a.nodes.split(",") if n.strip()] if a.nodes else None, failed_only=a.failed_only), "summary": c.summary()})(DagCache(a.key, cwd=a.cwd)),
         "status": lambda a: DagCache(a.key, cwd=a.cwd).summary(),
     }
     handler = handlers.get(args.command)
