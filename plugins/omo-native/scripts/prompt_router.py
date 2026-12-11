@@ -88,7 +88,7 @@ def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Op
     if omo_config.is_hook_disabled("skill-pointers", cwd=cwd):
         return (f"[omo-native router] Active session `{conv_id}`:\n" + "\n".join(matched)) if matched else None
     if ULW_CHEAT_RE.search(cleaned):
-        matched.append("- `ulw-cheat` (`ulwcheat` / 마법프롬트): Read and follow the ideal-state end-to-end execution workflow (`~/.gemini/config/plugins/omo-native/skills/ulw-cheat/SKILL.md`, `references/original-prompt.md`, `references/plan-and-evidence.md`): `explore`/`librarian` over-collection -> ideal-state vs gap 1:1 tracking -> `ulw-plan`-level detailed plan & `/goal` + `agy-omo loop` -> fine-grained parallel `quick` workflows -> strict real-surface QA (plan pre-approved).")
+        matched.append("- `ulw-cheat` (`ulwcheat` / 마법프롬트): Load `ulw-cheat/SKILL.md` (`~/.gemini/config/plugins/omo-native/skills/ulw-cheat/SKILL.md`) and selectively mount its modular `references/` (`core-philosophy.md`, `reference-ingestion.md`, `execution-and-parallelism.md`, `qa-and-pr-evidence.md`, `ui-hig-visual-qa.md`, `plan-and-evidence.md`) matched to the user's provided references.")
     if ULW_LOOP_RE.search(cleaned):
         hook_state.write_turn_state(conv_id, "ultrawork_armed", {"armed": True})
         matched.append(

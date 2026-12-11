@@ -42,7 +42,7 @@ NATIVE_SUBSTRATE_MAP: Final[Dict[str, NativeSubstrate]] = {
     "ulw-cheat": NativeSubstrate(
         "native `/goal` + `/plan` + `swarm` + `run_workflow` + `hc` interactive lanes",
         ("native_swarm_coordination", "run-workflow"),
-        "Run the original `ulwcheat` (마법프롬트) ideal-state end-to-end workflow (`explore`/`librarian` research -> 1:1 ideal-state/gap plan -> native `/goal` + `agy-omo loop` -> fine-grained parallel `quick` tasks via `run_workflow`/`swarm`/`hc` lanes -> strict real-surface QA; plan pre-approved).",
+        "Run the modular core-philosophy `ulwcheat` (마법프롬트) workflow: load `ulw-cheat/SKILL.md` and selectively read its `references/` playbooks matching the task & provided references, driving 1:1 ideal-state/gap closure, native `/goal` + `agy-omo loop`, fine-grained parallel `quick` lanes, and real-surface QA.",
     ),
     "ulw-plan": NativeSubstrate(
         "native `/plan` (`Implementation Plan` artifact, `exit_plan_mode`) + native `/grill-me` (`ask_question`)",
