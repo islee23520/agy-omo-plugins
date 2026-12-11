@@ -266,13 +266,14 @@ def format_policy_and_quota_block() -> str:
     allowed_txt = ", ".join(pol["astraAllowedTargets"]) if pol["astraAllowedTargets"] else "NONE (all Astra blocked)"
     q = read_harness_quotas()
     q_line = f"\n- Quota-aware allocation: live {q['summary']} — `omo-native_agents` (`route`/`run`) auto-prefers the harness with more generous remaining quota on flexible tasks (`route(count=N)` splits parallel work proportionally)." if q.get("summary") else ""
+    max_conc = "unlimited" if pol["astraMaxConcurrency"] is None else pol["astraMaxConcurrency"]
     return (
         agy_blk
         + f"\n[omo-native model-policy] `~/.omo/omo.jsonc` Astra mode={pol['mode']} "
-        f"(profile={pol['modelProfile'] or 'default'}, max_concurrency={pol['astraMaxConcurrency']}, exclude_models={pol['excludeModels'] or 'none'}).\n"
+        f"(profile={pol['modelProfile'] or 'default'}, max_concurrency={max_conc}, exclude_models={pol['excludeModels'] or 'none'}).\n"
         "- AGY-first (OmO Guide #1 = Gemini 4 / Multimodal): `visual-engineering` (`pro`/Carbon), `writing` (`flash`/Hydrogen-High), `multimodal-looker` (`flash`/Neon) run directly on native `agy` (`invoke_subagent`).\n"
-        "- Claude-first (OmO Guide #1 = Claude Fable/Opus -> fallback `gpt-6.2-astra` / `agy` 3P Claude): `artistry`, `architect`, `plan-consultant` run on `claude` Opus (`max` effort, fallback `gpt-6.2-astra` or `agy` 3P Claude) or `Model=\"pro\"` on native `agy`.\n"
+        "- Claude-first (OmO Guide #1 = Claude Fable -> fallback `gpt-6.2-astra` / `agy` 3P Claude): `artistry` (`fable`/`max`/`claude-fable`), `architect` (`fable`/`xhigh`/`claude-architect`), `plan-consultant` (`fable`/`max`/`claude-architect`).\n"
         f"- Astra declared targets in omo.jsonc: {allowed_txt}.\n"
-        "- Open Guide Policy: follow `~/.omo/omo.jsonc` model matching without artificial Astra bans (concurrency capped via `task.model_concurrency`). "
+        "- Open Guide Policy: follow `~/.omo/omo.jsonc` Original Model Matching Guide with unrestricted concurrency unless `task.model_concurrency` is explicitly set. "
         "Toggle anytime via `agy-omo config astra open|off [--fleet]` or `omo-native_agents` `model_policy`." + q_line
     )

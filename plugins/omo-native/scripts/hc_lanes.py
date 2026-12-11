@@ -198,7 +198,7 @@ def hc_launch(
                     f"Template '{template}' spawns an Antigravity (`agy`) lane under `hc`, which is reserved "
                     "ONLY for independent multi-lane Orchestrators. Use Codex/Claude worker templates instead "
                     "(codex-sol, codex-sol-fast, codex-astra, codex-reviewer, codex-quick, codex-quick-fast, "
-                    "claude-worker, claude-opus, claude-architect, claude-reviewer, claude-quick), or pass "
+                    "claude-worker, claude-opus, claude-fable, claude-architect, claude-reviewer, claude-quick), or pass "
                     "allow_agy_orchestrator=True with a non-empty orchestrator_reason if this lane truly needs its own Orchestrator."
                 ),
             }
@@ -208,10 +208,10 @@ def hc_launch(
     if _template_uses_astra(template, hc_bin):
         policy = mp.get_astra_policy()
         if policy["mode"] == "off":
-            return {"ok": False, "blocked": True, "policy": "astra-disabled-by-config", "error": f"Template '{template}' uses Astra, which is disabled in ~/.omo/omo.jsonc. Use claude-opus, claude-reviewer, or codex-sol instead (or run `agy-omo config astra open`)."}
+            return {"ok": False, "blocked": True, "policy": "astra-disabled-by-config", "error": f"Template '{template}' uses Astra, which is disabled in ~/.omo/omo.jsonc. Use claude-fable, claude-opus, claude-reviewer, or codex-sol instead (or run `agy-omo config astra open`)."}
         ok_cap, active, cap = mp.check_astra_concurrency(hc_bin)
         if not ok_cap:
-            return {"ok": False, "blocked": True, "policy": "astra-concurrency-limit", "error": f"Active Astra hc lanes ({active}) reached omo.jsonc task.model_concurrency limit ({cap}). Wait for it to finish or use codex-sol / claude-opus."}
+            return {"ok": False, "blocked": True, "policy": "astra-concurrency-limit", "error": f"Active Astra hc lanes ({active}) reached omo.jsonc task.model_concurrency limit ({cap}). Wait for it to finish or use codex-sol / claude-fable / claude-opus."}
     cmd = [hc_bin, "run", "--bg", "--json"]
     if name:
         cmd.extend(["--name", name])

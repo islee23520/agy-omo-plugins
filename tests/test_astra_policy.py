@@ -121,13 +121,40 @@ def test_omo_jsonc_open_mode_follows_guide_with_concurrency_only(
     assert vis_codex["harness"] == "codex"
     assert "sol" in str(vis_codex["resolvedModel"])
 
-    # OmO Guide Claude-first categories (artistry, architect, plan-consultant) stay on Claude Opus primary
+    # OmO Guide Claude-first categories (artistry, architect, plan-consultant) stay on Claude Fable primary
     for claude_cat in ("artistry", "architect", "plan-consultant"):
         cr = agent_routing.resolve_route(category=claude_cat, probe=probe)
         assert cr["harness"] == "claude"
-        assert cr["resolvedModel"] == "opus"
+        assert cr["resolvedModel"] == "fable"
         assert cr["modelSource"] == "claude-guide-first"
         assert cr["astraAllowed"] is True
+
+    # omo.jsonc declaring claude-fable-5-2 routes architect/plan-consultant -> claude-architect, artistry -> claude-fable
+    fable_cfg = tmp_path / "fable-omo.jsonc"
+    fable_cfg.write_text(
+        json.dumps({
+            "model_profile": "daily-heavy",
+            "categories": {
+                "architect": {"models": [{"model": "anthropic-subscription/claude-fable-5-2", "reasoning": "xhigh"}]},
+                "artistry": {"models": [{"model": "anthropic-subscription/claude-fable-5-2", "reasoning": "max"}]},
+            },
+            "agents": {
+                "plan-consultant": {"models": [{"model": "anthropic-subscription/claude-fable-5-2", "reasoning": "max"}]},
+            },
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(fable_cfg))
+    fable_pol = mp.get_astra_policy()
+    assert fable_pol["astraMaxConcurrency"] is None
+    assert fable_pol["modelProfile"] == "daily-heavy"
+    r_arch = agent_routing.resolve_route(category="architect", probe=probe)
+    assert r_arch["harness"] == "claude" and r_arch["resolvedModel"] == "fable" and r_arch["recommendedTemplate"] == "claude-architect"
+    r_art = agent_routing.resolve_route(category="artistry", probe=probe)
+    assert r_art["harness"] == "claude" and r_art["resolvedModel"] == "fable" and r_art["recommendedTemplate"] == "claude-fable"
+    r_pc = agent_routing.resolve_route(category="plan-consultant", probe=probe)
+    assert r_pc["harness"] == "claude" and r_pc["resolvedModel"] == "fable" and r_pc["recommendedTemplate"] == "claude-architect"
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(cfg_file))
 
     # Non-guide non-Astra Codex categories follow omo.jsonc (Sol)
     dlow = agent_routing.resolve_route(category="deep-low", probe=probe)
@@ -225,6 +252,15 @@ def test_hc_launch_enforces_astra_off_and_concurrency_cap_without_category_ban(
     monkeypatch.setenv("BUSY_ASTRA", "1")
     at_cap = ea.hc_launch("codex-astra", "hard debug", category="ultrabrain")
     assert at_cap["ok"] is False and at_cap["policy"] == "astra-concurrency-limit"
+
+    # When task.model_concurrency is omitted, Astra concurrency is unrestricted even when BUSY_ASTRA=1
+    no_cap_cfg = tmp_path / "no-cap-omo.jsonc"
+    no_cap_cfg.write_text('{"model_profile": "daily-heavy"}', encoding="utf-8")
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(no_cap_cfg))
+    assert mp.get_astra_policy()["astraMaxConcurrency"] is None
+    unrestricted = ea.hc_launch("codex-astra", "hard debug", category="ultrabrain")
+    assert unrestricted["ok"] is True and unrestricted["id"] == "t42"
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(cfg_file))
 
     # Open mode + idle -> allowed
     monkeypatch.delenv("BUSY_ASTRA", raising=False)

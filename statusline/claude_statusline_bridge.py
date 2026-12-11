@@ -129,7 +129,7 @@ def save_model_info(payload: JsonVal, now: Optional[float] = None) -> bool:
     if hc_tid:
         terms[hc_tid] = {"id": mid, "display_name": dname, "ts": cur_now}
     low = mid.lower()
-    for al in ("opus", "sonnet", "haiku"):
+    for al in ("fable", "opus", "sonnet", "haiku"):
         if al in low:
             aliases[al] = mid
     try:

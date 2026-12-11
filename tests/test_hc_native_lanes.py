@@ -106,8 +106,10 @@ def test_hc_detected_launches_interactive_child_lane_never_print_mode(
 
     ro_argv = ea.hc_lane_runner.build_interactive_argv("claude", "opus", None, read_only=True, unsafe=False)
     rw_argv = ea.hc_lane_runner.build_interactive_argv("claude", "sonnet", None, read_only=False, unsafe=False)
+    fable_argv = ea.hc_lane_runner.build_interactive_argv("claude", "fable", "max", read_only=False, unsafe=True)
     assert "--dangerously-skip-permissions" in ro_argv and "--permission-mode" in ro_argv and "plan" in ro_argv
     assert "--dangerously-skip-permissions" in rw_argv and "-p" not in rw_argv
+    assert fable_argv == ["claude", "--dangerously-skip-permissions", "--model", "fable", "--effort", "max"]
 
 
 def test_hc_lane_blocked_first_message_and_remote_machine_routing(

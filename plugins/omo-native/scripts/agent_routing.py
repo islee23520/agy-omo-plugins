@@ -71,7 +71,7 @@ def resolve_agy_claude_model(claude_model: Optional[str], effort: Optional[str] 
         return m
     eff = str(effort or "medium").strip().lower()
     tier_suffix = "low" if eff == "low" else ("high" if eff in ("high", "xhigh", "max") else "medium")
-    if "opus" in m:
+    if "fable" in m or "opus" in m:
         return f"claude-opus-5-5-{tier_suffix}"
     if "haiku" in m:
         return "claude-sonnet-5-5-low"
@@ -176,12 +176,11 @@ def _reroute_blocked_astra(
 ) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str], Optional[str], bool, str]:
     f_h, f_m, f_e, f_t = f_spec
     if req_harness != "codex" and fallback in ("cross", "agy"):
-        if f_h and f_h != "codex" and not mp.is_astra_model(f_m) and _is_harness_usable(f_h, probe):
-            fb_bin = find_binary(f_h)
-            if fb_bin:
-                return f_h, f_m, f_e, f_t, fb_bin, True, f"astra-policy ({reason}) -> {f_h}/{f_m}"
+        if f_h and f_h != "codex" and not mp.is_astra_model(f_m) and _is_harness_usable(f_h, probe) and find_binary(f_h):
+            return f_h, f_m, f_e, f_t, find_binary(f_h), True, f"astra-policy ({reason}) -> {f_h}/{f_m}"
         if _is_harness_usable("claude", probe) and find_binary("claude"):
-            return "claude", "opus", f_e or "high", f_t or "claude-opus", find_binary("claude"), True, f"astra-policy ({reason}) -> claude/opus"
+            fb_m = "opus" if f_t == "claude-reviewer" else "fable"
+            return "claude", fb_m, f_e or "high", f_t or "claude-fable", find_binary("claude"), True, f"astra-policy ({reason}) -> claude/{fb_m}"
         if _is_harness_usable("agy", probe) and find_binary("agy") and agy_claude:
             return "agy", agy_claude, None, None, find_binary("agy"), True, f"astra-policy ({reason}) -> agy/{agy_claude}"
     codex_bin = find_binary("codex") if _is_harness_usable("codex", probe) else None

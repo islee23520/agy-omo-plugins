@@ -40,18 +40,7 @@ ROLE_DEFAULT_TARGET: Final[Dict[str, str]] = {
     "implementer": "deep-low",
 }
 
-DEFAULT_MODEL_CONCURRENCY: Final[Dict[str, int]] = {
-    "gemini-4-carbon-high": 1,
-    "claude-opus-5-5-high": 2,
-    "claude-opus-5-5-medium": 4,
-    "gemini-4-neon-xhigh": 2,
-    "gemini-4-neon-high": 3,
-    "gemini-4-neon-medium": 4,
-    "claude-sonnet-5-5-medium": 3,
-    "gemini-4-hydrogen-high": 4,
-    "gemini-4-hydrogen-medium": 4,
-    "gemini-4-hydrogen-low": 4,
-}
+DEFAULT_MODEL_CONCURRENCY: Final[Dict[str, int]] = {}
 
 # Maps OmO 5.1.101 Model Matching Guide philosophy strictly onto live `agy` models:
 # (models, subagent_tier, min_tier).
@@ -95,15 +84,14 @@ def _block_lines(spec_map: Dict[str, Tuple[Tuple[str, ...], str, str]]) -> str:
 
 
 def render_default_agy_omo_jsonc() -> str:
-    """Render default `~/.omo/agy-omo.jsonc` aligned to OmO Model Matching Guide on `agy` models."""
-    conc_lines = ",\n".join(f'      {json.dumps(k)}: {v}' for k, v in DEFAULT_MODEL_CONCURRENCY.items())
+    """Render default `~/.omo/agy-omo.jsonc` aligned to Original OmO Model Matching Guide."""
     return (
         "{\n"
-        "  // Antigravity (`agy`) native model-matching configuration read by omo-native.\n"
-        "  // Philosophy: prioritize `agy`'s own available models first (Gemini 4 + native 3P Claude 5.5),\n"
-        "  // matching OmO Model Matching Guide intelligence tiers without wasting frontier quota or downgrading\n"
-        "  // frontier reasoning agents to Hydrogen (`flash`).\n"
-        '  "routing_strategy": "agy-native-first",\n'
+        "  // Antigravity (`agy`) model-matching configuration read by omo-native.\n"
+        "  // Philosophy: follow the Original OmO Model Matching Guide (`hc-cross-harness` default:\n"
+        "  // Claude Fable for architect/plan-consultant/artistry, Codex Astra/Sol/Luna, AGY Gemini 4)\n"
+        "  // with zero artificial concurrency caps. Switchable to `agy-native-first` anytime.\n"
+        '  "routing_strategy": "hc-cross-harness",\n'
         '  "model_profile": "daily-normal",\n'
         '  "model_profiles": {\n'
         '    "daily-normal": {"models": ["gemini-pro-orchestrator-neon", "claude-opus-5-5-medium", "gemini-4-neon-high"]},\n'
@@ -111,9 +99,6 @@ def render_default_agy_omo_jsonc() -> str:
         '    "argon": {"models": ["gemini-pro-orchestrator-argon", "gemini-4-carbon-high"]}\n'
         "  },\n"
         '  "task": {\n'
-        '    "model_concurrency": {\n'
-        f"{conc_lines}\n"
-        "    },\n"
         '    "subagent_tier_guard": true\n'
         "  },\n"
         '  "categories": {\n'

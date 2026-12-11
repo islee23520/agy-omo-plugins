@@ -116,12 +116,12 @@ def build_interactive_argv(selected: str, model: Optional[str], effort: Optional
             args.extend(["-c", f'service_tier="{service_tier}"'])
         return args
     if selected == "claude":
-        args = ["claude", "--dangerously-skip-permissions"]
-        if read_only:
-            args.extend(["--permission-mode", "plan"])
-        if model:
-            args.extend(["--model", model])
-        return args
+        return [
+            "claude", "--dangerously-skip-permissions",
+            *(["--permission-mode", "plan"] if read_only else []),
+            *(["--model", model] if model else []),
+            *(["--effort", effort] if effort else []),
+        ]
     raise HcLaneError(f"Interactive hc lane only supports codex/claude, got: {selected}")
 
 

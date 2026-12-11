@@ -44,7 +44,8 @@ def test_default_agy_omo_jsonc_uses_live_agy_catalog_and_tiers(tmp_path: Path, m
 
     cfg, warn = agy_omo_config.load_agy_omo_config()
     assert warn is None
-    assert agy_omo_config.get_routing_strategy() == "agy-native-first"
+    assert agy_omo_config.get_routing_strategy() == "hc-cross-harness"
+    assert "model_concurrency" not in (cfg.get("task") or {})  # type: ignore[operator]
     assert agy_omo_config.get_orchestrator_model() == "gemini-pro-orchestrator-neon"
     assert agy_omo_config.get_orchestrator_model("daily-heavy") == "gemini-pro-orchestrator"
 
@@ -73,6 +74,25 @@ def test_agy_native_first_routing_and_cross_harness_override(
     _patch_bins(monkeypatch)
     probe = _all_usable_probe()
 
+    # Default hc-cross-harness follows Original Model Matching Guide (Claude Fable, Codex Astra, AGY Gemini)
+    for claude_cat, exp_tmpl in (("architect", "claude-architect"), ("plan-consultant", "claude-architect"), ("artistry", "claude-fable")):
+        cr = agent_routing.resolve_route(category=claude_cat, probe=probe)
+        assert cr["harness"] == "claude"
+        assert cr["resolvedModel"] == "fable"
+        assert cr["recommendedTemplate"] == exp_tmpl
+
+    hc_route = agent_routing.resolve_route(category="deep-high", probe=probe)
+    assert hc_route["harness"] == "codex"
+    assert "astra" in str(hc_route["resolvedModel"])
+
+    for agy_cat in ("visual-engineering", "writing", "multimodal-looker"):
+        ar = agent_routing.resolve_route(category=agy_cat, probe=probe)
+        assert ar["harness"] == "agy"
+
+    # Switching strategy to agy-native-first prioritizes agy's own available models
+    assert agy_omo_config.run_cli(["strategy", "agy-native-first", "--no-fleet"]) == 0
+    assert agy_omo_config.get_routing_strategy() == "agy-native-first"
+
     expected_primary = {
         "plan-consultant": ("claude-opus-5-5-high", "pro", "agy-carbon"),
         "architect": ("claude-opus-5-5-high", "pro", "agy-carbon"),
@@ -99,14 +119,14 @@ def test_agy_native_first_routing_and_cross_harness_override(
 
     claude_route = agent_routing.resolve_route(category="architect", harness="claude", probe=probe)
     assert claude_route["harness"] == "claude"
-    assert claude_route["resolvedModel"] == "opus"
+    assert claude_route["resolvedModel"] == "fable"
 
-    # Switching strategy to hc-cross-harness restores omo.jsonc / Codex / Claude primary routing
+    # Switching back to hc-cross-harness restores omo.jsonc / Codex / Claude primary routing
     assert agy_omo_config.run_cli(["strategy", "hc-cross-harness", "--no-fleet"]) == 0
     assert agy_omo_config.get_routing_strategy() == "hc-cross-harness"
-    hc_route = agent_routing.resolve_route(category="deep-high", probe=probe)
-    assert hc_route["harness"] == "codex"
-    assert "astra" in str(hc_route["resolvedModel"])
+    hc_route_2 = agent_routing.resolve_route(category="deep-high", probe=probe)
+    assert hc_route_2["harness"] == "codex"
+    assert "astra" in str(hc_route_2["resolvedModel"])
 
 
 def test_project_overlay_and_dynamic_tier_guard_and_fleet_sync(
