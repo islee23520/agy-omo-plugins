@@ -883,3 +883,75 @@ def test_narrow_width_wraps_task_rows_without_clipping(
     wide_out = statusline.render({**payload_base, "terminal_width": 180})
     assert "multimodal-looker · Gemini 4 Hydrogen (High) · Blind Critic A R10g Male 검토 · running" in wide_out
     assert "r10g-critic-c-male: 검토하고 승인 여부 보고하고 최종 결과 정리 · gate-reviewer · gpt-6.2-astra (high) · working · t1zg" in wide_out
+
+
+def test_statusline_monotonic_animation_debounce_and_no_frame_skip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import statusline_hc_format  # noqa: PLC0415
+    import statusline_omo  # noqa: PLC0415
+
+    surf = tmp_path / "surface"
+    surf.mkdir()
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "empty-mem"))
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
+
+    # Idle session skips anim_state.json creation entirely
+    assert statusline_hc_format.next_anim_frames(str(surf), "conv-idle", 1000.0, need_spin=False, need_ulw=False) == (0, 0)
+    idle_hash = hashlib.sha256(b"conv-idle").hexdigest()[:24]
+    assert not (surf / idle_hash / "anim_state.json").exists()
+
+    cid = "conv-anim-seq"
+    t0 = 1_700_000_000.0
+    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0, need_spin=True, need_ulw=True) == (0, 0)
+    # Burst within spin & ulw debounce holds both frames
+    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 0.05, need_spin=True, need_ulw=True) == (0, 0)
+    # >= 0.16s & < 0.32s advances spin by +1 while holding ulw
+    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 0.20, need_spin=True, need_ulw=True) == (1, 0)
+    # Long pause advances both channels by exactly +1 (never skips frames)
+    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 5.00, need_spin=True, need_ulw=True) == (2, 1)
+    # Backward clock skew still steps +1 without freezing
+    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 4.00, need_spin=True, need_ulw=True) == (3, 2)
+
+    # End-to-end render_omo_lines across irregular intervals steps sequentially with zero skips
+    e2e_cid = "conv-anim-e2e"
+    cdir = surf / hashlib.sha256(e2e_cid.encode("utf-8")).hexdigest()[:24]
+    cdir.mkdir(parents=True)
+    (cdir / "ultrawork_armed.json").write_text(json.dumps({"armed": True}), encoding="utf-8")
+    payload = {
+        "cwd": str(tmp_path),
+        "conversation_id": e2e_cid,
+        "subagents": [{"name": "explore", "model": "Gemini 4 Hydrogen", "role": "scan", "status": "running"}],
+    }
+    ts_seq = [t0, t0 + 0.05, t0 + 0.20, t0 + 4.50, t0 + 9.00]
+    idx_ref = {"i": 0}
+    monkeypatch.setattr(statusline_omo.time, "time", lambda: ts_seq[idx_ref["i"]])
+
+    observed_spins: list[str] = []
+    observed_ulws: list[str] = []
+    for i in range(len(ts_seq)):
+        idx_ref["i"] = i
+        out = "\n".join(statusline_omo.render_omo_lines(payload, width=120))
+        sp = next(ch for ch in statusline_omo.SPINNERS if f"{ch} explore" in out)
+        uw = next(fr for fr in statusline_prefs.ULW_FRAMES if fr in out)
+        observed_spins.append(sp)
+        observed_ulws.append(uw)
+
+    assert observed_spins == [
+        statusline_omo.SPINNERS[0],
+        statusline_omo.SPINNERS[0],
+        statusline_omo.SPINNERS[1],
+        statusline_omo.SPINNERS[2],
+        statusline_omo.SPINNERS[3],
+    ]
+    assert observed_ulws == [
+        statusline_prefs.ULW_FRAMES[0],
+        statusline_prefs.ULW_FRAMES[0],
+        statusline_prefs.ULW_FRAMES[0],
+        statusline_prefs.ULW_FRAMES[1],
+        statusline_prefs.ULW_FRAMES[2],
+    ]

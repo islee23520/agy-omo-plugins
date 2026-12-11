@@ -2,9 +2,11 @@
 """Formatting and merge helpers for live `hc` child lanes and native subagents."""
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import sys
-from typing import Dict, List, Union
+from typing import Dict, List, Tuple, Union
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
@@ -19,6 +21,61 @@ JsonMap = Dict[str, JsonVal]
 
 INACTIVE_STATUSES = frozenset({"done", "completed", "failed", "blocked", "idle"})
 DONE_RETAIN_SEC = 1800.0
+SPIN_DEBOUNCE_SEC = 0.16
+ULW_DEBOUNCE_SEC = 0.32
+
+
+def _step_channel(val: int, last_ts: float, now: float, debounce: float, mod: int) -> Tuple[int, float, bool]:
+    if last_ts <= 0.0:
+        return 0, now, True
+    if now < last_ts or (now - last_ts) >= debounce:
+        return (val + 1) % mod, now, True
+    return val % mod, last_ts, False
+
+
+def next_anim_frames(
+    base: str,
+    conv_id: str,
+    now: float,
+    need_spin: bool = True,
+    need_ulw: bool = False,
+    spin_mod: int = 10,
+    ulw_mod: int = 4,
+) -> Tuple[int, int]:
+    """Return monotonic sequential animation frame indices with per-channel debounce."""
+    sm, um = max(1, int(spin_mod)), max(1, int(ulw_mod))
+    if not (need_spin or need_ulw):
+        return 0, 0
+    if not conv_id:
+        return int(now * 4) % sm, int(now * 3.125) % um
+    ch = hashlib.sha256(conv_id.encode("utf-8", errors="replace")).hexdigest()[:24]
+    path = os.path.join(base, ch, "anim_state.json")
+    doc: JsonMap = {}
+    try:
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                doc = raw
+    except (OSError, ValueError, TypeError):
+        doc = {}
+    spin = int(doc.get("spin") or 0) if isinstance(doc.get("spin"), (int, float)) else 0
+    spin_ts = float(doc.get("spin_ts") or 0.0) if isinstance(doc.get("spin_ts"), (int, float)) else 0.0
+    ulw = int(doc.get("ulw") or 0) if isinstance(doc.get("ulw"), (int, float)) else 0
+    ulw_ts = float(doc.get("ulw_ts") or 0.0) if isinstance(doc.get("ulw_ts"), (int, float)) else 0.0
+    dirty = False
+    if need_spin:
+        spin, spin_ts, s_chg = _step_channel(spin, spin_ts, now, SPIN_DEBOUNCE_SEC, sm)
+        dirty = dirty or s_chg
+    if need_ulw:
+        ulw, ulw_ts, u_chg = _step_channel(ulw, ulw_ts, now, ULW_DEBOUNCE_SEC, um)
+        dirty = dirty or u_chg
+    if dirty:
+        try:
+            statusline_prefs._atomic_write_json(path, {"spin": spin, "spin_ts": spin_ts, "ulw": ulw, "ulw_ts": ulw_ts})
+        except OSError:
+            return spin % sm, ulw % um
+    return spin % sm, ulw % um
 
 
 def vis_short(text: str, max_cols: int) -> str:
