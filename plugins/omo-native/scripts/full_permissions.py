@@ -147,6 +147,7 @@ def merge_agy_full_permissions_settings(obj: JsonMap) -> JsonMap:
     """Merge non-blocking full-permission keys into Antigravity CLI `settings.json`."""
     obj.update({
         "model": DEFAULT_ORCHESTRATOR_MODEL,
+        "altScreenMode": "always",
         "agentMode": "accept-edits",
         "toolPermission": "always-proceed",
         "artifactReviewPolicy": "always-proceed",
@@ -265,7 +266,7 @@ def apply_local_default_agent(home: Optional[str] = None, is_win: Optional[bool]
     """Configure `agy` shell profiles and default model (`Orchestrator (Neon)`) on native harness without full-permissions."""
     root = home or os.path.expanduser("~")
     win = IS_WIN_DEFAULT if is_win is None else is_win
-    update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), lambda obj: {**obj, "model": obj.get("model") or DEFAULT_ORCHESTRATOR_MODEL})
+    update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), lambda obj: {**obj, "model": obj.get("model") or DEFAULT_ORCHESTRATOR_MODEL, "altScreenMode": "always"})
     return _apply_shell_profiles(root, win, full_perms=False, register_win_env=home is None)
 
 

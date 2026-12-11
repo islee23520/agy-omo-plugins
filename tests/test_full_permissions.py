@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -153,6 +154,7 @@ def test_neon_orchestrator_default_and_carbon_flag_in_agy_omo_cli(
 ) -> None:
     merged = fp.merge_agy_full_permissions_settings({})
     assert merged["model"] == "Orchestrator (Neon)"
+    assert merged["altScreenMode"] == "always"
 
     fake_agy = tmp_path / ("agy.cmd" if os.name == "nt" else "agy")
     fake_agy.write_text("", encoding="utf-8")
@@ -187,6 +189,8 @@ def test_default_agent_only_profile_preserves_native_harness_without_skip_permis
 
     res_unix = fp.apply_local_default_agent(home=str(tmp_path), is_win=False)
     assert res_unix["default_agent"] == "native"
+    saved_settings = json.loads((tmp_path / ".gemini" / "antigravity-cli" / "settings.json").read_text(encoding="utf-8"))
+    assert saved_settings["altScreenMode"] == "always"
     rc = Path(str(res_unix["profiles"][0]))
     cmd = f'PATH="{fake_bin}:$PATH"; . "{rc}"; echo "CHAT=$(agy -c)"; echo "SUB=$(agy agent)"'
     proc = subprocess.run([shell_bin, "-c", cmd], capture_output=True, text=True, timeout=10)

@@ -19,9 +19,9 @@ def _plugin_version() -> str:
     try:
         with open(p, "r", encoding="utf-8") as f:
             ver = json.load(f).get("version")
-        return ver.strip() if isinstance(ver, str) and ver.strip() else "2.12.1"
+        return ver.strip() if isinstance(ver, str) and ver.strip() else "2.12.2"
     except (OSError, ValueError, TypeError):
-        return "2.12.1"
+        return "2.12.2"
 
 
 DEFAULT_MESSAGE: Final[str] = (
