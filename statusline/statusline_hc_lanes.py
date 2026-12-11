@@ -31,7 +31,7 @@ GENERIC_SPINNERS = frozenset({"working", "thinking", "running", "processing"})
 TMPL_CATEGORIES: Dict[str, str] = {
     "codex-reviewer": "gate-reviewer", "claude-reviewer": "gate-reviewer", "claude-architect": "architect",
     "codex-astra": "deep-high", "codex-sol": "deep-low", "codex-quick": "quick", "claude-quick": "quick",
-    "claude-opus": "unspecified-high", "claude-worker": "unspecified-low", "agy-carbon": "visual-engineering",
+    "claude-opus": "unspecified-high", "claude-fable": "artistry", "claude-worker": "unspecified-low", "agy-carbon": "visual-engineering",
     "agy-orch": "orchestrator", "agy-neon": "orchestrator", "agy-lane": "orchestrator",
 }
 SPINNER_LINE_RE = re.compile(r"^[◦•✶✻✢✽·⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+(.+?)\s*\(\d+[smhd].*?\)")
@@ -131,7 +131,7 @@ def _extract_model(term: JsonMap, detail: Optional[JsonMap], screen_text: str, c
             eff = ((em.group(1) or em.group(2) or "").strip() if em else "")
             if mm:
                 mdl = mm.group(1).strip("\"'").rsplit("/", 1)[-1]
-                if mdl.lower() in ("opus", "sonnet", "haiku"):
+                if mdl.lower() in ("fable", "opus", "sonnet", "haiku"):
                     mdl = _resolve_claude_alias(mdl.lower(), bare, cld_cache, now)
                 return f"{mdl} ({eff})" if (eff and eff.lower() not in mdl.lower()) else mdl
     bm = CODEX_BAR_RE.search(screen_text or "")

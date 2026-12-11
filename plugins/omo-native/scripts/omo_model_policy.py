@@ -38,7 +38,7 @@ class AstraPolicy(TypedDict):
     envOverride: Optional[str]
     modelProfile: Optional[str]
     astraAllowedTargets: List[str]
-    astraMaxConcurrency: int
+    astraMaxConcurrency: Optional[int]
     nonAstraTargets: List[str]
 
 
@@ -76,13 +76,13 @@ def matches_exclude_pattern(model_ref: str, patterns: List[str]) -> Optional[str
     return None
 
 
-def _astra_concurrency_cap(cfg: omo_config.ConfigMap) -> int:
+def _astra_concurrency_cap(cfg: omo_config.ConfigMap) -> Optional[int]:
     task = cfg.get("task")
     mc = task.get("model_concurrency") if isinstance(task, dict) else None
     if not isinstance(mc, dict):
-        return 1
+        return None
     caps = [v for k, v in mc.items() if isinstance(k, str) and "astra" in k.lower() and isinstance(v, int) and not isinstance(v, bool)]
-    return min(caps) if caps else 1
+    return min(caps) if caps else None
 
 
 def _scan_declared_targets(cfg: omo_config.ConfigMap) -> Tuple[List[str], List[str]]:
@@ -119,7 +119,7 @@ def get_astra_policy(path: Optional[str] = None) -> AstraPolicy:
     blocked = matches_exclude_pattern("gpt-6.2-astra", excludes) is not None
     cap = _astra_concurrency_cap(cfg)
     declared_astra, non_astra = _scan_declared_targets(cfg)
-    mode = "off" if (blocked or cap <= 0) else "open"
+    mode = "off" if (blocked or (cap is not None and cap <= 0)) else "open"
     allowed = [] if mode == "off" else (declared_astra if exists else sorted(DEFAULT_ASTRA_TARGETS))
     prof = cfg.get("model_profile")
     return {
@@ -137,8 +137,10 @@ def is_astra_permitted(category: Optional[str], role: str = "implementer", path:
         return False, f"astra disabled via {why}"
     if category:
         key = category.strip().lower()
-        return True, f"allowed in open mode ({key}; concurrency={policy['astraMaxConcurrency']})"
-    return True, f"allowed in open mode (concurrency={policy['astraMaxConcurrency']})"
+        cap_txt = "unlimited" if policy["astraMaxConcurrency"] is None else str(policy["astraMaxConcurrency"])
+        return True, f"allowed in open mode ({key}; concurrency={cap_txt})"
+    cap_txt = "unlimited" if policy["astraMaxConcurrency"] is None else str(policy["astraMaxConcurrency"])
+    return True, f"allowed in open mode (concurrency={cap_txt})"
 
 
 def map_omo_model_to_harness(model_ref: str, effort: Optional[str], role: str) -> Optional[ResolvedJsoncCandidate]:
@@ -153,7 +155,10 @@ def map_omo_model_to_harness(model_ref: str, effort: Optional[str], role: str) -
         return {"harness": "codex", "model": "sol", "effort": effort, "template": "codex-sol", "rawModel": model_ref}
     if "luna" in low:
         return {"harness": "codex", "model": "luna", "effort": effort, "template": "codex-quick", "rawModel": model_ref}
-    if any(k in low for k in ("fable", "opus")):
+    if "fable" in low:
+        tmpl = "claude-architect" if role == "architect" else ("claude-reviewer" if role == "reviewer" else "claude-fable")
+        return {"harness": "claude", "model": "fable", "effort": effort, "template": tmpl, "rawModel": model_ref}
+    if "opus" in low:
         tmpl = "claude-architect" if role == "architect" else ("claude-reviewer" if role == "reviewer" else "claude-opus")
         return {"harness": "claude", "model": "opus", "effort": effort, "template": tmpl, "rawModel": model_ref}
     if "sonnet" in low:
@@ -189,8 +194,10 @@ def check_astra_concurrency(hc_bin: Optional[str], path: Optional[str] = None) -
     """Check whether launching another Astra `hc` lane stays within `task.model_concurrency`."""
     policy = get_astra_policy(path)
     cap = policy["astraMaxConcurrency"]
-    if cap <= 0:
+    if policy["mode"] == "off" or (cap is not None and cap <= 0):
         return False, 0, 0
+    if cap is None:
+        return True, 0, 0
     if not hc_bin:
         return True, 0, cap
     try:

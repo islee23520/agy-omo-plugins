@@ -46,6 +46,8 @@ def test_resolve_codex_model_picks_host_cached_tier(
 @pytest.mark.parametrize(
     ("claude_model", "effort", "expected"),
     [
+        ("fable", "max", "claude-opus-5-5-high"),
+        ("claude-fable-5-2", "xhigh", "claude-opus-5-5-high"),
         ("opus", "low", "claude-opus-5-5-low"),
         ("opus", "medium", "claude-opus-5-5-medium"),
         ("opus", "high", "claude-opus-5-5-high"),
@@ -122,7 +124,7 @@ def test_resolve_route_deep_high_cross_fallback_to_claude_then_agy(
     res_claude = ea.resolve_route(category="deep-high", fallback="cross", probe=probe)
     assert res_claude["ok"] is True
     assert res_claude["harness"] == "claude"
-    assert res_claude["resolvedModel"] == "opus"
+    assert res_claude["resolvedModel"] == "fable"
 
     _patch_bins(monkeypatch, {"agy"})
     probe_both_down = _fake_probe(codex_usable=False, claude_usable=False, agy_usable=True)

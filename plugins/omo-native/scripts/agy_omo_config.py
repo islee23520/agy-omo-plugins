@@ -111,12 +111,12 @@ def get_orchestrator_model(profile: Optional[str] = None, path: Optional[str] = 
 
 
 def get_routing_strategy(path: Optional[str] = None, cwd: Optional[str] = None) -> Optional[str]:
-    """Return `routing_strategy` (`agy-native-first` | `hc-cross-harness`), or `None` if unconfigured."""
+    """Return `routing_strategy` (`hc-cross-harness` | `agy-native-first`), or `None` if unconfigured."""
     cfg, _ = load_agy_omo_config(path, cwd=cwd)
     if not cfg:
         return None
-    raw = str(cfg.get("routing_strategy") or "agy-native-first").strip().lower()
-    return raw if raw in defs.VALID_ROUTING_STRATEGIES else "agy-native-first"
+    raw = str(cfg.get("routing_strategy") or "hc-cross-harness").strip().lower()
+    return raw if raw in defs.VALID_ROUTING_STRATEGIES else "hc-cross-harness"
 
 
 def get_target_spec(target: str, path: Optional[str] = None, cwd: Optional[str] = None) -> Optional[AgyTargetSpec]:
@@ -206,12 +206,12 @@ def format_agy_model_policy_block(cwd: Optional[str] = None, path: Optional[str]
     cfg, _ = load_agy_omo_config(path, cwd=cwd)
     if not cfg:
         return ""
-    strat = get_routing_strategy(path, cwd=cwd) or "agy-native-first"
+    strat = get_routing_strategy(path, cwd=cwd) or "hc-cross-harness"
     orch = get_orchestrator_model(path=path, cwd=cwd) or "gemini-pro-orchestrator-neon"
     lines = [
         f"\n[omo-native agy-model-policy] `{target}` strategy={strat}, profile={cfg.get('model_profile') or 'daily-normal'} (orchestrator=`{orch}`).",
-        "- AGY-native-first philosophy: inside `agy`, prefer `agy`'s own available models matched by OmO intelligence tiers (`plan-consultant`/`architect`/`artistry` -> `claude-opus-5-5-high` / `Model=\"pro\"`; `ultrabrain`/`deep-high`/`visual-engineering`/`plan-reviewer`/`gate-reviewer` -> `gemini-4-carbon-high` / `Model=\"pro\"`; `deep-low`/`qa-executor` -> `gemini-4-neon-high`/`medium` / `Model=\"inherit\"`; `explore`/`quick` -> `gemini-4-hydrogen-low`/`medium` / `flash_lite`/`flash`).",
-        "- Cross-harness (`hc` Codex/Claude) lanes remain ready for explicit `harness=\"codex\"|\"claude\"`, cross-model independent reviews, or `agy-omo config agy strategy hc-cross-harness`.",
+        "- Original Model Matching Guide (`hc-cross-harness`): `architect`/`plan-consultant`/`artistry` -> `claude` Fable (`claude-architect`/`claude-fable`), `ultrabrain`/`deep-high`/`plan-reviewer`/`gate-reviewer` -> `codex` Astra, `visual-engineering`/`writing`/`multimodal-looker` -> native `agy` Gemini 4, with unrestricted concurrency.",
+        "- Switchable anytime via `agy-omo config agy strategy agy-native-first|hc-cross-harness` (`agy-native-first` routes `agy` subagents first on `claude-opus-5-5-high` / `gemini-4-carbon-high`).",
     ]
     return "\n".join(lines)
 

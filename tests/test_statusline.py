@@ -703,9 +703,19 @@ def test_exact_model_category_extraction_subagents_and_hc_launch(
     monkeypatch.setenv("OMO_CLAUDE_MODELS_PATH", str(mpath))
     monkeypatch.setenv("NO_COLOR", "1")
 
-    # 1. Claude statusline bridge persists per-terminal and family-alias exact model IDs
+    # 1. Claude statusline bridge persists per-terminal and family-alias exact model IDs (incl. fable)
     monkeypatch.setenv("HC_TERMINAL_ID", "t28f")
     assert claude_statusline_bridge.save_model_info({"model": {"id": "claude-opus-5-5", "display_name": "Opus 5.5"}}) is True
+    monkeypatch.setenv("HC_TERMINAL_ID", "t29f")
+    assert claude_statusline_bridge.save_model_info({"model": {"id": "claude-fable-5-2", "display_name": "Fable 5.2"}}) is True
+    fable_resolved = statusline_hc_lanes._extract_model(
+        {"address": "t29x", "template": "claude-fable"},
+        {"address": "t29x", "argv": ["sh", "-c", "claude --model fable"]},
+        "",
+        json.loads(mpath.read_text(encoding="utf-8")),
+        time.time(),
+    )
+    assert fable_resolved == "claude-fable-5-2"
     monkeypatch.setenv("HC_TERMINAL_ID", "t1w8")
     monkeypatch.setattr(statusline_hc_lanes, "_find_hc_bin", lambda: "/usr/bin/hc")
 
