@@ -192,7 +192,7 @@ Mentioning `/<skill-name>`, `/skill:<skill-name>`, or `$<skill-name>` anywhere o
 | `remove-deadcode` | Safely detect and remove unused exports, orphan files, dead branches, and obsolete tests | `omo-native_lsp`, `omo-bundle_ast-grep` |
 | `teammode` | Unified Team Mode: dispatches native `agy` `teamwork` + live `swarm` board complemented by branch-isolated OmO specialists, Codex/Claude workers, and gate review | `teamwork`, `swarm`, `invoke_subagent(..., Workspace="branch")`, `gate-reviewer` |
 | `tech-debt-audit` | Multi-angle technical debt audit combining AST search, LSP references, coupling checks, and prioritized fixes | `omo-bundle_ast-grep`, `omo-native_lsp` |
-| `ulw-cheat` | Quick-launch cheatsheet, mode matrix, prompt recipes, `hc` routing, and Frontier tier guardrails (`/ulw-cheat`, `ulw cheat`) | `prompt_router.py`, `subagent_model_guard.py` |
+| `ulw-cheat` | Original `ulwcheat` ("마법프롬트"): ideal-state vs gap 1:1 investigation, detailed plan, goal loop, parallel `quick` workflow, and strict real-surface QA (`/ulw-cheat`, `/ulwcheat`, `마법프롬트`) | `prompt_router.py`, `references/original-prompt.md` |
 | `web-reader` | Layered, ToS-compliant public web, JSON/REST API, and media reading (`search_web` → public APIs/`yt-dlp`/Jina → `browser`) | `search_web`, `yt-dlp`, `omo-bundle_bsk` |
 | `work-with-pr` | End-to-end PR workflow: inspect diffs/checks, address review feedback with tests, and verify CI | OmO `github` Bun SDK |
 
@@ -256,7 +256,7 @@ All Python stdio MCP servers enforce UTF-8 stdio (`configure_stdio()` + `-X utf8
 |---|---|
 | `install.sh` / `install.ps1` | macOS/Linux & Windows one-line bootstrap installers |
 | `install.py` | Core installer: syncs `omo-ai`, compiles skills/agents, deploys templates, `statusline.py`, `agy-omo`, and permissions |
-| `plugins/omo-native/` (`v2.9.7`) | 31 pure native `agy` subagents (10 tracked + 21 compiled locally; zero custom `mainAgent`), 34 native skills (incl. `ulw-cheat`), 8 MCP servers, 5 lifecycle hooks (incl. `SubagentModelTierGuard`), `~/.omo/agy-omo.jsonc` AGY-native-first config, native-first keyword/`/<skill>`/slash-command router with `native_substrate.py`, and multi-host `hc` fleet deployer |
+| `plugins/omo-native/` (`v2.9.8`) | 31 pure native `agy` subagents (10 tracked + 21 compiled locally; zero custom `mainAgent`), 34 native skills (incl. `ulw-cheat`), 8 MCP servers, 5 lifecycle hooks (incl. `SubagentModelTierGuard`), `~/.omo/agy-omo.jsonc` AGY-native-first config, native-first keyword/`/<skill>`/slash-command router with `native_substrate.py`, and multi-host `hc` fleet deployer |
 | `plugins/omo-bundle/` (`v1.1.0`) | Hookless (`hooks.json: {}`) container: `browser` + 20 compiled `< 24 KB` OmO skills via `skill_compiler.py`, plus `bsk` (`omowright`), `ast-grep`, and `omo-memory` MCP servers |
 | `templates/herdr-core/` | 16 standardized `hc` interactive templates (`agy*`, `codex-*`, `codex-sol-fast`, `codex-quick-fast`, `claude*`; all Claude templates include `--dangerously-skip-permissions`) |
 | `statusline/statusline.py` | Cross-platform Antigravity CLI status line with 24-bit ANSI rainbow mode highlight (`Python 3.8.2+`, no `jq` required) |
