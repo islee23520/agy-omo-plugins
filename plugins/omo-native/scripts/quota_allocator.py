@@ -197,7 +197,8 @@ def maybe_rebalance_route(
     if not ((cur_rem < LOW_QUOTA_PCT and margin >= LOW_SHIFT_MARGIN_PCT) or (margin >= MIN_MARGIN_PCT and alt_rem >= GENEROUS_FLOOR_PCT)):
         return None
     alt_m, alt_e, alt_t = alt_spec
-    if alt_h == "codex" and (mp.is_astra_model(alt_m) or mp.is_astra_model(alt_t) or alt_t == "codex-reviewer") and not mp.is_astra_permitted(norm_category, eff_role)[0]:
+    non_astra_shift = (norm_category or "").strip().lower() not in mp.DEFAULT_ASTRA_TARGETS or mp.get_astra_policy()["mode"] == "off"
+    if alt_h == "codex" and (mp.is_astra_model(alt_m) or mp.is_astra_model(alt_t) or alt_t == "codex-reviewer") and non_astra_shift:
         alt_m, alt_t = resolve_codex_model("sol"), "codex-sol"
     elif alt_h == "codex" and alt_m:
         alt_m = resolve_codex_model(alt_m)
@@ -208,7 +209,8 @@ def _slot_spec(harness: str, norm_cat: Optional[str], eff_role: str, base: Tuple
     p_h, p_m, p_e, f_h, f_m, f_e, _, p_t, f_t = base
     m, e, t = (p_m, p_e, p_t) if harness == p_h else ((f_m, f_e, f_t) if harness == f_h else (("sol", "medium", "codex-sol") if harness == "codex" else ("sonnet", "medium", "claude-worker")))
     if harness == "codex":
-        if (mp.is_astra_model(m) or mp.is_astra_model(t) or t == "codex-reviewer") and not mp.is_astra_permitted(norm_cat, eff_role)[0]:
+        non_astra_shift = (norm_cat or "").strip().lower() not in mp.DEFAULT_ASTRA_TARGETS or mp.get_astra_policy()["mode"] == "off"
+        if (mp.is_astra_model(m) or mp.is_astra_model(t) or t == "codex-reviewer") and non_astra_shift:
             m, t = "sol", "codex-sol"
         return resolve_codex_model(m or "sol"), e, t
     return m, e, t
@@ -265,8 +267,8 @@ def format_policy_and_quota_block() -> str:
         f"\n[omo-native model-policy] `~/.omo/omo.jsonc` Astra mode={pol['mode']} "
         f"(profile={pol['modelProfile'] or 'default'}, max_concurrency={pol['astraMaxConcurrency']}, exclude_models={pol['excludeModels'] or 'none'}).\n"
         "- AGY-first (OmO Guide #1 = Gemini 4 / Multimodal): `visual-engineering` (`pro`/Carbon), `writing` (`flash`/Hydrogen-High), `multimodal-looker` (`flash`/Neon) run directly on native `agy` (`invoke_subagent`).\n"
-        "- Claude-first (OmO Guide = Claude-only, no GPT): `artistry`, `architect`, `plan-consultant` run on `claude` Opus (fallback `agy` 3P Claude), never Codex/Astra.\n"
-        f"- Astra allowed targets: {allowed_txt}.\n"
-        "- Follow `~/.omo/omo.jsonc` model matching strictly; never delegate non-Astra categories or ad-hoc tasks to Astra. "
-        "Toggle anytime via `agy-omo config astra off|restrained [--fleet]` or `omo-native_agents` `model_policy`." + q_line
+        "- Claude-first (OmO Guide #1 = Claude Fable/Opus -> fallback `gpt-6.2-astra` / `agy` 3P Claude): `artistry`, `architect`, `plan-consultant` run on `claude` Opus (`max` effort, fallback `gpt-6.2-astra` or `agy` 3P Claude) or `Model=\"pro\"` on native `agy`.\n"
+        f"- Astra declared targets in omo.jsonc: {allowed_txt}.\n"
+        "- Open Guide Policy: follow `~/.omo/omo.jsonc` model matching without artificial Astra bans (concurrency capped via `task.model_concurrency`). "
+        "Toggle anytime via `agy-omo config astra open|off [--fleet]` or `omo-native_agents` `model_policy`." + q_line
     )

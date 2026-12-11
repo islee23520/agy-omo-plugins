@@ -3,7 +3,7 @@ name: claude-reviewer
 description: >-
   Read-only independent Claude Code Opus cross-model gate reviewer (`plan`
   mode) invoked via `omo-native_agents`, with cross-fallback to Codex Astra.
-model: flash
+model: inherit
 mainAgent: false
 subagent: true
 commandExecutionPolicy: auto

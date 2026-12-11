@@ -282,6 +282,7 @@ def test_tool_updates_single_pass_omo_fleet_agy_omo_defaults_and_os_cache(
     monkeypatch.setattr(hc_fleet_config, "sync_omo_jsonc_remote", lambda m: cfg_synced.append(m) or True)
     monkeypatch.setattr(hot_reload_lanes, "hot_reload_lanes", lambda: {"ok": True})
     assert agy_omo.cmd_config("astra", "off", fleet=None) == 0 and cfg_synced == ["m1"]
+    assert agy_omo.cmd_config("astra", "open", fleet=False) == 0 and cfg_synced == ["m1"]
     assert agy_omo.cmd_config("astra", "restrained", fleet=False) == 0 and cfg_synced == ["m1"]
 
     # 3. hc_fleet_transport.detect_os caches repeated probes & prompt_router uses safe_name

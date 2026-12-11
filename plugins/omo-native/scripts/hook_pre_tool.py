@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from typing import Final
+from typing import Final, Optional
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
@@ -13,6 +13,7 @@ if SCRIPT_DIR not in sys.path:
 
 import hook_state  # noqa: E402
 import omo_config  # noqa: E402
+import subagent_model_guard  # noqa: E402
 import surface_guards  # noqa: E402
 
 
@@ -24,22 +25,22 @@ def evaluate_pre_tool(raw_stdin: str) -> surface_guards.GuardDecision:
     if not isinstance(payload, dict):
         return {"decision": "allow"}
     inp = surface_guards.payload_to_tool_input(payload)
+    verdict: Optional[surface_guards.GuardDecision] = None
     if inp.tool_name in ("run_command", "shell_exec", "mcp_omo-native_relay_relay_shell", "mcp_omo-native_relay_relay_fanout"):
-        cmd = inp.args.get("CommandLine") or inp.args.get("command") or ""
-        verdict = surface_guards.check_shell_command_policy(cmd, cwd=inp.cwd)
-        if verdict:
-            return verdict
+        verdict = surface_guards.check_shell_command_policy(inp.args.get("CommandLine") or inp.args.get("command") or "", cwd=inp.cwd)
     elif inp.tool_name == "call_mcp_tool" and (inp.args.get("ServerName") or "").strip() == "omo-native_relay" and (inp.args.get("ToolName") or "").strip() in ("relay_shell", "relay_fanout"):
         verdict = surface_guards.check_shell_command_policy(inp.args.get("mcp_command") or "", cwd=inp.cwd)
-        if verdict:
-            return verdict
     elif inp.tool_name in ("write_file", "write_to_file"):
         if not omo_config.is_hook_disabled("write-existing-file-guard", cwd=inp.cwd):
             verdict = surface_guards.check_write_existing_file(inp)
-            if verdict:
-                return verdict
-    elif inp.tool_name == "run_workflow":
+    if verdict:
+        return verdict
+    if inp.tool_name == "run_workflow":
         surface_guards.track_workflow_start(inp)
+    if inp.tool_name == "invoke_subagent" and not omo_config.is_hook_disabled("subagent-model-guard", cwd=inp.cwd):
+        sub_verdict = subagent_model_guard.check_subagent_model_policy(inp)
+        if sub_verdict:
+            return sub_verdict
     return {"decision": "allow"}
 
 

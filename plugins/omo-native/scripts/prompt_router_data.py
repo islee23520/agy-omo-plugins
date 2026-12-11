@@ -64,6 +64,7 @@ def sanitize_prompt_for_triggers(text: str) -> str:
 
 ULW_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}(?:ultrawork|ulw){BR}", re.IGNORECASE)
 MASS_ULW_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}{_MASS_CORE}{BR}", re.IGNORECASE)
+ULW_CHEAT_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}ulw[\s_-]*cheat{BR}", re.IGNORECASE)
 ULW_LOOP_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}{_ULW_OR_MASS}[\s_-]*loop{BR}", re.IGNORECASE)
 ULW_PLAN_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}{_ULW_OR_MASS}[\s_-]*plan{BR}", re.IGNORECASE)
 ULW_EXEC_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}{_ULW_OR_MASS}[\s_-]*exec(?:ute)?{BR}", re.IGNORECASE)
@@ -73,7 +74,7 @@ ULW_RESEARCH_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}{_ULW_OR_MASS}[\s_-]
 def strip_compound_ulw(cleaned: str) -> str:
     """Blank compound `ulw-*` / `mass-ulw` spans so bare `ULW_RE` does not double-fire."""
     out = cleaned
-    for pat in (ULW_RESEARCH_RE, ULW_PLAN_RE, ULW_EXEC_RE, ULW_LOOP_RE, MASS_ULW_RE):
+    for pat in (ULW_CHEAT_RE, ULW_RESEARCH_RE, ULW_PLAN_RE, ULW_EXEC_RE, ULW_LOOP_RE, MASS_ULW_RE):
         out = pat.sub(_blank, out)
     return out
 HYPERPLAN_RE: Final[re.Pattern[str]] = re.compile(rf"{BL}hyper[\s_-]*plan{BR}", re.IGNORECASE)
