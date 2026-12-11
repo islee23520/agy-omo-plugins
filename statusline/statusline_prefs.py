@@ -132,13 +132,16 @@ def render_bar(rem_pct: int, width: int = 5) -> str:
     return (f"{col}{f_str}{RESET}" if f_str else "") + (f"{DIM}{e_str}{RESET}" if e_str else "")
 
 
-def format_mode_chips(active_kws: List[str], now: float, has_loop: bool, is_armed: bool, has_dag: bool, has_plan: bool) -> List[str]:
+def format_mode_chips(
+    active_kws: List[str], now: float, has_loop: bool, is_armed: bool, has_dag: bool, has_plan: bool, ulw_frame: Optional[int] = None
+) -> List[str]:
     """Render `omo.dev`-native mode chips (`⚡ ultraworking...`, `◇ planning`, `◎ goal`, `◌ dag`, etc.)."""
     chips: List[str] = []
     seen_labels: set[str] = set()
     ulw_active = has_loop or is_armed or any(k in ("ULW", "ULTRAWORK", "ULW-LOOP") for k in active_kws)
     if ulw_active:
-        chips.append(f"{YELLOW}{ULW_FRAMES[int(now * 3.125) % 4]}{RESET}")
+        ulw_idx = (int(ulw_frame) % len(ULW_FRAMES)) if ulw_frame is not None else (int(now * 3.125) % len(ULW_FRAMES))
+        chips.append(f"{YELLOW}{ULW_FRAMES[ulw_idx]}{RESET}")
     if not has_loop and "GOAL" in active_kws:
         chips.append(f"{CYAN}◎ goal{RESET}")
     if not has_dag and any(k in ("MASS-ULW", "DAG") for k in active_kws):

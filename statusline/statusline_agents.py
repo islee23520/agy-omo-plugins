@@ -8,7 +8,6 @@ import os
 import time
 from typing import Dict, List, Mapping, Optional, Tuple, Union
 
-import statusline_other_agents
 import statusline_prefs
 import statusline_quota_cache as qc
 from statusline_prefs import CYAN, DIM, GREEN, RED, RESET, YELLOW
@@ -260,6 +259,8 @@ def render_agent_chips(
             chips.append(_format_claude_chip(cld_home, now, window, bar_width=bar_width, show_reset=show_reset))
 
     if prefs is None or bool(prefs.get("show_other_agents", True)):
+        import statusline_other_agents  # noqa: PLC0415
+
         chips.extend(statusline_other_agents.render_other_agent_chips(window=window, prefs=prefs))
 
     return [statusline_prefs.strip_ansi(c) for c in chips] if statusline_prefs.no_color() else chips

@@ -239,7 +239,6 @@ def _fmt_sub_row(s: JsonMap, spin: str, avail: int = 120) -> str:
 def render_omo_lines(data: JsonMap, width: Union[int, float] = 120, active_kws: Optional[List[str]] = None, show_mem: bool = True) -> List[str]:
     """Render native `omo.dev`-style footer strip and indented workflow/DAG progress tree."""
     now, avail = time.time(), max(24, int(width) - 2)
-    spin = SPINNERS[int(now * 4) % len(SPINNERS)]
     base = os.environ.get("OMO_SURFACE_BASE", "").strip() or os.path.join(tempfile.gettempdir(), "omo-native-surface")
     cid, roots = _conv_id(data), _find_roots(data)
     loop, plan, todos = _active_loop(roots, cid), _active_plan(roots, cid, max_len=min(20, max(10, avail // 5))), _load_todos(base, cid, roots)
@@ -255,7 +254,12 @@ def render_omo_lines(data: JsonMap, width: Union[int, float] = 120, active_kws: 
     mem = _memfs_chip(roots, cid, base, max_len=min(16, max(8, avail // 6))) if show_mem else None
     is_armed = bool((_read_json(os.path.join(base, hashlib.sha256(cid.encode("utf-8", errors="replace")).hexdigest()[:24], "ultrawork_armed.json")) or {}).get("armed")) if cid else False
 
-    chips = statusline_prefs.format_mode_chips(active_kws or [], now, bool(loop), is_armed, dag_cnt > 0, bool(plan))
+    ulw_act = bool(loop) or is_armed or any(k in ("ULW", "ULTRAWORK", "ULW-LOOP") for k in (active_kws or ()))
+    need_spin = any(str(s.get("status") or "").lower() != "paused" for s in subs) or any(str(ln.get("status") or "").lower() not in inactive_st for ln in hc_lanes)
+    spin_i, ulw_i = statusline_hc_format.next_anim_frames(base, cid, now, need_spin=need_spin, need_ulw=ulw_act, spin_mod=len(SPINNERS), ulw_mod=len(statusline_prefs.ULW_FRAMES))
+    spin = SPINNERS[spin_i]
+
+    chips = statusline_prefs.format_mode_chips(active_kws or [], now, bool(loop), is_armed, dag_cnt > 0, bool(plan), ulw_frame=ulw_i)
     goal_chip = (f"{CYAN}goal{RESET} {loop[0]} {GREEN}{loop[1]}/{loop[2]}{RESET}" + (f" {YELLOW}stale {loop[4]}{RESET}" if loop[4] > 0 else "")) if loop else None
     dag_chip = f"{RED if dag_fail and not dag_run else (YELLOW if dag_run else CYAN)}{'▶' if dag_run else ('✗' if dag_fail else '◌')} dag {dag_cnt}{RESET}" if dag_cnt else None
     hc_act = sum(1 for ln in hc_lanes if str(ln.get("status") or "").lower() not in inactive_st)
