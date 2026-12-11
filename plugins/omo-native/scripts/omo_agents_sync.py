@@ -25,6 +25,7 @@ PLUGIN_ROOT: Final[str] = os.path.dirname(SCRIPT_DIR)
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import agy_omo_config  # noqa: E402
 from agent_frontmatter import (  # noqa: E402, F401
     VALID_AGY_MODELS,
     VALID_AGY_TOOLS,
@@ -90,8 +91,9 @@ def _compile_all_agents(omo_root: str) -> Tuple[Dict[str, str], List[str]]:
         spec = AGENT_SPECS[name]
         info = task_extracted.get(name) or {"description": f"OmO curated subagent: {name}", "prompt": f"Role: {name}."}
         body = f"# {name}\n\n{info.get('prompt', '')}\n\n{AGY_NATIVE_BINDINGS_PREAMBLE}"
+        tier = agy_omo_config.get_subagent_tier(name, spec.model)
         rendered[name] = render_agent_markdown(
-            AgentRenderSpec(name, info.get("description", name), spec.model, False, True, spec.tools, body)
+            AgentRenderSpec(name, info.get("description", name), tier, False, True, spec.tools, body)
         )
 
     for cat in CATEGORY_AGENT_NAMES:
@@ -104,8 +106,9 @@ def _compile_all_agents(omo_root: str) -> Tuple[Dict[str, str], List[str]]:
         guidance = info.get("callerGuidance") or ""
         guidance_block = f"\n## Selection Guidance\n{guidance}\n" if guidance else ""
         body = f"# {cat} (OmO Category Specialist)\n\n{info.get('prompt', '')}\n{guidance_block}\n{AGY_NATIVE_BINDINGS_PREAMBLE}"
+        tier = agy_omo_config.get_subagent_tier(cat, spec.model)
         rendered[cat] = render_agent_markdown(
-            AgentRenderSpec(cat, info.get("description", cat), spec.model, False, True, spec.tools, body)
+            AgentRenderSpec(cat, info.get("description", cat), tier, False, True, spec.tools, body)
         )
 
     for persona in MEMORY_PERSONA_NAMES:
@@ -113,8 +116,9 @@ def _compile_all_agents(omo_root: str) -> Tuple[Dict[str, str], List[str]]:
         pinfo = persona_extracted.get(persona) or {"description": PERSONA_SPECS[persona].default_desc, "prompt": f"# {persona}\n"}
         note = "\n> **Strict Read-Only Rule**: Never create, edit, or delete files or execute shell commands.\n" if persona == "kibitzer" else ""
         body = f"# {persona} (OmO Memory Persona)\n{note}\n{pinfo.get('prompt', '')}\n\n{AGY_NATIVE_BINDINGS_PREAMBLE}"
+        tier = agy_omo_config.get_subagent_tier(persona, spec.model)
         rendered[persona] = render_agent_markdown(
-            AgentRenderSpec(persona, pinfo.get("description", persona), spec.model, False, True, spec.tools, body)
+            AgentRenderSpec(persona, pinfo.get("description", persona), tier, False, True, spec.tools, body)
         )
 
     return rendered, task_warnings + persona_warnings

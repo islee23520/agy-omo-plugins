@@ -28,6 +28,8 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "agent_cache",
     "harness_probe",
     "agent_routing",
+    "agy_omo_config_defaults",
+    "agy_omo_config",
     "omo_model_policy",
     "hc_lanes",
     "external_agents",

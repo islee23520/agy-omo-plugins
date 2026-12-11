@@ -27,6 +27,7 @@ from hc_fleet_config import (  # noqa: E402, F401
     merge_agy_configs,
     prune_remote_orphans,
     render_bundle_os_file,
+    sync_agy_omo_jsonc_remote,
     sync_omo_jsonc_remote,
 )
 from hc_fleet_transport import (  # noqa: E402
@@ -126,6 +127,7 @@ class MachineDeployResult(TypedDict, total=False):
     engine_busy: bool
     engine_restart_required: bool
     omo_config_synced: bool
+    agy_omo_config_synced: bool
     omo_sync: Dict[str, Union[str, bool, int, List[str], Dict[str, str]]]
     doctor: Optional[Dict[str, Union[str, bool, int, List[str], Dict[str, str]]]]
     error: str
@@ -225,6 +227,7 @@ def deploy_machine(
     merge_agy_configs(name, deploy_cli_shim_and_statusline(name, os_kind))
     deploy_full_permissions_env(name, os_kind)
     omo_cfg_synced = sync_omo_jsonc_remote(name) if sync_omo_config else False
+    agy_cfg_synced = sync_agy_omo_jsonc_remote(name)
     tmpl_prefix = "AppData/Roaming/herdr-core/templates" if os_kind == "windows" else ".config/herdr-core/templates"
     remote_codex = probe_remote_codex_models(name)
     for tmpl in TEMPLATE_NAMES:
@@ -243,9 +246,8 @@ def deploy_machine(
         "templates_deployed": list(TEMPLATE_NAMES),
         "engine_busy": bool(omo_sync_res.get("engine_busy")),
         "engine_restart_required": bool(omo_sync_res.get("engine_restart_required")),
-        "omo_config_synced": omo_cfg_synced,
-        "omo_sync": omo_sync_res,
-        "doctor": doc_json,
+        "omo_config_synced": omo_cfg_synced, "agy_omo_config_synced": agy_cfg_synced,
+        "omo_sync": omo_sync_res, "doctor": doc_json,
     }
 
 

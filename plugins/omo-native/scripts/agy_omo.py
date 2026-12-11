@@ -18,6 +18,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import agy_omo_config  # noqa: E402
 import agy_omo_shortcuts  # noqa: E402
 import external_agents as ea  # noqa: E402
 import full_permissions as fp  # noqa: E402
@@ -121,10 +122,8 @@ def cmd_start(extra_args: list[str], no_update_check: bool = False, auto_update:
         if rp:
             launch_args = [*launch_args, "-i", rp]
             sys.stderr.write("[agy-omo] Auto-resuming interrupted session tasks via `-i`.\n")
-    if _should_default_orchestrator(launch_args):
-        has_model = "--model" in launch_args or any(str(a).startswith("--model=") for a in launch_args)
-        if not has_model:
-            launch_args = ["--model", fp.DEFAULT_ORCHESTRATOR_MODEL_ID, *launch_args]
+    if _should_default_orchestrator(launch_args) and not any(a == "--model" or str(a).startswith("--model=") for a in launch_args):
+        launch_args = ["--model", agy_omo_config.get_orchestrator_model() or fp.DEFAULT_ORCHESTRATOR_MODEL_ID, *launch_args]
     if not safe and fp.is_full_permissions_enabled("agy", default=True):
         if "--dangerously-skip-permissions" not in launch_args and "--sandbox" not in launch_args:
             launch_args = ["--dangerously-skip-permissions", *launch_args]
@@ -212,11 +211,11 @@ def _run_start_cmd(args: argparse.Namespace, rest: list[str]) -> int:
     extra = list(rest)
     has_model = "--model" in extra or any(str(a).startswith("--model=") for a in extra)
     if getattr(args, "carbon", False) and not has_model:
-        extra, has_model = ["--model", fp.CARBON_ORCHESTRATOR_MODEL_ID, *extra], True
+        extra, has_model = ["--model", agy_omo_config.get_orchestrator_model("daily-heavy") or fp.CARBON_ORCHESTRATOR_MODEL_ID, *extra], True
     if getattr(args, "omo_agent", False):
         sys.stderr.write("[agy-omo] Note: native agy harness already enables all OmO enhancements without `--agent omo`.\n")
         if not has_model:
-            extra = ["--model", fp.DEFAULT_ORCHESTRATOR_MODEL_ID, *extra]
+            extra = ["--model", agy_omo_config.get_orchestrator_model() or fp.DEFAULT_ORCHESTRATOR_MODEL_ID, *extra]
     start_kw = {"no_update_check": getattr(args, "no_update_check", False), "auto_update": getattr(args, "auto_update", False)}
     for flag in ("safe", "no_auto_resume"):
         if getattr(args, flag, False):
@@ -245,8 +244,8 @@ def main() -> int:
         return agy_omo_shortcuts.dispatch_shortcut(argv[0], argv[1:], SCRIPT_DIR)
     if argv and argv[0] in ("statusline", "sl"):
         return _cmd_statusline(argv[1:])
-    if len(argv) >= 2 and argv[0] == "config" and argv[1] in ("statusline", "sl"):
-        return _cmd_statusline(argv[2:])
+    if len(argv) >= 2 and argv[0] == "config" and argv[1] in ("statusline", "sl", "agy"):
+        return agy_omo_config.run_cli(argv[2:]) if argv[1] == "agy" else _cmd_statusline(argv[2:])
     known = {"start", "status", "statusline", "sl", "doctor", "probe", "route", "config", "harness", "sync-agents", "update", "-h", "--help"}
     start_flags = ("--no-update-check", "--auto-update", "--omo", "--omo-orchestrator", "--carbon", "--safe", "--no-auto-resume")
     if not argv or (argv[0] not in known and argv[0] not in start_flags):
