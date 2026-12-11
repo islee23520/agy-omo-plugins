@@ -10,6 +10,7 @@ CLAUDE_GUIDE_FIRST_CATEGORIES: Final[frozenset[str]] = frozenset({"artistry", "a
 VALID_ROLES: Final[frozenset[str]] = frozenset({"implementer", "reviewer", "architect", "researcher", "quick"})
 VALID_HARNESSES: Final[frozenset[str]] = frozenset({"auto", "codex", "claude", "agy"})
 VALID_FALLBACKS: Final[frozenset[str]] = frozenset({"cross", "none", "agy"})
+VALID_SERVICE_TIERS: Final[frozenset[str]] = frozenset({"default", "fast", "priority", "flex"})
 
 RouteTuple = Tuple[str, str, str, str, str, str, str, str, str]
 

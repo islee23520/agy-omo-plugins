@@ -2,7 +2,7 @@
   "name": "omo-native",
   "displayName": "OmO Native",
   "description": "OmO 5.1.101 enhancement suite for Antigravity's native harness (agy): enhances default Orchestrator (Neon), native teamwork/swarm/boost/goal/plan/run-workflow/browser/generative_ui with 31 specialized subagents, 34 native skills (incl. ulw-cheat), 8 MCP servers, ~/.omo/agy-omo.jsonc AGY-native-first Model Matching Guide config, ~/.omo/omo.jsonc open Astra policy, SubagentModelTierGuard, claim-receipt Stop gate, durable Goal Loop, DagCache, and live /reload.",
-  "version": "2.9.6",
+  "version": "2.9.7",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "/ulw-plan then /ulw-execute: plan and implement a verified multi-file feature",

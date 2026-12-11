@@ -114,6 +114,7 @@ def _run_remote(
     fallback: str,
     unsafe: bool,
     category: str | None = None,
+    service_tier: str | None = None,
 ) -> dict[str, object]:  # noqa: OBJECT_OK
     hc_bin = find_binary("hc")
     if not hc_bin:
@@ -123,7 +124,7 @@ def _run_remote(
         "run", "--harness", harness, "--role", role,
         "--prompt-stdin", "--fallback", fallback, "--timeout", str(int(timeout_seconds)),
     ]
-    for flag, val in (("--category", category), ("--cwd", cwd), ("--model", model), ("--effort", effort), ("--resume-id", resume_id)):
+    for flag, val in (("--category", category), ("--cwd", cwd), ("--model", model), ("--effort", effort), ("--service-tier", service_tier), ("--resume-id", resume_id)):
         if val:
             remote_args.extend([flag, val])
     if unsafe:
@@ -196,9 +197,9 @@ def hc_launch(
                 "error": (
                     f"Template '{template}' spawns an Antigravity (`agy`) lane under `hc`, which is reserved "
                     "ONLY for independent multi-lane Orchestrators. Use Codex/Claude worker templates instead "
-                    "(codex-sol, codex-astra, codex-reviewer, codex-quick, claude-worker, claude-opus, "
-                    "claude-architect, claude-reviewer, claude-quick), or pass allow_agy_orchestrator=True "
-                    "with a non-empty orchestrator_reason if this lane truly needs its own Orchestrator."
+                    "(codex-sol, codex-sol-fast, codex-astra, codex-reviewer, codex-quick, codex-quick-fast, "
+                    "claude-worker, claude-opus, claude-architect, claude-reviewer, claude-quick), or pass "
+                    "allow_agy_orchestrator=True with a non-empty orchestrator_reason if this lane truly needs its own Orchestrator."
                 ),
             }
     hc_bin = find_binary("hc")

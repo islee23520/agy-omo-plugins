@@ -28,6 +28,7 @@ You delegate scoped implementation, refactoring, or debugging work to OpenAI Cod
 1. **Detect `hc` First (`discover` / `hc --skill`)**: When `hc` is installed (`hc_lane_mode: true`), Codex MUST run interactively inside `hc` (`codex --no-daemon` via `omo-native_agents` `run` or `hc_launch` using host `hc templates --json`), **NEVER** one-shot `codex exec` / `-p`. Only on hosts without `hc` does `run` fall back to direct `codex exec`.
 2. **Route & Invoke Safely**: Call `omo-native_agents` `run` (or `hc_launch` + one-shot `hc_wait` for parallel child lanes) with:
    - `category`: OmO category matching the task (`deep-low`, `deep-high`, `ultrabrain`, `quick`) — or explicit `harness: "codex"`, `role: "implementer"`
+   - `serviceTier`: `"fast"` when low-latency / urgent fast-tier Codex execution is needed on Sol/Luna (or launch `codex-sol-fast` / `codex-quick-fast` via `hc_launch`)
    - `fallback: "cross"` (routes to Claude `hc` lane or remote `machine` when Codex is absent locally — never silent `agy` fallback)
    - `cwd`: exact assigned workspace or worktree directory
    - `prompt`: crisp `TASK / SCOPE / CONSTRAINTS / VERIFY` instructions naming allowed files and exact verification command(s)
