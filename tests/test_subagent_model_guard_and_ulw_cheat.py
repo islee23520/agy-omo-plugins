@@ -85,8 +85,12 @@ def test_ulw_cheat_skill_resolution_and_no_false_ultrawork(tmp_path: Path, monke
 
     orig_prompt = (skills_dir / "ulw-cheat" / "references" / "original-prompt.md").read_text(encoding="utf-8")
     plan_tpl = (skills_dir / "ulw-cheat" / "references" / "plan-and-evidence.md").read_text(encoding="utf-8")
+    skill_md = (skills_dir / "ulw-cheat" / "SKILL.md").read_text(encoding="utf-8")
+    assert "제품을 사용하는 사용자를 상상하라" in orig_prompt
     assert "결정을 위한 정보를 ulw explore 로 모두 수집하라" in orig_prompt
+    assert "https://developer.apple.com/design/human-interface-guidelines" in orig_prompt
     assert "이상적 상태와 gap" in plan_tpl
+    assert "## 6. UI/UX · HIG · Visual QA 모드" in skill_md
 
     for phrase in ("ulw-cheat으로 진행해", "마법프롬트로 진행해"):
         kws = prompt_router.extract_active_keywords(phrase, cwd=str(tmp_path))

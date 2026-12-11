@@ -1,6 +1,6 @@
 ---
 name: ulw-cheat
-description: "사용자의 이상적 상태를 기준으로 조사, 상세 계획, goal 기반 실행, 작은 quick 작업의 병렬 워크플로, 엄격한 실제 표면 QA를 끝까지 수행한다. 사용자가 ulw-cheat, ulwcheat, 또는 마법프롬트를 명시적으로 호출하거나 이 전체 실행 절차를 요청할 때 사용한다. 계획 승인을 반복해서 묻지 않는다."
+description: "사용자의 이상적 상태를 기준으로 조사, 상세 계획, goal 기반 실행, 작은 quick 작업의 병렬 워크플로, 엄격한 실제 표면 QA 및 UI/UX · HIG · Visual QA(Before/After PR 포함)를 끝까지 수행한다. 사용자가 ulw-cheat, ulwcheat, 또는 마법프롬트를 명시적으로 호출하거나 이 전체 실행 절차를 요청할 때 사용한다. 계획 승인을 반복해서 묻지 않는다."
 metadata:
   short-description: 이상적 상태와 증거를 기준으로 끝까지 실행
 ---
@@ -72,3 +72,12 @@ metadata:
 보고는 계획 등록, phase 전환, blocker·계획 변경, 최종 전달 시점에 한다. 결과를 먼저 쓰고 완료 수, 기준별 PASS/FAIL, 증거 경로, 현재 작업, 다음 작업을 제공한다. todo는 보고 직전이 아니라 상태가 바뀌는 즉시 갱신한다.
 
 완료 조건: 요청한 이상적 속성이 모두 실제 표면 증거로 PASS, 관련 검사 결과가 clean 또는 기존 실패로 명확히 설명됨, 새 회귀 없음, QA 자원 정리 완료, 계획·todo·loop ledger가 현재 상태와 일치함. 필수 review gate가 있다면 통과해야 한다. 조건을 만족하면 결과·기준별 증거·잔여 제약·허가된 commit 내역을 전달하고 즉시 멈춘다. 미달 항목이나 외부 blocker를 완료로 포장하지 않는다.
+
+## 6. UI/UX · HIG · Visual QA 모드 (디자인·프론트엔드 작업 시)
+
+디자인·웹/앱 UI·사용성 개선 작업에서 마법프롬트([references/original-prompt.md](references/original-prompt.md) 3절)를 적용할 때는 위 일반 계약에 더해 아래 4단계를 따른다:
+
+1. **보편 HIG 추출 + 디자인 `ulw-explore`**: `mass-ulw`(`run_workflow` / `agy-dag`)로 Apple Human Interface Guidelines(`developer.apple.com/design/human-interface-guidelines`) 등 기준 문서의 핵심 요소를 분할 추출한 뒤, 애플 고유 플랫폼 장식을 제외한 **보편 인터페이스 가이드라인(페르소나·사용자 경험·여정)** 을 도출하고 현재 제품 UI/UX를 `ulw-explore`로 전수 조사한다.
+2. **이상적 상태 정의 + 무타협 위반 감사 + 스크린샷 기록**: 보편 가이드라인 기반으로 제품의 가장 이상적인 상태를 정의하고, 현재와의 모든 차이를 가차없이 나열한다. `frontend`, `visual-qa`, `remove-ai-slops` 등 프론트엔드 관련 스킬과 레퍼런스를 모두 읽고 위반사항까지 빠짐없이 목록화하며, 실제 화면 **스크린샷을 직접 촬영**하고 `ulw-loop`(`agy-omo loop`) 기록·증거로 모든 위반사항을 캡처·보존한다.
+3. **검증 장치 포함 `ulw-plan`**: 수정 계획에 "고쳐졌음을 확인하는 장치"와 `visual-qa` 세부 조건을 하나도 빠짐없이 포함해 `.omo/plans/`에 명시한다.
+4. **최대 병렬 실행 + 다중 Before/After PR + 수시 현황 보고**: 추가 질문 없이 계획대로 `mass-ulw` + `ulw-loop` + `ulw-execute`를 최대 병렬로 실행·검증한다. 논리적 개선 단위별로 여러 PR을 구성해 PR 본문에 **Before/After 스크린샷**을 직접 첨부하여(GitHub user attachment 규칙 준수) 개선을 명확히 드러내고, 진행 중 **전체 작업 중 완료·진행·잔여 비중과 현황을 자주 보고**한다.
