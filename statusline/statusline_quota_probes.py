@@ -238,7 +238,10 @@ def pull_claude_rate_limits_from_fleet(write_cache: bool = True) -> Optional[Jso
         if any(isinstance(obj.get(k), dict) and qc._is_finite_num(obj[k].get("used_percentage")) for k in ("seven_day", "five_hour")):
             best_ts, best_obj = float(ts_raw), obj
     if best_obj and write_cache and cpath:
-        statusline_prefs._atomic_write_json(cpath, best_obj)
+        try:
+            statusline_prefs._atomic_write_json(cpath, best_obj)
+        except OSError:
+            return best_obj
     return best_obj
 
 

@@ -282,16 +282,15 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
 
 def main() -> int:
     """Read status JSON from stdin and write the formatted statusline to stdout."""
-    for stream in (sys.stdin, sys.stdout):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
-
     try:
+        for stream in (sys.stdin, sys.stdout):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
         payload = sys.stdin.read()
         data = json.loads(payload) if payload.strip() else None
         if data is not None:
             sys.stdout.write(render(data) + "\n")
-    except (OSError, json.JSONDecodeError, ValueError, BrokenPipeError, TypeError, AttributeError, ImportError):
+    except Exception:  # noqa: BROAD_EXCEPT_OK
         return 0
     return 0
 

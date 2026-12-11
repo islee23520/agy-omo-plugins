@@ -114,7 +114,8 @@ def _apply_instant(cmd_name: str, rest: str, conv_id: str, cwd: str, roots: List
         hc_bin = shutil.which("hc")
         if os.environ.get("HC_TERMINAL_ID") and hc_bin and not os.environ.get("PYTEST_CURRENT_TEST", "").strip():
             cmd = ["hc", "run", "--bg", "--name", "sl-cockpit", "agy-omo", "sl", "dash", *tail]
-            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            kw: Dict[str, Union[bool, int]] = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)} if os.name == "nt" else {"start_new_session": True}
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **kw)
             return "[omo-native /sl instant-applied] Launched live TUI cockpit in a background `hc` pane (`sl-cockpit`). Confirm in 1 line."
         return "[omo-native /sl instant-applied] Run `agy-omo sl dash` in a terminal (or `hc` session) to open the 10-FPS cockpit."
     if head == "focus":

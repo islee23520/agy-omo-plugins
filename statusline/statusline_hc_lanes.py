@@ -44,7 +44,8 @@ CODEX_BAR_RE = re.compile(r"^\s*(GPT-[0-9A-Za-z._-]+(?:\s+(?:low|medium|high|xhi
 def _win_flags(detached: bool = False) -> Dict[str, int]:
     if os.name != "nt":
         return {}
-    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | (getattr(subprocess, "DETACHED_PROCESS", 0x00000008) if detached else 0)}
+    det = (getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)) if detached else 0
+    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | det}
 
 
 def _find_hc_bin() -> Optional[str]:
@@ -248,7 +249,7 @@ def _spawn_hc_refresh(cpath: str, hc_tid: str, now: float) -> bool:
             f.write(f"{now:.3f}\n")
         cmd = [sys.executable, "-X", "utf8", "-I", os.path.abspath(__file__), "--refresh", "--parent", hc_tid, "--cache", cpath]
         kw = _win_flags(detached=True) if os.name == "nt" else {"start_new_session": True}
-        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=(os.name != "nt"), **kw)
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **kw)
         return True
     except OSError:
         return False
