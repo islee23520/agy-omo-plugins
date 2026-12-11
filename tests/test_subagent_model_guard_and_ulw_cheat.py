@@ -72,7 +72,8 @@ def test_agent_specs_reflect_frontier_and_qa_tiers() -> None:
 
 def test_ulw_cheat_skill_resolution_and_no_false_ultrawork(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(prompt_router.hook_state, "SURFACE_BASE", str(tmp_path / "state"))
-    monkeypatch.setattr(skill_resolver, "NATIVE_SKILLS_DIR", str(REPO_ROOT / "plugins" / "omo-native" / "skills"))
+    skills_dir = REPO_ROOT / "plugins" / "omo-native" / "skills"
+    monkeypatch.setattr(skill_resolver, "NATIVE_SKILLS_DIR", str(skills_dir))
 
     for token in ("/ulw-cheat", "$ulw-cheat", "/ulwcheat"):
         mounted, _ = skill_resolver.resolve_skill_mounts(
@@ -80,10 +81,20 @@ def test_ulw_cheat_skill_resolution_and_no_false_ultrawork(tmp_path: Path, monke
         )
         assert mounted is not None
         assert "ulw-cheat" in mounted
-        assert "SubagentModelTierGuard" in mounted
+        assert "이상적 상태" in mounted
 
-    kws = prompt_router.extract_active_keywords("show me ulw-cheat prompt recipes", cwd=str(tmp_path))
-    assert "ULW" not in kws and "ULTRAWORK" not in kws
-    routed = prompt_router.route_prompt("/ulw-cheat", "conv-cheat", cwd=str(tmp_path))
-    assert routed is not None and "ulw-cheat" in routed
-    assert "Create durable Goal" not in routed and "ultrawork" not in routed.lower()
+    orig_prompt = (skills_dir / "ulw-cheat" / "references" / "original-prompt.md").read_text(encoding="utf-8")
+    plan_tpl = (skills_dir / "ulw-cheat" / "references" / "plan-and-evidence.md").read_text(encoding="utf-8")
+    assert "결정을 위한 정보를 ulw explore 로 모두 수집하라" in orig_prompt
+    assert "이상적 상태와 gap" in plan_tpl
+
+    for phrase in ("ulw-cheat으로 진행해", "마법프롬트로 진행해"):
+        kws = prompt_router.extract_active_keywords(phrase, cwd=str(tmp_path))
+        assert "ULW" not in kws and "ULTRAWORK" not in kws
+        routed = prompt_router.route_prompt(phrase, "conv-cheat", cwd=str(tmp_path))
+        assert routed is not None and "ulw-cheat/SKILL.md" in routed
+        assert "Create durable Goal" not in routed and "ultrawork" not in routed.lower()
+
+    routed_slash = prompt_router.route_prompt("/ulw-cheat", "conv-cheat", cwd=str(tmp_path))
+    assert routed_slash is not None and "ulw-cheat" in routed_slash
+    assert "Create durable Goal" not in routed_slash and "ultrawork" not in routed_slash.lower()
