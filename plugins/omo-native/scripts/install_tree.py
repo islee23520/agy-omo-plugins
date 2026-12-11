@@ -26,15 +26,22 @@ STALE_SKILL_NAMES: Final[Tuple[str, ...]] = (
 )
 
 STATUSLINE_HELPER_FILES: Final[Tuple[str, ...]] = (
+    "statusline_anim.py",
     "statusline_prefs.py",
+    "statusline_dynamic.py",
     "statusline_quota_cache.py",
     "statusline_quota_probes.py",
     "statusline_other_agents.py",
     "statusline_agents.py",
     "statusline_hc_format.py",
     "statusline_hc_lanes.py",
+    "statusline_graph.py",
     "statusline_omo.py",
+    "statusline_dash.py",
+    "statusline_web_tpl.py",
+    "statusline_web.py",
     "statusline_ctl.py",
+    "title.py",
     "claude_statusline_bridge.py",
 )
 

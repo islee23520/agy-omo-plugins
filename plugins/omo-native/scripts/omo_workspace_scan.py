@@ -230,12 +230,20 @@ def track_workflow_start_from_args(surface_base: str, conv_id: str, args: Dict[s
     """Parse `run_workflow` PreToolUse args and record active workflow phases cleanly."""
     desc, sp = (args.get("Description") or "").strip(), (args.get("ScriptPath") or "").strip()
     src = args.get("Script") or _read_head(sp, 16384)
-    phases = [m.strip()[:28] for m in re.findall(r"""\bphase\(\s*['"]([^'"]+)['"]""", src)]
-    update_workflow_state(surface_base, conv_id, desc or (os.path.basename(sp) if sp else "workflow"), phases=phases, status="running")
+    matches = list(re.finditer(r"""\bphase\(\s*['"]([^'"]+)['"]""", src))
+    phases = [m.group(1).strip()[:28] for m in matches]
+    phase_meta: List[Dict[str, Union[str, List[str]]]] = []
+    for idx, m in enumerate(matches[:6]):
+        seg = src[m.end() : matches[idx + 1].start() if idx + 1 < len(matches) else len(src)]
+        mode = "parallel" if "parallel(" in seg else ("pipeline" if "pipeline(" in seg else "single")
+        roles = [r.strip()[:24] for r in re.findall(r"""\brole\s*=\s*['"]([^'"]+)['"]""", seg)[:4] if r.strip()]
+        phase_meta.append({"name": m.group(1).strip()[:28], "mode": mode, "roles": roles})
+    update_workflow_state(surface_base, conv_id, desc or (os.path.basename(sp) if sp else "workflow"), phases=phases, status="running", phase_meta=phase_meta)
 
 
 def update_workflow_state(
-    surface_base: str, conv_id: str, name: str, phases: Optional[List[str]] = None, status: str = "running"
+    surface_base: str, conv_id: str, name: str, phases: Optional[List[str]] = None, status: str = "running",
+    phase_meta: Optional[List[Dict[str, Union[str, List[str]]]]] = None,
 ) -> None:
     """Record or clear an active native `run_workflow` run in `_active_workflows.json`."""
     if not conv_id:
@@ -244,7 +252,7 @@ def update_workflow_state(
     now = time.time()
     doc = _read_json(path) or {}
     raw_wfs = doc.get("workflows")
-    wfs: Dict[str, Dict[str, Union[str, float, List[str]]]] = (
+    wfs: Dict[str, Dict[str, Union[str, float, List[str], List[Dict[str, Union[str, List[str]]]]]]] = (
         {k: v for k, v in raw_wfs.items() if isinstance(v, dict) and (now - float(v.get("ts") or 0.0)) < 1800}
         if isinstance(raw_wfs, dict)
         else {}
@@ -252,7 +260,7 @@ def update_workflow_state(
     if status in ("completed", "failed", "removed"):
         wfs.pop(conv_id, None)
     else:
-        wfs[conv_id] = {
+        entry: Dict[str, Union[str, float, List[str], List[Dict[str, Union[str, List[str]]]]]] = {
             "conv_id": conv_id,
             "name": (name or "workflow")[:48],
             "phases": [str(p)[:28] for p in (phases or [])[:6]],
@@ -260,6 +268,9 @@ def update_workflow_state(
             "started_at": now,
             "ts": now,
         }
+        if phase_meta:
+            entry["phase_meta"] = phase_meta[:6]
+        wfs[conv_id] = entry
     try:
         os.makedirs(surface_base, mode=0o700, exist_ok=True)
         tmp = f"{path}.{os.getpid()}.tmp"

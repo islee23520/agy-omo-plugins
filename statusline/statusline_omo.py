@@ -12,14 +12,17 @@ import time
 import unicodedata
 from typing import Dict, List, Optional, Tuple, Union
 
+import statusline_anim
+import statusline_dynamic
+import statusline_graph
 import statusline_hc_format
 import statusline_hc_lanes
 import statusline_prefs
 from statusline_prefs import CYAN, DIM, GREEN, MAGENTA, RED, RESET, YELLOW
 
 SPINNERS: Tuple[str, ...] = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
-ADE: Dict[str, str] = {"running": "▶", "pending": "◌", "scheduled": "◔", "blocked": "⊟", "completed": "✓", "failed": "✗", "skipped": "⊘", "cancelled": "⊘", "paused": "⏸"}
-NODE_PRIO: Dict[str, int] = {"running": 0, "pending": 1, "scheduled": 1, "blocked": 1, "paused": 1, "failed": 2, "completed": 3, "skipped": 4, "cancelled": 4}
+ADE: Dict[str, str] = statusline_graph.ADE
+NODE_PRIO: Dict[str, int] = statusline_graph.NODE_PRIO
 CHK_ON_RE, CHK_OFF_RE = re.compile(r"^\s*[-*]\s+\[[xX]\]\s+", re.MULTILINE), re.compile(r"^\s*[-*]\s+\[\s\]\s+", re.MULTILINE)
 JsonMap = Dict[str, Union[None, bool, int, float, str, list, dict]]
 
@@ -172,10 +175,10 @@ def _load_todos(base: str, conv_id: str, roots: List[str]) -> Optional[Tuple[int
     return max(0, tot - inc), max(tot, inc), act
 
 
-def _dag_rows(roots: List[str], now: float, conv_id: str = "", avail: int = 120) -> Tuple[int, bool, bool, List[List[str]]]:
+def _collect_dags(roots: List[str], now: float, conv_id: str) -> Tuple[int, List[statusline_graph.DagTuple]]:
     if not conv_id:
-        return 0, False, False, []
-    dags: List[Tuple[str, str, List[Tuple[str, JsonMap]], int, int, int]] = []
+        return 0, []
+    dags: List[statusline_graph.DagTuple] = []
     empty_cnt = 0
     for r in roots:
         rdir = os.path.join(r, ".omo", "dags", "runs")
@@ -197,35 +200,9 @@ def _dag_rows(roots: List[str], now: float, conv_id: str = "", avail: int = 120)
             run_c = sum(1 for _, v in vals if v.get("status") == "running")
             comp, fail = sum(1 for _, v in vals if v.get("status") == "completed"), sum(1 for _, v in vals if v.get("status") == "failed")
             if comp < len(vals) or fail > 0:
-                dags.append((str(doc.get("name") or doc.get("key") or fn[:-5]), dst, vals, comp, run_c, fail))
-    rows: List[List[str]] = []
-    any_run, any_fail = False, False
-    for name, dst, vals, comp, run_c, fail_c in dags[:2]:
-        any_run, any_fail = any_run or run_c > 0, any_fail or fail_c > 0
-        waves = sorted({int(v["wave"]) for _, v in vals if isinstance(v.get("wave"), int)})
-        w_idx = next((i + 1 for i, w in enumerate(waves) if any(v.get("wave") == w and v.get("status") not in ("completed", "failed", "skipped", "cancelled") for _, v in vals)), len(waves))
-        w_txt = f" wave {w_idx}/{len(waves)}" if waves else ""
-        icon = "·" if dst == "paused" else (ADE["running"] if run_c else (ADE["failed"] if fail_c else ADE["pending"]))
-        st_lbl = f"{DIM}paused{RESET}" if dst == "paused" else (f"{RED}failed{RESET}" if fail_c and not run_c else (f"{YELLOW}running{RESET}" if run_c else f"{CYAN}pending{RESET}"))
-        counts = f"{comp}/{len(vals)} done" + (f", {run_c} running" if run_c else "") + (f", {RED}{fail_c} failed{RESET}" if fail_c else "")
-        h_col = RED if fail_c and not run_c else (YELLOW if run_c else CYAN)
-        rows.append(statusline_hc_format.pack_row_parts(f"{h_col}{icon}{RESET} {_short(name, min(26, max(12, avail - 4)))}", [f"{st_lbl}{w_txt}", counts], avail, cont_indent="  ", sep=" "))
-        for nid, v in sorted(vals, key=lambda kv: (NODE_PRIO.get(str(kv[1].get("status") or "pending"), 1), kv[0]))[:4]:
-            st = str(v.get("status") or "pending")
-            rt, mdl = str(v.get("route") or ""), str(v.get("model") or "")
-            att = f"x{v['attempt']}" if isinstance(v.get("attempt"), int) and v["attempt"] > 1 else ""
-            ts0, ts1 = _iso_ts(v.get("started_at")), _iso_ts(v.get("completed_at"))
-            tail = _fmt_dur((ts1 or now) - ts0, exact=True) if ts0 else ("waiting" if st in ("pending", "scheduled") else st)
-            st_tag = st if (ts0 and st in ("running", "failed")) else ""
-            col = RED if st == "failed" else (GREEN if st == "completed" else (YELLOW if st == "running" else DIM))
-            n_head = f"  {col}{ADE.get(st, '◌')}{RESET} {_short(nid, min(16, max(8, avail - 6)))}"
-            n_parts = [p for p in (_short(rt, 24) if rt else "", _short(mdl, 30) if mdl else "", att, st_tag, tail) if p]
-            rows.append(statusline_hc_format.pack_row_parts(n_head, n_parts, avail, cont_indent="    "))
-        if len(vals) > 4:
-            rows.append([f"  {DIM}+{len(vals) - 4} more{RESET}"])
-    if not rows and empty_cnt > 0:
-        rows.append([f"{CYAN}◌ tracking {empty_cnt} dag {'run' if empty_cnt == 1 else 'runs'}{RESET}"])
-    return len(dags) + empty_cnt, any_run, any_fail, rows
+                dkey = str(doc.get("key") or fn[:-5])
+                dags.append((str(doc.get("name") or dkey), dst, vals, comp, run_c, fail, dkey))
+    return empty_cnt, dags
 
 
 def _fmt_hc_row(ln: JsonMap, spin: str, now: float, avail: int = 120) -> str:
@@ -236,13 +213,17 @@ def _fmt_sub_row(s: JsonMap, spin: str, avail: int = 120) -> str:
     return statusline_hc_format.fmt_sub_row(s, spin, avail)
 
 
-def render_omo_lines(data: JsonMap, width: Union[int, float] = 120, active_kws: Optional[List[str]] = None, show_mem: bool = True) -> List[str]:
+def render_omo_lines(
+    data: JsonMap, width: Union[int, float] = 120, active_kws: Optional[List[str]] = None, show_mem: bool = True,
+    pipeline_style: str = "flow", show_topology: bool = True, anim_style: str = "smooth", smooth_phase: Optional[int] = None,
+) -> List[str]:
     """Render native `omo.dev`-style footer strip and indented workflow/DAG progress tree."""
     now, avail = time.time(), max(24, int(width) - 2)
     base = os.environ.get("OMO_SURFACE_BASE", "").strip() or os.path.join(tempfile.gettempdir(), "omo-native-surface")
     cid, roots = _conv_id(data), _find_roots(data)
     loop, plan, todos = _active_loop(roots, cid), _active_plan(roots, cid, max_len=min(20, max(10, avail // 5))), _load_todos(base, cid, roots)
-    dag_cnt, dag_run, dag_fail, dag_rows = _dag_rows(roots, now, cid, avail)
+    empty_cnt, dags = _collect_dags(roots, now, cid)
+    dag_cnt = len(dags) + empty_cnt
     hdoc, wdoc = _read_json(os.path.join(base, "_hc_lanes.json")), _read_json(os.path.join(base, "_active_workflows.json"))
     term_st, inactive_st = ("done", "completed", "failed", "blocked"), ("done", "completed", "failed", "blocked", "idle")
     hc_file = [v for v in (hdoc.get("lanes") if hdoc and isinstance(hdoc.get("lanes"), dict) else {}).values() if isinstance(v, dict) and bool(cid) and bool(v.get("conv_id")) and _sid_matches(str(v.get("conv_id")), cid) and (now - float(v.get("ts") or 0)) < (120 if str(v.get("status") or "").lower() in term_st else 1800)]
@@ -255,26 +236,32 @@ def render_omo_lines(data: JsonMap, width: Union[int, float] = 120, active_kws: 
     is_armed = bool((_read_json(os.path.join(base, hashlib.sha256(cid.encode("utf-8", errors="replace")).hexdigest()[:24], "ultrawork_armed.json")) or {}).get("armed")) if cid else False
 
     ulw_act = bool(loop) or is_armed or any(k in ("ULW", "ULTRAWORK", "ULW-LOOP") for k in (active_kws or ()))
-    need_spin = any(str(s.get("status") or "").lower() != "paused" for s in subs) or any(str(ln.get("status") or "").lower() not in inactive_st for ln in hc_lanes)
+    any_dag_run = any(d[4] > 0 for d in dags)
+    need_spin = any_dag_run or bool(wfs) or any(str(s.get("status") or "").lower() != "paused" for s in subs) or any(str(ln.get("status") or "").lower() not in inactive_st for ln in hc_lanes)
     spin_i, ulw_i = statusline_hc_format.next_anim_frames(base, cid, now, need_spin=need_spin, need_ulw=ulw_act, spin_mod=len(SPINNERS), ulw_mod=len(statusline_prefs.ULW_FRAMES))
-    spin = SPINNERS[spin_i]
+    phase = smooth_phase if smooth_phase is not None else statusline_anim.next_smooth_phase(base, cid, now, active=(need_spin or ulw_act), anim_style=anim_style)
+    spin = "▶" if anim_style == "off" else SPINNERS[spin_i]
+    focus = statusline_dynamic.load_focus(cid, now)
+    dag_run, dag_fail, dag_rows = statusline_graph.render_dag_rows(dags, empty_cnt, now, spin, phase, avail, style=pipeline_style, focus=focus, anim_style=anim_style)
 
-    chips = statusline_prefs.format_mode_chips(active_kws or [], now, bool(loop), is_armed, dag_cnt > 0, bool(plan), ulw_frame=ulw_i)
+    chips = statusline_prefs.format_mode_chips(active_kws or [], now, bool(loop), is_armed, dag_cnt > 0, bool(plan), ulw_frame=ulw_i, anim_style=anim_style, smooth_phase=phase)
     goal_chip = (f"{CYAN}goal{RESET} {loop[0]} {GREEN}{loop[1]}/{loop[2]}{RESET}" + (f" {YELLOW}stale {loop[4]}{RESET}" if loop[4] > 0 else "")) if loop else None
     dag_chip = f"{RED if dag_fail and not dag_run else (YELLOW if dag_run else CYAN)}{'▶' if dag_run else ('✗' if dag_fail else '◌')} dag {dag_cnt}{RESET}" if dag_cnt else None
     hc_act = sum(1 for ln in hc_lanes if str(ln.get("status") or "").lower() not in inactive_st)
     hc_chip = f"hc {YELLOW}{hc_act}{RESET}" if hc_act > 0 else (f"hc {RED if any(str(ln.get('status') or '').lower() in ('failed', 'blocked') for ln in hc_lanes) else GREEN}{len(hc_lanes)}{RESET}" if hc_lanes else None)
-    chips.extend(v for v in (goal_chip, dag_chip, f"{YELLOW}▶ wf {len(wfs)}{RESET}" if wfs else None, plan, f"todo {CYAN}{todos[0]}/{todos[1]}{RESET}" if todos else None, f"sub {YELLOW}{len(subs)}{RESET}" if subs else None, hc_chip, f"bg {CYAN}{task_n}{RESET}" if task_n > 0 else None, mem) if v)
+    f_lbl = (f"{focus.get('dag')}:{focus.get('node')}" if focus and focus.get("node") else (focus.get("dag") or focus.get("lane") or focus.get("wf") if focus else ""))
+    focus_chip = f"{CYAN}★ {_short(str(f_lbl), 18)}{RESET}" if f_lbl else None
+    chips.extend(v for v in (goal_chip, dag_chip, f"{YELLOW}▶ wf {len(wfs)}{RESET}" if wfs else None, plan, f"todo {CYAN}{todos[0]}/{todos[1]}{RESET}" if todos else None, f"sub {YELLOW}{len(subs)}{RESET}" if subs else None, hc_chip, f"bg {CYAN}{task_n}{RESET}" if task_n > 0 else None, focus_chip, mem) if v)
     if not chips:
         return []
 
     row_groups: List[List[str]] = list(dag_rows)
-    for wf in wfs[:2]:
-        wf_head = f"{YELLOW}{ADE['running']}{RESET} {_short(str(wf.get('name') or 'workflow'), min(24, max(12, avail - 12)))} {YELLOW}running{RESET}"
-        wf_ph = _short(" → ".join(str(p) for p in (wf.get("phases") or [])[:4]), min(36, max(16, avail - 4))) if wf.get("phases") else ""
-        row_groups.append(statusline_hc_format.pack_row_parts(wf_head, [wf_ph, _fmt_dur(now - float(wf.get("started_at") or now), exact=True)], avail, cont_indent="  "))
-    row_groups.extend(statusline_hc_format.fmt_sub_row_lines(s, spin, avail) for s in subs)
-    row_groups.extend(statusline_hc_format.fmt_hc_row_lines(ln, spin, now, avail) for ln in hc_lanes)
+    row_groups.extend(statusline_graph.render_workflow_row(wf, now, spin, phase, avail, style=pipeline_style, anim_style=anim_style) for wf in wfs[:2])
+    if pipeline_style == "graph" and show_topology and (subs or hc_lanes):
+        row_groups.extend(statusline_graph.render_topology_groups(subs, hc_lanes, spin, now, avail, phase=phase, anim_style=anim_style))
+    else:
+        row_groups.extend(statusline_hc_format.fmt_sub_row_lines(s, spin, avail) for s in subs)
+        row_groups.extend(statusline_hc_format.fmt_hc_row_lines(ln, spin, now, avail) for ln in hc_lanes)
     if todos and todos[2]:
         row_groups.append(statusline_hc_format.wrap_text_row(f"{CYAN}▸{RESET} ", todos[2], avail, cont_indent="  ", max_lines=2))
     elif loop and loop[3]:

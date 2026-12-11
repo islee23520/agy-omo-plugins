@@ -17,6 +17,7 @@ if _THIS_DIR not in sys.path:
 
 try:
     import statusline_agents  # noqa: E402
+    import statusline_dynamic  # noqa: E402
     import statusline_omo  # noqa: E402
     import statusline_prefs  # noqa: E402
     import statusline_quota_cache  # noqa: E402
@@ -93,7 +94,8 @@ def _render_ctx_and_tok(cw: BucketMap, width: Number) -> Tuple[str, Optional[str
     if used_pct is not None:
         pct_r = jround(used_pct * 10) / 10
         pct_r_str = str(int(pct_r)) if pct_r == int(pct_r) else str(pct_r)
-        ctx_part = f"{CYAN}Ctx{RESET} {pct_used_color(used_pct)}{pct_r_str}%{RESET}"
+        fbar = (" " + statusline_dynamic.render_fine_bar(used_pct, 6 if width < 100 else 8)) if width >= 72 else ""
+        ctx_part = f"{CYAN}Ctx{RESET} {pct_used_color(used_pct)}{pct_r_str}%{RESET}{fbar}"
         if win > 0:
             used_approx = win * used_pct / 100
             ctx_part += f" {DIM}({fmt_tok(used_approx)}/{fmt_tok(win)}){RESET}"
@@ -242,6 +244,8 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
         cost_part = f"${fmt_usd(total_usd)}" + (f" {DIM}(sub ${fmt_usd(sub_usd)}){RESET}" if (sub_usd is not None and sub_usd > 0) else "")
 
     kws = _load_active_keywords(data, max_items=3)
+    pipeline_style, show_topology = str(prefs.get("pipeline_style") or "flow"), bool(prefs.get("show_topology", True))
+    state_chips, anim_style, smooth_phase = statusline_dynamic.prepare_state_section(data, prefs, statusline_omo.SPINNERS)
 
     qmode, qwin = str(prefs.get("quota_mode") or "bars"), str(prefs.get("quota_window") or "weekly")
     bw_ov = int(prefs.get("bar_width") or 0)
@@ -258,16 +262,20 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
         show_claude=bool(prefs.get("show_claude", True)), show_reset=show_reset, prefs=prefs,
     ) if prefs.get("show_agents", True) else []
 
+    state_sec = [(state_chips, statusline_prefs.DOT_SEP)] if state_chips else []
     if qmode == "detail":
         top_items = [p for p in (ctx_part, tok_part, cost_part) if p is not None]
-        head_lines = statusline_prefs.pack_sections([(top_items, statusline_prefs.PIPE_SEP)], avail) if top_items else []
+        head_lines = statusline_prefs.pack_sections([*state_sec, (top_items, statusline_prefs.PIPE_SEP)], avail) if (state_chips or top_items) else []
         if quota_chips or agent_chips:
             head_lines.extend(statusline_prefs.pack_sections([([f"{CYAN}quota{RESET}"], statusline_prefs.PIPE_SEP), (quota_chips, statusline_prefs.DOT_SEP), (agent_chips, statusline_prefs.DOT_SEP), ([f"{DIM}/sl{RESET}"], statusline_prefs.PIPE_SEP)], avail))
     else:
         meta = [p for p in (ctx_part, tok_part) if p is not None]
-        head_lines = statusline_prefs.pack_sections([(meta, statusline_prefs.PIPE_SEP), (quota_chips, statusline_prefs.DOT_SEP), (agent_chips, statusline_prefs.DOT_SEP), ([cost_part] if cost_part else [], statusline_prefs.PIPE_SEP)], avail)
+        head_lines = statusline_prefs.pack_sections([*state_sec, (meta, statusline_prefs.PIPE_SEP), (quota_chips, statusline_prefs.DOT_SEP), (agent_chips, statusline_prefs.DOT_SEP), ([cost_part] if cost_part else [], statusline_prefs.PIPE_SEP)], avail)
 
-    extra = statusline_omo.render_omo_lines(data, eff_width, active_kws=kws, show_mem=bool(prefs.get("show_mem", True))) if prefs.get("show_omo", True) else []
+    extra = statusline_omo.render_omo_lines(
+        data, eff_width, active_kws=kws, show_mem=bool(prefs.get("show_mem", True)),
+        pipeline_style=pipeline_style, show_topology=show_topology, anim_style=anim_style, smooth_phase=smooth_phase,
+    ) if prefs.get("show_omo", True) else []
     all_lines = [*head_lines, *extra]
     return "\n".join([statusline_prefs.strip_ansi(ln) for ln in all_lines] if statusline_prefs.no_color() else all_lines)
 

@@ -1,6 +1,6 @@
 # agy-omo-plugins
 
-A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi-agent orchestration philosophy natively into **Google Antigravity (`agy`)** — enhancing Antigravity's built-in harness without bypassing or restricting native capabilities, combining `omo-native` (`v2.10.1`), hookless `omo-bundle` (`v1.1.0`), 16 `herdr-core` (`hc`) templates, `~/.omo/agy-omo.jsonc` AGY-native-first model matching, on-demand Codex fast-tier support (`service_tier="fast"`), the `agy-omo` CLI wrapper, and a cross-platform `statusline.py`.
+A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi-agent orchestration philosophy natively into **Google Antigravity (`agy`)** — enhancing Antigravity's built-in harness without bypassing or restricting native capabilities, combining `omo-native` (`v2.11.0`), hookless `omo-bundle` (`v1.1.0`), 16 `herdr-core` (`hc`) templates, `~/.omo/agy-omo.jsonc` AGY-native-first model matching, on-demand Codex fast-tier support (`service_tier="fast"`), the `agy-omo` CLI wrapper, and a cross-platform `statusline.py`.
 
 > **Prerequisite & License Note — Requires Local `omo.dev` (`omo-ai`)**
 > This repository is an **independent companion adapter** distributed under the MIT License and does **not** redistribute proprietary `omo.dev` (`omo-ai`) prompts, skills, or runtime binaries.
@@ -256,7 +256,7 @@ All Python stdio MCP servers enforce UTF-8 stdio (`configure_stdio()` + `-X utf8
 |---|---|
 | `install.sh` / `install.ps1` | macOS/Linux & Windows one-line bootstrap installers |
 | `install.py` | Core installer: syncs `omo-ai`, compiles skills/agents, deploys templates, `statusline.py`, `agy-omo`, and permissions |
-| `plugins/omo-native/` (`v2.10.1`) | 31 pure native `agy` subagents (10 tracked + 21 compiled locally; zero custom `mainAgent`), 34 native skills (incl. `ulw-cheat`), 8 MCP servers, 5 lifecycle hooks (incl. `SubagentModelTierGuard`), `~/.omo/agy-omo.jsonc` AGY-native-first config, native-first keyword/`/<skill>`/slash-command router with `native_substrate.py`, and multi-host `hc` fleet deployer |
+| `plugins/omo-native/` (`v2.11.0`) | 31 pure native `agy` subagents (10 tracked + 21 compiled locally; zero custom `mainAgent`), 34 native skills (incl. `ulw-cheat`), 8 MCP servers, 5 lifecycle hooks (incl. `SubagentModelTierGuard`), `~/.omo/agy-omo.jsonc` AGY-native-first config, native-first keyword/`/<skill>`/slash-command router with `native_substrate.py`, and multi-host `hc` fleet deployer |
 | `plugins/omo-bundle/` (`v1.1.0`) | Hookless (`hooks.json: {}`) container: `browser` + 20 compiled `< 24 KB` OmO skills via `skill_compiler.py`, plus `bsk` (`omowright`), `ast-grep`, and `omo-memory` MCP servers |
 | `templates/herdr-core/` | 16 standardized `hc` interactive templates (`agy*`, `codex-*`, `codex-sol-fast`, `codex-quick-fast`, `claude*`; all Claude templates include `--dangerously-skip-permissions`) |
 | `statusline/statusline.py` | Cross-platform Antigravity CLI status line with 24-bit ANSI rainbow mode highlight (`Python 3.8.2+`, no `jq` required) |

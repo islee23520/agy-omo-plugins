@@ -173,8 +173,8 @@ def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLi
     for fname, blob in sl_extras:
         if blob is not None:
             remote_write(name, f".gemini/antigravity-cli/{fname}", blob)
-            if fname == "claude_statusline_bridge.py":
-                chmod_targets.append('"$HOME/.gemini/antigravity-cli/claude_statusline_bridge.py"')
+            if fname in ("claude_statusline_bridge.py", "title.py"):
+                chmod_targets.append(f'"$HOME/.gemini/antigravity-cli/{fname}"')
     if sl_py_bytes is not None:
         remote_write(name, ".gemini/antigravity-cli/statusline.py", sl_py_bytes)
         chmod_targets.append('"$HOME/.gemini/antigravity-cli/statusline.py"')
