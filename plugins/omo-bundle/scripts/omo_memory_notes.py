@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import time
 
 from omo_memory_git import (
     MAX_READ_BYTES,
@@ -17,7 +18,7 @@ from omo_memory_git import (
     safe_rel_path,
 )
 from omo_memory_mutations import ensure_initialized
-from omo_memory_projection import parse_frontmatter
+from omo_memory_projection import git_show_many, parse_frontmatter
 
 REL_RE = re.compile(r"^\s*RELATIONSHIP:\s*([^:\n]+?)\s*:\s*(.+?)\s*$", re.MULTILINE)
 ID_LINE_RE = re.compile(r"^\s*IDENTITY:\s*(.+?)\s*$", re.MULTILINE)
@@ -56,8 +57,10 @@ def search_notes(identity: dict, query: str, all_agents: bool = False, limit: in
         sha = head_sha(repo)
         if not sha:
             continue
-        for rel in git_files_at_head(repo, sha):
-            raw = git_show(repo, sha, rel)
+        files = git_files_at_head(repo, sha)
+        blobs = git_show_many(repo, sha, files)
+        for rel in files:
+            raw = blobs.get(rel)
             if raw is None:
                 continue
             meta, _ = parse_frontmatter(raw)
@@ -112,7 +115,8 @@ def memory_status(identity: dict, include_log: bool = False) -> dict:  # noqa: D
         dirty = [ln.strip() for ln in st.stdout.decode("utf-8", errors="replace").splitlines() if ln.strip()]
         if sha:
             commits = git_run(repo, ["log", "--oneline", "-n", "10", sha]).stdout.decode("utf-8", errors="replace").splitlines()
-            sys_bytes = sum(len((git_show(repo, sha, rel) or "").encode("utf-8")) for rel in files if rel.startswith("system/"))
+            sys_blobs = git_show_many(repo, sha, [rel for rel in files if rel.startswith("system/")])
+            sys_bytes = sum(len(raw.encode("utf-8")) for raw in sys_blobs.values())
     out = {
         "agent_id": identity["agent_id"], "repo": repo, "initialized": identity["exists"], "head": sha[:8] if sha else None,
         "total_notes": len(files), "system_bytes": sys_bytes, "system_tokens_est": sys_bytes // 4,
@@ -121,3 +125,32 @@ def memory_status(identity: dict, include_log: bool = False) -> dict:  # noqa: D
     if include_log or commits:
         out["recent_commits"] = commits
     return out
+
+
+def atomic_replace(tmp: str, dst: str) -> None:
+    """Replace `dst` with `tmp`, retrying transient Windows `PermissionError` locks."""
+    for attempt in range(5):
+        try:
+            os.replace(tmp, dst)
+            return
+        except OSError as exc:
+            if os.name == "nt" and isinstance(exc, PermissionError) and attempt < 4:
+                time.sleep(0.02 * (attempt + 1))
+                continue
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError as rm_exc:
+                    sys.stderr.write(f"omo-memory temp cleanup warning: {rm_exc}\n")
+            raise
+
+
+def quick_memory_counts(identity: dict, sha: str | None = None) -> tuple[int, int]:  # noqa: DICT_OK
+    """Return `(total_notes, system_tokens_est)` for `identity` without scanning sibling repos."""
+    repo = identity.get("repo")
+    eff_sha = sha or (head_sha(repo) if repo else None)
+    if not eff_sha or not repo:
+        return 0, 0
+    files = git_files_at_head(repo, eff_sha)
+    sys_blobs = git_show_many(repo, eff_sha, [rel for rel in files if rel.startswith("system/")])
+    return len(files), sum(len(raw.encode("utf-8")) for raw in sys_blobs.values()) // 4

@@ -9,12 +9,7 @@ import shutil
 import sys
 import tempfile
 import time
-from typing import Dict, Final, List, Optional, Union
-
-if sys.version_info >= (3, 8):
-    from typing import TypedDict
-else:  # pragma: no cover
-    from typing_extensions import TypedDict
+from typing import Dict, Final, List, Optional, TypedDict, Union
 
 SURFACE_BASE: str = os.path.join(tempfile.gettempdir(), "omo-native-surface")
 TTL_SECONDS: Final[int] = 7 * 86400
@@ -73,17 +68,15 @@ def _prune_old_dirs(base_dir: str) -> int:
     except OSError:
         return 0
     for name in entries:
-        if name.startswith("."):
-            continue
         full = os.path.join(base_dir, name)
-        if not os.path.isdir(full):
+        if name.startswith(".") or not os.path.isdir(full):
             continue
         try:
             if now - os.path.getmtime(full) > TTL_SECONDS:
                 shutil.rmtree(full, ignore_errors=True)
                 removed += 1
         except OSError:
-            removed += 0
+            continue
     return removed
 
 
@@ -98,19 +91,34 @@ def conv_dir(conv_id: str) -> str:
     return root
 
 
+def atomic_replace(tmp: str, dst: str) -> None:
+    """Replace `dst` with `tmp`, retrying transient Windows `PermissionError` locks."""
+    for attempt in range(5):
+        try:
+            os.replace(tmp, dst)
+            return
+        except OSError as exc:
+            if os.name == "nt" and isinstance(exc, PermissionError) and attempt < 4:
+                time.sleep(0.02 * (attempt + 1))
+                continue
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError as rm_exc:
+                    sys.stderr.write(f"warning: cleanup failed for {tmp}: {rm_exc}\n")
+            raise
+
+
 def atomic_write_json(path: str, payload: Union[AdvisoryRecord, ReceiptRecord, Dict[str, JsonScalar]]) -> None:
     """Atomically write JSON with `0o600` permissions via sibling temp file."""
-    parent = os.path.dirname(path)
-    _safe_makedirs(parent)
+    _safe_makedirs(os.path.dirname(path))
     tmp = f"{path}.{os.getpid()}.tmp"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    fd = os.open(tmp, flags, 0o600)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        os.write(fd, data)
+        os.write(fd, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
     finally:
         os.close(fd)
-    os.replace(tmp, path)
+    atomic_replace(tmp, path)
 
 
 def _unique_event_name(tag: str) -> str:
@@ -158,8 +166,6 @@ def drain_advisories(conv_id: str) -> List[str]:
             with open(fpath, "r", encoding="utf-8", errors="replace") as f:
                 data = json.load(f)
             os.unlink(fpath)
-        except FileNotFoundError:
-            continue
         except (OSError, json.JSONDecodeError):
             continue
         text = str(data.get("text") or "").strip() if isinstance(data, dict) else ""
@@ -217,17 +223,14 @@ def mark_read_flag(conv_id: str, abs_path: str) -> str:
         return flag
     tmp = f"{flag}.{os.getpid()}.tmp"
     os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
-    os.replace(tmp, flag)
+    atomic_replace(tmp, flag)
     return flag
 
 
 def read_turn_state(conv_id: str, name: str) -> Optional[Dict[str, JsonScalar]]:
     """Read a small per-conversation state JSON file."""
-    path = os.path.join(conv_dir(conv_id), f"{name}.json")
-    if not os.path.isfile(path):
-        return None
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
+        with open(os.path.join(conv_dir(conv_id), f"{name}.json"), "r", encoding="utf-8", errors="replace") as f:
             loaded = json.load(f)
         return loaded if isinstance(loaded, dict) else None
     except (OSError, json.JSONDecodeError):
@@ -251,14 +254,13 @@ def update_hc_lane_state(
         return
     path, now, term_st = os.path.join(base, "_hc_lanes.json"), time.time(), ("done", "completed", "failed", "blocked")
     lanes: Dict[str, Dict[str, JsonScalar]] = {}
-    if os.path.isfile(path):
-        try:
-            with open(path, "r", encoding="utf-8", errors="replace") as f:
-                loaded = json.load(f)
-            if isinstance(loaded, dict) and isinstance(loaded.get("lanes"), dict):
-                lanes = {k: v for k, v in loaded["lanes"].items() if isinstance(v, dict) and v.get("conv_id") and (now - float(v.get("ts") or 0.0)) < (120 if str(v.get("status") or "").lower() in term_st else 1800)}
-        except (OSError, ValueError):
-            lanes = {}
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            loaded = json.load(f)
+        if isinstance(loaded, dict) and isinstance(loaded.get("lanes"), dict):
+            lanes = {k: v for k, v in loaded["lanes"].items() if isinstance(v, dict) and v.get("conv_id") and (now - float(v.get("ts") or 0.0)) < (120 if str(v.get("status") or "").lower() in term_st else 1800)}
+    except (OSError, ValueError):
+        lanes = {}
     if status in ("killed", "removed"):
         lanes.pop(lane_id, None)
         lanes.pop(lane_id.split("/")[-1], None)
@@ -278,7 +280,7 @@ def update_hc_lane_state(
         tmp = f"{path}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"lanes": lanes}, f, ensure_ascii=False)
-        os.replace(tmp, path)
+        atomic_replace(tmp, path)
     except OSError as exc:
         sys.stderr.write(f"warning: hc lane state update skipped: {exc}\n")
 

@@ -158,10 +158,10 @@ def write_cache(audit: AuditSummary, latest_version: Optional[str]) -> SyncCache
         "unclassified_extensions": list(audit.get("unclassified_extensions") or []),
         "status": str(audit.get("status") or "ok"),
     }
-    tmp = CACHE_PATH + ".tmp"
+    tmp = f"{CACHE_PATH}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(state, f, indent=2, ensure_ascii=False)
-    os.replace(tmp, CACHE_PATH)
+    hook_state.atomic_replace(tmp, CACHE_PATH)
     return state
 
 

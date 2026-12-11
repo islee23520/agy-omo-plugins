@@ -193,7 +193,7 @@ def _atomic_write_json(path: str, payload: Mapping[str, JsonVal]) -> None:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(dict(payload), f, indent=2, ensure_ascii=False)
             f.write("\n")
-        os.replace(tmp, path)
+        statusline_anim.atomic_replace(tmp, path)
     except OSError as exc:
         if os.path.exists(tmp):
             try:

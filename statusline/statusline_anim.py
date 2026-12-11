@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import time
 from typing import Dict, List, Optional, Tuple, Union
 
 ESC = "\u001b["
@@ -53,6 +54,18 @@ def _lerp_rgb(lo: RGB, hi: RGB, t: float) -> RGB:
     )
 
 
+def atomic_replace(tmp: str, dst: str) -> None:
+    """Replace `dst` with `tmp`, retrying transient Windows `PermissionError` locks."""
+    for attempt in range(5):
+        try:
+            os.replace(tmp, dst)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == 4:
+                raise
+            time.sleep(0.02 * (attempt + 1))
+
+
 def _atomic_write_json(path: str, payload: JsonMap) -> None:
     parent = os.path.dirname(os.path.abspath(path))
     os.makedirs(parent, mode=0o700, exist_ok=True)
@@ -61,7 +74,7 @@ def _atomic_write_json(path: str, payload: JsonMap) -> None:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False)
             f.write("\n")
-        os.replace(tmp, path)
+        atomic_replace(tmp, path)
     except OSError as exc:
         if os.path.exists(tmp):
             try:
