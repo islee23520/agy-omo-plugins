@@ -138,6 +138,29 @@ def test_pinned_categories_and_explicit_overrides_never_rebalance(tmp_path: Path
     assert agent_routing.resolve_route(category="unspecified-high", probe=probe)["harness"] == "claude"
 
 
+def test_astra_categories_stay_pinned_and_quota_balance_false_disables_all_rebalancing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _setup_quotas(tmp_path, monkeypatch, codex_used_7d=75.0, claude_used_7d=10.0)
+    probe = _full_probe()
+
+    # Astra frontier guide categories stay pinned to Codex Astra even when Claude has higher quota
+    for astra_cat in ("ultrabrain", "deep-high", "plan-reviewer", "gate-reviewer", "omo-native-gate-reviewer"):
+        res = agent_routing.resolve_route(category=astra_cat, probe=probe)
+        assert res["harness"] == "codex"
+        assert "astra" in str(res["resolvedModel"]).lower()
+        assert res["quotaRebalanced"] is False
+
+    # Flexible category shifts when quota_balance is enabled (default), then stays pinned when quota_balance=false in omo.jsonc
+    assert agent_routing.resolve_route(category="deep-low", probe=probe)["harness"] == "claude"
+    cfg_file = tmp_path / "no-qbal-omo.jsonc"
+    cfg_file.write_text('{"quota_balance": false}', encoding="utf-8")
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(cfg_file))
+    res_pinned = agent_routing.resolve_route(category="deep-low", probe=probe)
+    assert res_pinned["harness"] == "codex"
+    assert res_pinned["quotaRebalanced"] is False
+
+
 def test_proportional_multi_task_allocation_and_mcp_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     probe = _full_probe()
     _setup_quotas(tmp_path, monkeypatch, codex_used_7d=20.0, claude_used_7d=80.0)

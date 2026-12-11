@@ -55,7 +55,7 @@ def test_agy_omo_conditional_orchestrator_default(monkeypatch: pytest.MonkeyPatc
     agy_omo.cmd_start(["--agent", "explore", "-p", "hi"], no_update_check=True)
     agy_omo.cmd_start(["plugin", "list"], no_update_check=True)
 
-    assert "--agent" not in captured[0] and "gemini-pro-orchestrator-neon" in captured[0]
+    assert "--agent" not in captured[0] and "gemini-pro-orchestrator" in captured[0]
     assert captured[1].count("explore") == 1 and "omo" not in captured[1]
     assert "--model" not in captured[2] and "--agent" not in captured[2]
 

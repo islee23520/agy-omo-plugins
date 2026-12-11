@@ -46,7 +46,7 @@ def test_default_agy_omo_jsonc_uses_live_agy_catalog_and_tiers(tmp_path: Path, m
     assert warn is None
     assert agy_omo_config.get_routing_strategy() == "hc-cross-harness"
     assert "model_concurrency" not in (cfg.get("task") or {})  # type: ignore[operator]
-    assert agy_omo_config.get_orchestrator_model() == "gemini-pro-orchestrator-neon"
+    assert agy_omo_config.get_orchestrator_model() == "gemini-pro-orchestrator"
     assert agy_omo_config.get_orchestrator_model("daily-heavy") == "gemini-pro-orchestrator"
 
     for section in ("categories", "agents"):
@@ -100,8 +100,8 @@ def test_agy_native_first_routing_and_cross_harness_override(
         "deep-high": ("gemini-4-carbon-high", "pro", "agy-carbon"),
         "visual-engineering": ("gemini-4-carbon-high", "pro", "agy-carbon"),
         "omo-native-gate-reviewer": ("gemini-4-carbon-high", "pro", "agy-carbon"),
-        "deep-low": ("gemini-4-neon-high", "inherit", "agy-orch"),
-        "explore": ("gemini-4-hydrogen-low", "flash_lite", "agy-orch"),
+        "deep-low": ("gemini-4-neon-xhigh", "inherit", "agy-orch"),
+        "explore": ("gemini-4-hydrogen-high", "flash_lite", "agy-orch"),
     }
     for cat, (exp_model, exp_tier, exp_tmpl) in expected_primary.items():
         route = agent_routing.resolve_route(category=cat, probe=probe)

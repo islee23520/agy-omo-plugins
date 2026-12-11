@@ -1,5 +1,5 @@
 ---
 name: agy
-description: Interactive Antigravity CLI (agy) session on Orchestrator (Neon) with full permissions (--dangerously-skip-permissions)
-command: agy --dangerously-skip-permissions --model gemini-pro-orchestrator-neon
+description: Interactive Antigravity CLI (agy) session on Orchestrator (Carbon) with full permissions (--dangerously-skip-permissions)
+command: agy --dangerously-skip-permissions --model gemini-pro-orchestrator
 ---

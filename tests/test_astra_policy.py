@@ -174,6 +174,19 @@ def test_omo_jsonc_open_mode_follows_guide_with_concurrency_only(
     assert "astra" in str(forced["resolvedModel"])
     assert forced["astraBlockedReason"] is None
 
+    # google/gemini-4-argon in omo.jsonc maps to live agy peak model gemini-4-carbon-high
+    argon_cfg = tmp_path / "argon-omo.jsonc"
+    argon_cfg.write_text(
+        json.dumps({"categories": {"visual-engineering": {"models": [{"model": "google/gemini-4-argon", "reasoning": "low"}]}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(argon_cfg))
+    r_vis = agent_routing.resolve_route(category="visual-engineering", probe=probe)
+    assert r_vis["harness"] == "agy"
+    assert r_vis["resolvedModel"] == "gemini-4-carbon-high"
+    assert r_vis["recommendedTemplate"] == "agy-carbon"
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(cfg_file))
+
 
 def test_set_astra_off_and_open_roundtrip_preserves_comments_and_blocks_all_astra(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

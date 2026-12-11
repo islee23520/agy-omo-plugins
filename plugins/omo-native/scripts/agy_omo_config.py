@@ -101,7 +101,7 @@ def ensure_default_agy_omo_config(path: Optional[str] = None, force: bool = Fals
 def get_orchestrator_model(profile: Optional[str] = None, path: Optional[str] = None, cwd: Optional[str] = None) -> Optional[str]:
     """Return primary `agy` orchestrator model ID for `profile` (or configured `model_profile`)."""
     cfg, _ = load_agy_omo_config(path, cwd=cwd)
-    prof_name = (profile or str(cfg.get("model_profile") or "daily-normal")).strip()
+    prof_name = (profile or str(cfg.get("model_profile") or "daily-heavy")).strip()
     profs = cfg.get("model_profiles")
     if isinstance(profs, dict):
         entries = omo_config.extract_entry_models(profs.get(prof_name))
@@ -207,9 +207,9 @@ def format_agy_model_policy_block(cwd: Optional[str] = None, path: Optional[str]
     if not cfg:
         return ""
     strat = get_routing_strategy(path, cwd=cwd) or "hc-cross-harness"
-    orch = get_orchestrator_model(path=path, cwd=cwd) or "gemini-pro-orchestrator-neon"
+    orch = get_orchestrator_model(path=path, cwd=cwd) or "gemini-pro-orchestrator"
     lines = [
-        f"\n[omo-native agy-model-policy] `{target}` strategy={strat}, profile={cfg.get('model_profile') or 'daily-normal'} (orchestrator=`{orch}`).",
+        f"\n[omo-native agy-model-policy] `{target}` strategy={strat}, profile={cfg.get('model_profile') or 'daily-heavy'} (orchestrator=`{orch}`).",
         "- Original Model Matching Guide (`hc-cross-harness`): `architect`/`plan-consultant`/`artistry` -> `claude` Fable (`claude-architect`/`claude-fable`), `ultrabrain`/`deep-high`/`plan-reviewer`/`gate-reviewer` -> `codex` Astra, `visual-engineering`/`writing`/`multimodal-looker` -> native `agy` Gemini 4, with unrestricted concurrency.",
         "- Switchable anytime via `agy-omo config agy strategy agy-native-first|hc-cross-harness` (`agy-native-first` routes `agy` subagents first on `claude-opus-5-5-high` / `gemini-4-carbon-high`).",
     ]

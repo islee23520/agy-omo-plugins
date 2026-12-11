@@ -11,6 +11,9 @@ import time
 import uuid
 from typing import Dict, Final, List, Optional, Set, Tuple
 
+import agent_cache
+import hc_fleet_transport
+
 STALE_AGENT_FILES: Final[Tuple[str, ...]] = ("omo-orchestrator.md", "omo.md")
 
 STALE_SKILL_NAMES: Final[Tuple[str, ...]] = (
@@ -189,6 +192,22 @@ def copy_plugin_tree(src_dir: str, dst_dir: str, is_win: bool = False, pname: st
                 shutil.copy2(src_file, dst_file)
     if pname:
         prune_orphans(src_dir, dst_dir, pname)
+
+
+def copy_hc_templates(src_dir: str, dst_dir: str) -> List[str]:
+    """Copy `herdr-core` templates to `dst_dir`, adapting Codex slugs to local cached models."""
+    os.makedirs(dst_dir, exist_ok=True)
+    cached = set(agent_cache.load_codex_cached_models())
+    copied: List[str] = []
+    for fn in sorted(os.listdir(src_dir)):
+        if not fn.endswith(".md"):
+            continue
+        with open(os.path.join(src_dir, fn), "rb") as f:
+            rendered = hc_fleet_transport.render_template_for_host(fn, f.read(), cached)
+        with open(os.path.join(dst_dir, fn), "wb") as f:
+            f.write(rendered)
+        copied.append(fn)
+    return copied
 
 
 def run_auto_fleet_deploy(

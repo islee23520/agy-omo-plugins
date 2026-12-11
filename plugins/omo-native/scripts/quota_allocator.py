@@ -179,7 +179,8 @@ def maybe_rebalance_route(
     is_usable_fn: Callable[[str, Dict[str, object]], bool], find_bin_fn: Callable[[str], Optional[str]],  # noqa: OBJECT_OK
 ) -> Optional[Tuple[str, Optional[str], Optional[str], Optional[str], str, str]]:
     """Shift a flexible Codex/Claude route to whichever harness has more generous remaining quota."""
-    if not is_quota_balance_enabled() or norm_category in AGY_GUIDE_FIRST_CATEGORIES or norm_category in CLAUDE_GUIDE_FIRST_CATEGORIES:
+    pinned = AGY_GUIDE_FIRST_CATEGORIES | CLAUDE_GUIDE_FIRST_CATEGORIES | mp.DEFAULT_ASTRA_TARGETS
+    if not is_quota_balance_enabled() or (norm_category or "").strip().lower() in pinned:
         return None
     if primary_h not in ("codex", "claude") or alt_h not in ("codex", "claude") or primary_h == alt_h or not is_usable_fn(alt_h, probe):
         return None
@@ -227,7 +228,8 @@ def allocate_tasks(count: int, role: str = "implementer", category: Optional[str
     c_p, l_p = pr.get("codex"), pr.get("claude")
     c_ok = isinstance(c_p, dict) and bool(c_p.get("usable")) and bool(find_binary("codex"))
     l_ok = isinstance(l_p, dict) and bool(l_p.get("usable")) and bool(find_binary("claude"))
-    if norm_cat in AGY_GUIDE_FIRST_CATEGORIES or norm_cat in CLAUDE_GUIDE_FIRST_CATEGORIES or not is_quota_balance_enabled() or not (c_ok and l_ok) or not (isinstance(c_d, dict) and isinstance(l_d, dict)):
+    pinned = AGY_GUIDE_FIRST_CATEGORIES | CLAUDE_GUIDE_FIRST_CATEGORIES | mp.DEFAULT_ASTRA_TARGETS
+    if (norm_cat or "").strip().lower() in pinned or not is_quota_balance_enabled() or not (c_ok and l_ok) or not (isinstance(c_d, dict) and isinstance(l_d, dict)):
         import agent_routing  # noqa: PLC0415
 
         r = agent_routing.resolve_route(category=norm_cat, role=eff_role, fallback="cross", probe=cast(Dict[str, agent_routing.ProbeEntry], pr))
