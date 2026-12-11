@@ -63,7 +63,7 @@ def _atomic_json(path: str, payload: Dict[str, JsonVal]) -> None:
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2, ensure_ascii=False)
         f.write("\n")
-    os.replace(tmp, path)
+    core.atomic_replace(tmp, path)
 
 
 def _usage_paths(identity: IdentityMap) -> Tuple[str, str, str]:
@@ -240,13 +240,15 @@ def collect_recalled_memories(identity: IdentityMap, session_id: str, prompt_tex
     sha = core.head_sha(repo)
     if len(chosen) < max_items and sha and prompt_text.strip() and not re.match(r"^\s*/[A-Za-z0-9_:-]+\s*$", prompt_text):
         terms, ko = _extract_terms(prompt_text), bool(HANGUL_RE.search(prompt_text))
+        cand_rels = [
+            rel for rel in (core._git_files_at_head(repo, sha) if terms else [])
+            if not rel.startswith("system/") and rel not in surfaced and rel not in chosen_paths
+            and not (rel == "skills/memory-discipline/SKILL.md" and "memory-discipline" not in prompt_text.lower() and "memfs" not in prompt_text.lower())
+        ]
+        blobs = core._git_show_many(repo, sha, cand_rels) if cand_rels else {}
         ranked: List[Tuple[int, str, str]] = []
-        for rel in (core._git_files_at_head(repo, sha) if terms else []):
-            if rel.startswith("system/") or rel in surfaced or rel in chosen_paths:
-                continue
-            if rel == "skills/memory-discipline/SKILL.md" and "memory-discipline" not in prompt_text.lower() and "memfs" not in prompt_text.lower():
-                continue
-            raw = core._git_show(repo, sha, rel)
+        for rel in cand_rels:
+            raw = blobs.get(rel)
             if not raw:
                 continue
             meta, body = core.parse_frontmatter(raw)

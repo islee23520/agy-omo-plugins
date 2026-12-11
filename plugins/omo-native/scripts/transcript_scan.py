@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Callable, Dict, Final, List, Optional, Tuple, Union
+from typing import Callable, Dict, Final, Iterator, List, Optional, Tuple, Union
 
 COMPACT_TAIL_BYTES: Final[int] = 65536
 STEP_INSPECT_TAIL_BYTES: Final[int] = 524288
@@ -110,8 +110,7 @@ def detect_compaction(transcript_path: str, state: Dict[str, StateVal]) -> bool:
     return False
 
 
-def _iter_rev_dicts(raw_lines: List[bytes]) -> List[Dict[str, object]]:  # noqa: OBJECT_OK
-    out: List[Dict[str, object]] = []  # noqa: OBJECT_OK
+def _iter_rev_dicts(raw_lines: List[bytes]) -> Iterator[Dict[str, object]]:  # noqa: OBJECT_OK
     for raw_bytes in reversed(raw_lines):
         s = raw_bytes.strip()
         if not s.startswith(b"{"):
@@ -121,8 +120,7 @@ def _iter_rev_dicts(raw_lines: List[bytes]) -> List[Dict[str, object]]:  # noqa:
         except json.JSONDecodeError:
             continue
         if isinstance(obj, dict):
-            out.append(obj)
-    return out
+            yield obj
 
 
 def _stream_filtered_lines(path: str, needles: Tuple[bytes, ...]) -> List[bytes]:

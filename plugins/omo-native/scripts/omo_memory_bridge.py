@@ -93,8 +93,15 @@ def project_memfs(cwd: str, state: dict, compacted: bool) -> Optional[str]:
 
 def track_memfs_file_read(cwd: str, file_path: str) -> None:
     """Record direct `read_file` access to committed `$MEMORY_DIR` files into usage ledgers."""
+    if not file_path:
+        return
+    mem_root = os.environ.get("OMO_MEMORY_HOME", "").strip() or os.path.join(HOME, ".omo", "memory")
+    root_norm = os.path.normcase(os.path.realpath(mem_root))
+    file_norm = os.path.normcase(os.path.realpath(file_path))
+    if not file_norm.startswith(root_norm + os.sep):
+        return
     libs = _load_mem_libs()
-    if libs is None or not file_path:
+    if libs is None:
         return
     mem_core, mem_recall = libs
     try:
@@ -175,8 +182,12 @@ def collect_memory_turn_signals(cwd: str, conv_id: str, prompt_text: str, state:
         if dcfg.get("enabled", True) is not False and not state.get("dreamAdvised"):
             ledgers = mem_recall.load_runtime_ledgers(identity)
             if _dream_overdue(ledgers.get("dream_state") or {}, float(dcfg.get("min_hours_between") or 24)):
-                st = mem_core.memory_status(identity, include_log=False)
-                if int(st.get("total_notes") or 0) >= 8 or int(st.get("system_tokens_est") or 0) >= 4000:
+                if hasattr(mem_core, "quick_memory_counts"):
+                    total_notes, sys_tok = mem_core.quick_memory_counts(identity, sha or None)
+                else:
+                    st = mem_core.memory_status(identity, include_log=False)
+                    total_notes, sys_tok = int(st.get("total_notes") or 0), int(st.get("system_tokens_est") or 0)
+                if total_notes >= 8 or sys_tok >= 4000:
                     state["dreamAdvised"] = True
                     out.append("[omo-native memory-lifecycle] Dream consolidation overdue: run `omo_memory_prepare_run(persona='dream')` -> `invoke_subagent(TypeName='dream')` to consolidate & audit memfs.")
         return out

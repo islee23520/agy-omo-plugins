@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+import time
 from typing import Dict, Final, List, Optional, Tuple, Union
 
 HOME: Final[str] = os.path.expanduser("~")
@@ -93,7 +94,22 @@ def save_state(path: str, data: Dict[str, StateValue]) -> None:
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
-    os.replace(tmp, path)
+    try:
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if not IS_WIN or attempt == 4:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
+    except OSError:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError as rm_exc:
+                sys.stderr.write(f"omo-bundle cleanup warning: {rm_exc}\n")
+        raise
 
 
 def check_comments(files: List[str]) -> Optional[str]:

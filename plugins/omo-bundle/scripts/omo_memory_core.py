@@ -40,8 +40,10 @@ from omo_memory_mutations import (  # noqa: E402, F401
 from omo_memory_notes import (  # noqa: E402, F401
     ID_LINE_RE,
     REL_RE,
+    atomic_replace,
     memory_status,
     people_info,
+    quick_memory_counts,
     read_note,
     search_notes,
 )
@@ -54,6 +56,7 @@ from omo_memory_projection import (  # noqa: E402, F401
     PERSONA_SEED,
     REMINDER_TEXT,
     SELF_AWARE_SEED,
+    git_show_many as _git_show_many,
     is_expired as _is_expired,
     parse_frontmatter,
     render_projection,

@@ -10,6 +10,7 @@ from omo_memory_git import (
     DEFAULT_MAX_EXT_BYTES,
     DEFAULT_MAX_SYSTEM_BYTES,
     git_files_at_head,
+    git_run,
     git_show,
     head_sha,
 )
@@ -199,15 +200,39 @@ def _nested_system_xml(blocks: list, max_bytes: int) -> str:
     return joined
 
 
+def git_show_many(repo: str, sha: str, rels: list) -> dict:  # noqa: DICT_OK
+    """Read multiple blobs at `sha` in a single `git cat-file --batch` invocation."""
+    if not sha or not rels:
+        return {}
+    r = git_run(repo, ["cat-file", "--batch"], input_text="\n".join(f"{sha}:{p}" for p in rels) + "\n")
+    if r.returncode != 0:
+        return {p: raw for p in rels for raw in (git_show(repo, sha, p),) if raw is not None}
+    out, raw, pos, idx, n = {}, r.stdout, 0, 0, len(r.stdout)
+    while pos < n and idx < len(rels):
+        nl = raw.find(b"\n", pos)
+        if nl < 0:
+            break
+        hdr, pos, rel = raw[pos:nl].decode("utf-8", errors="replace"), nl + 1, rels[idx]
+        idx += 1
+        parts = hdr.rsplit(" ", 2)
+        if len(parts) == 3 and parts[2].isdigit():
+            sz = int(parts[2])
+            if parts[1] == "blob":
+                out[rel] = raw[pos : pos + sz].decode("utf-8", errors="replace")
+            pos += sz + (1 if raw[pos + sz : pos + sz + 1] == b"\n" else (2 if raw[pos + sz : pos + sz + 2] == b"\r\n" else 0))
+    return out
+
+
 def render_projection(identity: dict, max_system_bytes: int = DEFAULT_MAX_SYSTEM_BYTES, max_ext_bytes: int = DEFAULT_MAX_EXT_BYTES) -> str | None:  # noqa: DICT_OK
     repo = identity["repo"]
     sha = head_sha(repo)
     paths = git_files_at_head(repo, sha) if sha else []
     if not sha or not paths:
         return None
+    blobs = git_show_many(repo, sha, paths)
     persona, identity_card, agreements, system_blocks, ext_entries = None, None, None, [], []
     for rel in paths:
-        raw = git_show(repo, sha, rel)
+        raw = blobs.get(rel)
         if raw is None:
             continue
         meta, body = parse_frontmatter(raw)

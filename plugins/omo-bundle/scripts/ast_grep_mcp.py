@@ -224,6 +224,7 @@ def main():
         extra_dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"])
     path_parts = [d for d in extra_dirs if os.path.isdir(d)] + [os.environ.get("PATH", "")]
     env = dict(os.environ, PATH=os.pathsep.join(p for p in path_parts if p))
+    env.setdefault("OMO_AST_GREP_IDLE_TIMEOUT_MS", "0")
     sys.exit(_run_proxy([runtime, cli, "mcp"], env))
 
 

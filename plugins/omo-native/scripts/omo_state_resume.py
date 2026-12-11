@@ -54,7 +54,7 @@ def save_hook_state(path: str, data: JsonDict) -> None:
         os.write(fd, payload)
     finally:
         os.close(fd)
-    os.replace(tmp, path)
+    hook_state.atomic_replace(tmp, path)
 
 
 def compute_bundle_digest(plugin_root: str) -> str:

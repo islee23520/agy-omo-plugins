@@ -42,6 +42,7 @@ EXTENSION_CLASSIFICATION: Final[Dict[str, CatalogEntry]] = {
     "omo-session-history.js": _e("native_direct", "omo-native_sessions MCP + native conversations API", "Multi-harness transcript reader complementing agy conversations"),
     "memory-run-supervisor.mjs": _e("native_direct", "dream / reflection / facts / kibitzer agents", "Background memory-lane supervision"),
     "gateway-store-worker.mjs": _e("native_direct", "agy native model & MCP configuration", "Local gateway store worker"),
+    "omo-claude-code.js": _e("native_direct", "official claude CLI + claude-worker / claude-architect / claude-reviewer", "OmO Claude Code binary acquirer; replaced by host-installed official claude CLI"),
     "dream-persona.md": _e("native_direct", "agents/dream.md", "Compiled directly to native agy subagent"),
     "reflection-persona.md": _e("native_direct", "agents/reflection.md", "Compiled directly to native agy subagent"),
     "facts-persona.md": _e("native_direct", "agents/facts.md", "Compiled directly to native agy subagent"),
