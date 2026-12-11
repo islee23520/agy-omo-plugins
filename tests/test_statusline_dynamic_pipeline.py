@@ -258,3 +258,79 @@ def test_dashboard_and_live_web_studio_end_to_end(tmp_path: Path, monkeypatch: p
     assert out["focus"]["node"] == "step2"
     assert "step1" not in json.loads(Path(dc.path).read_text(encoding="utf-8"))["nodes"]
     srv_thread.join(timeout=4.0)
+
+
+def test_real_git_branch_instant_sl_pre_invoke_and_bg_studio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for mod_nm in ("hook_pre_invoke", "hook_state", "hot_reload_lanes", "sl_instant"):
+        mod = sys.modules.get(mod_nm)
+        if mod is not None and not str(getattr(mod, "__file__", "")).startswith(str(SCRIPTS_DIR)):
+            sys.modules.pop(mod_nm, None)
+    import hook_pre_invoke  # noqa: PLC0415
+    import hook_state  # noqa: PLC0415
+    import hot_reload_lanes  # noqa: PLC0415
+
+    surf, prefs_p, _ = _init_env(tmp_path, monkeypatch, no_color="1")
+    monkeypatch.setattr(hook_state, "SURFACE_BASE", str(surf))
+    monkeypatch.setenv("OMO_STATUSLINE_STUDIO_STATE_PATH", str(tmp_path / "studio.json"))
+
+    # 1. Real git branch resolution from `.git/HEAD` & linked worktree `gitdir:`
+    repo = tmp_path / "repo-git"
+    (repo / ".git" / "refs" / "heads").mkdir(parents=True)
+    (repo / ".git" / "HEAD").write_text("ref: refs/heads/feat/real-branch\n", encoding="utf-8")
+    out_br = statusline.render({"terminal_width": 120, "cwd": str(repo), "vcs": {"type": "git", "dirty": True}})
+    assert "⎇ feat/real-branch*" in out_br and "⎇ git" not in out_br
+
+    wt = tmp_path / "wt-git"
+    wt.mkdir()
+    wt_gitdir = repo / ".git" / "worktrees" / "wt-git"
+    wt_gitdir.mkdir(parents=True)
+    (wt_gitdir / "HEAD").write_text("ref: refs/heads/wt-branch\n", encoding="utf-8")
+    (wt / ".git").write_text(f"gitdir: {wt_gitdir}\n", encoding="utf-8")
+    out_wt = statusline.render({"terminal_width": 120, "cwd": str(wt), "vcs": {"type": "git"}})
+    assert "⎇ wt-branch" in out_wt
+
+    # 2. Zero-latency PreInvocation `/sl`, `/omo-native:sl`, `/pipeline` execution + interactive panel
+    cid = "conv-inst"
+    dc = dag_store.DagCache("inst-dag", cwd=str(repo), name="inst-dag", conv_id=cid)
+    dc.declare_nodes([{"id": "n1", "route": "explore"}, {"id": "n2", "route": "deep-low", "deps": ["n1"]}])
+    dc.mark_running("n1")
+
+    def _run_pre(prompt: str, idx: int) -> str:
+        res = hook_pre_invoke.process_pre_invoke({
+            "conversationId": cid, "cwd": str(repo), "workspacePaths": [str(repo)],
+            "lastUserInput": prompt, "invocationNum": 0, "initialNumSteps": idx,
+        })
+        steps = res.get("injectSteps") or []
+        return str((steps[0].get("systemMessage") or {}).get("systemMessage") or "") if steps else ""
+
+    assert "instant-applied" in _run_pre("/sl graph", 1)
+    assert json.loads(prefs_p.read_text(encoding="utf-8"))["pipeline_style"] == "graph"
+    assert "instant-applied" in _run_pre("/omo-native:sl anim minimal", 2)
+    assert json.loads(prefs_p.read_text(encoding="utf-8"))["anim_style"] == "minimal"
+    assert "instant-applied" in _run_pre("/pipeline compact", 3)
+    assert json.loads(prefs_p.read_text(encoding="utf-8"))["pipeline_style"] == "compact"
+    assert "instant-applied" in _run_pre("/sl focus inst-dag:n2", 4)
+    assert statusline_dynamic.load_focus(cid)["node"] == "n2"
+    assert "instant-applied" in _run_pre("/sl focus clear", 5)
+    assert statusline_dynamic.load_focus(cid) is None
+
+    panel = _run_pre("/omo-native:sl", 6)
+    assert "[omo-native /sl interactive-panel]" in panel
+    assert "inst-dag:n1" in panel and "ask_question" in panel
+
+    # 3. Background live studio daemon lifecycle (spawn -> reuse -> stop)
+    st1 = statusline_web.start_live_bg(port=0, cwd=str(repo), open_browser=False)
+    try:
+        assert st1["running"] is True and st1["reused"] is False and str(st1["url"]).startswith("http://127.0.0.1:")
+        st2 = statusline_web.start_live_bg(port=0, cwd=str(repo), open_browser=False)
+        assert st2["running"] is True and st2["reused"] is True and st2["pid"] == st1["pid"]
+    finally:
+        stopped = statusline_web.stop_live_bg()
+        assert stopped["running"] is False
+        assert statusline_web.studio_status()["running"] is False
+
+    # 4. Hot-reload message version matches plugin.json
+    ver = json.loads((REPO_ROOT / "plugins" / "omo-native" / "plugin.json").read_text(encoding="utf-8"))["version"]
+    assert f"v{ver}" in hot_reload_lanes.DEFAULT_MESSAGE

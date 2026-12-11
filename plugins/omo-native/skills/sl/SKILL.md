@@ -3,7 +3,8 @@ name: sl
 description: "Configure the live Antigravity statusline quota bar layout, providers, window, width, and fleet sync."
 ---
 
-# `/sl` — Statusline, Pipeline Graph & Studio Configurator
+# `/sl` — Instant In-AGY Statusline, Pipeline Graph & Studio Configurator
 
-1. If the user passed arguments (e.g. `mode bars`, `window weekly`, `pipeline graph`, `anim smooth`, `focus <dag:node|clear>`, `dash`, `web --live --open`, `title on`, `toggle state`, `refresh`, `sync --fleet`), run `agy-omo statusline <args>` via `run_command`.
-2. If no arguments were given, call `ask_question` to let the user pick a layout/pipeline/animation/window/provider toggle, HTML studio launch, or fleet sync action, then apply it via `agy-omo statusline ...` and report the updated state.
+1. **Instant Execution (`[omo-native /sl instant-applied]`)**: Arguments like `/sl graph`, `/sl anim smooth`, `/sl focus <dag:node|clear>`, `/sl web`, `/sl title on`, or `/sl retry <dag:node>` are already applied directly by `PreInvocation` before your turn. Confirm the applied change in 1 concise line without running extra shell commands.
+2. **Fallback CLI Execution**: If `PreInvocation` did not pre-apply arguments (e.g. non-slash invocation with explicit args), run `agy-omo statusline <args>` via `run_command` (use `web --bg --open` for non-blocking studio).
+3. **Interactive Panel (`[omo-native /sl interactive-panel]` or no arguments)**: Call `ask_question` with live session options (including active DAG nodes / `hc` lanes if present), then apply the user's choice via `agy-omo statusline ...` and report the updated state.

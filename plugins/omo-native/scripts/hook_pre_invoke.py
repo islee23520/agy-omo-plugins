@@ -29,6 +29,7 @@ import omo_memory_bridge as mem_bridge  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
 import prompt_router  # noqa: E402
 import skill_resolver  # noqa: E402
+import sl_instant  # noqa: E402
 import todo_resume  # noqa: E402
 import transcript_scan  # noqa: E402
 from harness_probe import find_binary  # noqa: E402
@@ -57,32 +58,17 @@ def _read_json(path: str) -> Dict[str, RawVal]:
 
 
 def _bundle_inventory() -> Tuple[str, List[str], List[str], List[str]]:
-    plugin = _read_json(os.path.join(PLUGIN_ROOT, "plugin.json"))
-    mcp = _read_json(os.path.join(PLUGIN_ROOT, "mcp_config.json"))
-    skills_dir = os.path.join(PLUGIN_ROOT, "skills")
-    skills = sorted(
-        d
-        for d in (os.listdir(skills_dir) if os.path.isdir(skills_dir) else [])
-        if os.path.isfile(os.path.join(skills_dir, d, "SKILL.md"))
-    )
-    agents_dir = os.path.join(PLUGIN_ROOT, "agents")
-    agents = sorted(
-        os.path.splitext(f)[0]
-        for f in (os.listdir(agents_dir) if os.path.isdir(agents_dir) else [])
-        if f.endswith(".md")
-    )
+    plugin, mcp = _read_json(os.path.join(PLUGIN_ROOT, "plugin.json")), _read_json(os.path.join(PLUGIN_ROOT, "mcp_config.json"))
+    sdir, adir = os.path.join(PLUGIN_ROOT, "skills"), os.path.join(PLUGIN_ROOT, "agents")
+    skills = sorted(d for d in (os.listdir(sdir) if os.path.isdir(sdir) else []) if os.path.isfile(os.path.join(sdir, d, "SKILL.md")))
+    agents = sorted(os.path.splitext(f)[0] for f in (os.listdir(adir) if os.path.isdir(adir) else []) if f.endswith(".md"))
     servers = mcp.get("mcpServers")
-    mcps = sorted(servers.keys()) if isinstance(servers, dict) else []
-    return str(plugin.get("version") or "unknown"), skills, agents, mcps
+    return str(plugin.get("version") or "unknown"), skills, agents, (sorted(servers.keys()) if isinstance(servers, dict) else [])
 
 
 def _reload_mode(arg_text: Optional[str]) -> str:
     arg = (arg_text or "").strip().lower()
-    if "fleet" in arg:
-        return "fleet"
-    if "lane" in arg or "all" in arg:
-        return "lanes"
-    return "default"
+    return "fleet" if "fleet" in arg else ("lanes" if ("lane" in arg or "all" in arg) else "default")
 
 
 def _handle_reload(
@@ -233,20 +219,24 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
             if adv_msg:
                 messages.append(adv_msg)
         if not omo_config.is_hook_disabled("skill-router", cwd=mem_cwd):
-            routed = prompt_router.route_prompt(last_input, conv_id, cwd=mem_cwd)
-            if routed:
-                messages.append(routed)
-            kw_banner = prompt_router.sync_active_keywords(conv_id, mem_cwd, last_input, roots)
-            if kw_banner:
-                messages.append(kw_banner)
-            prev_mounted = state.get("mountedSkills")
-            mounted_map = dict(prev_mounted) if isinstance(prev_mounted, dict) else {}
-            mount_msg, updated_mounted = skill_resolver.resolve_skill_mounts(
-                skill_resolver.MountRequest(last_input, roots, mounted_map, compacted)
-            )
-            state["mountedSkills"] = updated_mounted
-            if mount_msg:
-                messages.append(mount_msg)
+            sl_msg = sl_instant.maybe_handle_sl_command(last_input, conv_id, mem_cwd, roots)
+            if sl_msg:
+                messages.append(sl_msg)
+            else:
+                routed = prompt_router.route_prompt(last_input, conv_id, cwd=mem_cwd)
+                if routed:
+                    messages.append(routed)
+                kw_banner = prompt_router.sync_active_keywords(conv_id, mem_cwd, last_input, roots)
+                if kw_banner:
+                    messages.append(kw_banner)
+                prev_mounted = state.get("mountedSkills")
+                mounted_map = dict(prev_mounted) if isinstance(prev_mounted, dict) else {}
+                mount_msg, updated_mounted = skill_resolver.resolve_skill_mounts(
+                    skill_resolver.MountRequest(last_input, roots, mounted_map, compacted)
+                )
+                state["mountedSkills"] = updated_mounted
+                if mount_msg:
+                    messages.append(mount_msg)
     elif not is_new_turn:
         gate_flags = claim_receipt.render_gate_reviewer_flags(conv_id, consume=True)
         if gate_flags:

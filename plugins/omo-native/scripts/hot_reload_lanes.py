@@ -14,9 +14,19 @@ if sys.version_info >= (3, 8):
 else:  # pragma: no cover
     from typing_extensions import TypedDict
 
+def _plugin_version() -> str:
+    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugin.json")
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            ver = json.load(f).get("version")
+        return ver.strip() if isinstance(ver, str) and ver.strip() else "2.12.0"
+    except (OSError, ValueError, TypeError):
+        return "2.12.0"
+
+
 DEFAULT_MESSAGE: Final[str] = (
-    "[omo-native hot-reload] `omo-native` v2.5.0 was updated at ~/.gemini/config/plugins/omo-native "
-    "(default `omo` orchestrator, 31 subagents incl. multimodal-looker, 15 skills, omo.jsonc Astra policy & guide-first routing, "
+    f"[omo-native hot-reload] `omo-native` v{_plugin_version()} was updated at ~/.gemini/config/plugins/omo-native "
+    "(native `agy` harness + 31 subagents, 34 skills, smooth statusline/pipeline graphs, instant `/sl`, omo.jsonc Astra policy & guide-first routing, "
     "surface guards, claim-receipt Stop gate, init-deep-advisor, /skill mount, and OmO slash-command routing). "
     "Keep your current task uninterrupted — on your next turn, read ~/.gemini/config/plugins/omo-native/rules/AGENTS.md "
     "(or run `/reload` anytime; run `/mcp` only if you need new MCP tools immediately without restarting)."

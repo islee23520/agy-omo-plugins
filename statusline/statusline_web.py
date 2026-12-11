@@ -7,16 +7,22 @@ import json
 import os
 from pathlib import Path
 import secrets
+import signal
+import subprocess
 import sys
 import time
 from typing import Callable, Dict, Optional, Tuple, Union
 import webbrowser
 
-import statusline_dash
-import statusline_dynamic
-import statusline_prefs
-import statusline_quota_probes as qp
-import statusline_web_tpl
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import statusline_dash  # noqa: E402
+import statusline_dynamic  # noqa: E402
+import statusline_prefs  # noqa: E402
+import statusline_quota_probes as qp  # noqa: E402
+import statusline_web_tpl  # noqa: E402
 
 JsonMap = Dict[str, Union[None, bool, int, float, str, list, dict]]
 
@@ -25,6 +31,98 @@ def _clean_state(state: JsonMap) -> JsonMap:
     out = dict(state)
     out["preview"] = statusline_prefs.strip_ansi(str(state.get("preview") or ""))
     return out
+
+
+def studio_state_path() -> str:
+    """Return path to `statusline-studio.json` tracking background live studio daemon."""
+    ov = os.environ.get("OMO_STATUSLINE_STUDIO_STATE_PATH", "").strip()
+    return ov or os.path.join(os.path.dirname(statusline_prefs.prefs_path()), "cache", "statusline-studio.json")
+
+
+def _rm_quiet(path: str) -> None:
+    try:
+        if os.path.isfile(path):
+            os.remove(path)
+    except OSError:
+        return
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes  # noqa: PLC0415
+        k32, h = ctypes.windll.kernel32, ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
+        if not h:
+            return False
+        code = ctypes.c_ulong(0)
+        ok = k32.GetExitCodeProcess(h, ctypes.byref(code))
+        k32.CloseHandle(h)
+        return bool(ok and code.value == 259)
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def studio_status() -> JsonMap:
+    """Inspect active background live studio daemon status, pruning stale PID files."""
+    sp = studio_state_path()
+    try:
+        doc = json.load(open(sp, "r", encoding="utf-8", errors="ignore")) if os.path.isfile(sp) else None
+    except (OSError, ValueError, TypeError):
+        doc = None
+    pid, url = (doc.get("pid"), doc.get("url")) if isinstance(doc, dict) else (None, None)
+    if isinstance(pid, int) and not isinstance(pid, bool) and isinstance(url, str) and url and _pid_alive(pid):
+        return {"running": True, "pid": pid, "url": url, "cwd": str(doc.get("cwd") or "")}
+    _rm_quiet(sp)
+    return {"running": False}
+
+
+def stop_live_bg() -> JsonMap:
+    """Stop any running background live studio daemon and clear its state file."""
+    st, sp, stopped = studio_status(), studio_state_path(), False
+    if st.get("running") and isinstance(st.get("pid"), int):
+        pid = int(st["pid"])
+        try:
+            if os.name == "nt":
+                import ctypes  # noqa: PLC0415
+                h = ctypes.windll.kernel32.OpenProcess(1, False, pid)
+                if h:
+                    ctypes.windll.kernel32.TerminateProcess(h, 0)
+                    ctypes.windll.kernel32.CloseHandle(h)
+                    stopped = True
+            else:
+                os.kill(pid, signal.SIGTERM)
+                stopped = True
+        except OSError:
+            stopped = False
+    _rm_quiet(sp)
+    return {"running": False, "stopped": stopped}
+
+
+def start_live_bg(port: int = 0, cwd: Optional[str] = None, open_browser: bool = True) -> JsonMap:
+    """Start or reuse a detached background live studio HTTP server on `127.0.0.1`."""
+    cur = studio_status()
+    if cur.get("running"):
+        if open_browser and isinstance(cur.get("url"), str):
+            webbrowser.open(cur["url"])
+        return {**cur, "reused": True}
+    cmd = [sys.executable, "-X", "utf8", "-I", os.path.abspath(__file__), "--serve-bg", "--port", str(int(port)), "--cwd", cwd or os.getcwd()]
+    if open_browser:
+        cmd.append("--open")
+    kw = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)} if os.name == "nt" else {"close_fds": True, "start_new_session": True}
+    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+    deadline = time.monotonic() + 2.5
+    while time.monotonic() < deadline:
+        st = studio_status()
+        if st.get("running"):
+            return {**st, "reused": False}
+        time.sleep(0.05)
+    return {"running": False, "reused": False}
 
 
 def generate_html(out_path: Optional[str] = None, cwd: Optional[str] = None, open_browser: bool = False) -> str:
@@ -57,8 +155,7 @@ def handle_api_action(payload: JsonMap, cwd: Optional[str] = None) -> Tuple[int,
             return 400, {"ok": False, "error": msg}
     elif act == "focus":
         st = statusline_dash.collect_live_state(cwd)
-        cid = str((st.get("payload") or {}).get("conversation_id") or "")
-        statusline_dynamic.save_focus(str(payload.get("target") or ""), cid)
+        statusline_dynamic.save_focus(str(payload.get("target") or ""), str((st.get("payload") or {}).get("conversation_id") or ""))
     elif act == "clear_focus":
         statusline_dynamic.clear_focus()
     elif act == "invalidate_node":
@@ -75,6 +172,7 @@ def handle_api_action(payload: JsonMap, cwd: Optional[str] = None) -> Tuple[int,
 def serve_live(
     port: int = 0, cwd: Optional[str] = None, open_browser: bool = True,
     duration_sec: Optional[float] = None, ready_cb: Optional[Callable[[str, str], None]] = None,
+    write_state: bool = False,
 ) -> int:
     """Run a localhost-only live sync HTTP server (`X-SL-Token`-protected POST mutations)."""
     token = secrets.token_urlsafe(16)
@@ -105,14 +203,12 @@ def serve_live(
             if self.path != "/api/action":
                 self._send(404, b'{"error":"not found"}', "application/json")
                 return
-            hdr_tok = str(self.headers.get("X-SL-Token") or "")
-            if not secrets.compare_digest(hdr_tok, token):
+            if not secrets.compare_digest(str(self.headers.get("X-SL-Token") or ""), token):
                 self._send(403, b'{"error":"forbidden"}', "application/json")
                 return
             try:
                 clen = min(65536, max(0, int(self.headers.get("Content-Length") or "0")))
-                raw = self.rfile.read(clen) if clen > 0 else b"{}"
-                payload = json.loads(raw.decode("utf-8"))
+                payload = json.loads((self.rfile.read(clen) if clen > 0 else b"{}").decode("utf-8"))
             except (ValueError, TypeError):
                 self._send(400, b'{"error":"invalid json"}', "application/json")
                 return
@@ -125,8 +221,12 @@ def serve_live(
     srv = ThreadingHTTPServer(("127.0.0.1", int(port)), StudioHandler)
     srv.timeout = 0.25
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
-    sys.stdout.write(f"[agy-omo statusline] live studio listening at {url} (Ctrl+C to stop)\n")
-    sys.stdout.flush()
+    sp = studio_state_path() if write_state else ""
+    if sp:
+        statusline_prefs._atomic_write_json(sp, {"pid": os.getpid(), "url": url, "cwd": cwd or os.getcwd(), "ts": time.time()})
+    else:
+        sys.stdout.write(f"[agy-omo statusline] live studio listening at {url} (Ctrl+C to stop)\n")
+        sys.stdout.flush()
     if ready_cb is not None:
         ready_cb(url, token)
     if open_browser:
@@ -139,4 +239,42 @@ def serve_live(
         return 0
     finally:
         srv.server_close()
+        if sp and os.path.isfile(sp):
+            try:
+                if json.load(open(sp, "r", encoding="utf-8")).get("pid") == os.getpid():
+                    os.remove(sp)
+            except (OSError, ValueError, TypeError) as exc:
+                sys.stderr.write(f"studio cleanup note: {exc}\n")
     return 0
+
+
+def run_web_cli(args: list) -> int:
+    """Handle `agy-omo sl web ...` CLI invocation cleanly."""
+    if "stop" in args:
+        st = stop_live_bg()
+        sys.stdout.write(f"[agy-omo statusline] studio stopped={st.get('stopped')}\n")
+        return 0
+    if "status" in args:
+        st = studio_status()
+        sys.stdout.write(f"[agy-omo statusline] studio running={st.get('running')} url={st.get('url', '-')}\n")
+        return 0
+    live, bg, do_open = "--live" in args, "--bg" in args, "--open" in args
+    port = int(args[args.index("--port") + 1]) if ("--port" in args and args.index("--port") + 1 < len(args)) else 0
+    out_p = args[args.index("--out") + 1] if ("--out" in args and args.index("--out") + 1 < len(args)) else None
+    if bg:
+        st = start_live_bg(port=port, open_browser=do_open)
+        sys.stdout.write(f"[agy-omo statusline] studio bg running={st.get('running')} url={st.get('url', '-')}\n")
+        return 0 if st.get("running") else 1
+    if live:
+        return serve_live(port=port, open_browser=do_open)
+    dest = generate_html(out_path=out_p, open_browser=do_open)
+    sys.stdout.write(f"[agy-omo statusline] generated studio HTML: {dest}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    argv = sys.argv[1:]
+    if "--serve-bg" in argv:
+        p = int(argv[argv.index("--port") + 1]) if ("--port" in argv and argv.index("--port") + 1 < len(argv)) else 0
+        c = argv[argv.index("--cwd") + 1] if ("--cwd" in argv and argv.index("--cwd") + 1 < len(argv)) else None
+        sys.exit(serve_live(port=p, cwd=c, open_browser=("--open" in argv), write_state=True))
