@@ -83,14 +83,28 @@ def test_ulw_cheat_skill_resolution_and_no_false_ultrawork(tmp_path: Path, monke
         assert "ulw-cheat" in mounted
         assert "이상적 상태" in mounted
 
-    orig_prompt = (skills_dir / "ulw-cheat" / "references" / "original-prompt.md").read_text(encoding="utf-8")
-    plan_tpl = (skills_dir / "ulw-cheat" / "references" / "plan-and-evidence.md").read_text(encoding="utf-8")
+    refs_dir = skills_dir / "ulw-cheat" / "references"
+    expected_refs = (
+        "core-philosophy.md",
+        "reference-ingestion.md",
+        "execution-and-parallelism.md",
+        "qa-and-pr-evidence.md",
+        "ui-hig-visual-qa.md",
+        "plan-and-evidence.md",
+        "original-prompt.md",
+    )
     skill_md = (skills_dir / "ulw-cheat" / "SKILL.md").read_text(encoding="utf-8")
+    for fname in expected_refs:
+        assert (refs_dir / fname).is_file(), f"Missing ulw-cheat reference: {fname}"
+        assert fname in skill_md, f"SKILL.md must route to reference module: {fname}"
+
+    orig_prompt = (refs_dir / "original-prompt.md").read_text(encoding="utf-8")
+    plan_tpl = (refs_dir / "plan-and-evidence.md").read_text(encoding="utf-8")
     assert "제품을 사용하는 사용자를 상상하라" in orig_prompt
     assert "결정을 위한 정보를 ulw explore 로 모두 수집하라" in orig_prompt
     assert "https://developer.apple.com/design/human-interface-guidelines" in orig_prompt
     assert "이상적 상태와 gap" in plan_tpl
-    assert "## 6. UI/UX · HIG · Visual QA 모드" in skill_md
+    assert "검증 장치(H-*)" in plan_tpl
 
     for phrase in ("ulw-cheat으로 진행해", "마법프롬트로 진행해"):
         kws = prompt_router.extract_active_keywords(phrase, cwd=str(tmp_path))
