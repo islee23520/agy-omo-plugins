@@ -192,7 +192,7 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="Check omo.dev (omo-ai) prerequisite without modifying files.")
     parser.add_argument("--install-omo", action="store_true", help="Install/upgrade global omo-ai via bun if missing.")
     parser.add_argument("--upgrade-omo", action="store_true", help="Run omo_sync.py --upgrade instead of --sync.")
-    parser.add_argument("--with-hc-templates", action="store_true", help="Install 14 herdr-core (hc) agent templates (auto-enabled when hc is installed).")
+    parser.add_argument("--with-hc-templates", action="store_true", help="Install 16 herdr-core (hc) agent templates (auto-enabled when hc is installed).")
     parser.add_argument("--no-hc-templates", action="store_true", help="Skip installing herdr-core (hc) agent templates.")
     parser.add_argument("--with-statusline", action="store_true", help="Install cross-platform statusline.py and configure settings.json.")
     parser.add_argument("--install-cli", action="store_true", help="Install `agy-omo` launcher into ~/.local/bin/.")

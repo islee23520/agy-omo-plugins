@@ -161,6 +161,14 @@ def is_tier_guard_enabled(path: Optional[str] = None, cwd: Optional[str] = None)
     return True
 
 
+def get_codex_service_tier(path: Optional[str] = None, cwd: Optional[str] = None) -> Optional[str]:
+    """Return configured `cross_harness.codex_service_tier` (`default|fast|priority|flex`)."""
+    cfg, _ = load_agy_omo_config(path, cwd=cwd)
+    ch = cfg.get("cross_harness")
+    raw = str(ch.get("codex_service_tier") or "").strip().lower() if isinstance(ch, dict) else ""
+    return raw if raw in ("default", "fast", "priority", "flex") else None
+
+
 def get_native_agy_route(
     target: Optional[str], fallback_tier: Optional[str], fallback_model: Optional[str],
     path: Optional[str] = None, cwd: Optional[str] = None,

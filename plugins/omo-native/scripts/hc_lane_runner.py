@@ -18,6 +18,7 @@ import hook_state
 AGY_ORCH_TMPLS: Final[frozenset[str]] = frozenset({"agy", "agy-orch", "agy-carbon", "agy-neon", "agy-lane"})
 MODEL_FLAG_RE: Final[re.Pattern[str]] = re.compile(r"(?:^|\s)(?:-m|--model)\s+([^\s\"']+|\"[^\"]+\"|'[^']+')")
 EFFORT_RE: Final[re.Pattern[str]] = re.compile(r"(?:model_reasoning_effort\s*=\s*[\"']?([a-z0-9_-]+)[\"']?|--effort\s+([a-z0-9_-]+))")
+SERVICE_TIER_RE: Final[re.Pattern[str]] = re.compile(r"service_tier\s*=\s*[\"']?([a-z0-9_-]+)[\"']?")
 
 
 class HcLaneError(Exception):
@@ -31,27 +32,25 @@ class HcTemplateInfo(TypedDict, total=False):
     harness: str
     model: str
     effort: str
+    serviceTier: str
     readOnly: bool
 
 
-def _extract_model_effort(cmd_text: str) -> Tuple[str, str]:
-    m_mod = MODEL_FLAG_RE.search(cmd_text)
-    m_eff = EFFORT_RE.search(cmd_text)
-    return (m_mod.group(1).strip("\"'") if m_mod else ""), ((m_eff.group(1) or m_eff.group(2) or "").strip() if m_eff else "")
-
-
-def _parse_template_command(cmd_text: str) -> Tuple[str, str, str, bool]:
+def _parse_template_command(cmd_text: str) -> Tuple[str, str, str, str, bool]:
     low = cmd_text.lower()
     head = os.path.basename(low.strip().split()[0]) if low.strip() else ""
     harness = next((h for h in ("codex", "claude", "agy") if h in head or re.search(rf"\b{h}\b", low)), "")
     read_only = any(flag in low for flag in ("--sandbox read-only", "--permission-mode plan", "--mode plan"))
-    model, effort = _extract_model_effort(cmd_text)
-    return harness, model, effort, read_only
+    m_mod, m_eff, m_tier = MODEL_FLAG_RE.search(cmd_text), EFFORT_RE.search(cmd_text), SERVICE_TIER_RE.search(cmd_text)
+    model = m_mod.group(1).strip("\"'") if m_mod else ""
+    effort = (m_eff.group(1) or m_eff.group(2) or "").strip() if m_eff else ""
+    tier = (m_tier.group(1).strip("\"'").lower() if m_tier else "")
+    return harness, model, effort, tier, read_only
 
 
 def _enrich_template(name: str, desc: str, cmd: str) -> HcTemplateInfo:
-    harness, model, effort, read_only = _parse_template_command(cmd)
-    return {"name": name, "description": desc, "command": cmd, "harness": harness, "model": model, "effort": effort, "readOnly": read_only}
+    harness, model, effort, tier, read_only = _parse_template_command(cmd)
+    return {"name": name, "description": desc, "command": cmd, "harness": harness, "model": model, "effort": effort, "serviceTier": tier, "readOnly": read_only}
 
 
 def _templates_dir() -> str:
@@ -102,7 +101,7 @@ def hc_templates_catalog(hc_bin: Optional[str] = None) -> List[HcTemplateInfo]:
     return out
 
 
-def build_interactive_argv(selected: str, model: Optional[str], effort: Optional[str], read_only: bool, unsafe: bool) -> List[str]:
+def build_interactive_argv(selected: str, model: Optional[str], effort: Optional[str], read_only: bool, unsafe: bool, service_tier: Optional[str] = None) -> List[str]:
     """Build interactive (non-print-mode) argv for Codex or Claude Code inside `hc`."""
     if selected == "codex":
         perm = ["--sandbox", "read-only"] if read_only else (
@@ -113,6 +112,8 @@ def build_interactive_argv(selected: str, model: Optional[str], effort: Optional
             args.extend(["-m", model])
         if effort:
             args.extend(["-c", f'model_reasoning_effort="{effort}"'])
+        if service_tier:
+            args.extend(["-c", f'service_tier="{service_tier}"'])
         return args
     if selected == "claude":
         args = ["claude", "--dangerously-skip-permissions"]
@@ -200,27 +201,22 @@ def _hc_read_screen(hc_bin: str, address: str, lines: int = 200) -> str:
     return ""
 
 
-def _pick_template(catalog: List[HcTemplateInfo], selected: str, read_only: bool, rec_tmpl: Optional[str], model: Optional[str], effort: Optional[str], machine: Optional[str], has_explicit: bool) -> Optional[str]:
+def _pick_template(catalog: List[HcTemplateInfo], selected: str, read_only: bool, rec_tmpl: Optional[str], model: Optional[str], effort: Optional[str], machine: Optional[str], has_explicit: bool, service_tier: Optional[str] = None) -> Optional[str]:
+    want_fast = (service_tier or "").strip().lower() in ("fast", "priority")
+    eff_rec = f"{rec_tmpl}-fast" if (want_fast and rec_tmpl in ("codex-sol", "codex-quick")) else rec_tmpl
     if machine and machine != "local":
-        return rec_tmpl if (rec_tmpl and rec_tmpl not in AGY_ORCH_TMPLS) else None
-    matches = [t for t in catalog if t.get("harness") == selected and bool(t.get("readOnly")) == bool(read_only)]
+        return None if (service_tier and service_tier not in ("default", "fast", "priority")) else (eff_rec if (eff_rec and eff_rec not in AGY_ORCH_TMPLS) else None)
+    if service_tier and not want_fast and service_tier != "default":
+        return None
+    matches = [t for t in catalog if t.get("harness") == selected and bool(t.get("readOnly")) == bool(read_only) and (t.get("serviceTier") in ("fast", "priority")) == want_fast]
     if not matches:
         return None
     if has_explicit:
-        for t in matches:
-            if model and t.get("model") != model:
-                continue
-            if effort and t.get("effort") and t.get("effort") != effort:
-                continue
-            return str(t["name"])
-        return None
-    for t in matches:
-        if rec_tmpl and t.get("name") == rec_tmpl:
-            return str(t["name"])
-    return str(matches[0]["name"])
+        return next((str(t["name"]) for t in matches if (not model or t.get("model") == model) and (not effort or not t.get("effort") or t.get("effort") == effort)), None)
+    return next((str(t["name"]) for t in matches if eff_rec and t.get("name") == eff_rec), str(matches[0]["name"]))
 
 
-def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Optional[str], model: Optional[str], effort: Optional[str], read_only: bool, unsafe: bool, recommended_template: Optional[str], machine: Optional[str] = None, resume_id: Optional[str] = None, timeout_seconds: int = 300, keep_lane: bool = True, explicit_override: bool = False, conv_id: Optional[str] = None, category: Optional[str] = None) -> Dict[str, object]:  # noqa: OBJECT_OK
+def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Optional[str], model: Optional[str], effort: Optional[str], read_only: bool, unsafe: bool, recommended_template: Optional[str], machine: Optional[str] = None, resume_id: Optional[str] = None, timeout_seconds: int = 300, keep_lane: bool = True, explicit_override: bool = False, conv_id: Optional[str] = None, category: Optional[str] = None, service_tier: Optional[str] = None) -> Dict[str, object]:  # noqa: OBJECT_OK
     """Launch or resume a persistent interactive `hc` child lane and return screen output + lane address."""
     t0, target_machine, eff_cat = time.monotonic(), machine if (machine and machine != "local") else None, (category or role or "").strip()
     eff_conv = str(conv_id or os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()
@@ -233,7 +229,7 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
         return {"ok": bool(s_res.get("ok")), "executionMode": "hc-lane", "harness": selected, "role": role, "laneAddress": resume_id, "sessionId": resume_id, "machine": target_machine or "local", "cwd": work_dir, "output": out, "keepLane": keep_lane, "elapsedMs": int((time.monotonic() - t0) * 1000)}
 
     catalog = hc_templates_catalog(hc_bin)
-    chosen_tmpl = _pick_template(catalog, selected, read_only, recommended_template, model, effort, target_machine, explicit_override)
+    chosen_tmpl = _pick_template(catalog, selected, read_only, recommended_template, model, effort, target_machine, explicit_override, service_tier=service_tier)
     lane_name = re.sub(r"[^a-z0-9_-]", "-", f"{selected[:6]}-{role[:5]}-{uuid.uuid4().hex[:6]}".lower())[:32]
     cmd = ["run", "--bg", "--json", "--name", lane_name]
     if work_dir:
@@ -245,7 +241,7 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
     if chosen_tmpl:
         cmd.extend([chosen_tmpl, prompt])
     else:
-        cmd.extend(["--", *build_interactive_argv(selected, model, effort, read_only, unsafe)])
+        cmd.extend(["--", *build_interactive_argv(selected, model, effort, read_only, unsafe, service_tier=service_tier)])
 
     l_rc, l_data, l_raw = _run_hc_json(hc_bin, cmd, timeout=30)
     raw_id = str(l_data.get("address") or l_data.get("id") or lane_name)
@@ -257,8 +253,10 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
     if isinstance(first_msg, dict) and first_msg.get("sent") is False:
         return {"ok": False, "blocked": True, "executionMode": "hc-lane", "harness": selected, "template": chosen_tmpl, "laneAddress": addr, "firstMessage": first_msg, "output": _hc_read_screen(hc_bin, addr, lines=60), "elapsedMs": int((time.monotonic() - t0) * 1000)}
     cat_item = next((t for t in catalog if t.get("name") == chosen_tmpl), {}) if chosen_tmpl else {}
+    eff_tier = service_tier or str(cat_item.get("serviceTier") or "") or None
     dm, de = model or str(cat_item.get("model") or ""), effort or str(cat_item.get("effort") or "")
-    exact_mdl = f"{dm} ({de})" if (dm and de and de.lower() not in dm.lower()) else (dm or chosen_tmpl or selected)
+    tier_tag = f"{de}, {eff_tier}" if (de and eff_tier in ("fast", "priority")) else (de or (eff_tier if eff_tier in ("fast", "priority") else ""))
+    exact_mdl = f"{dm} ({tier_tag})" if (dm and tier_tag and tier_tag.lower() not in dm.lower()) else (dm or chosen_tmpl or selected)
     hook_state.update_hc_lane_state(addr, template=chosen_tmpl or selected, machine=target_machine or "local", status="running", cwd=work_dir or "", conv_id=eff_conv, model=exact_mdl, task=" ".join(str(prompt or "").split())[:56], category=eff_cat)
     if not chosen_tmpl:
         hc_wait(hc_bin, address=addr, timeout_seconds=45)
@@ -280,9 +278,9 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
         hook_state.update_hc_lane_state(addr, status=("done" if ok else "failed"))
     return {
         "ok": ok, "executionMode": "hc-lane", "harness": selected, "role": role, "template": chosen_tmpl,
-        "resolvedModel": model, "resolvedEffort": effort, "laneAddress": addr, "sessionId": addr,
+        "resolvedModel": model, "resolvedEffort": effort, "serviceTier": eff_tier, "laneAddress": addr, "sessionId": addr,
         "machine": target_machine or "local", "cwd": work_dir, "status": status or "unknown",
         "waitReason": wait_reason, "output": screen, "keepLane": keep_lane,
         "cleanupHint": f"hc kill {addr} && hc rm {addr}", "elapsedMs": int((time.monotonic() - t0) * 1000),
-        "rawCommand": None if chosen_tmpl else shlex.join(build_interactive_argv(selected, model, effort, read_only, unsafe)),
+        "rawCommand": None if chosen_tmpl else shlex.join(build_interactive_argv(selected, model, effort, read_only, unsafe, service_tier=service_tier)),
     }

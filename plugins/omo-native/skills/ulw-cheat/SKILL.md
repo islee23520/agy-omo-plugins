@@ -56,6 +56,7 @@ When `ulw` is active, apply all four unconditionally:
 
 **Config & Lane Discipline:**
 - **AGY & OmO Configs**: Inspect/toggle `~/.omo/agy-omo.jsonc` via `agy-omo config agy status|init|strategy agy-native-first|hc-cross-harness` and `~/.omo/omo.jsonc` Astra policy via `agy-omo config astra open|off [--fleet]`.
+- **On-Demand Codex Fast Tier**: Pass `serviceTier="fast"` to `omo-native_agents` `run` (or `hc_launch` `codex-sol-fast` / `codex-quick-fast`) whenever low-latency Codex execution is needed; default stays standard tier.
 - **Frontier Tier Guard (`SubagentModelTierGuard`)**: `invoke_subagent` blocks omitting `Model` (which inherits Hydrogen on execution turns!) or passing `flash`/`flash_lite` on high-intelligence agents (`plan-consultant`, `plan-reviewer`, `architect`, `ultrabrain`, `deep-high`, `artistry`, `unspecified-high`, `visual-engineering`, `omo-native-code-reviewer`, `gate-reviewer`). Always pass `Model="pro"` or use `swarm(model=...)` / `omo-native_agents`.
 - Always launch `hc` interactively (`hc run --bg` via `omo-native_agents`), verify `first_message.sent`, wait with `hc wait --children all` (never `sleep`/poll), and isolate parallel editing lanes in separate `git worktree`s (`workspace="branch"` or `git worktree add`).
 

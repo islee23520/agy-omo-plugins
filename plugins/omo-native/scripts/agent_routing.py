@@ -23,6 +23,7 @@ from agent_routing_data import (  # noqa: F401
     VALID_FALLBACKS,
     VALID_HARNESSES,
     VALID_ROLES,
+    VALID_SERVICE_TIERS,
     RouteTuple,
 )
 from harness_probe import find_binary, probe_harnesses, resolve_codex_model

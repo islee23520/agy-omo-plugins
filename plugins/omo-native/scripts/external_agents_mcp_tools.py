@@ -65,6 +65,7 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
                     "timeoutSeconds": {"type": "integer"},
                     "fallback": {"type": "string", "enum": ["cross", "none", "agy"]},
                     "jsonSchema": {"type": "string"},
+                    "serviceTier": {"type": "string", "enum": ["default", "fast", "priority", "flex"], "description": "Optional Codex service tier (`fast`/`priority` for 1.5x-2x faster Sol/Luna execution on demand)."},
                     "executionMode": {"type": "string", "enum": ["auto", "hc", "direct"]},
                     "keepLane": {"type": "boolean", "description": "Keep launched hc terminal alive for follow-up turns (default true)."},
                 },
@@ -74,7 +75,8 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
         {
             "name": "hc_launch",
             "description": (
-                "Launch a persistent background interactive lane (`hc run --bg`) using an hc worker/reviewer template. "
+                "Launch a persistent background interactive lane (`hc run --bg`) using an hc worker/reviewer template "
+                "(e.g. codex-sol, codex-sol-fast, codex-quick, codex-quick-fast, codex-astra, codex-reviewer, claude-*). "
                 "`agy-orch`/`agy-neon` are blocked unless allowAgyOrchestrator=true with orchestratorReason."
             ),
             "inputSchema": {

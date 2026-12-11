@@ -129,6 +129,7 @@ def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple
             execution_mode=str(args.get("executionMode") or "auto"),
             keep_lane=True if keep is None else bool(keep),
             conv_id=conv_id or None,
+            service_tier=args.get("serviceTier") if isinstance(args.get("serviceTier"), str) else None,
         )
         return not bool(res.get("ok")), res
     if name in ("hc_launch", "hc_wait", "hc_send", "hc_kill", "hc_status"):

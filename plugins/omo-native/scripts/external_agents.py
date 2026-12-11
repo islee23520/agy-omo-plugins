@@ -21,6 +21,7 @@ if SCRIPT_DIR not in sys.path:
 
 import agent_cache  # noqa: E402
 import agent_routing  # noqa: E402
+import agy_omo_config  # noqa: E402
 import full_permissions as fp  # noqa: E402
 import harness_probe  # noqa: E402
 import hc_lane_runner  # noqa: E402
@@ -30,7 +31,7 @@ import omo_model_policy as mp  # noqa: E402
 from agent_cache import parse_codex_jsonl as _parse_codex_jsonl, parse_json_result as _parse_json_result  # noqa: E402
 from agent_routing import (  # noqa: E402
     CATEGORY_ROUTING, READ_ONLY_ROLES, ROLE_DEFAULT_ROUTING, VALID_FALLBACKS, VALID_HARNESSES,
-    VALID_ROLES, _is_claude_unavailable, resolve_agy_claude_model, resolve_route, routing_table,
+    VALID_ROLES, VALID_SERVICE_TIERS, _is_claude_unavailable, resolve_agy_claude_model, resolve_route, routing_table,
 )
 from harness_probe import (  # noqa: E402
     CLAUDE_COOLDOWN_SECONDS, CODEX_TIER_CANDIDATES, HOME, IS_WIN, READINESS_CACHE_PATH, _extended_env,
@@ -76,17 +77,18 @@ def discover(include_remote: bool = False) -> dict[str, object]:  # noqa: OBJECT
     return out
 
 
-def _run_codex(bin_path: str, work_dir: str, prompt: str, read_only: bool, unsafe: bool, model: str | None, effort: str | None, resume_id: str | None, timeout_seconds: int, env: dict[str, str]) -> tuple[int, str | None, str, str]:
+def _run_codex(bin_path: str, work_dir: str, prompt: str, read_only: bool, unsafe: bool, model: str | None, effort: str | None, resume_id: str | None, timeout_seconds: int, env: dict[str, str], service_tier: str | None = None) -> tuple[int, str | None, str, str]:
     last_msg_file: Path | None = None
+    tier_args = ["-c", f'service_tier="{service_tier}"'] if service_tier else []
     try:
         if resume_id:
-            cmd = [bin_path, "exec", "resume", *(["-m", model] if model else []), *(["-c", f'model_reasoning_effort="{effort}"'] if effort else []), "--json", "--skip-git-repo-check", resume_id, "-"]
+            cmd = [bin_path, "exec", "resume", *(["-m", model] if model else []), *(["-c", f'model_reasoning_effort="{effort}"'] if effort else []), *tier_args, "--json", "--skip-git-repo-check", resume_id, "-"]
         else:
             fd, raw_path = tempfile.mkstemp(prefix="omo_codex_msg_", suffix=".txt")
             os.close(fd)
             last_msg_file = Path(raw_path)
             mode_flags = ["--sandbox", "read-only"] if read_only else (["--dangerously-bypass-approvals-and-sandbox"] if unsafe else ["--sandbox", "workspace-write"])
-            cmd = [bin_path, "exec", "--skip-git-repo-check", "--json", "-o", raw_path, "-C", work_dir, *mode_flags, *(["-m", model] if model else []), *(["-c", f'model_reasoning_effort="{effort}"'] if effort else []), "-"]
+            cmd = [bin_path, "exec", "--skip-git-repo-check", "--json", "-o", raw_path, "-C", work_dir, *mode_flags, *(["-m", model] if model else []), *(["-c", f'model_reasoning_effort="{effort}"'] if effort else []), *tier_args, "-"]
         proc = subprocess.run(
             cmd, input=prompt, cwd=work_dir, capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=int(timeout_seconds), env=env,
@@ -99,9 +101,9 @@ def _run_codex(bin_path: str, work_dir: str, prompt: str, read_only: bool, unsaf
             last_msg_file.unlink(missing_ok=True)
 
 
-def _exec_harness(selected: str, bin_path: str, work_dir: str, prompt: str, read_only: bool, unsafe: bool, model: str | None, effort: str | None, resume_id: str | None, timeout_seconds: int, env: dict[str, str], json_schema: str | None = None) -> tuple[int, str | None, str, str]:
+def _exec_harness(selected: str, bin_path: str, work_dir: str, prompt: str, read_only: bool, unsafe: bool, model: str | None, effort: str | None, resume_id: str | None, timeout_seconds: int, env: dict[str, str], json_schema: str | None = None, service_tier: str | None = None) -> tuple[int, str | None, str, str]:
     if selected == "codex":
-        return _run_codex(bin_path, work_dir, prompt, read_only, unsafe, model, effort, resume_id, timeout_seconds, env)
+        return _run_codex(bin_path, work_dir, prompt, read_only, unsafe, model, effort, resume_id, timeout_seconds, env, service_tier=service_tier)
     if selected == "claude":
         mode_flags = ["--permission-mode", "plan", "--tools", "Read,Grep,Glob"] if read_only else (["--dangerously-skip-permissions"] if unsafe else ["--permission-mode", "acceptEdits"])
         cmd = [bin_path, "-p", "--output-format", "json", "--add-dir", work_dir, *mode_flags]
@@ -133,16 +135,11 @@ def _exec_harness(selected: str, bin_path: str, work_dir: str, prompt: str, read
     return proc.returncode, sid, output_text or (proc.stderr or "").strip(), (proc.stderr or "").strip()
 
 
-def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = "", cwd: str | None = None, model: str | None = None, effort: str | None = None, machine: str | None = None, resume_id: str | None = None, timeout_seconds: int = 300, fallback: str = "cross", unsafe: bool = False, category: str | None = None, json_schema: str | None = None, execution_mode: str = "auto", keep_lane: bool = True, conv_id: str | None = None) -> dict[str, object]:  # noqa: OBJECT_OK
+def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = "", cwd: str | None = None, model: str | None = None, effort: str | None = None, machine: str | None = None, resume_id: str | None = None, timeout_seconds: int = 300, fallback: str = "cross", unsafe: bool = False, category: str | None = None, json_schema: str | None = None, execution_mode: str = "auto", keep_lane: bool = True, conv_id: str | None = None, service_tier: str | None = None) -> dict[str, object]:  # noqa: OBJECT_OK
     """Execute a scoped subagent task (via interactive `hc` child lane when `hc` is installed)."""
-    if harness not in VALID_HARNESSES:
-        return {"ok": False, "error": f"Unsupported harness '{harness}'. Choose one of: {sorted(VALID_HARNESSES)}"}
-    if role not in VALID_ROLES:
-        return {"ok": False, "error": f"Unsupported role '{role}'. Choose one of: {sorted(VALID_ROLES)}"}
-    if fallback not in VALID_FALLBACKS:
-        return {"ok": False, "error": f"Unsupported fallback '{fallback}'. Choose one of: {sorted(VALID_FALLBACKS)}"}
-    if execution_mode not in VALID_EXEC_MODES:
-        return {"ok": False, "error": f"Unsupported execution_mode '{execution_mode}'."}
+    norm_tier = (service_tier or "").strip().lower() or None
+    if harness not in VALID_HARNESSES or role not in VALID_ROLES or fallback not in VALID_FALLBACKS or execution_mode not in VALID_EXEC_MODES or (norm_tier and norm_tier not in VALID_SERVICE_TIERS):
+        return {"ok": False, "error": f"Invalid run parameter (harness={harness}, role={role}, fallback={fallback}, execution_mode={execution_mode}, service_tier={norm_tier})."}
     if not str(prompt or "").strip():
         return {"ok": False, "error": "Prompt must be non-empty."}
 
@@ -152,7 +149,7 @@ def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = ""
         return {"ok": False, "error": "execution_mode='hc' requested, but `hc` binary is not installed."}
 
     if machine and machine != "local" and (not use_hc or harness == "agy"):
-        return _run_remote(machine, harness, role, prompt, cwd, model, effort, resume_id, timeout_seconds, fallback, unsafe, category)
+        return _run_remote(machine, harness, role, prompt, cwd, model, effort, resume_id, timeout_seconds, fallback, unsafe, category, service_tier=norm_tier)
 
     work_dir = os.path.abspath(cwd or os.getcwd()) if (not machine or machine == "local" or cwd) else None
     if work_dir and (not machine or machine == "local") and not os.path.isdir(work_dir):
@@ -167,6 +164,9 @@ def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = ""
     eff_role = str(route.get("role") or role)
     eff_model = route["resolvedModel"] if isinstance(route.get("resolvedModel"), str) else model
     eff_effort = route["resolvedEffort"] if isinstance(route.get("resolvedEffort"), str) else effort
+    if norm_tier is None and selected == "codex" and not mp.is_astra_model(eff_model):
+        cfg_tier = agy_omo_config.get_codex_service_tier(cwd=work_dir)
+        norm_tier = cfg_tier if cfg_tier in ("fast", "priority", "flex") else None
     fallback_used, fallback_reason = bool(route.get("fallbackUsed")), route.get("fallbackReason")
     rec_tmpl = route["recommendedTemplate"] if isinstance(route.get("recommendedTemplate"), str) else None
     read_only, env, t0 = eff_role in READ_ONLY_ROLES, _extended_env(), time.monotonic()
@@ -180,7 +180,7 @@ def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = ""
                     return {"ok": False, "blocked": True, "policy": "astra-concurrency-limit", "error": f"Active Astra hc lanes ({active}) reached omo.jsonc limit ({cap})."}
                 selected, eff_model, eff_effort, rec_tmpl = ("claude", "opus", "high", "claude-reviewer" if read_only else "claude-opus") if find_binary("claude") else ("codex", resolve_codex_model("sol"), "high", "codex-sol")
                 fallback_used, fallback_reason = True, f"astra-concurrency-limit ({active}/{cap}) -> {selected}/{eff_model}"
-        lane = hc_lane_runner.hc_run_lane(hc_bin, selected, eff_role, prompt, work_dir, eff_model, eff_effort, read_only, eff_unsafe, rec_tmpl, machine=machine, resume_id=resume_id, timeout_seconds=timeout_seconds, keep_lane=keep_lane, explicit_override=bool(model or effort), conv_id=conv_id, category=category)
+        lane = hc_lane_runner.hc_run_lane(hc_bin, selected, eff_role, prompt, work_dir, eff_model, eff_effort, read_only, eff_unsafe, rec_tmpl, machine=machine, resume_id=resume_id, timeout_seconds=timeout_seconds, keep_lane=keep_lane, explicit_override=bool(model or effort), conv_id=conv_id, category=category, service_tier=norm_tier)
         lane.setdefault("requestedHarness", harness)
         lane.setdefault("category", category)
         lane.setdefault("fallbackUsed", fallback_used)
@@ -196,7 +196,7 @@ def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = ""
         selected, bin_path, eff_model, eff_effort = "agy", agy_bin, agy_model, None
         fallback_used, fallback_reason = True, "claude-hc-lane-unavailable -> agy-claude-quota"
 
-    extra_kw = {"json_schema": json_schema} if json_schema is not None else {}
+    extra_kw = {k: v for k, v in (("json_schema", json_schema), ("service_tier", norm_tier if selected == "codex" else None)) if v is not None}
     try:
         rc, sid, out_txt, err_txt = _exec_harness(selected, bin_path, work_dir or os.getcwd(), prompt, read_only, eff_unsafe, eff_model, eff_effort, resume_id, timeout_seconds, env, **extra_kw)
         if selected == "claude" and rc != 0 and fallback in ("cross", "agy") and _is_claude_unavailable(rc, out_txt, err_txt):
@@ -210,9 +210,10 @@ def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = ""
         return {
             "ok": rc == 0, "executionMode": "direct", "harness": selected, "requestedHarness": harness,
             "fallbackUsed": fallback_used, "fallbackReason": fallback_reason, "category": category, "role": eff_role,
-            "resolvedModel": eff_model, "resolvedEffort": eff_effort, "recommendedTemplate": rec_tmpl, "readOnly": read_only,
-            "machine": "local", "cwd": work_dir, "sessionId": sid, "exitCode": rc, "output": out_txt,
-            "stderr": err_txt[:1000] if rc != 0 else "", "elapsedMs": int((time.monotonic() - t0) * 1000),
+            "resolvedModel": eff_model, "resolvedEffort": eff_effort, "serviceTier": norm_tier if selected == "codex" else None,
+            "recommendedTemplate": rec_tmpl, "readOnly": read_only, "machine": "local", "cwd": work_dir,
+            "sessionId": sid, "exitCode": rc, "output": out_txt, "stderr": err_txt[:1000] if rc != 0 else "",
+            "elapsedMs": int((time.monotonic() - t0) * 1000),
         }
     except subprocess.TimeoutExpired:
         return {"ok": False, "harness": selected, "machine": "local", "error": f"Timed out after {timeout_seconds}s", "elapsedMs": int((time.monotonic() - t0) * 1000)}
@@ -246,6 +247,8 @@ def main() -> int:
     p_run.add_argument("--unsafe", action="store_true")
     p_run.add_argument("--json-schema", default=None)
     p_run.add_argument("--execution-mode", default="auto", choices=sorted(VALID_EXEC_MODES))
+    p_run.add_argument("--service-tier", default=None, choices=sorted(VALID_SERVICE_TIERS))
+    p_run.add_argument("--fast", action="store_true")
     p_run.add_argument("--ephemeral", action="store_true")
 
     args = parser.parse_args()
@@ -263,7 +266,8 @@ def main() -> int:
         return 0 if res.get("ok") else 1
     if args.command == "run":
         prompt_text = sys.stdin.read() if args.prompt_stdin else (args.prompt or "")
-        res = run_agent(harness=args.harness, role=args.role, prompt=prompt_text, cwd=args.cwd, model=args.model, effort=args.effort, machine=args.machine, resume_id=args.resume_id, timeout_seconds=args.timeout, fallback="none" if args.no_fallback else args.fallback, unsafe=args.unsafe, category=args.category, json_schema=args.json_schema, execution_mode=args.execution_mode, keep_lane=not args.ephemeral)
+        tier = args.service_tier or ("fast" if args.fast else None)
+        res = run_agent(harness=args.harness, role=args.role, prompt=prompt_text, cwd=args.cwd, model=args.model, effort=args.effort, machine=args.machine, resume_id=args.resume_id, timeout_seconds=args.timeout, fallback="none" if args.no_fallback else args.fallback, unsafe=args.unsafe, category=args.category, json_schema=args.json_schema, execution_mode=args.execution_mode, keep_lane=not args.ephemeral, service_tier=tier)
         print(json.dumps(res, ensure_ascii=False))
         return 0 if res.get("ok") else 1
     return 1
