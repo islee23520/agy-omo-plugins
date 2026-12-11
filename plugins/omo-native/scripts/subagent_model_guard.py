@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Final, Optional
 
+import agy_omo_config
 from shell_safety import GuardDecision
 from surface_guards import HookToolInput
 
@@ -33,30 +34,35 @@ NON_FLASH_SUBAGENTS: Final[frozenset[str]] = frozenset({
 
 def check_subagent_model_policy(inp: HookToolInput) -> Optional[GuardDecision]:
     """Prevent high-intelligence subagents from silently downgrading to Hydrogen/`inherit`."""
-    if inp.tool_name != "invoke_subagent":
+    if inp.tool_name != "invoke_subagent" or not agy_omo_config.is_tier_guard_enabled(cwd=inp.cwd):
         return None
     sub_type = (inp.args.get("TypeName") or "").strip().lower()
     if not sub_type:
         return None
+    spec = agy_omo_config.get_target_spec(sub_type, cwd=inp.cwd)
+    min_tier = (spec["min_tier"] if (spec and spec["min_tier"]) else (
+        "pro" if sub_type in FRONTIER_PRO_SUBAGENTS else ("inherit" if sub_type in NON_FLASH_SUBAGENTS else None)
+    ))
+    primary_agy = spec["models"][0] if (spec and spec["models"]) else ""
+    cfg_hint = f" (primary agy model in `~/.omo/agy-omo.jsonc`: `{primary_agy}`)" if primary_agy else ""
     model = (inp.args.get("Model") or "").strip().lower()
-    if sub_type in FRONTIER_PRO_SUBAGENTS and model != "pro":
+    if min_tier == "pro" and model != "pro":
         shown = model or "inherit (omitted)"
         return {
             "decision": "deny",
             "reason": (
-                f"SubagentModelTierGuard blocked `{sub_type}` with `Model={shown}`: per the OmO Model Matching Guide, "
-                f"`{sub_type}` requires a high-intelligence frontier model (`Model=\"pro\"`, Carbon frontier), because "
-                "`inherit`/omitted `Model` resolves to Hydrogen (`flash`) during post-plan execution turns. "
-                f"Retry `invoke_subagent(TypeName=\"{sub_type}\", Model=\"pro\", ...)` or delegate via "
-                f"`omo-native_agents` `run(category=\"{sub_type}\")` (Claude Opus / Codex Astra `hc` lane)."
+                f"SubagentModelTierGuard blocked `{sub_type}` with `Model={shown}`: per the OmO Model Matching Guide"
+                f"{cfg_hint}, `{sub_type}` requires `Model=\"pro\"` because `inherit`/omitted `Model` resolves to "
+                f"Hydrogen (`flash`) during post-plan execution turns. Retry `invoke_subagent(TypeName=\"{sub_type}\", "
+                f"Model=\"pro\", ...)` or run via `swarm(model=...)` / `omo-native_agents` `run(category=\"{sub_type}\")`."
             ),
         }
-    if sub_type in NON_FLASH_SUBAGENTS and model in ("flash", "flash_lite"):
+    if min_tier == "inherit" and model in ("flash", "flash_lite"):
         return {
             "decision": "deny",
             "reason": (
-                f"SubagentModelTierGuard blocked `{sub_type}` with `Model=\"{model}\"`: `{sub_type}` requires at least "
-                "balanced Neon (`Model=\"inherit\"` or `Model=\"pro\"`), or `omo-native_agents` "
+                f"SubagentModelTierGuard blocked `{sub_type}` with `Model=\"{model}\"`{cfg_hint}: `{sub_type}` "
+                "requires at least balanced Neon (`Model=\"inherit\"` or `Model=\"pro\"`), or `omo-native_agents` "
                 f"`run(category=\"{sub_type}\")` — never Hydrogen (`flash`/`flash_lite`)."
             ),
         }

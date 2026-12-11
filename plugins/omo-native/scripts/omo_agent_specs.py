@@ -96,13 +96,13 @@ _ROLE_NATIVE_FALLBACK: Final[Dict[str, Tuple[str, str]]] = {
 
 
 def native_agy_route_for(category: Optional[str], role: str = "implementer") -> Tuple[Optional[str], Optional[str]]:
-    """Return `(native_tier, native_model)` for an OmO category or fallback role."""
-    if category:
-        hit = NATIVE_AGY_MODEL_MAP.get(category.strip().lower())
-        if hit:
-            return hit
+    """Return `(native_tier, native_model)` from `agy-omo.jsonc` or static fallback."""
+    import agy_omo_config
+
+    hit = NATIVE_AGY_MODEL_MAP.get(category.strip().lower()) if category else None
     fb = _ROLE_NATIVE_FALLBACK.get(role)
-    return (fb[0], fb[1]) if fb else (None, None)
+    b_tier, b_model = hit if hit else ((fb[0], fb[1]) if fb else (None, None))
+    return agy_omo_config.get_native_agy_route(category, b_tier, b_model)
 
 PERSONA_SPECS: Final[Dict[str, PersonaSpec]] = {
     "dream": PersonaSpec(

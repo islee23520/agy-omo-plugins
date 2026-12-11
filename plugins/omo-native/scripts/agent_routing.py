@@ -10,6 +10,7 @@ if sys.version_info >= (3, 8):
 else:  # pragma: no cover
     from typing_extensions import TypedDict
 
+import agy_omo_config
 import omo_model_policy as mp
 import quota_allocator as qa
 from agent_routing_data import (  # noqa: F401
@@ -100,7 +101,7 @@ def _resolve_requested_pair(
         return "codex", "sol", "medium", "codex-sol", "claude", "sonnet", "medium", "claude-worker"
     if harness == "claude":
         return "claude", "sonnet", "medium", "claude-worker", "codex", "sol", "medium", "codex-sol"
-    return "agy", model, effort, "agy-orch", None, None, None, None
+    return ("agy", model, effort, "agy-orch", f_h, f_m, f_e, f_t) if p_h == "agy" else ("agy", model, effort, "agy-orch", p_h, p_m, p_e, p_t)
 
 
 def _select_fallback(
@@ -147,6 +148,9 @@ def _apply_jsonc_override(
 ) -> Tuple[str, Optional[str], Optional[str], Optional[str], str]:
     if model:
         return harness, model, effort, None, "explicit"
+    agy_hit = agy_omo_config.resolve_agy_first_override(harness, norm_category, eff_role, model, effort)
+    if agy_hit is not None:
+        return agy_hit
     cand = mp.resolve_jsonc_candidate(norm_category, eff_role)
     if harness == "auto" and norm_category in AGY_GUIDE_FIRST_CATEGORIES:
         if cand and cand["harness"] == "agy":
@@ -260,7 +264,7 @@ def resolve_route(
     if selected == "agy" and not fallback_used:
         sel_model = eff_req_model or p_m or nat_model
         sel_effort = eff_req_effort if eff_req_model else None
-        sel_tmpl = "agy-carbon" if (sel_model and "carbon" in sel_model) else "agy-orch"
+        sel_tmpl = "agy-carbon" if ((sel_model and "carbon" in sel_model) or nat_tier == "pro") else "agy-orch"
     elif selected == "codex" and sel_model:
         sel_model = resolve_codex_model(sel_model)
 

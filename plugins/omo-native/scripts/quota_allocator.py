@@ -258,13 +258,17 @@ def allocate_tasks(count: int, role: str = "implementer", category: Optional[str
 
 
 def format_policy_and_quota_block() -> str:
-    """Format `[omo-native model-policy]` plus live Codex/Claude quota-aware hint for SessionStart."""
+    """Format `[omo-native agy-model-policy]` + `[omo-native model-policy]` + quota hint for SessionStart."""
+    import agy_omo_config
+
+    agy_blk = agy_omo_config.format_agy_model_policy_block()
     pol = mp.get_astra_policy()
     allowed_txt = ", ".join(pol["astraAllowedTargets"]) if pol["astraAllowedTargets"] else "NONE (all Astra blocked)"
     q = read_harness_quotas()
     q_line = f"\n- Quota-aware allocation: live {q['summary']} — `omo-native_agents` (`route`/`run`) auto-prefers the harness with more generous remaining quota on flexible tasks (`route(count=N)` splits parallel work proportionally)." if q.get("summary") else ""
     return (
-        f"\n[omo-native model-policy] `~/.omo/omo.jsonc` Astra mode={pol['mode']} "
+        agy_blk
+        + f"\n[omo-native model-policy] `~/.omo/omo.jsonc` Astra mode={pol['mode']} "
         f"(profile={pol['modelProfile'] or 'default'}, max_concurrency={pol['astraMaxConcurrency']}, exclude_models={pol['excludeModels'] or 'none'}).\n"
         "- AGY-first (OmO Guide #1 = Gemini 4 / Multimodal): `visual-engineering` (`pro`/Carbon), `writing` (`flash`/Hydrogen-High), `multimodal-looker` (`flash`/Neon) run directly on native `agy` (`invoke_subagent`).\n"
         "- Claude-first (OmO Guide #1 = Claude Fable/Opus -> fallback `gpt-6.2-astra` / `agy` 3P Claude): `artistry`, `architect`, `plan-consultant` run on `claude` Opus (`max` effort, fallback `gpt-6.2-astra` or `agy` 3P Claude) or `Model=\"pro\"` on native `agy`.\n"

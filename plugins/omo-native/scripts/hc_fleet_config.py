@@ -213,20 +213,30 @@ def _upsert_remote_text(name: str, rel_path: str, block: str, markers: tuple[str
     remote_write(name, rel_path, updated.encode("utf-8"))
 
 
-def sync_omo_jsonc_remote(name: str, local_path: Optional[str] = None) -> bool:
-    """Sync local `~/.omo/omo.jsonc` to remote `name` (backing up prior file if changed)."""
-    src = os.path.expanduser(local_path) if local_path else os.path.join(HOME, ".omo", "omo.jsonc")
+def _sync_omo_file_remote(name: str, filename: str, local_path: Optional[str] = None) -> bool:
+    src = os.path.expanduser(local_path) if local_path else os.path.join(HOME, ".omo", filename)
     if not os.path.isfile(src):
         return False
     with open(src, "rb") as f:
         payload = f.read()
-    prev = remote_read(name, ".omo/omo.jsonc")
+    rel = f".omo/{filename}"
+    prev = remote_read(name, rel)
     if prev == payload:
         return True
     if prev is not None:
-        remote_write(name, ".omo/omo.jsonc.bak-agy-sync", prev)
-    remote_write(name, ".omo/omo.jsonc", payload)
+        remote_write(name, f"{rel}.bak-agy-sync", prev)
+    remote_write(name, rel, payload)
     return True
+
+
+def sync_omo_jsonc_remote(name: str, local_path: Optional[str] = None) -> bool:
+    """Sync local `~/.omo/omo.jsonc` to remote `name` (backing up prior file if changed)."""
+    return _sync_omo_file_remote(name, "omo.jsonc", local_path=local_path)
+
+
+def sync_agy_omo_jsonc_remote(name: str, local_path: Optional[str] = None) -> bool:
+    """Sync local `~/.omo/agy-omo.jsonc` to remote `name` (backing up prior file if changed)."""
+    return _sync_omo_file_remote(name, "agy-omo.jsonc", local_path=local_path)
 
 
 def deploy_full_permissions_env(name: str, os_kind: str) -> None:

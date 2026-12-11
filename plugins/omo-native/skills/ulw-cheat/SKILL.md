@@ -41,22 +41,22 @@ When `ulw` is active, apply all four unconditionally:
 - **LIGHT** (one-spot bugfix, copy/config tweak, control-plane delegation): 1–2 criteria, one real-surface proof, self-review.
 - **HEAVY** (new module/layer, auth/security/RLS, external integration, DB migration, concurrency/cache, cross-domain refactor, or user care signal): 3+ criteria (happy, edge, regression), independent Gate 2 review until `APPROVE`.
 
-## 3. `hc`-First & Model Matching Guide Cheat Sheet
+## 3. `agy-omo.jsonc` (AGY-Native-First) & `hc` Model Matching Cheat Sheet
 
-Keep `agy` (`Orchestrator (Neon)`) strictly as top-level coordinator; delegate worker, research, and Gate 2 review lanes via **interactive `hc` child lanes** (`omo-native_agents` `run`/`hc_launch` — **never** `-p` or `codex exec`).
+`~/.omo/agy-omo.jsonc` (`routing_strategy: "agy-native-first"`) maps OmO's Model Matching Guide directly onto **`agy`'s own available models first**, while keeping interactive `hc` child lanes (`omo-native_agents` `run`/`hc_launch` — **never** `-p` or `codex exec`) ready for explicit `harness="codex"|"claude"`, cross-model independent reviews, or `agy-omo config agy strategy hc-cross-harness`.
 
-| Role / OmO Category | Target Harness / Template | Policy & Tier Guardrail |
-|---|---|---|
-| `visual-engineering`, `writing`, `multimodal-looker`, `image-generator` | Native `agy` `invoke_subagent` (`pro` / `flash`) | **AGY-first**: `visual-engineering` requires `Model="pro"`; `writing`/`multimodal-looker` stay native |
-| `architect`, `plan-consultant`, `artistry` | `claude-architect` / `claude-opus` (`max`) or native `Model="pro"` | **Claude-first (`open` fallback `gpt-6.2-astra`)**: NEVER run on Hydrogen or `inherit` |
-| `ultrabrain`, `deep-high`, `plan-reviewer`, `gate-reviewer` | `codex-astra` / `codex-reviewer` (`xhigh`/`high`) or `Model="pro"` | **Open Model Matching Guide**: no `exclude_models` ban; `task.model_concurrency <= 1` enforced |
-| `unspecified-high`, `omo-native-code-reviewer` | `claude-opus` / `claude-reviewer` or native `Model="pro"` | **Frontier Reasoning**: `SubagentModelTierGuard` blocks Hydrogen/`inherit` downgrade |
-| `deep-low`, `unspecified-low`, `qa-executor`, `dream` | `codex-sol` / `claude-worker` or native `Model="inherit"` | **Balanced Neon**: `SubagentModelTierGuard` blocks `flash`/`flash_lite` |
-| `quick`, `explore`, `librarian`, `facts`, `kibitzer` | `codex-quick` / `claude-quick` or native `flash` / `flash_lite` | Agile discovery & lookup only |
+| Role / OmO Category | Primary `agy` Model (`~/.omo/agy-omo.jsonc`) | `invoke_subagent` Tier & Guardrail | Cross-Harness (`hc`) Alternative |
+|---|---|---|---|
+| `visual-engineering` | `gemini-4-carbon-high` | **`Model="pro"`** (Carbon) | Native `agy` first |
+| `architect`, `plan-consultant`, `artistry` | `claude-opus-5-5-high` | **`Model="pro"`** (`SubagentModelTierGuard` enforces) | `claude-architect` / `claude-opus` (`max`) |
+| `ultrabrain`, `deep-high`, `plan-reviewer`, `gate-reviewer` | `gemini-4-carbon-high` | **`Model="pro"`** (`task.model_concurrency: 1`) | `codex-astra` / `codex-reviewer` (`~/.omo/omo.jsonc`) |
+| `unspecified-high`, `omo-native-code-reviewer` | `claude-opus-5-5-medium` | **`Model="pro"`** (`SubagentModelTierGuard` enforces) | `claude-opus` / `claude-reviewer` |
+| `deep-low`, `unspecified-low`, `qa-executor`, `dream` | `gemini-4-neon-high` / `medium` | **`Model="inherit"`** (`flash`/`flash_lite` blocked) | `codex-sol` / `claude-worker` |
+| `writing`, `multimodal-looker`, `quick`, `explore`, `librarian` | `gemini-4-hydrogen-high`/`medium`/`low` (`neon-medium` for multimodal) | **`flash` / `flash_lite`** | `codex-quick` / `claude-quick` |
 
-**Model & `hc` Lane Discipline:**
-- **Frontier Tier Guard (`SubagentModelTierGuard`)**: `invoke_subagent` blocks omitting `Model` (which inherits Hydrogen on execution turns!) or passing `flash`/`flash_lite` on high-intelligence agents (`plan-consultant`, `plan-reviewer`, `architect`, `ultrabrain`, `deep-high`, `artistry`, `unspecified-high`, `visual-engineering`, `omo-native-code-reviewer`, `gate-reviewer`). Always pass `Model="pro"` or use `omo-native_agents` (`Claude Opus` / `Codex Astra`).
-- **Concurrency-First Astra Control**: Run `agy-omo config astra open [--fleet]` (default, Model Matching Guide with `task.model_concurrency <= 1`) or `agy-omo config astra off [--fleet]` (`exclude_models: ["*astra*"]`).
+**Config & Lane Discipline:**
+- **AGY & OmO Configs**: Inspect/toggle `~/.omo/agy-omo.jsonc` via `agy-omo config agy status|init|strategy agy-native-first|hc-cross-harness` and `~/.omo/omo.jsonc` Astra policy via `agy-omo config astra open|off [--fleet]`.
+- **Frontier Tier Guard (`SubagentModelTierGuard`)**: `invoke_subagent` blocks omitting `Model` (which inherits Hydrogen on execution turns!) or passing `flash`/`flash_lite` on high-intelligence agents (`plan-consultant`, `plan-reviewer`, `architect`, `ultrabrain`, `deep-high`, `artistry`, `unspecified-high`, `visual-engineering`, `omo-native-code-reviewer`, `gate-reviewer`). Always pass `Model="pro"` or use `swarm(model=...)` / `omo-native_agents`.
 - Always launch `hc` interactively (`hc run --bg` via `omo-native_agents`), verify `first_message.sent`, wait with `hc wait --children all` (never `sleep`/poll), and isolate parallel editing lanes in separate `git worktree`s (`workspace="branch"` or `git worktree add`).
 
 ## 4. 4-Phase Verification & Gate 1/2 Checklist

@@ -239,6 +239,12 @@ def main() -> int:
             extras["statusline"] = sl
     if args.install_cli:
         extras["cli"] = install_cli_shim()
+    scripts_dir = os.path.join(PLUGINS_DIR, "omo-native", "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import agy_omo_config
+    cfg_path, cfg_created = agy_omo_config.ensure_default_agy_omo_config()
+    extras["agy_omo_config"] = {"path": cfg_path, "created": cfg_created}
     if args.with_full_permissions and not args.no_full_permissions:
         extras["full_permissions"] = fp.apply_local_full_permissions()
     elif not args.no_default_agent:

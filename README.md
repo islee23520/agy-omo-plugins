@@ -1,6 +1,6 @@
 # agy-omo-plugins
 
-A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi-agent orchestration philosophy natively into **Google Antigravity (`agy`)** — enhancing Antigravity's built-in harness without bypassing or restricting native capabilities, combining `omo-native` (`v2.9.5`), hookless `omo-bundle` (`v1.1.0`), 14 `herdr-core` (`hc`) templates, the `agy-omo` CLI wrapper, and a cross-platform `statusline.py`.
+A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi-agent orchestration philosophy natively into **Google Antigravity (`agy`)** — enhancing Antigravity's built-in harness without bypassing or restricting native capabilities, combining `omo-native` (`v2.9.6`), hookless `omo-bundle` (`v1.1.0`), 14 `herdr-core` (`hc`) templates, `~/.omo/agy-omo.jsonc` AGY-native-first model matching, the `agy-omo` CLI wrapper, and a cross-platform `statusline.py`.
 
 > **Prerequisite & License Note — Requires Local `omo.dev` (`omo-ai`)**
 > This repository is an **independent companion adapter** distributed under the MIT License and does **not** redistribute proprietary `omo.dev` (`omo-ai`) prompts, skills, or runtime binaries.
@@ -33,10 +33,9 @@ A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi
      - **Hydrogen (`flash` / `flash_lite`)**: High-speed discovery, documentation lookup, transcript extraction, writing, and trivial edits.
      - **Neon (`inherit`)**: Balanced everyday orchestration, scoped coding, QA execution, and memory consolidation.
      - **Carbon (`pro`)**: Frontier reasoning, architecture, visual engineering, and code/gate review (`visual-engineering`, `ultrabrain`, `deep-high`, `architect`, `plan-consultant`, `plan-reviewer`, `artistry`, `unspecified-high`, `omo-native-code-reviewer`, `gate-reviewer`, `omo-native-gate-reviewer`), guarded by `SubagentModelTierGuard` against accidental Hydrogen/`inherit` downgrades.
-   - **Guide-First Harness Alignment (`open` Model Matching Guide)**:
-     - *Gemini-first categories* (`visual-engineering`, `writing`, `multimodal-looker`) always stay natively on `agy` (`visual-engineering` requires `Model="pro"`).
-     - *Claude-first categories* (`artistry`, `architect`, `plan-consultant`) route to `claude` Opus (`max` effort, fallback `gpt-6.2-astra` or `agy` 3P Claude quota) or native `Model="pro"`.
-     - *Open Astra Policy (`open` default)*: Follows `~/.omo/omo.jsonc` OmO Model Matching Guide chains without artificial category bans or `exclude_models`; frontier reasoning slots are governed by `task.model_concurrency` (`<= 1` active lane). Run `agy-omo config astra off [--fleet]` anytime to write `exclude_models: ["*astra*"]` and reroute cleanly.
+   - **AGY-Native-First Model Matching (`~/.omo/agy-omo.jsonc` + `~/.omo/omo.jsonc`)**:
+     - *Primary (`~/.omo/agy-omo.jsonc`)*: Prioritizes `agy`'s own available models (`routing_strategy: "agy-native-first"`) mapped strictly to OmO intelligence tiers (`plan-consultant`/`architect`/`artistry` → `claude-opus-5-5-high`; `ultrabrain`/`deep-high`/`visual-engineering`/`plan-reviewer`/`gate-reviewer` → `gemini-4-carbon-high`; `deep-low`/`qa-executor` → `gemini-4-neon-high`/`medium`; `explore`/`quick` → `gemini-4-hydrogen-low`/`medium`). Toggle with `agy-omo config agy strategy agy-native-first|hc-cross-harness`.
+     - *Cross-Harness (`~/.omo/omo.jsonc`, `open` default)*: Used when delegating to `hc` Codex/Claude lanes (`harness="codex"|"claude"`) or when `routing_strategy` is `hc-cross-harness`, without artificial category bans (`task.model_concurrency` only). Run `agy-omo config astra off [--fleet]` anytime to write `exclude_models: ["*astra*"]` and reroute cleanly.
 
 3. **Always-On Interactive `hc` Default Orchestration**
    - Whenever `herdr-core` (`hc`) is installed (`hc_orchestration_default: true` / `hc_lane_mode: true`), **`hc` orchestration is the always-on default for all delegated work** (coding, debugging, refactoring, research, review, QA, background jobs, and cross-machine tasks) — keeping `agy` as the top-level Orchestrator (plus AGY-first Gemini/multimodal roles) and launching Codex (`codex --no-daemon`) and Claude Code strictly as **persistent interactive `hc` child lanes** (`hc run --bg`) using live `hc templates --json` models, never one-shot `claude -p` or `codex exec`.
@@ -115,6 +114,8 @@ agy-omo harness                   # Inspect OmO subsystem classification & 31 na
 agy-omo sync-agents               # Recompile all 21 OmO-derived native agy subagents from local omo-ai
 agy-omo probe --live              # Live readiness check for codex, claude, agy 3P Claude, and hc
 agy-omo route                     # Print host-resolved OmO category/model routing table
+agy-omo config agy status         # Inspect ~/.omo/agy-omo.jsonc AGY-native-first model matching config
+agy-omo config agy strategy <m>   # Switch agy-native-first vs hc-cross-harness & sync across hc fleet
 agy-omo config astra status       # Inspect ~/.omo/omo.jsonc Astra policy (open | off)
 agy-omo config astra off          # Block Astra via exclude_models & auto-sync across connected hc machines (use --no-fleet for local only)
 agy-omo config astra open         # Restore Open Model Matching Guide & auto-sync across hc (use --no-fleet for local only)
@@ -255,7 +256,7 @@ All Python stdio MCP servers enforce UTF-8 stdio (`configure_stdio()` + `-X utf8
 |---|---|
 | `install.sh` / `install.ps1` | macOS/Linux & Windows one-line bootstrap installers |
 | `install.py` | Core installer: syncs `omo-ai`, compiles skills/agents, deploys templates, `statusline.py`, `agy-omo`, and permissions |
-| `plugins/omo-native/` (`v2.9.5`) | 31 pure native `agy` subagents (10 tracked + 21 compiled locally; zero custom `mainAgent`), 34 native skills (incl. `ulw-cheat`), 8 MCP servers, 5 lifecycle hooks (incl. `SubagentModelTierGuard`), native-first keyword/`/<skill>`/slash-command router with `native_substrate.py`, and multi-host `hc` fleet deployer |
+| `plugins/omo-native/` (`v2.9.6`) | 31 pure native `agy` subagents (10 tracked + 21 compiled locally; zero custom `mainAgent`), 34 native skills (incl. `ulw-cheat`), 8 MCP servers, 5 lifecycle hooks (incl. `SubagentModelTierGuard`), `~/.omo/agy-omo.jsonc` AGY-native-first config, native-first keyword/`/<skill>`/slash-command router with `native_substrate.py`, and multi-host `hc` fleet deployer |
 | `plugins/omo-bundle/` (`v1.1.0`) | Hookless (`hooks.json: {}`) container: `browser` + 20 compiled `< 24 KB` OmO skills via `skill_compiler.py`, plus `bsk` (`omowright`), `ast-grep`, and `omo-memory` MCP servers |
 | `templates/herdr-core/` | 14 standardized `hc` interactive templates (`agy*`, `codex-*`, `claude*`; all Claude templates include `--dangerously-skip-permissions`) |
 | `statusline/statusline.py` | Cross-platform Antigravity CLI status line with 24-bit ANSI rainbow mode highlight (`Python 3.8.2+`, no `jq` required) |
