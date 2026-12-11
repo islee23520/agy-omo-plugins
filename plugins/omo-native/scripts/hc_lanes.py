@@ -207,11 +207,7 @@ def hc_launch(
     if _template_uses_astra(template, hc_bin):
         policy = mp.get_astra_policy()
         if policy["mode"] == "off":
-            return {"ok": False, "blocked": True, "policy": "astra-disabled-by-config", "error": f"Template '{template}' uses Astra, which is disabled in ~/.omo/omo.jsonc. Use claude-opus, claude-reviewer, or codex-sol instead (or run `agy-omo config astra restrained`)."}
-        if category:
-            ok_cat, why = mp.is_astra_permitted(category)
-            if not ok_cat:
-                return {"ok": False, "blocked": True, "policy": "astra-restrained-category", "error": f"Template '{template}' uses Astra ({why}). Use codex-sol or claude-worker for '{category}'."}
+            return {"ok": False, "blocked": True, "policy": "astra-disabled-by-config", "error": f"Template '{template}' uses Astra, which is disabled in ~/.omo/omo.jsonc. Use claude-opus, claude-reviewer, or codex-sol instead (or run `agy-omo config astra open`)."}
         ok_cap, active, cap = mp.check_astra_concurrency(hc_bin)
         if not ok_cap:
             return {"ok": False, "blocked": True, "policy": "astra-concurrency-limit", "error": f"Active Astra hc lanes ({active}) reached omo.jsonc task.model_concurrency limit ({cap}). Wait for it to finish or use codex-sol / claude-opus."}

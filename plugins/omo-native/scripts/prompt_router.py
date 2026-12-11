@@ -33,6 +33,7 @@ from prompt_router_data import (  # noqa: F401
     SLASH_CMD_RE,
     SLASH_COMMAND_ROUTES,
     TEAMMODE_RE,
+    ULW_CHEAT_RE,
     ULW_EXEC_RE,
     ULW_LOOP_RE,
     ULW_PLAN_RE,
@@ -86,6 +87,8 @@ def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Op
             )
     if omo_config.is_hook_disabled("skill-pointers", cwd=cwd):
         return (f"[omo-native router] Active session `{conv_id}`:\n" + "\n".join(matched)) if matched else None
+    if ULW_CHEAT_RE.search(cleaned):
+        matched.append("- `ulw-cheat`: Reference the built-in `ulw-cheat` orchestration cheatsheet (`~/.gemini/config/plugins/omo-native/skills/ulw-cheat/SKILL.md`), Mode Matrix, `hc` Model Matching Guide (`open`), and `SubagentModelTierGuard` (`Model=\"pro\"` on Frontier agents).")
     if ULW_LOOP_RE.search(cleaned):
         hook_state.write_turn_state(conv_id, "ultrawork_armed", {"armed": True})
         matched.append(

@@ -136,10 +136,10 @@ def cmd_start(extra_args: list[str], no_update_check: bool = False, auto_update:
 
 
 def cmd_config(target: str = "status", value: str | None = None, fleet: bool | None = None) -> int:
-    """Inspect or configure `~/.omo/omo.jsonc` Astra delegation policy (`off` | `restrained`)."""
-    t = (target or "status").strip().lower()
-    if t == "astra" and value and value.strip().lower() in mp.VALID_ASTRA_MODES:
-        policy = mp.set_astra_mode(value)
+    """Inspect or configure `~/.omo/omo.jsonc` Astra delegation policy (`open` | `off`)."""
+    raw_val = (value or "").strip().lower()
+    if (target or "status").strip().lower() == "astra" and (raw_val in mp.VALID_ASTRA_MODES or raw_val in mp.ASTRA_MODE_ALIASES):
+        policy = mp.set_astra_mode(raw_val)
         out: dict[str, object] = {"ok": True, "policy": policy, "routing": ea.routing_table()}  # noqa: OBJECT_OK
         use_fleet = bool(ea.find_binary("hc") and os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() != "1") if fleet is None else fleet
         if use_fleet:
@@ -267,9 +267,9 @@ def main() -> int:
     p_probe.add_argument("--clear-cooldown", action="store_true")
     p_route = sub.add_parser("route", help="Show host-resolved OmO category routing.")
     p_route.add_argument("--category", default=None)
-    p_cfg = sub.add_parser("config", help="Inspect or toggle `~/.omo/omo.jsonc` Astra policy (`astra off|restrained|status`).")
+    p_cfg = sub.add_parser("config", help="Inspect or toggle `~/.omo/omo.jsonc` Astra policy (`astra open|off|status`).")
     p_cfg.add_argument("target", nargs="?", default="status", choices=["status", "astra"])
-    p_cfg.add_argument("value", nargs="?", default="status", choices=["status", "off", "restrained"])
+    p_cfg.add_argument("value", nargs="?", default="status", choices=["status", "open", "off", "restrained"])
     p_cfg.add_argument("--fleet", action="store_true")
     p_cfg.add_argument("--no-fleet", "--local-only", dest="no_fleet", action="store_true")
     p_upd = sub.add_parser("update", help="Upgrade omo-ai and sync plugins (auto-deploys to hc fleet by default).")

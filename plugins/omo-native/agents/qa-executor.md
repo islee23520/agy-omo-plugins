@@ -4,7 +4,7 @@ description: >-
   Hands-on manual QA executor that exercises changed behavior on its real
   surface (CLI, HTTP/API, or browser via omo-bundle_bsk) and returns an
   artifact-backed PASS/FAIL evidence matrix.
-model: flash
+model: inherit
 mainAgent: false
 subagent: true
 commandExecutionPolicy: auto

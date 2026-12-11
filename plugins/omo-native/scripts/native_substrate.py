@@ -39,6 +39,11 @@ NATIVE_SUBSTRATE_MAP: Final[Dict[str, NativeSubstrate]] = {
         ("native_swarm_coordination", "run-workflow"),
         "Run on top of Antigravity's native `/goal` + `teamwork`/`swarm`/`run_workflow` harness; default delegated tasks to interactive `hc` child lanes (`omo-native_agents`) and layer OmO `ultrawork` discipline, durable `.omo/ulw-loop/` goals (`ulw_loop.py`), and `claim-receipt` on top.",
     ),
+    "ulw-cheat": NativeSubstrate(
+        "native `/goal` + `/plan` + `swarm` + `run_workflow` + `hc` interactive lanes",
+        ("native_swarm_coordination", "run-workflow"),
+        "Use `ulw-cheat` as the quick-launch routing reference on top of native `/goal`, `/plan`, `swarm`, `run_workflow`, and `hc` lanes (`open` Model Matching Guide + `SubagentModelTierGuard`).",
+    ),
     "ulw-plan": NativeSubstrate(
         "native `/plan` (`Implementation Plan` artifact, `exit_plan_mode`) + native `/grill-me` (`ask_question`)",
         (),

@@ -38,6 +38,7 @@ SKILL_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
 
 SKILL_ALIASES: Final[Dict[str, str]] = {
     "ulw": "ultrawork",
+    "ulwcheat": "ulw-cheat",
     "mass-ulw": "agy-dag",
     "massulw": "agy-dag",
     "ulw-mass": "agy-dag",

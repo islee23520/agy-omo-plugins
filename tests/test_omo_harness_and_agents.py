@@ -185,9 +185,20 @@ def test_agent_routing_covers_all_categories_curated_personas_and_multimodal(mon
     for cat, entry in table.items():
         assert entry["nativeAgyTier"] in {"pro", "inherit", "flash", "flash_lite"}, f"missing native tier for {cat}"
         assert str(entry["nativeAgyModel"]).startswith("gemini-4-"), f"missing native model for {cat}"
-    for frontier_cat in ("visual-engineering", "ultrabrain", "architect", "deep-high", "gate-reviewer", "plan-consultant", "plan-reviewer"):
+    for frontier_cat in (
+        "visual-engineering",
+        "ultrabrain",
+        "architect",
+        "deep-high",
+        "artistry",
+        "unspecified-high",
+        "omo-native-code-reviewer",
+        "gate-reviewer",
+        "plan-consultant",
+        "plan-reviewer",
+    ):
         assert (table[frontier_cat]["nativeAgyTier"], table[frontier_cat]["nativeAgyModel"]) == ("pro", "gemini-4-carbon-high")
-    for neon_cat in ("artistry", "unspecified-high", "omo-native-code-reviewer", "dream", "deep-low"):
+    for neon_cat in ("omo-native-qa-executor", "dream", "deep-low"):
         assert (table[neon_cat]["nativeAgyTier"], table[neon_cat]["nativeAgyModel"]) == ("inherit", "gemini-4-neon-medium")
     assert (table["quick"]["nativeAgyTier"], table["quick"]["nativeAgyModel"]) == ("flash", "gemini-4-hydrogen-medium")
     assert (table["explore"]["nativeAgyTier"], table["explore"]["nativeAgyModel"]) == ("flash_lite", "gemini-4-hydrogen-low")

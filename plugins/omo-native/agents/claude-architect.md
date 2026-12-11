@@ -4,7 +4,7 @@ description: >-
   Read-only Claude Code Opus architecture and pre-planning consultant
   (`architect` / `plan-consultant` tier) invoked via `omo-native_agents`, with
   cross-fallback to Codex Astra.
-model: flash
+model: inherit
 mainAgent: false
 subagent: true
 commandExecutionPolicy: auto

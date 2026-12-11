@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OmO `~/.omo/omo.jsonc` model-matching policy and Astra restraint/toggle engine."""
+"""OmO `~/.omo/omo.jsonc` model-matching policy and Astra concurrency/toggle engine."""
 from __future__ import annotations
 
 import json
@@ -18,8 +18,8 @@ import omo_config
 from agent_routing_data import AGY_GUIDE_FIRST_CATEGORIES, CLAUDE_GUIDE_FIRST_CATEGORIES
 
 ASTRA_EXCLUDE_PATTERN: Final[str] = "*astra*"
-VALID_ASTRA_MODES: Final[Tuple[str, ...]] = ("restrained", "off")
-GUIDE_NON_ASTRA_TARGETS: Final[frozenset[str]] = AGY_GUIDE_FIRST_CATEGORIES | CLAUDE_GUIDE_FIRST_CATEGORIES
+VALID_ASTRA_MODES: Final[Tuple[str, ...]] = ("open", "off")
+ASTRA_MODE_ALIASES: Final[dict[str, str]] = {"restrained": "open"}
 DEFAULT_ASTRA_TARGETS: Final[frozenset[str]] = frozenset({
     "ultrabrain", "deep-high", "omo-native-gate-reviewer", "gate-reviewer", "plan-reviewer",
 })
@@ -96,7 +96,7 @@ def _scan_declared_targets(cfg: omo_config.ConfigMap) -> Tuple[List[str], List[s
             entries = omo_config.extract_entry_models(raw_entry) if isinstance(name, str) else []
             if not entries:
                 continue
-            if any(is_astra_model(e["model"]) for e in entries) and name not in GUIDE_NON_ASTRA_TARGETS:
+            if any(is_astra_model(e["model"]) for e in entries):
                 if name not in astra_targets:
                     astra_targets.append(name)
             elif name not in non_astra and name not in astra_targets:
@@ -105,7 +105,7 @@ def _scan_declared_targets(cfg: omo_config.ConfigMap) -> Tuple[List[str], List[s
 
 
 def get_astra_policy(path: Optional[str] = None) -> AstraPolicy:
-    """Compute effective Astra policy (`off` or `restrained`) from `~/.omo/omo.jsonc` + env."""
+    """Compute effective Astra policy (`off` or `open`) from `~/.omo/omo.jsonc` + env."""
     cfg_file = omo_config.config_path(path)
     exists = os.path.isfile(cfg_file)
     cfg, _ = omo_config.load_omo_config(cfg_file)
@@ -119,7 +119,7 @@ def get_astra_policy(path: Optional[str] = None) -> AstraPolicy:
     blocked = matches_exclude_pattern("gpt-6.2-astra", excludes) is not None
     cap = _astra_concurrency_cap(cfg)
     declared_astra, non_astra = _scan_declared_targets(cfg)
-    mode = "off" if (blocked or cap <= 0) else "restrained"
+    mode = "off" if (blocked or cap <= 0) else "open"
     allowed = [] if mode == "off" else (declared_astra if exists else sorted(DEFAULT_ASTRA_TARGETS))
     prof = cfg.get("model_profile")
     return {
@@ -130,20 +130,15 @@ def get_astra_policy(path: Optional[str] = None) -> AstraPolicy:
 
 
 def is_astra_permitted(category: Optional[str], role: str = "implementer", path: Optional[str] = None) -> Tuple[bool, str]:
-    """Return `(allowed, reason)` indicating whether Astra is permitted for `(category, role)`."""
+    """Return `(allowed, reason)` indicating whether Astra is permitted (`open` allows all, concurrency-capped)."""
     policy = get_astra_policy(path)
     if policy["mode"] == "off":
         why = policy["envOverride"] or f"exclude_models ({ASTRA_EXCLUDE_PATTERN})"
         return False, f"astra disabled via {why}"
-    if not category:
-        return False, "restrained mode: Astra requires an Astra-designated category/agent in ~/.omo/omo.jsonc"
-    key = category.strip().lower()
-    allowed = set(policy["astraAllowedTargets"])
-    if key == "gate-reviewer" and "omo-native-gate-reviewer" in allowed:
-        return True, "allowed by omo.jsonc (omo-native-gate-reviewer)"
-    if key in allowed:
-        return True, f"allowed by omo.jsonc ({key})"
-    return False, f"restrained mode: '{key}' is non-Astra in ~/.omo/omo.jsonc"
+    if category:
+        key = category.strip().lower()
+        return True, f"allowed in open mode ({key}; concurrency={policy['astraMaxConcurrency']})"
+    return True, f"allowed in open mode (concurrency={policy['astraMaxConcurrency']})"
 
 
 def map_omo_model_to_harness(model_ref: str, effort: Optional[str], role: str) -> Optional[ResolvedJsoncCandidate]:
@@ -250,8 +245,9 @@ def _rewrite_exclude_models_jsonc(raw: str, new_excludes: List[str]) -> str:
 
 
 def set_astra_mode(mode: str, path: Optional[str] = None) -> AstraPolicy:
-    """Persist Astra mode (`off` -> add `*astra*` to `exclude_models`; `restrained` -> remove it)."""
-    norm = mode.strip().lower()
+    """Persist Astra mode (`off` -> add `*astra*` to `exclude_models`; `open` -> remove it)."""
+    raw_norm = mode.strip().lower()
+    norm = ASTRA_MODE_ALIASES.get(raw_norm, raw_norm)
     if norm not in VALID_ASTRA_MODES:
         raise ModelPolicyError(f"Unsupported Astra mode '{mode}'. Choose one of: {VALID_ASTRA_MODES}")
     target = omo_config.config_path(path)

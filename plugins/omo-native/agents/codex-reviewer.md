@@ -5,7 +5,7 @@ description: >-
   read-only`) via `omo-native_agents`. Runs as an interactive `hc` child lane
   (`codex-reviewer` / `codex --no-daemon`) whenever `hc` is installed, with
   cross-fallback to Claude Opus when Codex is absent.
-model: flash
+model: inherit
 mainAgent: false
 subagent: true
 commandExecutionPolicy: auto
