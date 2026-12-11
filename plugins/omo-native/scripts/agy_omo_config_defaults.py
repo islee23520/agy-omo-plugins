@@ -46,32 +46,32 @@ DEFAULT_MODEL_CONCURRENCY: Final[Dict[str, int]] = {}
 # (models, subagent_tier, min_tier).
 DEFAULT_CATEGORIES: Final[Dict[str, Tuple[Tuple[str, ...], str, str]]] = {
     "ultrabrain": (("gemini-4-carbon-high", "claude-opus-5-5-high", "gemini-4-neon-xhigh"), "pro", "pro"),
-    "deep-high": (("gemini-4-carbon-high", "claude-opus-5-5-high", "gemini-4-neon-high"), "pro", "pro"),
-    "deep-low": (("gemini-4-neon-high", "gemini-4-neon-medium", "claude-sonnet-5-5-medium"), "inherit", "inherit"),
+    "deep-high": (("gemini-4-carbon-high", "claude-opus-5-5-high", "gemini-4-neon-xhigh"), "pro", "pro"),
+    "deep-low": (("gemini-4-neon-xhigh", "gemini-4-neon-high", "claude-sonnet-5-5-high"), "inherit", "inherit"),
     "architect": (("claude-opus-5-5-high", "gemini-4-carbon-high", "claude-opus-5-5-medium"), "pro", "pro"),
     "artistry": (("claude-opus-5-5-high", "gemini-4-carbon-high", "claude-opus-5-5-medium"), "pro", "pro"),
     "visual-engineering": (("gemini-4-carbon-high", "gemini-4-carbon-medium", "claude-opus-5-5-high"), "pro", "pro"),
-    "writing": (("gemini-4-hydrogen-high", "gemini-4-neon-medium", "claude-opus-5-5-low"), "flash", "flash"),
-    "unspecified-high": (("claude-opus-5-5-medium", "gemini-4-carbon-medium", "gemini-4-neon-high"), "pro", "pro"),
-    "unspecified-low": (("claude-sonnet-5-5-medium", "gemini-4-neon-medium", "gemini-4-hydrogen-high"), "inherit", "inherit"),
-    "quick": (("gemini-4-hydrogen-medium", "gemini-4-hydrogen-low", "claude-sonnet-5-5-low"), "flash", "flash_lite"),
+    "writing": (("gemini-4-carbon-high", "gemini-4-carbon-low", "claude-opus-5-5-high"), "pro", "inherit"),
+    "unspecified-high": (("claude-opus-5-5-high", "gemini-4-carbon-high", "claude-opus-5-5-medium"), "pro", "pro"),
+    "unspecified-low": (("claude-sonnet-5-5-high", "gemini-4-neon-high", "claude-sonnet-5-5-medium"), "inherit", "inherit"),
+    "quick": (("gemini-4-hydrogen-high", "gemini-4-hydrogen-medium", "claude-sonnet-5-5-low"), "flash", "flash_lite"),
 }
 
 DEFAULT_AGENTS: Final[Dict[str, Tuple[Tuple[str, ...], str, str]]] = {
     "plan-consultant": (("claude-opus-5-5-high", "gemini-4-carbon-high", "claude-opus-5-5-medium"), "pro", "pro"),
     "plan-reviewer": (("gemini-4-carbon-high", "claude-opus-5-5-high", "gemini-4-neon-xhigh"), "pro", "pro"),
     "omo-native-gate-reviewer": (("gemini-4-carbon-high", "claude-opus-5-5-high", "gemini-4-neon-xhigh"), "pro", "pro"),
-    "omo-native-code-reviewer": (("claude-opus-5-5-medium", "gemini-4-carbon-medium", "gemini-4-neon-high"), "pro", "pro"),
-    "omo-native-qa-executor": (("gemini-4-neon-medium", "claude-sonnet-5-5-medium", "gemini-4-hydrogen-high"), "inherit", "inherit"),
-    "explore": (("gemini-4-hydrogen-low", "gemini-4-hydrogen-medium"), "flash_lite", "flash_lite"),
-    "librarian": (("gemini-4-hydrogen-medium", "gemini-4-hydrogen-high", "claude-sonnet-5-5-low"), "flash", "flash_lite"),
-    "multimodal-looker": (("gemini-4-neon-medium", "gemini-4-hydrogen-high", "gemini-4-carbon-medium"), "flash", "flash"),
-    "dream": (("claude-opus-5-5-medium", "gemini-4-neon-high", "gemini-4-neon-medium"), "inherit", "inherit"),
-    "reflection": (("gemini-4-hydrogen-high", "claude-sonnet-5-5-medium", "gemini-4-neon-medium"), "flash", "flash"),
+    "omo-native-code-reviewer": (("claude-opus-5-5-high", "gemini-4-carbon-high", "claude-opus-5-5-medium"), "pro", "pro"),
+    "omo-native-qa-executor": (("gemini-4-neon-high", "claude-sonnet-5-5-high", "gemini-4-neon-medium"), "inherit", "inherit"),
+    "explore": (("gemini-4-hydrogen-high", "gemini-4-hydrogen-medium"), "flash_lite", "flash_lite"),
+    "librarian": (("gemini-4-hydrogen-high", "gemini-4-hydrogen-medium", "claude-sonnet-5-5-low"), "flash", "flash_lite"),
+    "multimodal-looker": (("gemini-4-carbon-medium", "gemini-4-neon-high", "gemini-4-carbon-high"), "inherit", "flash"),
+    "dream": (("claude-opus-5-5-high", "gemini-4-carbon-medium", "gemini-4-neon-high"), "inherit", "inherit"),
+    "reflection": (("gemini-4-neon-high", "claude-sonnet-5-5-high", "gemini-4-hydrogen-high"), "flash", "flash"),
     "facts": (("gemini-4-hydrogen-low", "gemini-4-hydrogen-medium"), "flash_lite", "flash_lite"),
     "kibitzer": (("gemini-4-hydrogen-low", "gemini-4-hydrogen-medium"), "flash_lite", "flash_lite"),
-    "deep-worker": (("gemini-4-neon-high", "gemini-4-neon-medium", "claude-sonnet-5-5-medium"), "inherit", "inherit"),
-    "quick-worker": (("gemini-4-hydrogen-medium", "gemini-4-hydrogen-low"), "flash", "flash_lite"),
+    "deep-worker": (("gemini-4-neon-xhigh", "gemini-4-neon-high", "claude-sonnet-5-5-high"), "inherit", "inherit"),
+    "quick-worker": (("gemini-4-hydrogen-high", "gemini-4-hydrogen-medium"), "flash", "flash_lite"),
 }
 
 
@@ -92,7 +92,7 @@ def render_default_agy_omo_jsonc() -> str:
         "  // Claude Fable for architect/plan-consultant/artistry, Codex Astra/Sol/Luna, AGY Gemini 4)\n"
         "  // with zero artificial concurrency caps. Switchable to `agy-native-first` anytime.\n"
         '  "routing_strategy": "hc-cross-harness",\n'
-        '  "model_profile": "daily-normal",\n'
+        '  "model_profile": "daily-heavy",\n'
         '  "model_profiles": {\n'
         '    "daily-normal": {"models": ["gemini-pro-orchestrator-neon", "claude-opus-5-5-medium", "gemini-4-neon-high"]},\n'
         '    "daily-heavy": {"models": ["gemini-pro-orchestrator", "claude-opus-5-5-high", "gemini-4-carbon-high"]},\n'

@@ -9,8 +9,8 @@ from collections.abc import Callable
 from typing import Dict, Final, List, Mapping, Optional, Tuple, Union
 
 IS_WIN_DEFAULT: Final[bool] = os.name == "nt"
-DEFAULT_ORCHESTRATOR_MODEL: Final[str] = "Orchestrator (Neon)"
-DEFAULT_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator-neon"
+DEFAULT_ORCHESTRATOR_MODEL: Final[str] = "Orchestrator (Carbon)"
+DEFAULT_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator"
 CARBON_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator"
 DEFAULT_AGENT_ENV_KEYS: Final[Tuple[str, ...]] = ("AGY_OMO_DEFAULT_ORCHESTRATOR",)
 FULL_PERM_ENV_KEYS: Final[Tuple[str, ...]] = ("AGY_OMO_FULL_PERMISSIONS", "AGY_DANGEROUSLY_SKIP_PERMISSIONS", "CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS", "AGY_OMO_DEFAULT_ORCHESTRATOR")
@@ -263,7 +263,7 @@ def _apply_shell_profiles(root: str, win: bool, full_perms: bool, register_win_e
 
 
 def apply_local_default_agent(home: Optional[str] = None, is_win: Optional[bool] = None) -> Dict[str, Union[bool, str, List[str]]]:
-    """Configure `agy` shell profiles and default model (`Orchestrator (Neon)`) on native harness without full-permissions."""
+    """Configure `agy` shell profiles and default model (`Orchestrator (Carbon)`) on native harness without full-permissions."""
     root = home or os.path.expanduser("~")
     win = IS_WIN_DEFAULT if is_win is None else is_win
     update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), lambda obj: {**obj, "model": obj.get("model") or DEFAULT_ORCHESTRATOR_MODEL, "altScreenMode": "always"})

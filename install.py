@@ -125,18 +125,9 @@ def enable_plugins_in_config() -> None:
 def install_hc_templates() -> tuple[str, list[str]]:
     """Copy `herdr-core` Markdown templates to the OS config directory."""
     src_dir = os.path.join(REPO_ROOT, "templates", "herdr-core")
-    if IS_WIN:
-        appdata = os.environ.get("APPDATA") or os.path.join(HOME, "AppData", "Roaming")
-        dst_dir = os.path.join(appdata, "herdr-core", "templates")
-    else:
-        dst_dir = os.path.join(HOME, ".config", "herdr-core", "templates")
-    os.makedirs(dst_dir, exist_ok=True)
-    copied: list[str] = []
-    for fn in sorted(os.listdir(src_dir)):
-        if fn.endswith(".md"):
-            shutil.copy2(os.path.join(src_dir, fn), os.path.join(dst_dir, fn))
-            copied.append(fn)
-    return dst_dir, copied
+    appdata = os.environ.get("APPDATA") or os.path.join(HOME, "AppData", "Roaming") if IS_WIN else ""
+    dst_dir = os.path.join(appdata, "herdr-core", "templates") if IS_WIN else os.path.join(HOME, ".config", "herdr-core", "templates")
+    return dst_dir, install_tree.copy_hc_templates(src_dir, dst_dir)
 
 
 def install_statusline() -> str | None:

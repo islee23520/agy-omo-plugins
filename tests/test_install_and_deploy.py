@@ -114,7 +114,9 @@ def test_deploy_collect_plugin_files_matches_install_tree_and_syncs_bundle(tmp_p
     assert "scripts/hook_stop.py" in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
 
 
-def test_render_template_for_host_adapts_codex_slugs_and_keeps_claude_untouched() -> None:
+def test_render_template_for_host_adapts_codex_slugs_and_keeps_claude_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     codex_tmpl = b"model: gpt-6.1-sol\nGPT-6.1 Sol worker\nreviewer: gpt-6-astra\nGPT-6 Astra\nquick: gpt-6-luna\n"
     upgraded = deploy_hc_fleet.render_template_for_host(
         "codex-sol.md",
@@ -129,6 +131,21 @@ def test_render_template_for_host_adapts_codex_slugs_and_keeps_claude_untouched(
 
     claude_tmpl = b"model: sonnet\nuses gpt-6.1-sol in comment\n"
     assert deploy_hc_fleet.render_template_for_host("claude-worker.md", claude_tmpl, {"gpt-6.2-sol"}) == claude_tmpl
+
+    # Local copy_hc_templates adapts codex slugs to local cached models
+    import agent_cache
+    import install_tree
+
+    src_t = tmp_path / "src_tmpl"
+    dst_t = tmp_path / "dst_tmpl"
+    src_t.mkdir()
+    (src_t / "codex-sol.md").write_text("command: codex -m gpt-6.1-sol\nGPT-6.1 Sol\n", encoding="utf-8")
+    (src_t / "claude-fable.md").write_text("command: claude --model fable\n", encoding="utf-8")
+    monkeypatch.setattr(agent_cache, "load_codex_cached_models", lambda: ["gpt-6.2-sol", "gpt-6.2-astra"])
+    copied = install_tree.copy_hc_templates(str(src_t), str(dst_t))
+    assert copied == ["claude-fable.md", "codex-sol.md"]
+    assert "gpt-6.2-sol" in (dst_t / "codex-sol.md").read_text(encoding="utf-8")
+    assert "claude --model fable" in (dst_t / "claude-fable.md").read_text(encoding="utf-8")
 
 
 def test_install_sh_check_does_not_clone_or_pull_and_exits_2_when_missing_omo(tmp_path: Path) -> None:

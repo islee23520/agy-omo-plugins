@@ -97,9 +97,9 @@ def test_agy_omo_cmd_start_injects_dangerously_skip_permissions_unless_safe(
     agy_omo.cmd_start(["-c"], no_update_check=True, safe=True)
     agy_omo.cmd_start(["--sandbox", "-c"], no_update_check=True)
 
-    assert calls[0] == [str(fake_agy), "--dangerously-skip-permissions", "--model", "gemini-pro-orchestrator-neon", "-c"]
-    assert calls[1] == [str(fake_agy), "--model", "gemini-pro-orchestrator-neon", "-c"]
-    assert calls[2] == [str(fake_agy), "--model", "gemini-pro-orchestrator-neon", "--sandbox", "-c"]
+    assert calls[0] == [str(fake_agy), "--dangerously-skip-permissions", "--model", "gemini-pro-orchestrator", "-c"]
+    assert calls[1] == [str(fake_agy), "--model", "gemini-pro-orchestrator", "-c"]
+    assert calls[2] == [str(fake_agy), "--model", "gemini-pro-orchestrator", "--sandbox", "-c"]
 
 
 def test_external_agents_honors_full_permission_env_only_for_non_readonly(
@@ -142,18 +142,19 @@ def test_herdr_core_templates_set_expected_permission_flags() -> None:
         assert "--agent omo" not in text
     for name in ("agy.md", "agy-orch.md"):
         text = (tmpl_dir / name).read_text(encoding="utf-8")
-        assert "--model gemini-pro-orchestrator-neon" in text
+        assert "--model gemini-pro-orchestrator" in text
+        assert "gemini-pro-orchestrator-neon" not in text
     assert "--model gemini-4-carbon-high" in (tmpl_dir / "agy-carbon.md").read_text(encoding="utf-8")
     for name in ("claude-architect.md", "claude-reviewer.md"):
         text = (tmpl_dir / name).read_text(encoding="utf-8")
         assert "--permission-mode plan" in text
 
 
-def test_neon_orchestrator_default_and_carbon_flag_in_agy_omo_cli(
+def test_carbon_orchestrator_default_and_carbon_flag_in_agy_omo_cli(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     merged = fp.merge_agy_full_permissions_settings({})
-    assert merged["model"] == "Orchestrator (Neon)"
+    assert merged["model"] == "Orchestrator (Carbon)"
     assert merged["altScreenMode"] == "always"
 
     fake_agy = tmp_path / ("agy.cmd" if os.name == "nt" else "agy")
@@ -171,7 +172,7 @@ def test_neon_orchestrator_default_and_carbon_flag_in_agy_omo_cli(
     agy_omo.main()
 
     assert "--agent" not in calls[0]
-    assert "--model" in calls[0] and "gemini-pro-orchestrator-neon" in calls[0]
+    assert "--model" in calls[0] and "gemini-pro-orchestrator" in calls[0]
     assert "--agent" not in calls[1]
     assert "--model" in calls[1] and "gemini-pro-orchestrator" in calls[1]
     assert "gemini-pro-orchestrator-neon" not in calls[1]
