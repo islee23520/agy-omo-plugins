@@ -31,6 +31,11 @@ def test_gitignored_omo_recognized_from_subdir_and_worktree(
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "empty-mem"))
     monkeypatch.setenv("OMO_SURFACE_BASE", str(tmp_path / "empty-surf"))
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    monkeypatch.setenv("OMO_STATUSLINE_SNAPSHOT_PATH", str(tmp_path / "last.json"))
+    monkeypatch.setenv("OMO_STATUSLINE_FOCUS_PATH", str(tmp_path / "focus.json"))
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
+    monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
 
     repo = tmp_path / "main-repo"
     repo.mkdir()
@@ -111,6 +116,11 @@ def test_dag_live_running_state_and_run_workflow_tracking(
     monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "empty-mem"))
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    monkeypatch.setenv("OMO_STATUSLINE_SNAPSHOT_PATH", str(tmp_path / "last.json"))
+    monkeypatch.setenv("OMO_STATUSLINE_FOCUS_PATH", str(tmp_path / "focus.json"))
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
+    monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
 
     repo = tmp_path / "dag-repo"
     (repo / ".git").mkdir(parents=True)

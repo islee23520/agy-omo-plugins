@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import os
+import subprocess
 import sys
 import threading
 import time
@@ -334,3 +337,61 @@ def test_real_git_branch_instant_sl_pre_invoke_and_bg_studio(
     # 4. Hot-reload message version matches plugin.json
     ver = json.loads((REPO_ROOT / "plugins" / "omo-native" / "plugin.json").read_text(encoding="utf-8"))["version"]
     assert f"v{ver}" in hot_reload_lanes.DEFAULT_MESSAGE
+
+
+def test_detached_probes_always_pass_close_fds_true_on_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import statusline_hc_lanes  # noqa: PLC0415
+    import statusline_quota_cache  # noqa: PLC0415
+
+    calls: list[dict[str, object]] = []
+
+    def _fake_popen(cmd: list[str], **kw: object) -> object:
+        calls.append({"cmd": list(cmd), **kw})
+        return None
+
+    monkeypatch.setenv("OMO_ALLOW_HC_PROBE_IN_TEST", "1")
+    monkeypatch.setenv("OMO_ALLOW_BG_PROBE_IN_TEST", "1")
+    monkeypatch.setattr(statusline_hc_lanes, "_find_hc_bin", lambda: "hc.exe")
+    monkeypatch.setattr(statusline_hc_lanes.os, "name", "nt")
+    monkeypatch.setattr(statusline_hc_lanes.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(statusline_quota_cache.os, "name", "nt")
+    monkeypatch.setattr(statusline_quota_cache.subprocess, "Popen", _fake_popen)
+
+    now = 1_800_000_000.0
+    assert statusline_hc_lanes._spawn_hc_refresh(str(tmp_path / "hc.json"), "t1", now) is True
+    assert statusline_quota_cache._maybe_spawn_refresh(str(tmp_path / "q.json"), "--codex", now, 60.0, 30.0) is True
+    assert len(calls) == 2
+    for call in calls:
+        assert call["close_fds"] is True
+        assert call["stdin"] == subprocess.DEVNULL
+        assert call["stdout"] == subprocess.DEVNULL
+        assert call["stderr"] == subprocess.DEVNULL
+        assert (int(call["creationflags"]) & 0x08000208) == 0x08000208
+
+
+def test_atomic_write_json_cleans_temp_file_on_replace_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _raise_perm(_src: str, _dst: str) -> None:
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(os, "replace", _raise_perm)
+    for fn, target in (
+        (statusline_prefs._atomic_write_json, tmp_path / "prefs.json"),
+        (statusline_anim._atomic_write_json, tmp_path / "anim.json"),
+    ):
+        with pytest.raises(PermissionError):
+            fn(str(target), {"ok": True})
+    assert list(tmp_path.glob("*.tmp-*")) == []
+
+
+def test_statusline_main_returns_zero_on_unexpected_render_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(statusline, "render", lambda _data: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"agent_state": "working"}'))
+    assert statusline.main() == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""

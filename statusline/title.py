@@ -71,15 +71,15 @@ def render_title(data: JsonMap) -> str:
 
 def main() -> int:
     """Read status JSON from stdin and write the plain-text window title to stdout."""
-    for stream in (sys.stdin, sys.stdout):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
     try:
+        for stream in (sys.stdin, sys.stdout):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
         payload = sys.stdin.read()
         data = json.loads(payload) if payload.strip() else None
         if isinstance(data, dict):
             sys.stdout.write(render_title(data) + "\n")
-    except (OSError, json.JSONDecodeError, ValueError, BrokenPipeError, TypeError, AttributeError):
+    except Exception:  # noqa: BROAD_EXCEPT_OK
         return 0
     return 0
 
