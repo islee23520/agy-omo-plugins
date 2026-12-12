@@ -264,7 +264,8 @@ def render_topology_groups(
     if not items:
         return []
     head_icon = statusline_anim.pulse_glyph("◉", phase, (65, 185, 225), (165, 245, 255), bold=True) if anim_style == "smooth" else f"{CYAN}◉{RESET}"
-    groups: List[List[str]] = [[f"{head_icon} {CYAN}orch{RESET} {DIM}({len(subs)} sub · {len(hc_lanes)} hc){RESET}"]]
+    sub_part = f"{len(subs)} sub · " if subs else ""
+    groups: List[List[str]] = [[f"{head_icon} {CYAN}orch{RESET} {DIM}({sub_part}{len(hc_lanes)} hc){RESET}"]]
     for idx, grp in enumerate(items):
         conn = "└─ " if idx == len(items) - 1 else "├─ "
         pre = f"  {DIM}{conn}{RESET}"

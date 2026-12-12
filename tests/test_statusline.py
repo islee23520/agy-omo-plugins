@@ -165,6 +165,7 @@ def test_pi_style_multiline_statusline_omo_indicators_and_cap(
     surf.mkdir()
     mem_home = tmp_path / "mem"
     monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    statusline_prefs.save_prefs({**statusline_prefs.load_prefs(), "show_subagents": True})  # opt in to native subagent rows
     monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
     monkeypatch.setenv("OMO_MEMORY_HOME", str(mem_home))
     monkeypatch.setenv("NO_COLOR", "1")
@@ -525,6 +526,7 @@ def test_statusline_shows_allocated_model_task_and_status_and_guards_untagged(
     surf = tmp_path / "surface"
     surf.mkdir()
     monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    statusline_prefs.save_prefs({**statusline_prefs.load_prefs(), "show_subagents": True})  # opt in to native subagent rows
     monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
     monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
     monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "empty-mem"))
@@ -697,6 +699,7 @@ def test_exact_model_category_extraction_subagents_and_hc_launch(
     surf.mkdir()
     mpath = tmp_path / "hc-claude-models.json"
     monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    statusline_prefs.save_prefs({**statusline_prefs.load_prefs(), "show_subagents": True})  # opt in to native subagent rows
     monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
     monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
     monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "empty-mem"))
@@ -791,6 +794,7 @@ def test_narrow_width_wraps_task_rows_without_clipping(
     surf = tmp_path / "surface"
     surf.mkdir()
     monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    statusline_prefs.save_prefs({**statusline_prefs.load_prefs(), "show_subagents": True})  # opt in to native subagent rows
     monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
     monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
     monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "empty-mem"))
@@ -897,6 +901,7 @@ def test_narrow_width_wraps_task_rows_without_clipping(
 def test_statusline_monotonic_animation_debounce_and_no_frame_skip(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import statusline_anim  # noqa: PLC0415
     import statusline_hc_format  # noqa: PLC0415
     import statusline_omo  # noqa: PLC0415
 
@@ -914,19 +919,25 @@ def test_statusline_monotonic_animation_debounce_and_no_frame_skip(
     idle_hash = hashlib.sha256(b"conv-idle").hexdigest()[:24]
     assert not (surf / idle_hash / "anim_state.json").exists()
 
+    assert statusline_hc_format.SPIN_DEBOUNCE_SEC == 0.07
+    assert statusline_hc_format.ULW_DEBOUNCE_SEC == 0.16
+
     cid = "conv-anim-seq"
     t0 = 1_700_000_000.0
+    assert statusline_anim.next_smooth_phase(str(surf), cid, t0, active=True, anim_style="smooth") == 0
     assert statusline_hc_format.next_anim_frames(str(surf), cid, t0, need_spin=True, need_ulw=True) == (0, 0)
     # Burst within spin & ulw debounce holds both frames
     assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 0.05, need_spin=True, need_ulw=True) == (0, 0)
-    # >= 0.16s & < 0.32s advances spin by +1 while holding ulw
-    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 0.20, need_spin=True, need_ulw=True) == (1, 0)
-    # Long pause advances both channels by exactly +1 (never skips frames)
-    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 5.00, need_spin=True, need_ulw=True) == (2, 1)
+    # >= 0.07s & < 0.16s advances spin by +1 while holding ulw
+    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 0.08, need_spin=True, need_ulw=True) == (1, 0)
+    # Elapsed time advances proportionally (no freeze after long idle) while preserving phase keys
+    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 0.25, need_spin=True, need_ulw=True) == (3, 1)
     # Backward clock skew still steps +1 without freezing
-    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 4.00, need_spin=True, need_ulw=True) == (3, 2)
+    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 0.10, need_spin=True, need_ulw=True) == (4, 2)
+    saved_anim = json.loads((surf / hashlib.sha256(cid.encode("utf-8")).hexdigest()[:24] / "anim_state.json").read_text(encoding="utf-8"))
+    assert "phase" in saved_anim and "phase_ts" in saved_anim
 
-    # End-to-end render_omo_lines across irregular intervals steps sequentially with zero skips
+    # End-to-end render_omo_lines across irregular intervals steps sequentially at OmO speed
     e2e_cid = "conv-anim-e2e"
     cdir = surf / hashlib.sha256(e2e_cid.encode("utf-8")).hexdigest()[:24]
     cdir.mkdir(parents=True)
@@ -936,7 +947,7 @@ def test_statusline_monotonic_animation_debounce_and_no_frame_skip(
         "conversation_id": e2e_cid,
         "subagents": [{"name": "explore", "model": "Gemini 4 Hydrogen", "role": "scan", "status": "running"}],
     }
-    ts_seq = [t0, t0 + 0.05, t0 + 0.20, t0 + 4.50, t0 + 9.00]
+    ts_seq = [t0, t0 + 0.05, t0 + 0.08, t0 + 0.25, t0 + 0.42]
     idx_ref = {"i": 0}
     monkeypatch.setattr(statusline_omo.time, "time", lambda: ts_seq[idx_ref["i"]])
 
@@ -944,7 +955,7 @@ def test_statusline_monotonic_animation_debounce_and_no_frame_skip(
     observed_ulws: list[str] = []
     for i in range(len(ts_seq)):
         idx_ref["i"] = i
-        out = "\n".join(statusline_omo.render_omo_lines(payload, width=120))
+        out = "\n".join(statusline_omo.render_omo_lines(payload, width=120, show_subagents=True))
         sp = next(ch for ch in statusline_omo.SPINNERS if f"{ch} explore" in out)
         uw = next(fr for fr in statusline_prefs.ULW_FRAMES if fr in out)
         observed_spins.append(sp)
@@ -954,8 +965,8 @@ def test_statusline_monotonic_animation_debounce_and_no_frame_skip(
         statusline_omo.SPINNERS[0],
         statusline_omo.SPINNERS[0],
         statusline_omo.SPINNERS[1],
-        statusline_omo.SPINNERS[2],
         statusline_omo.SPINNERS[3],
+        statusline_omo.SPINNERS[5],
     ]
     assert observed_ulws == [
         statusline_prefs.ULW_FRAMES[0],
@@ -964,3 +975,39 @@ def test_statusline_monotonic_animation_debounce_and_no_frame_skip(
         statusline_prefs.ULW_FRAMES[1],
         statusline_prefs.ULW_FRAMES[2],
     ]
+
+
+def test_statusline_dedupes_native_subagents_by_default_and_allows_opt_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import statusline_ctl  # noqa: PLC0415
+
+    surf = tmp_path / "surface"
+    surf.mkdir()
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "empty-mem"))
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
+
+    cid = "conv-dedup-sub"
+    (surf / "_hc_lanes.json").write_text(
+        json.dumps({"lanes": {"t21q": {"lane_id": "t21q", "conv_id": cid, "category": "unspecified-high", "model": "claude-opus", "task": "Verify pelvis", "status": "working", "ts": time.time()}}}),
+        encoding="utf-8",
+    )
+    payload = {
+        "terminal_width": 120,
+        "conversation_id": cid,
+        "cwd": str(tmp_path),
+        "subagents": [{"name": "explore", "model": "Gemini 4 Hydrogen", "role": "Native subagent task", "status": "running"}],
+    }
+    default_out = statusline.render(payload)
+    assert "Native subagent task" not in default_out
+    assert "sub 1" not in default_out
+    assert "Verify pelvis" in default_out and "hc 1" in default_out
+
+    assert statusline_ctl.run_cli(["set", "show_subagents=on", "--no-fleet"]) == 0
+    opted_in_out = statusline.render(payload)
+    assert "Native subagent task" in opted_in_out
+    assert "Verify pelvis" in opted_in_out

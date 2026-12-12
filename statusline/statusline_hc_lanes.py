@@ -44,7 +44,7 @@ CODEX_BAR_RE = re.compile(r"^\s*(GPT-[0-9A-Za-z._-]+(?:\s+(?:low|medium|high|xhi
 def _win_flags(detached: bool = False) -> Dict[str, int]:
     if os.name != "nt":
         return {}
-    det = (getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)) if detached else 0
+    det = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200) if detached else 0
     return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | det}
 
 
@@ -207,9 +207,8 @@ def probe_live_hc_children(parent_id: str, cache_path: Optional[str] = None) -> 
     desc = _collect_descendants([t for t in raw_terms if isinstance(t, dict)], parent_id)
     prio = lambda st: 0 if st not in INACTIVE_STATUSES else (1 if st in ("failed", "blocked") else 2)
     desc.sort(key=lambda item: (prio(_norm_status(item[1].get("status"))), item[0], str(item[1].get("address") or "")))
-    m_ov = os.environ.get("OMO_CLAUDE_MODELS_PATH", "").strip()
     rl_p = qc.claude_rate_limits_path()
-    cld_cache = qc.read_json(m_ov or (os.path.join(os.path.dirname(rl_p), "hc-claude-models.json") if rl_p else None))
+    cld_cache = qc.read_json(os.environ.get("OMO_CLAUDE_MODELS_PATH", "").strip() or (os.path.join(os.path.dirname(rl_p), "hc-claude-models.json") if rl_p else None))
     now, lanes = time.time(), []
     for depth, term in desc[:MAX_ENRICH]:
         addr = str(term.get("address") or "")
@@ -217,18 +216,13 @@ def probe_live_hc_children(parent_id: str, cache_path: Optional[str] = None) -> 
         det = (det_raw.get("terminal") if isinstance(det_raw.get("terminal"), dict) else det_raw) if isinstance(det_raw, dict) else None
         src = det if isinstance(det, dict) else term
         norm_st = _norm_status(src.get("status") if src.get("status") is not None else term.get("status"))
-        scr = _read_screen(hc_bin, addr) if norm_st in ("working", "running", "waiting") else ""
-        name, act = str(src.get("name") or term.get("name") or "").strip(), _extract_activity(term, det, scr)
+        pre_act, pre_mdl = _extract_activity(term, det, ""), _extract_model(term, det, "", cld_cache, now)
+        tmpl, agt = str(src.get("template") or term.get("template") or "").strip(), str(src.get("agent") or term.get("agent") or "").strip()
+        scr = _read_screen(hc_bin, addr) if (norm_st in ("working", "running", "waiting") and (not pre_act or pre_mdl in ("", "hc", tmpl, agt))) else ""
+        name, act = str(src.get("name") or term.get("name") or "").strip(), (_extract_activity(term, det, scr) if scr else pre_act)
         c_ms, s_ms = src.get("created_ms"), src.get("status_ms")
         st_at = (float(s_ms) / 1000.0) if qc._is_finite_num(s_ms) and float(s_ms) > 0 else now
-        lanes.append({
-            "lane_id": addr, "name": name, "template": str(src.get("template") or term.get("template") or ""),
-            "category": _extract_category(term, det), "model": _extract_model(term, det, scr, cld_cache, now),
-            "machine": addr.split("/", 1)[0] if "/" in addr else "local", "status": norm_st, "activity": act,
-            "task": act or name, "cwd": str(src.get("cwd") or term.get("cwd") or ""),
-            "started_at": (float(c_ms) / 1000.0) if qc._is_finite_num(c_ms) and float(c_ms) > 0 else st_at,
-            "status_at": st_at, "ts": now, "depth": depth, "live": True,
-        })
+        lanes.append({"lane_id": addr, "name": name, "template": tmpl, "category": _extract_category(term, det), "model": (_extract_model(term, det, scr, cld_cache, now) if scr else pre_mdl), "machine": addr.split("/", 1)[0] if "/" in addr else "local", "status": norm_st, "activity": act, "task": act or name, "cwd": str(src.get("cwd") or term.get("cwd") or ""), "started_at": (float(c_ms) / 1000.0) if qc._is_finite_num(c_ms) and float(c_ms) > 0 else st_at, "status_at": st_at, "ts": now, "depth": depth, "live": True})
     if cache_path:
         try:
             statusline_prefs._atomic_write_json(cache_path, {"ts": now, "parent_id": parent_id, "lanes": lanes})

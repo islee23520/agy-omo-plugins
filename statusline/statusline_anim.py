@@ -27,7 +27,7 @@ MODE_BADGES: Dict[str, Tuple[str, str]] = {
 }
 
 PHASE_MOD = 24
-PHASE_DEBOUNCE_SEC = 0.08
+PHASE_DEBOUNCE_SEC = 0.05
 RGB = Tuple[int, int, int]
 JsonMap = Dict[str, Union[None, bool, int, float, str, list, dict]]
 
@@ -56,14 +56,14 @@ def _lerp_rgb(lo: RGB, hi: RGB, t: float) -> RGB:
 
 def atomic_replace(tmp: str, dst: str) -> None:
     """Replace `dst` with `tmp`, retrying transient Windows `PermissionError` locks."""
-    for attempt in range(5):
+    for attempt in range(3):
         try:
             os.replace(tmp, dst)
             return
         except PermissionError:
-            if os.name != "nt" or attempt == 4:
+            if os.name != "nt" or attempt == 2:
                 raise
-            time.sleep(0.02 * (attempt + 1))
+            time.sleep(0.01 * (attempt + 1))
 
 
 def _atomic_write_json(path: str, payload: JsonMap) -> None:
@@ -84,14 +84,17 @@ def _atomic_write_json(path: str, payload: JsonMap) -> None:
         raise
 
 
-def next_smooth_phase(
-    base: str, conv_id: str, now: float, active: bool = True, anim_style: str = "smooth"
-) -> int:
-    """Return monotonic `0..23` phase stored alongside `anim_state.json` (zero disk write when idle/off)."""
-    if not active or anim_style == "off":
-        return 0
+def advance_all(
+    base: str, conv_id: str, now: float, need_phase: bool = False, need_spin: bool = False, need_ulw: bool = False,
+    anim_style: str = "smooth", spin_mod: int = 10, ulw_mod: int = 4, spin_debounce: float = 0.07, ulw_debounce: float = 0.16,
+) -> Tuple[int, int, int]:
+    """Advance active animation channels (`phase`, `spin`, `ulw`) in a single `anim_state.json` write."""
+    sm, um = max(1, int(spin_mod)), max(1, int(ulw_mod))
+    use_phase = need_phase and anim_style != "off"
+    if not (use_phase or need_spin or need_ulw):
+        return 0, 0, 0
     if not conv_id:
-        return int(now / PHASE_DEBOUNCE_SEC) % PHASE_MOD
+        return (int(now / PHASE_DEBOUNCE_SEC) % PHASE_MOD if use_phase else 0), (int(now / spin_debounce) % sm if need_spin else 0), (int(now / ulw_debounce) % um if need_ulw else 0)
     ch = hashlib.sha256(conv_id.encode("utf-8", errors="replace")).hexdigest()[:24]
     path = os.path.join(base, ch, "anim_state.json")
     doc: JsonMap = {}
@@ -103,23 +106,42 @@ def next_smooth_phase(
                 doc = raw
     except (OSError, ValueError, TypeError):
         doc = {}
-    phase = int(doc.get("phase") or 0) if isinstance(doc.get("phase"), (int, float)) else 0
-    phase_ts = float(doc.get("phase_ts") or 0.0) if isinstance(doc.get("phase_ts"), (int, float)) else 0.0
-    if phase_ts <= 0.0:
-        next_p, next_ts, dirty = 0, now, True
-    elif now < phase_ts or (now - phase_ts) >= PHASE_DEBOUNCE_SEC:
-        next_p, next_ts, dirty = (phase + 1) % PHASE_MOD, now, True
-    else:
-        next_p, next_ts, dirty = phase % PHASE_MOD, phase_ts, False
-    if dirty:
+
+    def _step(vk: str, tk: str, mod: int, deb: float, active: bool) -> Tuple[int, float, bool]:
+        v = int(doc.get(vk) or 0) if isinstance(doc.get(vk), (int, float)) else 0
+        ts = float(doc.get(tk) or 0.0) if isinstance(doc.get(tk), (int, float)) else 0.0
+        if not active:
+            return v % mod, ts, False
+        if ts <= 0.0:
+            return 0, now, True
+        if now < ts or (now - ts) >= deb:
+            steps = 1 if now < ts else max(1, int((now - ts) / deb))
+            return (v + steps) % mod, now, True
+        return v % mod, ts, False
+
+    ph, ph_ts, d_ph = _step("phase", "phase_ts", PHASE_MOD, PHASE_DEBOUNCE_SEC, use_phase)
+    sp, sp_ts, d_sp = _step("spin", "spin_ts", sm, spin_debounce, need_spin)
+    uw, uw_ts, d_uw = _step("ulw", "ulw_ts", um, ulw_debounce, need_ulw)
+    if d_ph or d_sp or d_uw:
         updated = dict(doc)
-        updated["phase"] = next_p
-        updated["phase_ts"] = next_ts
+        if d_ph:
+            updated.update({"phase": ph, "phase_ts": ph_ts})
+        if d_sp:
+            updated.update({"spin": sp, "spin_ts": sp_ts})
+        if d_uw:
+            updated.update({"ulw": uw, "ulw_ts": uw_ts})
         try:
             _atomic_write_json(path, updated)
         except OSError:
-            return next_p
-    return next_p
+            return ph, sp, uw
+    return ph, sp, uw
+
+
+def next_smooth_phase(
+    base: str, conv_id: str, now: float, active: bool = True, anim_style: str = "smooth"
+) -> int:
+    """Return monotonic `0..23` phase stored alongside `anim_state.json` (zero disk write when idle/off)."""
+    return advance_all(base, conv_id, now, need_phase=active, anim_style=anim_style)[0]
 
 
 def shimmer_text(text: str, phase: int, base_rgb: RGB, peak_rgb: RGB, bold: bool = False) -> str:

@@ -181,7 +181,7 @@ def spawn_background_update(target_version: str) -> bool:
         return False
     _write_json(APPLY_STATE_PATH, {"ts": now, "target": target_version, "before": get_installed_version(), "status": "running", "notified": False})
     os.makedirs(os.path.dirname(os.path.abspath(LOG_PATH)), exist_ok=True)
-    flags = (getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200) | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)) if os.name == "nt" else 0
+    flags = (getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)) if os.name == "nt" else 0
     cmd = [sys.executable, "-X", "utf8", "-I", os.path.abspath(__file__), "--auto-apply", "--no-fleet"]
     with open(LOG_PATH, "a", encoding="utf-8") as log_f:
         subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log_f, stderr=log_f, close_fds=True, start_new_session=(os.name != "nt"), creationflags=flags)

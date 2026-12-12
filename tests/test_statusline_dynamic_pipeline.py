@@ -81,8 +81,9 @@ def test_smooth_animation_engine_shimmer_pulse_and_flow_edge(tmp_path: Path, mon
 
     p0 = statusline_anim.next_smooth_phase(str(surf), "conv-s", t0, active=True, anim_style="smooth")
     p_hold = statusline_anim.next_smooth_phase(str(surf), "conv-s", t0 + 0.02, active=True, anim_style="smooth")
-    p1 = statusline_anim.next_smooth_phase(str(surf), "conv-s", t0 + 0.30, active=True, anim_style="smooth")
-    assert (p0, p_hold, p1) == (0, 0, 1)
+    p1 = statusline_anim.next_smooth_phase(str(surf), "conv-s", t0 + 0.06, active=True, anim_style="smooth")
+    p_fast = statusline_anim.next_smooth_phase(str(surf), "conv-s", t0 + 0.26, active=True, anim_style="smooth")
+    assert (p0, p_hold, p1, p_fast) == (0, 0, 1, 5)
 
     monkeypatch.setenv("NO_COLOR", "1")
     assert statusline_anim.shimmer_text("working", 2, (1, 2, 3), (4, 5, 6)) == "working"
@@ -111,6 +112,13 @@ def test_official_telemetry_chips_and_title_output(tmp_path: Path, monkeypatch: 
         "vcs": {"type": "git", "branch": "feat/pipeline", "dirty": True},
         "context_window": {"used_percentage": 64.0, "context_window_size": 1000000},
     }
+    default_rendered = statusline.render(payload)
+    for expected in ("WORKING", "⚠ CONFIRM", "queued:2", "Ctx 64%"):
+        assert expected in default_rendered
+    for hidden in ("mode:plan", "VIM:NORMAL", "sandbox:ON", ">200k", "art:3", "⎇ feat/pipeline*"):
+        assert hidden not in default_rendered
+
+    statusline_ctl.run_cli(["set", "show_ctx=on", "show_meta=on", "show_vcs=on"])
     rendered = statusline.render(payload)
     for expected in ("WORKING", "⚠ CONFIRM", "queued:2", "mode:plan", "VIM:NORMAL", "sandbox:ON", ">200k", "art:3", "⎇ feat/pipeline*", "Ctx 64%"):
         assert expected in rendered
@@ -129,6 +137,7 @@ def test_official_telemetry_chips_and_title_output(tmp_path: Path, monkeypatch: 
 
 def test_dag_deps_wave_inference_styles_focus_and_workflow_meta(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     surf, _, _ = _init_env(tmp_path, monkeypatch, no_color="1")
+    statusline_prefs.save_prefs({**statusline_prefs.load_prefs(), "show_subagents": True})  # opt in to native subagent rows
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
     cid = "conv-pipe"
@@ -275,6 +284,7 @@ def test_real_git_branch_instant_sl_pre_invoke_and_bg_studio(
     import hot_reload_lanes  # noqa: PLC0415
 
     surf, prefs_p, _ = _init_env(tmp_path, monkeypatch, no_color="1")
+    statusline_ctl.run_cli(["set", "show_vcs=on"])
     monkeypatch.setattr(hook_state, "SURFACE_BASE", str(surf))
     monkeypatch.setenv("OMO_STATUSLINE_STUDIO_STATE_PATH", str(tmp_path / "studio.json"))
 
@@ -368,7 +378,8 @@ def test_detached_probes_always_pass_close_fds_true_on_windows(
         assert call["stdin"] == subprocess.DEVNULL
         assert call["stdout"] == subprocess.DEVNULL
         assert call["stderr"] == subprocess.DEVNULL
-        assert (int(call["creationflags"]) & 0x08000208) == 0x08000208
+        assert (int(call["creationflags"]) & 0x08000200) == 0x08000200
+        assert (int(call["creationflags"]) & 0x00000008) == 0
 
 
 def test_atomic_write_json_cleans_temp_file_on_replace_error(

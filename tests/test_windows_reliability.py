@@ -174,3 +174,29 @@ def test_transcript_iter_rev_dicts_is_lazy_generator() -> None:
     assert inspect.isgeneratorfunction(transcript_scan._iter_rev_dicts)
     it = transcript_scan._iter_rev_dicts([b'{"type":"PLANNER_RESPONSE"}', b'{"bad":', b'{"step_index":1}'])
     assert next(it) == {"step_index": 1}
+
+
+def test_windows_no_detached_with_create_no_window_and_snapshot_compact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import install_tree  # noqa: PLC0415
+    import json  # noqa: PLC0415
+    import statusline_prefs  # noqa: PLC0415
+
+    for root in (STATUSLINE_DIR, NATIVE_SCRIPTS):
+        for py in root.glob("*.py"):
+            src = py.read_text(encoding="utf-8")
+            assert "DETACHED_PROCESS" not in src, f"DETACHED_PROCESS combined with CREATE_NO_WINDOW in {py}"
+
+    snap = tmp_path / "statusline-last.json"
+    monkeypatch.setenv("OMO_STATUSLINE_SNAPSHOT_PATH", str(snap))
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    big_subs = [{"name": f"sub-{i}", "role": "work", "status": "running", "model": "gemini-4", "huge_blob": "x" * 2048} for i in range(40)]
+    statusline_prefs.maybe_save_snapshot({"conversation_id": "conv-snap", "agent_state": "working", "subagents": big_subs})
+    saved = json.loads(snap.read_text(encoding="utf-8"))
+    assert len(saved["subagents"]) == 16
+    assert all("huge_blob" not in s for s in saved["subagents"])
+
+    win_cmd = install_tree.claude_statusline_config_for_os("windows", home=r"C:\Users\oliver")["command"]
+    assert win_cmd == "python -X utf8 -I C:/Users/oliver/.gemini/antigravity-cli/claude_statusline_bridge.py"
+    assert "%USERPROFILE%" not in win_cmd and '"' not in win_cmd and "\\" not in win_cmd

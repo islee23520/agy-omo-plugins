@@ -49,23 +49,26 @@ STATUSLINE_HELPER_FILES: Final[Tuple[str, ...]] = (
 )
 
 
-def claude_statusline_config_for_os(os_kind: str) -> Dict[str, str]:
+def claude_statusline_config_for_os(os_kind: str, home: Optional[str] = None) -> Dict[str, str]:
     """Return official Claude Code `statusLine` config pointing to our cross-platform bridge."""
-    cmd = (
-        r"python -X utf8 -I %USERPROFILE%\.gemini\antigravity-cli\claude_statusline_bridge.py"
-        if os_kind == "windows"
-        else "~/.gemini/antigravity-cli/claude_statusline_bridge.py"
-    )
+    if os_kind == "windows":
+        norm_home = (home or "").replace("\\", "/").rstrip("/")
+        if norm_home and not any(ch.isspace() or ch == '"' for ch in norm_home):
+            cmd = f"python -X utf8 -I {norm_home}/.gemini/antigravity-cli/claude_statusline_bridge.py"
+        else:
+            cmd = "python -X utf8 -I ~/.gemini/antigravity-cli/claude_statusline_bridge.py"
+    else:
+        cmd = "~/.gemini/antigravity-cli/claude_statusline_bridge.py"
     return {"type": "command", "command": cmd}
 
 
 def merge_claude_statusline_settings(
-    obj: Dict[str, object], os_kind: str  # noqa: OBJECT_OK
+    obj: Dict[str, object], os_kind: str, home: Optional[str] = None  # noqa: OBJECT_OK
 ) -> Tuple[Dict[str, object], Optional[str]]:  # noqa: OBJECT_OK
     """Merge official Claude Code `statusLine` bridge config, returning any prior user command to chain."""
     prev_cmd: Optional[str] = None
     existing = obj.get("statusLine")
-    new_cfg: Dict[str, object] = dict(claude_statusline_config_for_os(os_kind))  # noqa: OBJECT_OK
+    new_cfg: Dict[str, object] = dict(claude_statusline_config_for_os(os_kind, home=home))  # noqa: OBJECT_OK
     if isinstance(existing, dict):
         old_cmd = str(existing.get("command") or "").strip()
         if old_cmd and "claude_statusline_bridge.py" not in old_cmd:
@@ -97,7 +100,7 @@ def wire_local_claude_statusline(home: str, agy_cli_dir: str, is_win: bool) -> b
                 obj = loaded
         except (OSError, ValueError):
             return False
-    updated, prev_cmd = merge_claude_statusline_settings(obj, "windows" if is_win else "unix")
+    updated, prev_cmd = merge_claude_statusline_settings(obj, "windows" if is_win else "unix", home=home)
     if prev_cmd:
         chain_path = os.path.join(agy_cli_dir, "claude-statusline-chain.json")
         os.makedirs(os.path.dirname(chain_path), exist_ok=True)
