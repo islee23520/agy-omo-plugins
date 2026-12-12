@@ -37,6 +37,7 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/agent_routing.py",
     "plugins/omo-native/scripts/quota_allocator.py",
     "plugins/omo-native/scripts/omo_model_policy.py",
+    "plugins/omo-native/scripts/omo_effective_models.py",
     "plugins/omo-native/scripts/engine_installer.py",
     "plugins/omo-native/scripts/mcp_stdio_proxy.py",
     "plugins/omo-native/scripts/computer_use_mcp.py",

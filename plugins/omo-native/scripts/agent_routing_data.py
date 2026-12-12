@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Static OmO 5.1.99 category/role routing tables and 3P Claude fallback patterns."""
+"""Static category/role routing tables and 3P Claude fallback patterns.
+
+Models normally come from OmO's effective chain (`omo.jsonc` over omo-ai's `omo-task.js` defaults, see
+`omo_effective_models.py`). `CATEGORY_ROUTING` supplies role, template, and cross-harness fallback defaults,
+and its primary models apply only when `omo-task.js` cannot be read or yields no locally runnable entry.
+"""
 from __future__ import annotations
 
 from typing import Dict, Final, Tuple

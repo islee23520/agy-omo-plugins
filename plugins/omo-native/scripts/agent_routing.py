@@ -152,14 +152,14 @@ def _apply_jsonc_override(
     cand = mp.resolve_jsonc_candidate(norm_category, eff_role)
     if harness == "auto" and norm_category in AGY_GUIDE_FIRST_CATEGORIES:
         if cand and cand["harness"] == "agy":
-            return "agy", cand["model"], effort or cand["effort"], cand["template"], "omo.jsonc"
+            return "agy", cand["model"], effort or cand["effort"], cand["template"], cand["source"]
         return "auto", None, effort, None, "agy-guide-first"
     if harness == "auto" and norm_category in CLAUDE_GUIDE_FIRST_CATEGORIES:
         if cand and cand["harness"] == "claude":
-            return "claude", cand["model"], effort or cand["effort"], cand["template"], "omo.jsonc"
+            return "claude", cand["model"], effort or cand["effort"], cand["template"], cand["source"]
         return "auto", None, effort, None, "claude-guide-first"
     if cand and harness in ("auto", cand["harness"]):
-        return cand["harness"], cand["model"], effort or cand["effort"], cand["template"], "omo.jsonc"
+        return cand["harness"], cand["model"], effort or cand["effort"], cand["template"], cand["source"]
     return harness, model, effort, None, "default"
 
 
@@ -172,7 +172,7 @@ def resolve_route(
     fallback: str = "cross",
     probe: Optional[Dict[str, ProbeEntry]] = None,
 ) -> RouteResult:
-    """Resolve active harness, model, effort, and fallback reason honoring `~/.omo/omo.jsonc`."""
+    """Resolve active harness, model, effort, and fallback reason following OmO's effective model chain."""
     norm_category = normalize_agent_alias(category) if category else None
     if norm_category and norm_category not in CATEGORY_ROUTING:
         return {"ok": False, "error": f"Unknown category '{category}'. Choose from: {sorted(CATEGORY_ROUTING)}"}

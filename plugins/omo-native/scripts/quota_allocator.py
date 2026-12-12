@@ -276,7 +276,7 @@ def format_policy_and_quota_block() -> str:
         agy_blk
         + f"\n[omo-native model-policy] `~/.omo/omo.jsonc` profile={pol['modelProfile'] or 'default'}.\n"
         "- AGY-first (OmO Guide #1 = Gemini 4 / Multimodal): `visual-engineering` (`pro`/Carbon), `writing` (`flash`/Hydrogen-High), `multimodal-looker` (`flash`/Neon) run directly on native `agy` (`invoke_subagent`).\n"
-        "- Claude-first (OmO Guide #1 = Claude Fable -> fallback `gpt-6.3-astra` / `agy` 3P Claude): `artistry` (`fable`/`max`/`claude-fable`), `architect` (`fable`/`xhigh`/`claude-architect`), `plan-consultant` (`fable`/`max`/`claude-architect`).\n"
-        f"- Astra (`gpt-6.3-astra`) targets in omo.jsonc: {astra_txt}.\n"
+        "- Claude-first (OmO Guide #1 = Claude Fable -> fallback Codex Astra / `agy` 3P Claude): `artistry` (`fable`/`max`/`claude-fable`), `architect` (`fable`/`xhigh`/`claude-architect`), `plan-consultant` (`fable`/`max`/`claude-architect`).\n"
+        f"- Astra targets in omo.jsonc: {astra_txt}.\n"
         "- Guide Policy: follow the `~/.omo/omo.jsonc` Original Model Matching Guide; Astra is never disabled, model-banned, or concurrency-capped." + q_line
     )

@@ -26,7 +26,7 @@ description: "Auxiliary Codex, Claude Code, and remote/local `hc` orchestration 
 
 ## 2. OmO 5.1.99 Category → Model-Matching Table
 
-Codex slugs adapt automatically per host from `~/.codex/models_cache.json` (`astra`: always `gpt-6.3-astra`, served though unlisted in the cache; `sol`: `gpt-6.2-sol` → `gpt-6.1-sol` → `gpt-6-sol`; `luna`: `gpt-6-luna-fast` → `gpt-6-luna`).
+Codex slugs adapt automatically per host from `~/.codex/models_cache.json` (`astra`: OmO's `gptAstra` slug from omo-ai, currently `gpt-6.2-astra`, then `gpt-6-astra`; `sol`: `gpt-6.2-sol` → `gpt-6.1-sol` → `gpt-6-sol`; `luna`: `gpt-6-luna-fast` → `gpt-6-luna`).
 
 | OmO Category / Role | Primary Harness & Model | Cross-Fallback (`codex ↔ claude`) | `hc` Template (Primary / Fallback) |
 |---|---|---|---|
