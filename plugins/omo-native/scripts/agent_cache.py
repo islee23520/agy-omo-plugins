@@ -8,6 +8,7 @@ import sys
 import time
 from typing import Final
 
+import omo_config
 import omo_effective_models
 
 HOME: str = os.path.expanduser("~")
@@ -16,10 +17,43 @@ READINESS_CACHE_PATH: str = os.path.join(HOME, ".gemini", "antigravity-cli", "ca
 
 # Host-cache fallbacks behind OmO's own tier slug (omo-ai `la.gptAstra` / `la.gptSol` / `la.gptLunaFast`).
 CODEX_TIER_CANDIDATES: Final[dict[str, list[str]]] = {
-    "astra": ["gpt-6.2-astra", "gpt-6-astra"],
+    "astra": ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6-astra"],
     "sol": ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"],
     "luna": ["gpt-6-luna-fast", "gpt-6-luna"],
 }
+
+
+def _slug_matches_tier(slug: str, tier: str) -> bool:
+    low = slug.lower()
+    if not low.startswith("gpt-"):
+        return False
+    if tier == "astra":
+        return "astra" in low
+    if tier == "sol":
+        return "-sol" in low or low == "sol"
+    if tier == "luna":
+        return "luna" in low
+    return False
+
+
+def configured_codex_tier_slug(tier: str) -> str | None:
+    """Return an explicit Codex model slug from `omo.jsonc` for `tier`, if configured."""
+    if tier not in CODEX_TIER_CANDIDATES:
+        return None
+    cfg, _ = omo_config.load_omo_config()
+    for section in ("categories", "agents"):
+        block = cfg.get(section)
+        if not isinstance(block, dict):
+            continue
+        for raw_entry in block.values():
+            entries = omo_config.extract_entry_models(raw_entry)
+            if not entries:
+                continue
+            model_ref = entries[0]["model"]
+            slug = (model_ref.split("/", 1)[1] if "/" in model_ref else model_ref).strip()
+            if _slug_matches_tier(slug, tier):
+                return slug
+    return None
 
 
 def codex_tier_candidates(tier: str) -> list[str]:
@@ -44,9 +78,12 @@ def load_codex_cached_models() -> list[str]:
 
 
 def resolve_codex_model(tier_or_slug: str | None) -> str | None:
-    """Resolve a Codex logical tier (`astra`/`sol`/`luna`) against host cache."""
+    """Resolve a Codex logical tier (`astra`/`sol`/`luna`) against `omo.jsonc` overrides then host cache."""
     if not tier_or_slug:
         return None
+    override = configured_codex_tier_slug(tier_or_slug)
+    if override:
+        return override
     candidates = codex_tier_candidates(tier_or_slug)
     if not candidates:
         return tier_or_slug

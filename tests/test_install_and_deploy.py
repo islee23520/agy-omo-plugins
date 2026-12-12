@@ -117,6 +117,7 @@ def test_deploy_collect_plugin_files_matches_install_tree_and_syncs_bundle(tmp_p
 def test_render_template_for_host_adapts_codex_slugs_and_keeps_claude_untouched(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(tmp_path / "missing-omo.jsonc"))
     codex_tmpl = b"model: gpt-6.1-sol\nGPT-6.1 Sol worker\nreviewer: gpt-6-astra\nGPT-6 Astra\nquick: gpt-6-luna\n"
     upgraded = deploy_hc_fleet.render_template_for_host(
         "codex-sol.md",
@@ -146,6 +147,20 @@ def test_render_template_for_host_adapts_codex_slugs_and_keeps_claude_untouched(
     assert copied == ["claude-fable.md", "codex-sol.md"]
     assert "gpt-6.2-sol" in (dst_t / "codex-sol.md").read_text(encoding="utf-8")
     assert "claude --model fable" in (dst_t / "claude-fable.md").read_text(encoding="utf-8")
+
+    omo_cfg = tmp_path / "omo.jsonc"
+    omo_cfg.write_text(
+        json.dumps({"categories": {"deep-high": {"models": [{"model": "chatgpt-subscription/gpt-6.3-astra", "reasoning": "high"}]}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(omo_cfg))
+    overridden = deploy_hc_fleet.render_template_for_host(
+        "codex-reviewer.md",
+        b"command: codex --no-daemon --sandbox read-only -m gpt-6.2-astra\nGPT-6.2 Astra reviewer\n",
+        {"gpt-6.2-astra", "gpt-6.2-sol"},
+    ).decode("utf-8")
+    assert "-m gpt-6.3-astra" in overridden
+    assert "GPT-6.3 Astra reviewer" in overridden
 
 
 def test_install_sh_check_does_not_clone_or_pull_and_exits_2_when_missing_omo(tmp_path: Path) -> None:

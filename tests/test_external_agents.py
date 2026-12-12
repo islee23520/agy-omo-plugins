@@ -22,7 +22,7 @@ import external_agents as ea  # noqa: E402
         (["gpt-6.1-sol", "gpt-6-astra"], "sol", "gpt-6.1-sol"),
         (["gpt-6.1-sol", "gpt-6-astra"], "astra", "gpt-6-astra"),
         (["gpt-6-luna-fast", "gpt-6-luna"], "luna", "gpt-6-luna-fast"),
-        ([], "astra", "gpt-6.2-astra"),
+        ([], "astra", "gpt-6.3-astra"),
         (["gpt-6.2-astra"], "astra", "gpt-6.2-astra"),
         (["gpt-6.2-sol"], "custom-model-v9", "custom-model-v9"),
     ],
@@ -41,7 +41,29 @@ def test_resolve_codex_model_picks_host_cached_tier(
         encoding="utf-8",
     )
     monkeypatch.setattr(ea.agent_cache, "HOME", str(tmp_path))
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(tmp_path / "missing-omo.jsonc"))
     assert ea.resolve_codex_model(tier) == expected
+
+
+def test_resolve_codex_model_honors_omo_jsonc_override_over_models_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    codex_dir = tmp_path / ".codex"
+    codex_dir.mkdir(parents=True)
+    (codex_dir / "models_cache.json").write_text(
+        json.dumps({"models": [{"slug": "gpt-6.2-astra"}, {"slug": "gpt-6.2-sol"}]}),
+        encoding="utf-8",
+    )
+    omo_cfg = tmp_path / "omo.jsonc"
+    omo_cfg.write_text(
+        json.dumps({"categories": {"ultrabrain": {"models": [{"model": "chatgpt-subscription/gpt-6.3-astra", "reasoning": "max"}]}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(ea.agent_cache, "HOME", str(tmp_path))
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(omo_cfg))
+    assert ea.resolve_codex_model("astra") == "gpt-6.3-astra"
+    assert ea.resolve_codex_model("sol") == "gpt-6.2-sol"
 
 
 @pytest.mark.parametrize(
