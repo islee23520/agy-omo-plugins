@@ -160,6 +160,16 @@ def test_astra_categories_stay_pinned_and_quota_balance_false_disables_all_rebal
     assert res_pinned["harness"] == "codex"
     assert res_pinned["quotaRebalanced"] is False
 
+    # Plugin-owned `agy-omo.jsonc` wins over legacy `omo.jsonc`
+    monkeypatch.delenv("OMO_CONFIG_PATH")
+    agy_file = tmp_path / "agy-omo.jsonc"
+    agy_file.write_text('{"quota_balance": false}', encoding="utf-8")
+    monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(agy_file))
+    assert agent_routing.resolve_route(category="deep-low", probe=probe)["harness"] == "codex"
+    agy_file.write_text('{"quota_balance": true}', encoding="utf-8")
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(cfg_file))
+    assert agent_routing.resolve_route(category="deep-low", probe=probe)["harness"] == "claude"
+
 
 def test_proportional_multi_task_allocation_and_mcp_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     probe = _full_probe()

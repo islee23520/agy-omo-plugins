@@ -13,10 +13,12 @@ CLAUDE_COOLDOWN_SECONDS: Final[int] = 900
 READINESS_CACHE_PATH: str = os.path.join(HOME, ".gemini", "antigravity-cli", "cache", "agent-readiness.json")
 
 CODEX_TIER_CANDIDATES: Final[dict[str, list[str]]] = {
-    "astra": ["gpt-6.2-astra", "gpt-6-astra"],
+    "astra": ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6-astra"],
     "sol": ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"],
     "luna": ["gpt-6-luna-fast", "gpt-6-luna"],
 }
+# Without a host cache, never guess a slug that is not broadly served yet.
+CODEX_UNCACHED_DEFAULT: Final[dict[str, str]] = {"astra": "gpt-6.2-astra"}
 
 
 def load_codex_cached_models() -> list[str]:
@@ -45,7 +47,7 @@ def resolve_codex_model(tier_or_slug: str | None) -> str | None:
         for slug in candidates:
             if slug in cached:
                 return slug
-    return candidates[0]
+    return CODEX_UNCACHED_DEFAULT.get(tier_or_slug, candidates[0])
 
 
 def load_readiness_cache() -> dict[str, object]:  # noqa: OBJECT_OK

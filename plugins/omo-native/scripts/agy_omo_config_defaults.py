@@ -92,6 +92,8 @@ def render_default_agy_omo_jsonc() -> str:
         "  // Claude Fable for architect/plan-consultant/artistry, Codex Astra/Sol/Luna, AGY Gemini 4)\n"
         "  // with zero artificial concurrency caps. Switchable to `agy-native-first` anytime.\n"
         '  "routing_strategy": "hc-cross-harness",\n'
+        "  // Plugin-only: `false` keeps every category on its guide model (no quota-driven detours).\n"
+        '  "quota_balance": false,\n'
         '  "model_profile": "daily-heavy",\n'
         '  "model_profiles": {\n'
         '    "daily-normal": {"models": ["gemini-pro-orchestrator-neon", "claude-opus-5-5-medium", "gemini-4-neon-high"]},\n'
