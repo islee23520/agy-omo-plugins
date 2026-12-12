@@ -213,11 +213,12 @@ def _fmt_sub_row(s: JsonMap, spin: str, avail: int = 120) -> str:
     return statusline_hc_format.fmt_sub_row(s, spin, avail)
 
 
-def render_omo_lines(
+def render_omo_with_phase(
     data: JsonMap, width: Union[int, float] = 120, active_kws: Optional[List[str]] = None, show_mem: bool = True,
     pipeline_style: str = "flow", show_topology: bool = True, anim_style: str = "smooth", smooth_phase: Optional[int] = None,
-) -> List[str]:
-    """Render native `omo.dev`-style footer strip and indented workflow/DAG progress tree."""
+    show_subagents: bool = False,
+) -> Tuple[List[str], Optional[int]]:
+    """Render OmO footer/pipeline lines and return `(lines, state_phase)` with a single `anim_state.json` write."""
     now, avail = time.time(), max(24, int(width) - 2)
     base = os.environ.get("OMO_SURFACE_BASE", "").strip() or os.path.join(tempfile.gettempdir(), "omo-native-surface")
     cid, roots = _conv_id(data), _find_roots(data)
@@ -230,7 +231,7 @@ def render_omo_lines(
     live_hc = statusline_hc_lanes.load_live_hc_lanes(base, now=now) if cid else []
     hc_lanes = statusline_hc_format.merge_hc_lanes(hc_file, live_hc, now)
     wfs = [v for v in (wdoc.get("workflows") if wdoc and isinstance(wdoc.get("workflows"), dict) else {}).values() if isinstance(v, dict) and v.get("status") == "running" and (now - float(v.get("ts") or 0)) < 1800 and bool(cid) and bool(v.get("conv_id")) and _sid_matches(str(v.get("conv_id")), cid)]
-    subs = [s for s in (data.get("subagents") or []) if isinstance(s, dict) and str(s.get("status") or "").lower() in ("running", "paused")] if isinstance(data.get("subagents"), list) else []
+    subs = [s for s in (data.get("subagents") or []) if isinstance(s, dict) and str(s.get("status") or "").lower() in ("running", "paused")] if show_subagents and isinstance(data.get("subagents"), list) else []
     task_n = int(data.get("task_count") or 0) if isinstance(data.get("task_count"), int) else 0
     mem = _memfs_chip(roots, cid, base, max_len=min(16, max(8, avail // 6))) if show_mem else None
     is_armed = bool((_read_json(os.path.join(base, hashlib.sha256(cid.encode("utf-8", errors="replace")).hexdigest()[:24], "ultrawork_armed.json")) or {}).get("armed")) if cid else False
@@ -238,8 +239,17 @@ def render_omo_lines(
     ulw_act = bool(loop) or is_armed or any(k in ("ULW", "ULTRAWORK", "ULW-LOOP") for k in (active_kws or ()))
     any_dag_run = any(d[4] > 0 for d in dags)
     need_spin = any_dag_run or bool(wfs) or any(str(s.get("status") or "").lower() != "paused" for s in subs) or any(str(ln.get("status") or "").lower() not in inactive_st for ln in hc_lanes)
-    spin_i, ulw_i = statusline_hc_format.next_anim_frames(base, cid, now, need_spin=need_spin, need_ulw=ulw_act, spin_mod=len(SPINNERS), ulw_mod=len(statusline_prefs.ULW_FRAMES))
-    phase = smooth_phase if smooth_phase is not None else statusline_anim.next_smooth_phase(base, cid, now, active=(need_spin or ulw_act), anim_style=anim_style)
+    state_active = statusline_dynamic.is_active_state(data)
+    if smooth_phase is None:
+        phase, spin_i, ulw_i = statusline_anim.advance_all(
+            base, cid, now, need_phase=(state_active or need_spin or ulw_act), need_spin=need_spin, need_ulw=ulw_act,
+            anim_style=anim_style, spin_mod=len(SPINNERS), ulw_mod=len(statusline_prefs.ULW_FRAMES),
+            spin_debounce=statusline_hc_format.SPIN_DEBOUNCE_SEC, ulw_debounce=statusline_hc_format.ULW_DEBOUNCE_SEC,
+        )
+    else:
+        spin_i, ulw_i = statusline_hc_format.next_anim_frames(base, cid, now, need_spin=need_spin, need_ulw=ulw_act, spin_mod=len(SPINNERS), ulw_mod=len(statusline_prefs.ULW_FRAMES))
+        phase = smooth_phase
+    state_phase = phase if state_active else None
     spin = "▶" if anim_style == "off" else SPINNERS[spin_i]
     focus = statusline_dynamic.load_focus(cid, now)
     dag_run, dag_fail, dag_rows = statusline_graph.render_dag_rows(dags, empty_cnt, now, spin, phase, avail, style=pipeline_style, focus=focus, anim_style=anim_style)
@@ -253,7 +263,7 @@ def render_omo_lines(
     focus_chip = f"{CYAN}★ {_short(str(f_lbl), 18)}{RESET}" if f_lbl else None
     chips.extend(v for v in (goal_chip, dag_chip, f"{YELLOW}▶ wf {len(wfs)}{RESET}" if wfs else None, plan, f"todo {CYAN}{todos[0]}/{todos[1]}{RESET}" if todos else None, f"sub {YELLOW}{len(subs)}{RESET}" if subs else None, hc_chip, f"bg {CYAN}{task_n}{RESET}" if task_n > 0 else None, focus_chip, mem) if v)
     if not chips:
-        return []
+        return [], state_phase
 
     row_groups: List[List[str]] = list(dag_rows)
     row_groups.extend(statusline_graph.render_workflow_row(wf, now, spin, phase, avail, style=pipeline_style, anim_style=anim_style) for wf in wfs[:2])
@@ -269,4 +279,13 @@ def render_omo_lines(
     head_chips = statusline_prefs.pack_sections([(chips, statusline_prefs.PIPE_SEP)], avail)
     shown = [statusline_prefs.vis_trunc(ln, avail) for grp in row_groups[:5] for ln in grp]
     out = [*head_chips, *shown, *([statusline_prefs.vis_trunc(f"{DIM}+{len(row_groups) - 5} more{RESET}", avail)] if len(row_groups) > 5 else [])]
-    return [statusline_prefs.strip_ansi(line) for line in out] if statusline_prefs.no_color() else out
+    return ([statusline_prefs.strip_ansi(line) for line in out] if statusline_prefs.no_color() else out), state_phase
+
+
+def render_omo_lines(
+    data: JsonMap, width: Union[int, float] = 120, active_kws: Optional[List[str]] = None, show_mem: bool = True,
+    pipeline_style: str = "flow", show_topology: bool = True, anim_style: str = "smooth", smooth_phase: Optional[int] = None,
+    show_subagents: bool = False,
+) -> List[str]:
+    """Render native `omo.dev`-style footer strip and indented workflow/DAG progress tree."""
+    return render_omo_with_phase(data, width=width, active_kws=active_kws, show_mem=show_mem, pipeline_style=pipeline_style, show_topology=show_topology, anim_style=anim_style, smooth_phase=smooth_phase, show_subagents=show_subagents)[0]

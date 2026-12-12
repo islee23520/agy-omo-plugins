@@ -50,10 +50,12 @@ def _win_flags() -> Dict[str, int]:
 
 
 def _kill_proc(proc: Optional[subprocess.Popen[str]]) -> None:
-    """Terminate or kill `proc` safely from any thread without touching Python IO buffers."""
+    """Terminate or kill `proc` (and its Windows child tree) safely without touching Python IO buffers."""
     if proc is None or proc.poll() is not None:
         return
     try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.0, **_win_flags())
         proc.terminate()
         proc.wait(timeout=1.5)
     except (OSError, subprocess.SubprocessError):
@@ -257,22 +259,18 @@ def main(argv: List[str]) -> int:
     """CLI entrypoint for detached background refresh or explicit `agy-omo sl refresh`."""
     if "--codex" in argv:
         res = probe_codex_rate_limits()
-        if "--json" in argv:
-            print(json.dumps({"ok": bool(res), "rate_limits": res}, ensure_ascii=False))
-        return 0
-    if "--agy" in argv:
+        out: JsonVal = {"ok": bool(res), "rate_limits": res}
+    elif "--agy" in argv:
         res = probe_agy_usage()
-        if "--json" in argv:
-            print(json.dumps({"ok": bool(res), "quota": res}, ensure_ascii=False))
-        return 0
-    if "--claude-fleet" in argv:
+        out = {"ok": bool(res), "quota": res}
+    elif "--claude-fleet" in argv:
         res = pull_claude_rate_limits_from_fleet()
-        if "--json" in argv:
-            print(json.dumps({"ok": bool(res), "rate_limits": res}, ensure_ascii=False))
-        return 0
-    out = refresh_all()
+        out = {"ok": bool(res), "rate_limits": res}
+    else:
+        out = refresh_all()
     if "--json" in argv:
-        print(json.dumps(out, indent=2, ensure_ascii=False))
+        ind = None if any(f in argv for f in ("--codex", "--agy", "--claude-fleet")) else 2
+        print(json.dumps(out, indent=ind, ensure_ascii=False))
     return 0
 
 

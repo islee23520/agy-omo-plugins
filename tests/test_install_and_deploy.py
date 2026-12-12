@@ -247,11 +247,13 @@ def test_install_statusline_writes_script_and_settings_on_win_and_unix(
 def test_claude_statusline_bridge_install_and_fleet_preserves_existing_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for is_win, expected_cmd in (
-        (True, r"python -X utf8 -I %USERPROFILE%\.gemini\antigravity-cli\claude_statusline_bridge.py"),
-        (False, "~/.gemini/antigravity-cli/claude_statusline_bridge.py"),
-    ):
+    for is_win in (True, False):
         fake_home = tmp_path / ("win_home" if is_win else "unix_home")
+        expected_cmd = (
+            f"python -X utf8 -I {str(fake_home).replace(chr(92), '/').rstrip('/')}/.gemini/antigravity-cli/claude_statusline_bridge.py"
+            if is_win
+            else "~/.gemini/antigravity-cli/claude_statusline_bridge.py"
+        )
         cli_dir = fake_home / ".gemini" / "antigravity-cli"
         claude_settings = fake_home / ".claude" / "settings.json"
         claude_settings.parent.mkdir(parents=True)
@@ -279,10 +281,16 @@ def test_claude_statusline_bridge_install_and_fleet_preserves_existing_command(
     remote_files = {".claude/settings.json": json.dumps({"statusLine": {"type": "command", "command": "custom-sl"}}).encode("utf-8")}
     monkeypatch.setattr(hc_fleet_config, "remote_read", lambda _m, rel: remote_files.get(rel))
     monkeypatch.setattr(hc_fleet_config, "remote_write", lambda _m, rel, data: writes.__setitem__(rel, data))
+    monkeypatch.setattr(hc_fleet_config, "detect_remote_home", lambda _m, _os: r"C:\Users\oliver")
     assert hc_fleet_config.sync_claude_statusline_remote("win-box", "windows") is True
     assert json.loads(writes[".gemini/antigravity-cli/claude-statusline-chain.json"]) == {"command": "custom-sl"}
     rem_cfg = json.loads(writes[".claude/settings.json"])
-    assert rem_cfg["statusLine"]["command"] == r"python -X utf8 -I %USERPROFILE%\.gemini\antigravity-cli\claude_statusline_bridge.py"
+    assert rem_cfg["statusLine"]["command"] == "python -X utf8 -I C:/Users/oliver/.gemini/antigravity-cli/claude_statusline_bridge.py"
+
+    writes.clear()
+    monkeypatch.setattr(hc_fleet_config, "detect_remote_home", lambda _m, _os: (_ for _ in ()).throw(hc_fleet_config.FleetDeployError("offline")))
+    assert hc_fleet_config.sync_claude_statusline_remote("win-box", "windows") is True
+    assert json.loads(writes[".claude/settings.json"])["statusLine"]["command"] == "python -X utf8 -I ~/.gemini/antigravity-cli/claude_statusline_bridge.py"
 
     writes.clear()
     remote_files[".claude/settings.json"] = b"{broken json"

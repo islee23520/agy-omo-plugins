@@ -237,15 +237,18 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
         tok_part = t_val if prefs.get("show_tok") else None
 
     cost = data.get("cost")
-    cost_part: Optional[str] = None
     total_usd = _as_num(cost.get("total_usd")) if (prefs.get("show_cost", True) and isinstance(cost, dict)) else None
-    if isinstance(cost, dict) and total_usd is not None and total_usd > 0:
-        sub_usd = _as_num(cost.get("subagent_usd"))
-        cost_part = f"${fmt_usd(total_usd)}" + (f" {DIM}(sub ${fmt_usd(sub_usd)}){RESET}" if (sub_usd is not None and sub_usd > 0) else "")
+    sub_usd = _as_num(cost.get("subagent_usd")) if (isinstance(cost, dict) and total_usd is not None and total_usd > 0) else None
+    cost_part: Optional[str] = (f"${fmt_usd(total_usd)}" + (f" {DIM}(sub ${fmt_usd(sub_usd)}){RESET}" if (sub_usd is not None and sub_usd > 0) else "")) if (total_usd is not None and total_usd > 0) else None
 
     kws = _load_active_keywords(data, max_items=3)
     pipeline_style, show_topology = str(prefs.get("pipeline_style") or "flow"), bool(prefs.get("show_topology", True))
-    state_chips, anim_style, smooth_phase = statusline_dynamic.prepare_state_section(data, prefs, statusline_omo.SPINNERS)
+    extra, pre_phase = statusline_omo.render_omo_with_phase(
+        data, eff_width, active_kws=kws, show_mem=bool(prefs.get("show_mem", True)),
+        pipeline_style=pipeline_style, show_topology=show_topology, anim_style=str(prefs.get("anim_style") or "smooth"),
+        show_subagents=bool(prefs.get("show_subagents", False)),
+    ) if prefs.get("show_omo", True) else ([], None)
+    state_chips, anim_style, smooth_phase = statusline_dynamic.prepare_state_section(data, prefs, statusline_omo.SPINNERS, smooth_phase=pre_phase)
 
     qmode, qwin = str(prefs.get("quota_mode") or "bars"), str(prefs.get("quota_window") or "weekly")
     bw_ov = int(prefs.get("bar_width") or 0)
@@ -272,10 +275,6 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
         meta = [p for p in (ctx_part, tok_part) if p is not None]
         head_lines = statusline_prefs.pack_sections([*state_sec, (meta, statusline_prefs.PIPE_SEP), (quota_chips, statusline_prefs.DOT_SEP), (agent_chips, statusline_prefs.DOT_SEP), ([cost_part] if cost_part else [], statusline_prefs.PIPE_SEP)], avail)
 
-    extra = statusline_omo.render_omo_lines(
-        data, eff_width, active_kws=kws, show_mem=bool(prefs.get("show_mem", True)),
-        pipeline_style=pipeline_style, show_topology=show_topology, anim_style=anim_style, smooth_phase=smooth_phase,
-    ) if prefs.get("show_omo", True) else []
     all_lines = [*head_lines, *extra]
     return "\n".join([statusline_prefs.strip_ansi(ln) for ln in all_lines] if statusline_prefs.no_color() else all_lines)
 
@@ -290,6 +289,7 @@ def main() -> int:
         data = json.loads(payload) if payload.strip() else None
         if data is not None:
             sys.stdout.write(render(data) + "\n")
+            sys.stdout.flush()
     except Exception:  # noqa: BROAD_EXCEPT_OK
         return 0
     return 0

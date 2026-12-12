@@ -109,8 +109,8 @@ def _read_git_branch(cwd: str) -> str:
 
 
 def render_state_chips(
-    data: JsonMap, spin: str, show_state: bool = True, show_vcs: bool = True,
-    anim_style: str = "smooth", smooth_phase: int = 0,
+    data: JsonMap, spin: str, show_state: bool = True, show_vcs: bool = False,
+    anim_style: str = "smooth", smooth_phase: int = 0, show_meta: bool = False,
 ) -> List[str]:
     """Render chips strictly for official Antigravity payload fields present in `data`."""
     if not isinstance(data, dict):
@@ -128,20 +128,21 @@ def render_state_chips(
         pend = data.get("pending_input_count")
         if isinstance(pend, int) and not isinstance(pend, bool) and pend > 0:
             chips.append(f"{YELLOW}queued:{pend}{RESET}")
-        cm = data.get("cycle_mode")
-        if isinstance(cm, str) and cm.strip():
-            chips.append(f"{CYAN}mode:{cm.strip()}{RESET}")
-        vim = data.get("vim")
-        if isinstance(vim, dict) and isinstance(vim.get("mode"), str) and vim["mode"].strip():
-            chips.append(f"{MAGENTA}VIM:{vim['mode'].strip()}{RESET}")
-        sb = data.get("sandbox")
-        if isinstance(sb, dict) and sb.get("enabled") is True:
-            chips.append(f"{GREEN}sandbox:ON{RESET}")
-        if data.get("exceeds_200k_tokens") is True:
-            chips.append(f"{YELLOW}>200k{RESET}")
-        art = data.get("artifact_count")
-        if isinstance(art, int) and not isinstance(art, bool) and art > 0:
-            chips.append(f"{DIM}art:{art}{RESET}")
+        if show_meta:
+            cm = data.get("cycle_mode")
+            if isinstance(cm, str) and cm.strip():
+                chips.append(f"{CYAN}mode:{cm.strip()}{RESET}")
+            vim = data.get("vim")
+            if isinstance(vim, dict) and isinstance(vim.get("mode"), str) and vim["mode"].strip():
+                chips.append(f"{MAGENTA}VIM:{vim['mode'].strip()}{RESET}")
+            sb = data.get("sandbox")
+            if isinstance(sb, dict) and sb.get("enabled") is True:
+                chips.append(f"{GREEN}sandbox:ON{RESET}")
+            if data.get("exceeds_200k_tokens") is True:
+                chips.append(f"{YELLOW}>200k{RESET}")
+            art = data.get("artifact_count")
+            if isinstance(art, int) and not isinstance(art, bool) and art > 0:
+                chips.append(f"{DIM}art:{art}{RESET}")
     if show_vcs:
         vcs = data.get("vcs")
         if isinstance(vcs, dict):
@@ -157,17 +158,18 @@ def render_state_chips(
 
 
 def prepare_state_section(
-    data: JsonMap, prefs: Mapping[str, Union[str, bool, int]], spinners: Tuple[str, ...]
+    data: JsonMap, prefs: Mapping[str, Union[str, bool, int]], spinners: Tuple[str, ...], smooth_phase: Optional[int] = None,
 ) -> Tuple[List[str], str, Optional[int]]:
     """Advance smooth phase if active and build official state/VCS chips for `statusline.render`."""
     anim_style = str(prefs.get("anim_style") or "smooth")
     conv_id = next((str(data[k]).strip() for k in ("conversation_id", "conversationId", "session_id", "sessionId") if isinstance(data.get(k), str) and str(data[k]).strip()), "")
     base = os.environ.get("OMO_SURFACE_BASE", "").strip() or os.path.join(tempfile.gettempdir(), "omo-native-surface")
-    smooth_phase = statusline_anim.next_smooth_phase(base, conv_id, time.time(), active=True, anim_style=anim_style) if is_active_state(data) else None
+    if smooth_phase is None and is_active_state(data):
+        smooth_phase = statusline_anim.next_smooth_phase(base, conv_id, time.time(), active=True, anim_style=anim_style)
     spin = "▶" if anim_style == "off" else spinners[(smooth_phase or 0) % len(spinners)]
     chips = render_state_chips(
-        data, spin, show_state=bool(prefs.get("show_state", True)), show_vcs=bool(prefs.get("show_vcs", True)),
-        anim_style=anim_style, smooth_phase=(smooth_phase or 0),
+        data, spin, show_state=bool(prefs.get("show_state", True)), show_vcs=bool(prefs.get("show_vcs", False)),
+        anim_style=anim_style, smooth_phase=(smooth_phase or 0), show_meta=bool(prefs.get("show_meta", False)),
     )
     return chips, anim_style, smooth_phase
 

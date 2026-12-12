@@ -79,6 +79,7 @@ def main() -> int:
         data = json.loads(payload) if payload.strip() else None
         if isinstance(data, dict):
             sys.stdout.write(render_title(data) + "\n")
+            sys.stdout.flush()
     except Exception:  # noqa: BROAD_EXCEPT_OK
         return 0
     return 0

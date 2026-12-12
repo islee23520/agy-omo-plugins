@@ -13,6 +13,7 @@ from hc_fleet_transport import (
     HOME,
     PLUGIN_ROOT,
     FleetDeployError,
+    detect_remote_home,
     merge_json_remote,
     remote_read,
     remote_write,
@@ -129,16 +130,20 @@ def prune_remote_orphans(machine: str, os_kind: str, expected_native: List[str],
 def sync_claude_statusline_remote(name: str, os_kind: str) -> bool:
     """Wire remote `.claude/settings.json` `statusLine` to our bridge, preserving any existing user command."""
     raw = remote_read(name, ".claude/settings.json")
-    obj: dict[str, object] = {}  # noqa: OBJECT_OK
-    if raw is not None and raw.strip():
+    try:
+        loaded = json.loads(raw.decode("utf-8-sig", errors="replace")) if (raw is not None and raw.strip()) else {}
+    except ValueError:
+        return False
+    if not isinstance(loaded, dict):
+        return False
+    obj: dict[str, object] = loaded  # noqa: OBJECT_OK
+    remote_home: Optional[str] = None
+    if os_kind == "windows":
         try:
-            loaded = json.loads(raw.decode("utf-8-sig", errors="replace"))
-        except ValueError:
-            return False
-        if not isinstance(loaded, dict):
-            return False
-        obj = loaded
-    updated, prev_cmd = install_tree.merge_claude_statusline_settings(obj, os_kind)
+            remote_home = detect_remote_home(name, "windows")
+        except (FleetDeployError, OSError):
+            remote_home = None
+    updated, prev_cmd = install_tree.merge_claude_statusline_settings(obj, os_kind, home=remote_home)
     if prev_cmd:
         chain_blob = (json.dumps({"command": prev_cmd}, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
         remote_write(name, ".gemini/antigravity-cli/claude-statusline-chain.json", chain_blob)

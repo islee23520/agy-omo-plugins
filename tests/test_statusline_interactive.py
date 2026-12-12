@@ -195,6 +195,7 @@ def test_omo_original_mode_badges_and_ultrawork_armed_persistence(
 
     surf = tmp_path / "surface"
     monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    statusline_prefs.save_prefs({**statusline_prefs.load_prefs(), "show_subagents": True})  # opt in to native subagent rows
     monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
     monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
     monkeypatch.setenv("NO_COLOR", "1")

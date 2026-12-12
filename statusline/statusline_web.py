@@ -114,7 +114,7 @@ def start_live_bg(port: int = 0, cwd: Optional[str] = None, open_browser: bool =
     cmd = [sys.executable, "-X", "utf8", "-I", os.path.abspath(__file__), "--serve-bg", "--port", str(int(port)), "--cwd", cwd or os.getcwd()]
     if open_browser:
         cmd.append("--open")
-    kw: Dict[str, Union[bool, int]] = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)} if os.name == "nt" else {"start_new_session": True}
+    kw: Dict[str, Union[bool, int]] = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)} if os.name == "nt" else {"start_new_session": True}
     subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **kw)
     deadline = time.monotonic() + 2.5
     while time.monotonic() < deadline:

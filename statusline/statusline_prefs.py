@@ -33,17 +33,19 @@ BOOL_PREF_KEYS: Tuple[str, ...] = (
     "show_gemini", "show_3p", "show_codex", "show_claude", "show_other_agents", "show_agents",
     "show_copilot", "show_gemini_cli", "show_cursor", "show_opencode", "show_amp",
     "show_cost", "show_reset", "show_ctx", "show_tok", "show_omo", "show_mem",
-    "show_state", "show_vcs", "show_topology",
+    "show_state", "show_vcs", "show_meta", "show_topology", "show_subagents",
 )
 TOGGLE_KEYS: Tuple[str, ...] = (
     "quota", "window", "gemini", "3p", "codex", "claude", "other", "agents",
     "copilot", "gcli", "cursor", "opencode", "amp", "cost", "reset", "omo", "mem", "ctx", "tok",
-    "state", "vcs", "topology", "pipeline", "anim",
+    "state", "vcs", "meta", "topology", "subagents", "pipeline", "anim",
 )
 PREF_ALIASES: Dict[str, str] = {
     "other": "show_other_agents", "other_agents": "show_other_agents", "other-agents": "show_other_agents",
     "gcli": "show_gemini_cli", "gemini-cli": "show_gemini_cli", "cursor-agent": "show_cursor",
     "graph": "pipeline_style", "topo": "show_topology",
+    "sub": "show_subagents", "subs": "show_subagents",
+    "telemetry": "show_meta", "details": "show_meta",
 }
 
 PrefVal = Union[str, bool, int]
@@ -59,7 +61,7 @@ DEFAULTS: PrefsMap = {
     "show_other_agents": True, "show_agents": True,
     "show_copilot": True, "show_gemini_cli": True, "show_cursor": True, "show_opencode": True, "show_amp": True,
     "show_cost": True, "show_reset": True, "show_ctx": False, "show_tok": False, "show_omo": True, "show_mem": True,
-    "show_state": True, "show_vcs": True, "show_topology": True,
+    "show_state": True, "show_vcs": False, "show_meta": False, "show_topology": True, "show_subagents": False,
 }
 
 
@@ -271,9 +273,11 @@ def maybe_save_snapshot(data: Mapping[str, JsonVal]) -> None:
             snap["quota"] = q
         if isinstance(cw, dict):
             snap["context_window"] = {k: cw[k] for k in ("used_percentage", "context_window_size", "total_input_tokens", "total_output_tokens") if k in cw}
-        for fk in ("agent_state", "cycle_mode", "vcs", "sandbox", "artifact_count", "task_count", "pending_input_count", "tool_confirmation_pending", "exceeds_200k_tokens", "subagents", "cwd", "conversation_id", "model", "terminal_width"):
+        for fk in ("agent_state", "cycle_mode", "vcs", "sandbox", "artifact_count", "task_count", "pending_input_count", "tool_confirmation_pending", "exceeds_200k_tokens", "cwd", "conversation_id", "model", "terminal_width"):
             if fk in data and data[fk] is not None:
                 snap[fk] = data[fk]
+        if isinstance(data.get("subagents"), list):
+            snap["subagents"] = [{k: s[k] for k in ("name", "role", "status", "model") if k in s} for s in data["subagents"][:16] if isinstance(s, dict)]
         _atomic_write_json(sp, snap)
     except OSError:
         return
