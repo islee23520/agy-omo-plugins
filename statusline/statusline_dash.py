@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Flicker-free 10-FPS interactive TUI cockpit for statusline & workflow pipelines."""
+"""Flicker-free 25-FPS interactive TUI cockpit for statusline & workflow pipelines."""
 from __future__ import annotations
 
 import json
@@ -145,7 +145,7 @@ def build_dashboard_lines(
     return [statusline_prefs.strip_ansi(ln) for ln in lines] if statusline_prefs.no_color() else lines, selectables
 
 
-def _poll_key(timeout: float = 0.08) -> str:
+def _poll_key(timeout: float = 0.04) -> str:
     if os.name == "nt":
         import msvcrt  # noqa: PLC0415
         end = time.monotonic() + timeout
@@ -153,7 +153,7 @@ def _poll_key(timeout: float = 0.08) -> str:
             if msvcrt.kbhit():
                 ch = str(msvcrt.getwch())
                 return {"H": "UP", "P": "DOWN"}.get(str(msvcrt.getwch()), "") if (ch in ("\x00", "\xe0") and msvcrt.kbhit()) else ch
-            time.sleep(0.02)
+            time.sleep(0.01)
         return ""
     if not sys.stdin.isatty():
         return "q"
@@ -212,9 +212,9 @@ def _handle_key(key: str, tab: int, cursor: int, show_detail: bool, sels: List[J
 
 
 def run_dashboard(initial_tab: int = 0) -> int:
-    """Run flicker-free ~10 FPS interactive terminal cockpit."""
-    tab, cursor, show_detail, anim_phase = max(0, min(2, int(initial_tab))), 0, False, 0
-    msg, last_collect, state, old_tty = "ready (live ~10 FPS)", 0.0, collect_live_state(), None
+    """Run flicker-free ~25 FPS interactive terminal cockpit."""
+    tab, cursor, show_detail, tick, anim_phase = max(0, min(2, int(initial_tab))), 0, False, 0, 0
+    msg, last_collect, state, old_tty = "ready (live ~25 FPS)", 0.0, collect_live_state(), None
     if os.name != "nt" and sys.stdin.isatty():
         import termios  # noqa: PLC0415
         import tty  # noqa: PLC0415
@@ -226,15 +226,16 @@ def run_dashboard(initial_tab: int = 0) -> int:
     try:
         while True:
             now = time.time()
-            if (now - last_collect) >= 1.0:
+            if (now - last_collect) >= 0.5:
                 state, last_collect = collect_live_state(), now
             cols = shutil.get_terminal_size((100, 24)).columns
             lines, sels = build_dashboard_lines(state, tab=tab, cursor=cursor, show_detail=show_detail, msg=msg, cols=cols, anim_phase=anim_phase)
             cursor = max(0, min(cursor, len(sels) - 1)) if sels else 0
             sys.stdout.write(("\u001b[H" + "\n".join(f"{ln}\u001b[K" for ln in lines) + "\u001b[J") if is_tty else ("\n".join(lines) + "\n"))
             sys.stdout.flush()
-            key = _poll_key(0.08)
-            anim_phase = (anim_phase + 1) % statusline_anim.PHASE_MOD
+            key = _poll_key(0.04)
+            tick += 1
+            anim_phase = (tick // 2) % statusline_anim.PHASE_MOD
             if not key:
                 continue
             if key in ("ESC", "\x03", "\x04") or key.lower() == "q":
