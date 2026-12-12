@@ -16,6 +16,7 @@ if sys.version_info >= (3, 8):
 else:  # pragma: no cover
     from typing_extensions import TypedDict
 
+import agy_omo_config
 import omo_config
 import omo_model_policy as mp
 from agent_routing_data import AGY_GUIDE_FIRST_CATEGORIES, CATEGORY_ROUTING, CLAUDE_GUIDE_FIRST_CATEGORIES, ROLE_DEFAULT_ROUTING
@@ -33,9 +34,12 @@ class QuotaInfo(TypedDict):
 
 
 def is_quota_balance_enabled(cwd: Optional[str] = None) -> bool:
-    """Return True unless quota-aware routing is disabled via env or `omo.jsonc`."""
+    """Return True unless quota-aware routing is disabled via env, `agy-omo.jsonc`, or legacy `omo.jsonc`."""
     if os.environ.get("OMO_QUOTA_BALANCE", "").strip().lower() in ("0", "false", "off", "no"):
         return False
+    agy_cfg, _ = agy_omo_config.load_agy_omo_config(cwd=cwd)
+    if "quota_balance" in agy_cfg:
+        return agy_cfg.get("quota_balance") is not False
     cfg, _ = omo_config.load_omo_config(cwd=cwd)
     return cfg.get("quota_balance") is not False
 
