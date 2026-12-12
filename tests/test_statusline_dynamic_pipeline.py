@@ -79,11 +79,12 @@ def test_smooth_animation_engine_shimmer_pulse_and_flow_edge(tmp_path: Path, mon
     off_hash = hashlib.sha256(b"conv-off").hexdigest()[:24]
     assert not (surf / off_hash / "anim_state.json").exists()
 
+    assert statusline_anim.PHASE_MOD == 12
     p0 = statusline_anim.next_smooth_phase(str(surf), "conv-s", t0, active=True, anim_style="smooth")
-    p_hold = statusline_anim.next_smooth_phase(str(surf), "conv-s", t0 + 0.02, active=True, anim_style="smooth")
-    p1 = statusline_anim.next_smooth_phase(str(surf), "conv-s", t0 + 0.06, active=True, anim_style="smooth")
-    p_fast = statusline_anim.next_smooth_phase(str(surf), "conv-s", t0 + 0.26, active=True, anim_style="smooth")
-    assert (p0, p_hold, p1, p_fast) == (0, 0, 1, 5)
+    p_hold = statusline_anim.next_smooth_phase(str(surf), "conv-s", t0 + 0.04, active=True, anim_style="smooth")
+    p1 = statusline_anim.next_smooth_phase(str(surf), "conv-s", t0 + 0.10, active=True, anim_style="smooth")
+    p2 = statusline_anim.next_smooth_phase(str(surf), "conv-s", t0 + 5.00, active=True, anim_style="smooth")
+    assert (p0, p_hold, p1, p2) == (0, 0, 1, 2)
 
     monkeypatch.setenv("NO_COLOR", "1")
     assert statusline_anim.shimmer_text("working", 2, (1, 2, 3), (4, 5, 6)) == "working"

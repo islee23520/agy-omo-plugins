@@ -919,8 +919,8 @@ def test_statusline_monotonic_animation_debounce_and_no_frame_skip(
     idle_hash = hashlib.sha256(b"conv-idle").hexdigest()[:24]
     assert not (surf / idle_hash / "anim_state.json").exists()
 
-    assert statusline_hc_format.SPIN_DEBOUNCE_SEC == 0.07
-    assert statusline_hc_format.ULW_DEBOUNCE_SEC == 0.16
+    assert statusline_hc_format.SPIN_DEBOUNCE_SEC == 0.08
+    assert statusline_hc_format.ULW_DEBOUNCE_SEC == 0.14
 
     cid = "conv-anim-seq"
     t0 = 1_700_000_000.0
@@ -928,16 +928,16 @@ def test_statusline_monotonic_animation_debounce_and_no_frame_skip(
     assert statusline_hc_format.next_anim_frames(str(surf), cid, t0, need_spin=True, need_ulw=True) == (0, 0)
     # Burst within spin & ulw debounce holds both frames
     assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 0.05, need_spin=True, need_ulw=True) == (0, 0)
-    # >= 0.07s & < 0.16s advances spin by +1 while holding ulw
-    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 0.08, need_spin=True, need_ulw=True) == (1, 0)
-    # Elapsed time advances proportionally (no freeze after long idle) while preserving phase keys
-    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 0.25, need_spin=True, need_ulw=True) == (3, 1)
+    # >= 0.08s & < 0.14s advances spin by +1 while holding ulw
+    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 0.09, need_spin=True, need_ulw=True) == (1, 0)
+    # Long pause advances both channels by strictly +1 (zero frame skip) while preserving phase keys
+    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 5.00, need_spin=True, need_ulw=True) == (2, 1)
     # Backward clock skew still steps +1 without freezing
-    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 0.10, need_spin=True, need_ulw=True) == (4, 2)
+    assert statusline_hc_format.next_anim_frames(str(surf), cid, t0 + 4.00, need_spin=True, need_ulw=True) == (3, 2)
     saved_anim = json.loads((surf / hashlib.sha256(cid.encode("utf-8")).hexdigest()[:24] / "anim_state.json").read_text(encoding="utf-8"))
     assert "phase" in saved_anim and "phase_ts" in saved_anim
 
-    # End-to-end render_omo_lines across irregular intervals steps sequentially at OmO speed
+    # End-to-end render_omo_lines across irregular intervals steps sequentially with zero skips
     e2e_cid = "conv-anim-e2e"
     cdir = surf / hashlib.sha256(e2e_cid.encode("utf-8")).hexdigest()[:24]
     cdir.mkdir(parents=True)
@@ -947,7 +947,7 @@ def test_statusline_monotonic_animation_debounce_and_no_frame_skip(
         "conversation_id": e2e_cid,
         "subagents": [{"name": "explore", "model": "Gemini 4 Hydrogen", "role": "scan", "status": "running"}],
     }
-    ts_seq = [t0, t0 + 0.05, t0 + 0.08, t0 + 0.25, t0 + 0.42]
+    ts_seq = [t0, t0 + 0.05, t0 + 0.09, t0 + 4.50, t0 + 9.00]
     idx_ref = {"i": 0}
     monkeypatch.setattr(statusline_omo.time, "time", lambda: ts_seq[idx_ref["i"]])
 
@@ -965,8 +965,8 @@ def test_statusline_monotonic_animation_debounce_and_no_frame_skip(
         statusline_omo.SPINNERS[0],
         statusline_omo.SPINNERS[0],
         statusline_omo.SPINNERS[1],
+        statusline_omo.SPINNERS[2],
         statusline_omo.SPINNERS[3],
-        statusline_omo.SPINNERS[5],
     ]
     assert observed_ulws == [
         statusline_prefs.ULW_FRAMES[0],
@@ -975,6 +975,17 @@ def test_statusline_monotonic_animation_debounce_and_no_frame_skip(
         statusline_prefs.ULW_FRAMES[1],
         statusline_prefs.ULW_FRAMES[2],
     ]
+
+    # Line-1 WORKING spinner uses dedicated mod-10 spin channel and never glitches at PHASE_MOD=12 wrap
+    wrap_cid = "conv-anim-wrap"
+    cur_ts = {"t": t0}
+    monkeypatch.setattr(statusline_omo.time, "time", lambda: cur_ts["t"])
+    wrap_spins: list[str] = []
+    for step in range(15):
+        cur_ts["t"] = t0 + step * 0.25
+        rendered = statusline.render({"terminal_width": 120, "conversation_id": wrap_cid, "cwd": str(tmp_path), "agent_state": "working"})
+        wrap_spins.append(rendered.splitlines()[0].split()[0])
+    assert wrap_spins == [statusline_omo.SPINNERS[i % 10] for i in range(15)]
 
 
 def test_statusline_dedupes_native_subagents_by_default_and_allows_opt_in(

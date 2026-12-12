@@ -158,15 +158,16 @@ def render_state_chips(
 
 
 def prepare_state_section(
-    data: JsonMap, prefs: Mapping[str, Union[str, bool, int]], spinners: Tuple[str, ...], smooth_phase: Optional[int] = None,
+    data: JsonMap, prefs: Mapping[str, Union[str, bool, int]], spinners: Tuple[str, ...],
+    smooth_phase: Optional[int] = None, spin_idx: Optional[int] = None,
 ) -> Tuple[List[str], str, Optional[int]]:
     """Advance smooth phase if active and build official state/VCS chips for `statusline.render`."""
     anim_style = str(prefs.get("anim_style") or "smooth")
     conv_id = next((str(data[k]).strip() for k in ("conversation_id", "conversationId", "session_id", "sessionId") if isinstance(data.get(k), str) and str(data[k]).strip()), "")
     base = os.environ.get("OMO_SURFACE_BASE", "").strip() or os.path.join(tempfile.gettempdir(), "omo-native-surface")
     if smooth_phase is None and is_active_state(data):
-        smooth_phase = statusline_anim.next_smooth_phase(base, conv_id, time.time(), active=True, anim_style=anim_style)
-    spin = "▶" if anim_style == "off" else spinners[(smooth_phase or 0) % len(spinners)]
+        smooth_phase, spin_idx, _ = statusline_anim.advance_all(base, conv_id, time.time(), need_phase=True, need_spin=True, anim_style=anim_style, spin_mod=len(spinners))
+    spin = "▶" if anim_style == "off" else spinners[(spin_idx if spin_idx is not None else (smooth_phase or 0)) % len(spinners)]
     chips = render_state_chips(
         data, spin, show_state=bool(prefs.get("show_state", True)), show_vcs=bool(prefs.get("show_vcs", False)),
         anim_style=anim_style, smooth_phase=(smooth_phase or 0), show_meta=bool(prefs.get("show_meta", False)),

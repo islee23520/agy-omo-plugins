@@ -145,7 +145,7 @@ def build_dashboard_lines(
     return [statusline_prefs.strip_ansi(ln) for ln in lines] if statusline_prefs.no_color() else lines, selectables
 
 
-def _poll_key(timeout: float = 0.06) -> str:
+def _poll_key(timeout: float = 0.08) -> str:
     if os.name == "nt":
         import msvcrt  # noqa: PLC0415
         end = time.monotonic() + timeout
@@ -233,7 +233,7 @@ def run_dashboard(initial_tab: int = 0) -> int:
             cursor = max(0, min(cursor, len(sels) - 1)) if sels else 0
             sys.stdout.write(("\u001b[H" + "\n".join(f"{ln}\u001b[K" for ln in lines) + "\u001b[J") if is_tty else ("\n".join(lines) + "\n"))
             sys.stdout.flush()
-            key = _poll_key(0.06)
+            key = _poll_key(0.08)
             anim_phase = (anim_phase + 1) % statusline_anim.PHASE_MOD
             if not key:
                 continue

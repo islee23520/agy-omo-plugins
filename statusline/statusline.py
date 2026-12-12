@@ -243,12 +243,12 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
 
     kws = _load_active_keywords(data, max_items=3)
     pipeline_style, show_topology = str(prefs.get("pipeline_style") or "flow"), bool(prefs.get("show_topology", True))
-    extra, pre_phase = statusline_omo.render_omo_with_phase(
+    extra, pre_phase, pre_spin = statusline_omo.render_omo_with_phase(
         data, eff_width, active_kws=kws, show_mem=bool(prefs.get("show_mem", True)),
         pipeline_style=pipeline_style, show_topology=show_topology, anim_style=str(prefs.get("anim_style") or "smooth"),
         show_subagents=bool(prefs.get("show_subagents", False)),
-    ) if prefs.get("show_omo", True) else ([], None)
-    state_chips, anim_style, smooth_phase = statusline_dynamic.prepare_state_section(data, prefs, statusline_omo.SPINNERS, smooth_phase=pre_phase)
+    ) if prefs.get("show_omo", True) else ([], None, None)
+    state_chips, anim_style, smooth_phase = statusline_dynamic.prepare_state_section(data, prefs, statusline_omo.SPINNERS, smooth_phase=pre_phase, spin_idx=pre_spin)
 
     qmode, qwin = str(prefs.get("quota_mode") or "bars"), str(prefs.get("quota_window") or "weekly")
     bw_ov = int(prefs.get("bar_width") or 0)

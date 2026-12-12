@@ -22,8 +22,8 @@ JsonMap = Dict[str, JsonVal]
 
 INACTIVE_STATUSES = frozenset({"done", "completed", "failed", "blocked", "idle"})
 DONE_RETAIN_SEC = 1800.0
-SPIN_DEBOUNCE_SEC = 0.07
-ULW_DEBOUNCE_SEC = 0.16
+SPIN_DEBOUNCE_SEC = 0.08
+ULW_DEBOUNCE_SEC = 0.14
 
 
 def next_anim_frames(

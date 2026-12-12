@@ -217,8 +217,8 @@ def render_omo_with_phase(
     data: JsonMap, width: Union[int, float] = 120, active_kws: Optional[List[str]] = None, show_mem: bool = True,
     pipeline_style: str = "flow", show_topology: bool = True, anim_style: str = "smooth", smooth_phase: Optional[int] = None,
     show_subagents: bool = False,
-) -> Tuple[List[str], Optional[int]]:
-    """Render OmO footer/pipeline lines and return `(lines, state_phase)` with a single `anim_state.json` write."""
+) -> Tuple[List[str], Optional[int], Optional[int]]:
+    """Render OmO footer/pipeline lines and return `(lines, state_phase, spin_idx)` with a single write."""
     now, avail = time.time(), max(24, int(width) - 2)
     base = os.environ.get("OMO_SURFACE_BASE", "").strip() or os.path.join(tempfile.gettempdir(), "omo-native-surface")
     cid, roots = _conv_id(data), _find_roots(data)
@@ -242,14 +242,14 @@ def render_omo_with_phase(
     state_active = statusline_dynamic.is_active_state(data)
     if smooth_phase is None:
         phase, spin_i, ulw_i = statusline_anim.advance_all(
-            base, cid, now, need_phase=(state_active or need_spin or ulw_act), need_spin=need_spin, need_ulw=ulw_act,
+            base, cid, now, need_phase=(state_active or need_spin or ulw_act), need_spin=(state_active or need_spin), need_ulw=ulw_act,
             anim_style=anim_style, spin_mod=len(SPINNERS), ulw_mod=len(statusline_prefs.ULW_FRAMES),
             spin_debounce=statusline_hc_format.SPIN_DEBOUNCE_SEC, ulw_debounce=statusline_hc_format.ULW_DEBOUNCE_SEC,
         )
     else:
-        spin_i, ulw_i = statusline_hc_format.next_anim_frames(base, cid, now, need_spin=need_spin, need_ulw=ulw_act, spin_mod=len(SPINNERS), ulw_mod=len(statusline_prefs.ULW_FRAMES))
+        spin_i, ulw_i = statusline_hc_format.next_anim_frames(base, cid, now, need_spin=(state_active or need_spin), need_ulw=ulw_act, spin_mod=len(SPINNERS), ulw_mod=len(statusline_prefs.ULW_FRAMES))
         phase = smooth_phase
-    state_phase = phase if state_active else None
+    state_phase, state_spin = (phase if state_active else None), (spin_i if state_active else None)
     spin = "▶" if anim_style == "off" else SPINNERS[spin_i]
     focus = statusline_dynamic.load_focus(cid, now)
     dag_run, dag_fail, dag_rows = statusline_graph.render_dag_rows(dags, empty_cnt, now, spin, phase, avail, style=pipeline_style, focus=focus, anim_style=anim_style)
@@ -263,7 +263,7 @@ def render_omo_with_phase(
     focus_chip = f"{CYAN}★ {_short(str(f_lbl), 18)}{RESET}" if f_lbl else None
     chips.extend(v for v in (goal_chip, dag_chip, f"{YELLOW}▶ wf {len(wfs)}{RESET}" if wfs else None, plan, f"todo {CYAN}{todos[0]}/{todos[1]}{RESET}" if todos else None, f"sub {YELLOW}{len(subs)}{RESET}" if subs else None, hc_chip, f"bg {CYAN}{task_n}{RESET}" if task_n > 0 else None, focus_chip, mem) if v)
     if not chips:
-        return [], state_phase
+        return [], state_phase, state_spin
 
     row_groups: List[List[str]] = list(dag_rows)
     row_groups.extend(statusline_graph.render_workflow_row(wf, now, spin, phase, avail, style=pipeline_style, anim_style=anim_style) for wf in wfs[:2])
@@ -279,7 +279,7 @@ def render_omo_with_phase(
     head_chips = statusline_prefs.pack_sections([(chips, statusline_prefs.PIPE_SEP)], avail)
     shown = [statusline_prefs.vis_trunc(ln, avail) for grp in row_groups[:5] for ln in grp]
     out = [*head_chips, *shown, *([statusline_prefs.vis_trunc(f"{DIM}+{len(row_groups) - 5} more{RESET}", avail)] if len(row_groups) > 5 else [])]
-    return ([statusline_prefs.strip_ansi(line) for line in out] if statusline_prefs.no_color() else out), state_phase
+    return ([statusline_prefs.strip_ansi(line) for line in out] if statusline_prefs.no_color() else out), state_phase, state_spin
 
 
 def render_omo_lines(
