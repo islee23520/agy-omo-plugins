@@ -17,7 +17,6 @@ import hc_lane_runner  # noqa: E402
 import hook_state  # noqa: E402
 import omo_agents_sync  # noqa: E402
 import omo_harness_catalog  # noqa: E402
-import omo_model_policy as mp  # noqa: E402
 import quota_allocator as qa  # noqa: E402
 
 
@@ -139,31 +138,7 @@ def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple
         agents_audit = omo_agents_sync.audit_agents()
         payload = {"ok": bool(catalog.get("ok") and agents_audit.get("ok")), "catalog": catalog, "agents_audit": agents_audit}
         return not bool(payload["ok"]), payload
-    if name == "model_policy":
-        action = str(args.get("action") or "status").strip().lower()
-        if action == "set_astra":
-            mode = str(args.get("mode") or "")
-            policy = mp.set_astra_mode(mode)
-            out: dict[str, object] = {"ok": True, "policy": policy, "routes": ea.routing_table()}  # noqa: OBJECT_OK
-            if bool(args.get("syncFleet", False)):
-                out["fleet"] = _sync_omo_config_fleet()
-            return False, out
-        return False, {"ok": True, "policy": mp.get_astra_policy(), "routes": ea.routing_table()}
     raise UnknownToolError(f"Unknown tool: {name}")
-
-
-def _sync_omo_config_fleet() -> list[dict[str, object]]:  # noqa: OBJECT_OK
-    import hc_fleet_config
-    import hc_fleet_transport
-
-    synced: list[dict[str, object]] = []  # noqa: OBJECT_OK
-    for m in hc_fleet_transport.list_machines():
-        mname = str(m.get("name") or "")
-        if not mname or m.get("state") != "connected":
-            continue
-        ok = hc_fleet_config.sync_omo_jsonc_remote(mname)
-        synced.append({"machine": mname, "synced": ok})
-    return synced
 
 
 def main() -> None:

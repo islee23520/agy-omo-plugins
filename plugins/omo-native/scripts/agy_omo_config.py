@@ -19,7 +19,6 @@ if SCRIPT_DIR not in sys.path:
 
 import agy_omo_config_defaults as defs  # noqa: E402
 import omo_config  # noqa: E402
-import omo_model_policy as mp  # noqa: E402
 
 DEFAULT_AGY_CONFIG_REL: Final[Tuple[str, str]] = (".omo", "agy-omo.jsonc")
 _STRATEGY_RE: Final[re.Pattern[str]] = re.compile(r'("routing_strategy"\s*:\s*")[^"]*(")')
@@ -192,10 +191,7 @@ def resolve_agy_first_override(
     spec = get_target_spec(lookup, path=path, cwd=cwd)
     if not spec or not spec["models"]:
         return None
-    excludes = omo_config.get_exclude_models(cwd=cwd)
-    picked = next((m for m in spec["models"] if mp.matches_exclude_pattern(m, excludes) is None), None)
-    if not picked:
-        return None
+    picked = spec["models"][0]
     tmpl = "agy-carbon" if ("carbon" in picked or spec["subagent_tier"] == "pro") else "agy-orch"
     return "agy", picked, effort, tmpl, "agy-omo.jsonc"
 

@@ -202,7 +202,7 @@ def maybe_rebalance_route(
     if not ((cur_rem < LOW_QUOTA_PCT and margin >= LOW_SHIFT_MARGIN_PCT) or (margin >= MIN_MARGIN_PCT and alt_rem >= GENEROUS_FLOOR_PCT)):
         return None
     alt_m, alt_e, alt_t = alt_spec
-    non_astra_shift = (norm_category or "").strip().lower() not in mp.DEFAULT_ASTRA_TARGETS or mp.get_astra_policy()["mode"] == "off"
+    non_astra_shift = (norm_category or "").strip().lower() not in mp.DEFAULT_ASTRA_TARGETS
     if alt_h == "codex" and (mp.is_astra_model(alt_m) or mp.is_astra_model(alt_t) or alt_t == "codex-reviewer") and non_astra_shift:
         alt_m, alt_t = resolve_codex_model("sol"), "codex-sol"
     elif alt_h == "codex" and alt_m:
@@ -214,7 +214,7 @@ def _slot_spec(harness: str, norm_cat: Optional[str], eff_role: str, base: Tuple
     p_h, p_m, p_e, f_h, f_m, f_e, _, p_t, f_t = base
     m, e, t = (p_m, p_e, p_t) if harness == p_h else ((f_m, f_e, f_t) if harness == f_h else (("sol", "medium", "codex-sol") if harness == "codex" else ("sonnet", "medium", "claude-worker")))
     if harness == "codex":
-        non_astra_shift = (norm_cat or "").strip().lower() not in mp.DEFAULT_ASTRA_TARGETS or mp.get_astra_policy()["mode"] == "off"
+        non_astra_shift = (norm_cat or "").strip().lower() not in mp.DEFAULT_ASTRA_TARGETS
         if (mp.is_astra_model(m) or mp.is_astra_model(t) or t == "codex-reviewer") and non_astra_shift:
             m, t = "sol", "codex-sol"
         return resolve_codex_model(m or "sol"), e, t
@@ -268,18 +268,15 @@ def format_policy_and_quota_block() -> str:
     import agy_omo_config
 
     agy_blk = agy_omo_config.format_agy_model_policy_block()
-    pol = mp.get_astra_policy()
-    allowed_txt = ", ".join(pol["astraAllowedTargets"]) if pol["astraAllowedTargets"] else "NONE (all Astra blocked)"
+    pol = mp.summarize_model_policy()
+    astra_txt = ", ".join(pol["astraTargets"]) if pol["astraTargets"] else "none declared"
     q = read_harness_quotas()
     q_line = f"\n- Quota-aware allocation: live {q['summary']} — `omo-native_agents` (`route`/`run`) auto-prefers the harness with more generous remaining quota on flexible tasks (`route(count=N)` splits parallel work proportionally)." if q.get("summary") else ""
-    max_conc = "unlimited" if pol["astraMaxConcurrency"] is None else pol["astraMaxConcurrency"]
     return (
         agy_blk
-        + f"\n[omo-native model-policy] `~/.omo/omo.jsonc` Astra mode={pol['mode']} "
-        f"(profile={pol['modelProfile'] or 'default'}, max_concurrency={max_conc}, exclude_models={pol['excludeModels'] or 'none'}).\n"
+        + f"\n[omo-native model-policy] `~/.omo/omo.jsonc` profile={pol['modelProfile'] or 'default'}.\n"
         "- AGY-first (OmO Guide #1 = Gemini 4 / Multimodal): `visual-engineering` (`pro`/Carbon), `writing` (`flash`/Hydrogen-High), `multimodal-looker` (`flash`/Neon) run directly on native `agy` (`invoke_subagent`).\n"
-        "- Claude-first (OmO Guide #1 = Claude Fable -> fallback `gpt-6.2-astra` / `agy` 3P Claude): `artistry` (`fable`/`max`/`claude-fable`), `architect` (`fable`/`xhigh`/`claude-architect`), `plan-consultant` (`fable`/`max`/`claude-architect`).\n"
-        f"- Astra declared targets in omo.jsonc: {allowed_txt}.\n"
-        "- Open Guide Policy: follow `~/.omo/omo.jsonc` Original Model Matching Guide with unrestricted concurrency unless `task.model_concurrency` is explicitly set. "
-        "Toggle anytime via `agy-omo config astra open|off [--fleet]` or `omo-native_agents` `model_policy`." + q_line
+        "- Claude-first (OmO Guide #1 = Claude Fable -> fallback `gpt-6.3-astra` / `agy` 3P Claude): `artistry` (`fable`/`max`/`claude-fable`), `architect` (`fable`/`xhigh`/`claude-architect`), `plan-consultant` (`fable`/`max`/`claude-architect`).\n"
+        f"- Astra (`gpt-6.3-astra`) targets in omo.jsonc: {astra_txt}.\n"
+        "- Guide Policy: follow the `~/.omo/omo.jsonc` Original Model Matching Guide; Astra is never disabled, model-banned, or concurrency-capped." + q_line
     )

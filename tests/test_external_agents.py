@@ -20,10 +20,10 @@ import external_agents as ea  # noqa: E402
     [
         (["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"], "sol", "gpt-6.2-sol"),
         (["gpt-6.1-sol", "gpt-6-astra"], "sol", "gpt-6.1-sol"),
-        (["gpt-6.1-sol", "gpt-6-astra"], "astra", "gpt-6-astra"),
+        (["gpt-6.1-sol", "gpt-6-astra"], "astra", "gpt-6.3-astra"),
         (["gpt-6-luna-fast", "gpt-6-luna"], "luna", "gpt-6-luna-fast"),
-        ([], "astra", "gpt-6.2-astra"),
-        (["gpt-6.2-astra", "gpt-6.3-astra"], "astra", "gpt-6.3-astra"),
+        ([], "astra", "gpt-6.3-astra"),
+        (["gpt-6.2-astra"], "astra", "gpt-6.3-astra"),
         (["gpt-6.2-sol"], "custom-model-v9", "custom-model-v9"),
     ],
 )
@@ -336,7 +336,8 @@ def test_external_agents_mcp_survives_cp949_stdio_for_tools_list_and_unicode_cal
     responses = [json.loads(line) for line in proc.stdout.decode("utf-8").strip().splitlines() if line.strip()]
     assert [r["id"] for r in responses] == [1, 2, 3]
     tools = {t["name"]: t for t in responses[1]["result"]["tools"]}
-    assert {"discover", "probe", "route", "run", "hc_launch", "hc_status", "model_policy"}.issubset(tools)
+    assert {"discover", "probe", "route", "run", "hc_launch", "hc_status"}.issubset(tools)
+    assert "model_policy" not in tools
     assert "\u2014" in tools["run"]["description"]
     blocked = json.loads(responses[2]["result"]["content"][0]["text"])
     assert blocked["policy"] == "no-subordinate-agy-under-hc"

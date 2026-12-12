@@ -208,7 +208,6 @@ def test_config_startup_diagnostics_project_overlay_and_disabled_skills(
             "model_profile": "recommended",
             "categories": {"explore": {"models": ["gemini-4-hydrogen-medium"]}},
             "disabled_skills": ["blocked-skill"],
-            "exclude_models": ["*astra*"],
             "git_master": {"include_co_authored_by": False, "git_env_prefix": "HUSKY=0", "commit_footer": "Signed locally"},
         }),
         encoding="utf-8",
@@ -222,17 +221,14 @@ def test_config_startup_diagnostics_project_overlay_and_disabled_skills(
     (proj / ".omo" / "omo.jsonc").write_text(
         json.dumps({
             "git_master": {"include_co_authored_by": True},
-            "exclude_models": ["*haiku*"],
             "disabled_hooks": ["ultrawork", "edit-error-recovery"],
         }),
         encoding="utf-8",
     )
 
-    # Project overlay overrides global `include_co_authored_by`, unions `exclude_models`, and propagates `disabled_hooks`.
+    # Project overlay overrides global `include_co_authored_by` and propagates `disabled_hooks`.
     assert omo_config.get_include_co_authored_by(cwd=str(proj)) is True
     assert omo_config.get_include_co_authored_by(cwd=str(tmp_path)) is False
-    excl = omo_config.get_exclude_models(cwd=str(proj))
-    assert "*astra*" in excl and "*haiku*" in excl
     assert prompt_router.extract_active_keywords("ulw fix it", cwd=str(proj)) == []
     assert prompt_router.extract_active_keywords("ulw fix it", cwd=str(tmp_path)) == ["ULW"]
 

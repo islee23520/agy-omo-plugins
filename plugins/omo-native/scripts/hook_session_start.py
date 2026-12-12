@@ -106,7 +106,7 @@ def _build_agent_matrix_message() -> str:
         f"- `claude`: {claude_desc}\n"
         f"- `agy` 3P Claude fallback: {agy_desc}\n"
         f"- `hc`: {hc_desc}\n"
-        "Use `omo-native_agents` (`discover`, `route`, `run`, `model_policy`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`) or `invoke_subagent` (`codex-worker`, `codex-reviewer`, `claude-worker`, `claude-architect`, `claude-reviewer`) to delegate sub-tasks automatically using the usable tools above."
+        "Use `omo-native_agents` (`discover`, `route`, `run`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`) or `invoke_subagent` (`codex-worker`, `codex-reviewer`, `claude-worker`, `claude-architect`, `claude-reviewer`) to delegate sub-tasks automatically using the usable tools above."
         + hc_default_line
         + policy_line
     )

@@ -148,20 +148,4 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
             "description": "Inspect full OmO 5.1.100 subsystem classification and native agy agent sync status.",
             "inputSchema": {"type": "object", "properties": {}},
         },
-        {
-            "name": "model_policy",
-            "description": (
-                "Inspect or configure the `~/.omo/omo.jsonc` Astra delegation policy (`status`, or `set_astra` "
-                "with mode `open` to clear `*astra*` exclusions per the Model Matching Guide + concurrency caps, or `off` "
-                "to block Astra via `exclude_models: ['*astra*']`). Set `syncFleet=true` to sync `~/.omo/omo.jsonc` across hc machines."
-            ),
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "action": {"type": "string", "enum": ["status", "set_astra"]},
-                    "mode": {"type": "string", "enum": ["open", "off", "restrained"]},
-                    "syncFleet": {"type": "boolean"},
-                },
-            },
-        },
     ]
