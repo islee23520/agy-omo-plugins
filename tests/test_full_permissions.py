@@ -90,6 +90,8 @@ def test_agy_omo_cmd_start_injects_dangerously_skip_permissions_unless_safe(
     calls: list[list[str]] = []
 
     monkeypatch.setattr(agy_omo, "IS_WIN", True)
+    monkeypatch.setattr(agy_omo.todo_resume, "HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(agy_omo.ea, "probe_harnesses", lambda live_check=False: {"omo": {"usable": True, "version": "5.1.99"}, "agy": {"usable": True, "path": str(fake_agy)}, "codex": {}, "claude": {}, "hc": {}})
     monkeypatch.setattr(agy_omo.subprocess, "call", lambda cmd: calls.append(list(cmd)) or 0)
 
