@@ -26,8 +26,8 @@ MODE_BADGES: Dict[str, Tuple[str, str]] = {
     "REVIEW-WORK": (GREEN, "✓ reviewing"), "BOOST": (MAGENTA, "✦ boost"),
 }
 
-PHASE_MOD = 24
-PHASE_DEBOUNCE_SEC = 0.05
+PHASE_MOD = 12
+PHASE_DEBOUNCE_SEC = 0.08
 RGB = Tuple[int, int, int]
 JsonMap = Dict[str, Union[None, bool, int, float, str, list, dict]]
 
@@ -86,7 +86,7 @@ def _atomic_write_json(path: str, payload: JsonMap) -> None:
 
 def advance_all(
     base: str, conv_id: str, now: float, need_phase: bool = False, need_spin: bool = False, need_ulw: bool = False,
-    anim_style: str = "smooth", spin_mod: int = 10, ulw_mod: int = 4, spin_debounce: float = 0.07, ulw_debounce: float = 0.16,
+    anim_style: str = "smooth", spin_mod: int = 10, ulw_mod: int = 4, spin_debounce: float = 0.08, ulw_debounce: float = 0.14,
 ) -> Tuple[int, int, int]:
     """Advance active animation channels (`phase`, `spin`, `ulw`) in a single `anim_state.json` write."""
     sm, um = max(1, int(spin_mod)), max(1, int(ulw_mod))
@@ -115,8 +115,7 @@ def advance_all(
         if ts <= 0.0:
             return 0, now, True
         if now < ts or (now - ts) >= deb:
-            steps = 1 if now < ts else max(1, int((now - ts) / deb))
-            return (v + steps) % mod, now, True
+            return (v + 1) % mod, now, True
         return v % mod, ts, False
 
     ph, ph_ts, d_ph = _step("phase", "phase_ts", PHASE_MOD, PHASE_DEBOUNCE_SEC, use_phase)
@@ -151,7 +150,7 @@ def shimmer_text(text: str, phase: int, base_rgb: RGB, peak_rgb: RGB, bold: bool
     vis = [idx for idx, ch in enumerate(text) if not ch.isspace()]
     if not vis:
         return text
-    center = ((phase % PHASE_MOD) / float(PHASE_MOD)) * max(1.0, float(len(vis) + 3)) - 1.5
+    center = ((phase % PHASE_MOD) / float(PHASE_MOD)) * max(1.0, float(len(vis) + 4)) - 2.0
     prefix = "1;" if bold else ""
     out: List[str] = []
     pos = 0
@@ -161,7 +160,7 @@ def shimmer_text(text: str, phase: int, base_rgb: RGB, peak_rgb: RGB, bold: bool
             continue
         dist = abs(pos - center)
         pos += 1
-        weight = 0.5 * (1.0 + math.cos(math.pi * min(1.0, dist / 3.0)))
+        weight = 0.5 * (1.0 + math.cos(math.pi * min(1.0, dist / 4.2)))
         r, g, b = _lerp_rgb(base_rgb, peak_rgb, weight)
         out.append(f"{ESC}{prefix}38;2;{r};{g};{b}m{ch}")
     out.append(RESET)
@@ -222,7 +221,7 @@ def shimmer_bar(
     center = ((phase % PHASE_MOD) / float(PHASE_MOD)) * float(f_cnt + 2) - 1.0
     cells: List[str] = []
     for i in range(f_cnt):
-        weight = 0.5 * (1.0 + math.cos(math.pi * min(1.0, abs(i - center) / 2.2)))
+        weight = 0.5 * (1.0 + math.cos(math.pi * min(1.0, abs(i - center) / 2.8)))
         r, g, b = _lerp_rgb(color_rgb, peak_rgb, weight)
         cells.append(f"{ESC}38;2;{r};{g};{b}m█")
     f_part = "".join(cells) + RESET
