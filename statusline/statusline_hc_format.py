@@ -22,8 +22,8 @@ JsonMap = Dict[str, JsonVal]
 
 INACTIVE_STATUSES = frozenset({"done", "completed", "failed", "blocked", "idle"})
 DONE_RETAIN_SEC = 1800.0
-SPIN_DEBOUNCE_SEC = 0.08
-ULW_DEBOUNCE_SEC = 0.14
+SPIN_DEBOUNCE_SEC = 0.06
+ULW_DEBOUNCE_SEC = 0.10
 
 
 def next_anim_frames(
@@ -32,7 +32,7 @@ def next_anim_frames(
     now: float,
     need_spin: bool = True,
     need_ulw: bool = False,
-    spin_mod: int = 10,
+    spin_mod: int = 4,
     ulw_mod: int = 4,
 ) -> Tuple[int, int]:
     """Return monotonic sequential animation frame indices with per-channel debounce."""

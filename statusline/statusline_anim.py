@@ -26,8 +26,8 @@ MODE_BADGES: Dict[str, Tuple[str, str]] = {
     "REVIEW-WORK": (GREEN, "✓ reviewing"), "BOOST": (MAGENTA, "✦ boost"),
 }
 
-PHASE_MOD = 12
-PHASE_DEBOUNCE_SEC = 0.08
+PHASE_MOD = 8
+PHASE_DEBOUNCE_SEC = 0.06
 RGB = Tuple[int, int, int]
 JsonMap = Dict[str, Union[None, bool, int, float, str, list, dict]]
 
@@ -86,7 +86,7 @@ def _atomic_write_json(path: str, payload: JsonMap) -> None:
 
 def advance_all(
     base: str, conv_id: str, now: float, need_phase: bool = False, need_spin: bool = False, need_ulw: bool = False,
-    anim_style: str = "smooth", spin_mod: int = 10, ulw_mod: int = 4, spin_debounce: float = 0.08, ulw_debounce: float = 0.14,
+    anim_style: str = "smooth", spin_mod: int = 4, ulw_mod: int = 4, spin_debounce: float = 0.06, ulw_debounce: float = 0.10,
 ) -> Tuple[int, int, int]:
     """Advance active animation channels (`phase`, `spin`, `ulw`) in a single `anim_state.json` write."""
     sm, um = max(1, int(spin_mod)), max(1, int(ulw_mod))

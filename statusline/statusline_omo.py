@@ -20,7 +20,7 @@ import statusline_hc_lanes
 import statusline_prefs
 from statusline_prefs import CYAN, DIM, GREEN, MAGENTA, RED, RESET, YELLOW
 
-SPINNERS: Tuple[str, ...] = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+SPINNERS: Tuple[str, ...] = ("⠋", "⠸", "⠴", "⠇")
 ADE: Dict[str, str] = statusline_graph.ADE
 NODE_PRIO: Dict[str, int] = statusline_graph.NODE_PRIO
 CHK_ON_RE, CHK_OFF_RE = re.compile(r"^\s*[-*]\s+\[[xX]\]\s+", re.MULTILINE), re.compile(r"^\s*[-*]\s+\[\s\]\s+", re.MULTILINE)
