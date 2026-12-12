@@ -771,7 +771,6 @@ def test_exact_model_category_extraction_subagents_and_hc_launch(
     monkeypatch.setattr(hook_state, "SURFACE_BASE", str(surf))
     monkeypatch.setattr(hc_lanes, "find_binary", lambda n: "/usr/bin/hc" if n == "hc" else None)
     monkeypatch.setattr(hc_lanes.hc_lane_runner, "hc_templates_catalog", lambda _b=None: [{"name": "codex-sol", "model": "gpt-6.2-sol", "effort": "medium", "harness": "codex", "readOnly": False}])
-    monkeypatch.setattr(hc_lanes.mp, "get_astra_policy", lambda: {"mode": "open"})
 
     def _fake_launch_run(cmd, **_kw):  # type: ignore[no-untyped-def]
         seen_cmds.append(list(cmd))

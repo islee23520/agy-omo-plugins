@@ -30,7 +30,6 @@ def _setup_quotas(
     now = time.time()
     monkeypatch.setenv("OMO_CONFIG_PATH", str(tmp_path / "missing-omo.jsonc"))
     monkeypatch.delenv("OMO_QUOTA_BALANCE", raising=False)
-    monkeypatch.delenv("OMO_DISABLE_ASTRA", raising=False)
     monkeypatch.setenv("OMO_CODEX_HOME", str(tmp_path / "empty-codex"))
 
     cdx_rl: dict[str, object] = {

@@ -69,7 +69,6 @@ def discover(include_remote: bool = False) -> dict[str, object]:  # noqa: OBJECT
         "hc_templates": list_hc_templates(),
         "hc_template_details": hc_lane_runner.hc_templates_catalog(hc_path if isinstance(hc_path, str) else None),
         "codex_cached_models": load_codex_cached_models(),
-        "model_policy": mp.get_astra_policy(),
         "routing_summary": routing_table(),
     }
     if include_remote and isinstance(hc_path, str):
@@ -173,13 +172,6 @@ def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = ""
     eff_unsafe = bool(unsafe) or (not read_only and fp.is_full_permissions_enabled(selected, env=env, default=False))
 
     if use_hc and hc_bin and selected in ("codex", "claude"):
-        if selected == "codex" and (mp.is_astra_model(eff_model) or mp.is_astra_model(rec_tmpl)) and not resume_id:
-            ok_cap, active, cap = mp.check_astra_concurrency(hc_bin)
-            if not ok_cap:
-                if fallback == "none":
-                    return {"ok": False, "blocked": True, "policy": "astra-concurrency-limit", "error": f"Active Astra hc lanes ({active}) reached omo.jsonc limit ({cap})."}
-                selected, eff_model, eff_effort, rec_tmpl = ("claude", "opus", "high", "claude-reviewer" if read_only else "claude-opus") if find_binary("claude") else ("codex", resolve_codex_model("sol"), "high", "codex-sol")
-                fallback_used, fallback_reason = True, f"astra-concurrency-limit ({active}/{cap}) -> {selected}/{eff_model}"
         lane = hc_lane_runner.hc_run_lane(hc_bin, selected, eff_role, prompt, work_dir, eff_model, eff_effort, read_only, eff_unsafe, rec_tmpl, machine=machine, resume_id=resume_id, timeout_seconds=timeout_seconds, keep_lane=keep_lane, explicit_override=bool(model or effort), conv_id=conv_id, category=category, service_tier=norm_tier)
         lane.setdefault("requestedHarness", harness)
         lane.setdefault("category", category)

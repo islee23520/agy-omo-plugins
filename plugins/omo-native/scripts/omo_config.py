@@ -115,9 +115,6 @@ def _deep_merge(base: ConfigMap, over: ConfigMap) -> ConfigMap:
     for k, v in over.items():
         prev = merged.get(k)
         merged[k] = _deep_merge(prev, v) if (isinstance(v, dict) and isinstance(prev, dict)) else v
-    b_ex, o_ex = base.get("exclude_models"), over.get("exclude_models")
-    if isinstance(b_ex, list) and isinstance(o_ex, list):
-        merged["exclude_models"] = list(dict.fromkeys(x.strip() for x in (*b_ex, *o_ex) if isinstance(x, str) and x.strip()))
     return merged
 
 
@@ -210,17 +207,6 @@ def get_category_model_override(category: str, path: Optional[str] = None) -> Op
     """Return primary configured model for `category` (`models[0].model` or legacy `model`)."""
     entries = get_target_models(category, path)
     return entries[0]["model"] if entries else None
-
-
-def get_exclude_models(path: Optional[str] = None, cwd: Optional[str] = None) -> List[str]:
-    """Return normalized `exclude_models` globs from `omo.jsonc` plus env overrides."""
-    cfg, _ = load_omo_config(path, cwd=cwd)
-    raw = cfg.get("exclude_models")
-    items = [x.strip() for x in (raw if isinstance(raw, list) else []) if isinstance(x, str) and x.strip()]
-    items.extend(tok.strip() for tok in os.environ.get("OMO_EXCLUDE_MODELS", "").split(",") if tok.strip())
-    if os.environ.get("OMO_DISABLE_ASTRA", "").strip().lower() in ("1", "true", "yes", "on"):
-        items.append("*astra*")
-    return list(dict.fromkeys(items))
 
 
 def get_include_co_authored_by(path: Optional[str] = None, cwd: Optional[str] = None) -> bool:

@@ -54,10 +54,7 @@ class RouteResult(TypedDict, total=False):
     fallbackUsed: bool
     fallbackReason: Optional[str]
     fallbackPolicy: str
-    astraPolicy: str
-    astraAllowed: bool
     modelSource: str
-    astraBlockedReason: Optional[str]
     quotaRebalanced: bool
     quotaReason: Optional[str]
 
@@ -166,29 +163,6 @@ def _apply_jsonc_override(
     return harness, model, effort, None, "default"
 
 
-def _reroute_blocked_astra(
-    req_harness: str,
-    f_spec: Tuple[Optional[str], Optional[str], Optional[str], Optional[str]],
-    agy_claude: Optional[str],
-    fallback: str,
-    probe: Dict[str, ProbeEntry],
-    reason: str,
-) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str], Optional[str], bool, str]:
-    f_h, f_m, f_e, f_t = f_spec
-    if req_harness != "codex" and fallback in ("cross", "agy"):
-        if f_h and f_h != "codex" and not mp.is_astra_model(f_m) and _is_harness_usable(f_h, probe) and find_binary(f_h):
-            return f_h, f_m, f_e, f_t, find_binary(f_h), True, f"astra-policy ({reason}) -> {f_h}/{f_m}"
-        if _is_harness_usable("claude", probe) and find_binary("claude"):
-            fb_m = "opus" if f_t == "claude-reviewer" else "fable"
-            return "claude", fb_m, f_e or "high", f_t or "claude-fable", find_binary("claude"), True, f"astra-policy ({reason}) -> claude/{fb_m}"
-        if _is_harness_usable("agy", probe) and find_binary("agy") and agy_claude:
-            return "agy", agy_claude, None, None, find_binary("agy"), True, f"astra-policy ({reason}) -> agy/{agy_claude}"
-    codex_bin = find_binary("codex") if _is_harness_usable("codex", probe) else None
-    if codex_bin:
-        return "codex", "sol", "high", "codex-sol", codex_bin, True, f"astra-policy ({reason}) -> codex/sol"
-    return "codex", None, None, None, None, True, f"astra-policy ({reason})"
-
-
 def resolve_route(
     category: Optional[str] = None,
     role: str = "implementer",
@@ -226,15 +200,12 @@ def resolve_route(
     if probe is None:
         probe = probe_harnesses(live_check=False)
 
-    policy = mp.get_astra_policy()
-    astra_allowed, astra_reason = mp.is_astra_permitted(norm_category, eff_role)
     selected: Optional[str] = p_h
     sel_model: Optional[str] = eff_req_model or p_m
     sel_effort: Optional[str] = eff_req_effort or p_e
     sel_tmpl: Optional[str] = jsonc_tmpl or p_t
     fallback_used = False
     fallback_reason: Optional[str] = None
-    astra_blocked: Optional[str] = None
     bin_path = find_binary(selected) if (selected and _is_harness_usable(selected, probe)) else None
     quota_rebalanced, quota_reason = False, None
 
@@ -251,15 +222,6 @@ def resolve_route(
         if bin_path:
             sel_model, sel_effort, sel_tmpl = fb_m, fb_e, fb_t
 
-    if not astra_allowed and ((selected == "codex" and mp.is_astra_model(sel_model)) or mp.is_astra_model(sel_tmpl)):
-        astra_blocked = astra_reason
-        if fallback == "none":
-            bin_path, fallback_used, fallback_reason = None, False, f"astra-policy blocked ({astra_reason})"
-        else:
-            selected, sel_model, sel_effort, sel_tmpl, bin_path, fallback_used, fallback_reason = _reroute_blocked_astra(
-                harness, (f_h, f_m, f_e, f_t), agy_claude_model, fallback, probe, astra_reason
-            )
-
     nat_tier, nat_model = native_agy_route_for(norm_category, eff_role)
     if selected == "agy" and not fallback_used:
         sel_model = eff_req_model or p_m or nat_model
@@ -274,7 +236,7 @@ def resolve_route(
         "agyClaudeFallbackModel": agy_claude_model, "recommendedTemplate": sel_tmpl,
         "nativeAgyTier": nat_tier, "nativeAgyModel": nat_model,
         "fallbackUsed": fallback_used, "fallbackReason": fallback_reason, "fallbackPolicy": fallback,
-        "astraPolicy": policy["mode"], "astraAllowed": astra_allowed, "modelSource": src, "astraBlockedReason": astra_blocked,
+        "modelSource": src,
         "quotaRebalanced": quota_rebalanced, "quotaReason": quota_reason,
     }
 

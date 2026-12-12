@@ -264,26 +264,13 @@ def test_tool_updates_single_pass_omo_fleet_agy_omo_defaults_and_os_cache(
     assert fleet_tools_seen == [["claude"]]
     assert deploy_seen == [(True, ["win"])]
 
-    # 2. agy_omo update & config astra default to auto-fleet when hc present, respect --no-fleet
+    # 2. agy_omo update defaults to auto-fleet when hc present, respects --no-fleet
     upd_deploys: list[bool] = []
     monkeypatch.setattr(agy_omo.ea, "find_binary", lambda _n: "/usr/local/bin/hc")
     monkeypatch.setattr(agy_omo.omo_sync, "run_upgrade", lambda: {"mode": "upgrade"})
     monkeypatch.setattr(agy_omo.install_tree, "run_auto_fleet_deploy", lambda _s, upgrade_omo=False: upd_deploys.append(upgrade_omo) or {"ran": True, "returncode": 0})
     assert agy_omo.cmd_update(fleet=None) == 0 and upd_deploys == [True]
     assert agy_omo.cmd_update(fleet=False) == 0 and upd_deploys == [True]
-
-    import hc_fleet_config
-    import hot_reload_lanes
-
-    cfg_synced: list[str] = []
-    monkeypatch.setenv("OMO_CONFIG_PATH", str(tmp_path / "cfg.jsonc"))
-    (tmp_path / "cfg.jsonc").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(hc_fleet_transport, "list_machines", lambda: [{"name": "m1", "state": "connected"}])
-    monkeypatch.setattr(hc_fleet_config, "sync_omo_jsonc_remote", lambda m: cfg_synced.append(m) or True)
-    monkeypatch.setattr(hot_reload_lanes, "hot_reload_lanes", lambda: {"ok": True})
-    assert agy_omo.cmd_config("astra", "off", fleet=None) == 0 and cfg_synced == ["m1"]
-    assert agy_omo.cmd_config("astra", "open", fleet=False) == 0 and cfg_synced == ["m1"]
-    assert agy_omo.cmd_config("astra", "restrained", fleet=False) == 0 and cfg_synced == ["m1"]
 
     # 3. hc_fleet_transport.detect_os caches repeated probes & prompt_router uses safe_name
     hc_fleet_transport._REMOTE_OS_CACHE.clear()
