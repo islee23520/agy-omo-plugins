@@ -87,10 +87,10 @@ def render_default_agy_omo_jsonc() -> str:
     """Render default `~/.omo/agy-omo.jsonc` aligned to Original OmO Model Matching Guide."""
     return (
         "{\n"
-        "  // Antigravity (`agy`) model-matching configuration read by omo-native.\n"
-        "  // Philosophy: follow the Original OmO Model Matching Guide (`hc-cross-harness` default:\n"
-        "  // Claude Fable for architect/plan-consultant/artistry, Codex Astra/Sol/Luna, AGY Gemini 4)\n"
-        "  // with zero artificial concurrency caps. Switchable to `agy-native-first` anytime.\n"
+        "  // agy-native knobs read by omo-native: routing strategy, agy orchestrator profiles, agy model /\n"
+        "  // subagent_tier mapping, quota balance, and cross-harness options. Codex/Claude `hc` lane models\n"
+        "  // are not set here: they follow ~/.omo/omo.jsonc, else OmO's built-in defaults from omo-ai.\n"
+        "  // Switchable to `agy-native-first` anytime.\n"
         '  "routing_strategy": "hc-cross-harness",\n'
         "  // Plugin-only: `false` keeps every category on its guide model (no quota-driven detours).\n"
         '  "quota_balance": false,\n'

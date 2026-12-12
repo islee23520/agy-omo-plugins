@@ -20,10 +20,10 @@ import external_agents as ea  # noqa: E402
     [
         (["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"], "sol", "gpt-6.2-sol"),
         (["gpt-6.1-sol", "gpt-6-astra"], "sol", "gpt-6.1-sol"),
-        (["gpt-6.1-sol", "gpt-6-astra"], "astra", "gpt-6.3-astra"),
+        (["gpt-6.1-sol", "gpt-6-astra"], "astra", "gpt-6-astra"),
         (["gpt-6-luna-fast", "gpt-6-luna"], "luna", "gpt-6-luna-fast"),
-        ([], "astra", "gpt-6.3-astra"),
-        (["gpt-6.2-astra"], "astra", "gpt-6.3-astra"),
+        ([], "astra", "gpt-6.2-astra"),
+        (["gpt-6.2-astra"], "astra", "gpt-6.2-astra"),
         (["gpt-6.2-sol"], "custom-model-v9", "custom-model-v9"),
     ],
 )

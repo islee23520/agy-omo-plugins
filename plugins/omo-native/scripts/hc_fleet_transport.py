@@ -9,7 +9,7 @@ import subprocess
 from collections.abc import Callable
 from typing import Final
 
-from harness_probe import CODEX_TIER_CANDIDATES
+from agent_cache import codex_tier_candidates
 
 HOME: Final[str] = os.path.expanduser("~")
 PLUGIN_ROOT: Final[str] = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -135,7 +135,7 @@ def probe_remote_codex_models(machine: str) -> set[str]:
 
 def pick_codex_slug(tier: str, cached_slugs: set[str]) -> str:
     """Choose the highest matching Codex model slug for a logical tier."""
-    cands = CODEX_TIER_CANDIDATES[tier]
+    cands = codex_tier_candidates(tier)
     if cached_slugs:
         for slug in cands:
             if slug in cached_slugs:

@@ -8,16 +8,25 @@ import sys
 import time
 from typing import Final
 
+import omo_effective_models
+
 HOME: str = os.path.expanduser("~")
 CLAUDE_COOLDOWN_SECONDS: Final[int] = 900
 READINESS_CACHE_PATH: str = os.path.join(HOME, ".gemini", "antigravity-cli", "cache", "agent-readiness.json")
 
+# Host-cache fallbacks behind OmO's own tier slug (omo-ai `la.gptAstra` / `la.gptSol` / `la.gptLunaFast`).
 CODEX_TIER_CANDIDATES: Final[dict[str, list[str]]] = {
-    # gpt-6.3-astra is served to the account but unlisted in `models_cache.json`, so it is the only Astra candidate.
-    "astra": ["gpt-6.3-astra"],
+    "astra": ["gpt-6.2-astra", "gpt-6-astra"],
     "sol": ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"],
     "luna": ["gpt-6-luna-fast", "gpt-6-luna"],
 }
+
+
+def codex_tier_candidates(tier: str) -> list[str]:
+    """Return ordered slugs for a Codex tier: OmO's model-table slug first, then static fallbacks."""
+    static = CODEX_TIER_CANDIDATES.get(tier, [])
+    omo_slug = omo_effective_models.tier_slug(tier)
+    return ([omo_slug] if omo_slug else []) + [s for s in static if s != omo_slug]
 
 
 def load_codex_cached_models() -> list[str]:
@@ -38,7 +47,7 @@ def resolve_codex_model(tier_or_slug: str | None) -> str | None:
     """Resolve a Codex logical tier (`astra`/`sol`/`luna`) against host cache."""
     if not tier_or_slug:
         return None
-    candidates = CODEX_TIER_CANDIDATES.get(tier_or_slug)
+    candidates = codex_tier_candidates(tier_or_slug)
     if not candidates:
         return tier_or_slug
     cached = set(load_codex_cached_models())

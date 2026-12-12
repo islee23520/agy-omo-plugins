@@ -124,10 +124,10 @@ def test_render_template_for_host_adapts_codex_slugs_and_keeps_claude_untouched(
         {"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna-fast"},
     ).decode("utf-8")
     assert "gpt-6.2-sol" in upgraded
-    assert "gpt-6.3-astra" in upgraded
+    assert "gpt-6.2-astra" in upgraded
     assert "gpt-6-luna-fast" in upgraded
     assert "GPT-6.2 Sol" in upgraded
-    assert "GPT-6.3 Astra" in upgraded
+    assert "GPT-6.2 Astra" in upgraded
 
     claude_tmpl = b"model: sonnet\nuses gpt-6.1-sol in comment\n"
     assert deploy_hc_fleet.render_template_for_host("claude-worker.md", claude_tmpl, {"gpt-6.2-sol"}) == claude_tmpl
