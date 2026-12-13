@@ -2,9 +2,11 @@
 """OmO model-matching policy: map OmO's effective model chain (omo.jsonc or omo-ai defaults) onto local CLI harnesses."""
 from __future__ import annotations
 
+import json
 import os
+import subprocess
 import sys
-from typing import Final, List, Optional, Tuple
+from typing import Dict, Final, List, Optional, Tuple
 
 if sys.version_info >= (3, 8):
     from typing import TypedDict
@@ -17,11 +19,16 @@ from omo_effective_models import effective_chain
 DEFAULT_ASTRA_TARGETS: Final[frozenset[str]] = frozenset({
     "ultrabrain", "deep-high", "omo-native-gate-reviewer", "gate-reviewer", "plan-reviewer",
 })
+INACTIVE_HC_STATUSES: Final[frozenset[str]] = frozenset({
+    "done", "idle", "finished", "completed", "failed", "error", "exited",
+})
 
 
 class ModelPolicySummary(TypedDict):
     modelProfile: Optional[str]
     astraTargets: List[str]
+    astraMaxConcurrency: Optional[int]
+    modelConcurrency: Dict[str, int]
 
 
 class HarnessMapping(TypedDict):
@@ -61,14 +68,139 @@ def _declared_astra_targets(cfg: omo_config.ConfigMap) -> List[str]:
     return sorted(targets)
 
 
-def summarize_model_policy(path: Optional[str] = None) -> ModelPolicySummary:
-    """Summarize `~/.omo/omo.jsonc` model profile and Astra-routed targets (guide defaults when absent)."""
+def _extract_mc(cfg: omo_config.ConfigMap) -> Dict[str, int]:
+    task = cfg.get("task")
+    mc = task.get("model_concurrency") if isinstance(task, dict) else None
+    if not isinstance(mc, dict):
+        return {}
+    return {
+        k: v
+        for k, v in mc.items()
+        if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0
+    }
+
+
+def get_model_concurrency_map(path: Optional[str] = None, cwd: Optional[str] = None) -> Dict[str, int]:
+    """Return merged `task.model_concurrency` map from `omo.jsonc` overlaid with `agy-omo.jsonc`."""
+    import agy_omo_config
+
+    o_cfg, _ = omo_config.load_omo_config(path, cwd=cwd)
+    a_cfg, _ = agy_omo_config.load_agy_omo_config(cwd=cwd)
+    merged = _extract_mc(o_cfg)
+    merged.update(_extract_mc(a_cfg))
+    return merged
+
+
+def get_astra_concurrency_cap(path: Optional[str] = None, cwd: Optional[str] = None) -> Optional[int]:
+    """Return strictest positive Astra concurrency cap from `task.model_concurrency`, or `None` if uncapped."""
+    mc = get_model_concurrency_map(path=path, cwd=cwd)
+    caps = [v for k, v in mc.items() if "astra" in k.lower() and v > 0]
+    return min(caps) if caps else None
+
+
+def is_astra_lane_request(template: Optional[str] = None, model: Optional[str] = None) -> bool:
+    """Return True when a requested template or model routes to Codex Astra."""
+    return is_astra_model(model) or is_astra_model(template) or (template or "").strip().lower() == "codex-reviewer"
+
+
+def count_active_hc_astra_lanes(hc_bin: Optional[str]) -> Tuple[int, List[str]]:
+    """Count actively running/working/waiting Astra `hc` terminals, ignoring `done`/`idle` panes."""
+    if not hc_bin:
+        return 0, []
+    from harness_probe import _extended_env
+
+    try:
+        res = subprocess.run(
+            [hc_bin, "ls", "--json"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8, env=_extended_env(),
+        )
+        if res.returncode != 0 or not res.stdout.strip():
+            return 0, []
+        terms = (json.loads(res.stdout) or {}).get("terminals") or []
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError, ValueError):
+        return 0, []
+
+    active_addrs: List[str] = []
+    for t in terms:
+        if not isinstance(t, dict) or str(t.get("state") or "").strip().lower() != "live":
+            continue
+        st_val = t.get("status")
+        if isinstance(st_val, dict):
+            st_val = st_val.get("state") or st_val.get("status")
+        st = str(st_val or "").strip().lower()
+        if st in INACTIVE_HC_STATUSES:
+            continue
+        tmpl = str(t.get("template") or "").strip().lower()
+        blob = f"{tmpl} {t.get('command') or ''} {t.get('name') or ''}".lower()
+        if "astra" in blob or tmpl == "codex-reviewer":
+            active_addrs.append(str(t.get("address") or t.get("id") or "unknown"))
+    return len(active_addrs), active_addrs
+
+
+def check_astra_concurrency(
+    hc_bin: Optional[str], path: Optional[str] = None, cwd: Optional[str] = None
+) -> Tuple[bool, int, Optional[int], List[str]]:
+    """Return `(allowed, active_count, cap, active_addresses)` for Astra `hc` launches."""
+    cap = get_astra_concurrency_cap(path=path, cwd=cwd)
+    if cap is None:
+        return True, 0, None, []
+    active, addrs = count_active_hc_astra_lanes(hc_bin)
+    return active < cap, active, cap, addrs
+
+
+def astra_concurrency_block(
+    hc_bin: Optional[str], template: Optional[str] = None, model: Optional[str] = None, cwd: Optional[str] = None
+) -> Optional[Dict[str, object]]:  # noqa: OBJECT_OK
+    """Return a structured block payload when launching another Astra lane exceeds the configured cap."""
+    if not is_astra_lane_request(template=template, model=model):
+        return None
+    allowed, active, cap, addrs = check_astra_concurrency(hc_bin, cwd=cwd)
+    if allowed:
+        return None
+    addr_txt = ", ".join(addrs) if addrs else "live"
+    return {
+        "ok": False,
+        "blocked": True,
+        "policy": "astra-concurrency-limit",
+        "activeAstraLanes": active,
+        "maxAstraLanes": cap,
+        "activeAddresses": addrs,
+        "error": (
+            f"Astra concurrency limit reached ({active}/{cap} active: {addr_txt}). "
+            "Wait for an active Astra lane to finish, delegate to `codex-sol`/`codex-quick`, "
+            "or run natively on `agy` (`gemini-4-carbon-high`/`claude-opus-5-5-high`)."
+        ),
+    }
+
+
+def cap_astra_slots(
+    n: int, base_slot: Dict[str, object], sol_model: str, cwd: Optional[str] = None  # noqa: OBJECT_OK
+) -> Optional[Tuple[List[Dict[str, object]], Dict[str, int], int]]:  # noqa: OBJECT_OK
+    """Cap multi-task Astra allocations to `get_astra_concurrency_cap()`, overflowing extra slots to `codex-sol`."""
+    if base_slot.get("harness") != "codex" or not is_astra_lane_request(
+        template=str(base_slot.get("template") or ""), model=str(base_slot.get("model") or "")
+    ):
+        return None
+    cap = get_astra_concurrency_cap(cwd=cwd)
+    if cap is None or n <= cap:
+        return None
+    sol_slot: Dict[str, object] = {"harness": "codex", "model": sol_model, "effort": "high", "template": "codex-sol"}  # noqa: OBJECT_OK
+    slots: List[Dict[str, object]] = [  # noqa: OBJECT_OK
+        {"index": i + 1, **(base_slot if i < cap else sol_slot)} for i in range(n)
+    ]
+    return slots, {"codex": n, "codex_astra": cap, "codex_sol": n - cap}, cap
+
+
+def summarize_model_policy(path: Optional[str] = None, cwd: Optional[str] = None) -> ModelPolicySummary:
+    """Summarize `~/.omo/omo.jsonc` model profile, Astra targets, and concurrency caps."""
     cfg_file = omo_config.config_path(path)
-    cfg, _ = omo_config.load_omo_config(cfg_file)
+    cfg, _ = omo_config.load_omo_config(cfg_file, cwd=cwd)
     prof = cfg.get("model_profile")
     return {
         "modelProfile": prof.strip() if isinstance(prof, str) and prof.strip() else None,
         "astraTargets": _declared_astra_targets(cfg) if os.path.isfile(cfg_file) else sorted(DEFAULT_ASTRA_TARGETS),
+        "astraMaxConcurrency": get_astra_concurrency_cap(path=path, cwd=cwd),
+        "modelConcurrency": get_model_concurrency_map(path=path, cwd=cwd),
     }
 
 

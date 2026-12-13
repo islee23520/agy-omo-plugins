@@ -233,12 +233,15 @@ def allocate_tasks(count: int, role: str = "implementer", category: Optional[str
     c_ok = isinstance(c_p, dict) and bool(c_p.get("usable")) and bool(find_binary("codex"))
     l_ok = isinstance(l_p, dict) and bool(l_p.get("usable")) and bool(find_binary("claude"))
     pinned = AGY_GUIDE_FIRST_CATEGORIES | CLAUDE_GUIDE_FIRST_CATEGORIES | mp.DEFAULT_ASTRA_TARGETS
-    if (norm_cat or "").strip().lower() in pinned or not is_quota_balance_enabled() or not (c_ok and l_ok) or not (isinstance(c_d, dict) and isinstance(l_d, dict)):
+    if (norm_cat or "").strip().lower() in pinned or agy_omo_config.get_routing_strategy() == "agy-native-first" or not is_quota_balance_enabled() or not (c_ok and l_ok) or not (isinstance(c_d, dict) and isinstance(l_d, dict)):
         import agent_routing  # noqa: PLC0415
 
         r = agent_routing.resolve_route(category=norm_cat, role=eff_role, fallback="cross", probe=cast(Dict[str, agent_routing.ProbeEntry], pr))
         h = str(r.get("harness") or base[0])
         slot = {"harness": h, "model": r.get("resolvedModel"), "effort": r.get("resolvedEffort"), "template": r.get("recommendedTemplate")}
+        capped = mp.cap_astra_slots(n, slot, resolve_codex_model("sol"))
+        if capped is not None:
+            return {"ok": bool(r.get("ok")), "count": n, "quotas": quotas, "counts": capped[1], "slots": capped[0], "astraMaxConcurrency": capped[2], "reason": "astra-concurrency-capped"}
         return {"ok": bool(r.get("ok")), "count": n, "quotas": quotas, "counts": {h: n}, "slots": [{"index": i + 1, **slot} for i in range(n)], "reason": "pinned-or-single-harness"}
 
     c_rem, l_rem = max(0.0, float(c_d["remainingPct"])), max(0.0, float(l_d["remainingPct"]))
@@ -265,8 +268,6 @@ def allocate_tasks(count: int, role: str = "implementer", category: Optional[str
 
 def format_policy_and_quota_block() -> str:
     """Format `[omo-native agy-model-policy]` + `[omo-native model-policy]` + quota hint for SessionStart."""
-    import agy_omo_config
-
     agy_blk = agy_omo_config.format_agy_model_policy_block()
     pol = mp.summarize_model_policy()
     astra_txt = ", ".join(pol["astraTargets"]) if pol["astraTargets"] else "none declared"
@@ -277,11 +278,11 @@ def format_policy_and_quota_block() -> str:
         if "claude" in agy_omo_config.get_disabled_harnesses()
         else "- Claude-first (OmO Guide #1 = Claude Fable -> fallback Codex Astra / `agy` 3P Claude): `artistry` (`fable`/`max`/`claude-fable`), `architect` (`fable`/`xhigh`/`claude-architect`), `plan-consultant` (`fable`/`max`/`claude-architect`).\n"
     )
+    cap = pol.get("astraMaxConcurrency")
+    cap_txt = f"Astra lane cap={cap} via `task.model_concurrency` (active Astra lanes >= {cap} are blocked with Sol/AGY fallback guidance)." if cap is not None else "Astra concurrency unrestricted."
     return (
-        agy_blk
-        + f"\n[omo-native model-policy] `~/.omo/omo.jsonc` profile={pol['modelProfile'] or 'default'}.\n"
+        agy_blk + f"\n[omo-native model-policy] `~/.omo/omo.jsonc` profile={pol['modelProfile'] or 'default'}.\n"
         "- AGY-first (OmO Guide #1 = Gemini 4 / Multimodal): `visual-engineering` (`pro`/Carbon), `writing` (`flash`/Hydrogen-High), `multimodal-looker` (`flash`/Neon) run directly on native `agy` (`invoke_subagent`).\n"
-        + claude_line
-        + f"- Astra targets in omo.jsonc: {astra_txt}.\n"
-        "- Guide Policy: follow the `~/.omo/omo.jsonc` Original Model Matching Guide; Astra is never disabled, model-banned, or concurrency-capped." + q_line
+        + claude_line + f"- Astra targets in omo.jsonc: {astra_txt}.\n"
+        + f"- Guide Policy: follow `~/.omo/omo.jsonc` + `~/.omo/agy-omo.jsonc` Model Matching Guide; {cap_txt}" + q_line
     )

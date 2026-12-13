@@ -59,6 +59,7 @@ AGENT_SPECS: Final[Dict[str, CompiledAgentSpec]] = {
 NATIVE_AGY_MODEL_MAP: Final[Dict[str, Tuple[str, str]]] = {
     "omo": ("inherit", "gemini-pro-orchestrator-neon"),
     "ultrabrain": ("pro", "gemini-4-carbon-high"),
+    "deep": ("pro", "gemini-4-carbon-medium"),
     "deep-high": ("pro", "gemini-4-carbon-high"),
     "architect": ("pro", "gemini-4-carbon-high"),
     "plan-consultant": ("pro", "gemini-4-carbon-high"),

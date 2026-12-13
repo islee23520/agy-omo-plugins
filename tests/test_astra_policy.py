@@ -179,3 +179,100 @@ def test_fleet_omo_jsonc_sync_backs_up_remote_file(tmp_path: Path, monkeypatch: 
     assert hc_fleet_config.sync_omo_jsonc_remote("pangyo", local_path=str(cfg_file)) is True
     assert written["pangyo:.omo/omo.jsonc.bak-agy-sync"] == b'{"old": true}\n'
     assert written["pangyo:.omo/omo.jsonc"] == cfg_file.read_bytes()
+
+
+def test_astra_concurrency_cap_counts_only_active_lanes_and_blocks_excess(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess  # noqa: PLC0415
+    import agy_omo_config  # noqa: PLC0415
+    import hc_lanes  # noqa: PLC0415
+    import quota_allocator as qa  # noqa: PLC0415
+
+    omo_cfg = tmp_path / "omo.jsonc"
+    agy_cfg = tmp_path / "agy-omo.jsonc"
+    omo_cfg.write_text(json.dumps({
+        "task": {"model_concurrency": {"chatgpt-subscription/gpt-6.3-astra": 1, "chatgpt-subscription/gpt-6.2-sol": 3}},
+        "categories": {"deep-high": {"models": [{"model": "chatgpt-subscription/gpt-6.3-astra", "reasoning": "high"}]}},
+    }), encoding="utf-8")
+    agy_cfg.write_text(json.dumps({
+        "routing_strategy": "hc-cross-harness",
+        "quota_balance": False,
+        "task": {"model_concurrency": {"gpt-6.3-astra": 2}},
+    }), encoding="utf-8")
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(omo_cfg))
+    monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(agy_cfg))
+
+    assert mp.get_astra_concurrency_cap() == 1
+
+    # Zero disables Astra cap when no positive cap exists
+    omo_zero = tmp_path / "zero-omo.jsonc"
+    omo_zero.write_text(json.dumps({"task": {"model_concurrency": {"chatgpt-subscription/gpt-6.3-astra": 0}}}), encoding="utf-8")
+    agy_zero = tmp_path / "zero-agy.jsonc"
+    agy_zero.write_text(json.dumps({"routing_strategy": "hc-cross-harness", "task": {"model_concurrency": {"gpt-6.3-astra": 0}}}), encoding="utf-8")
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(omo_zero))
+    monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(agy_zero))
+    assert mp.get_astra_concurrency_cap() is None
+
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(omo_cfg))
+    monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(agy_cfg))
+
+    fake_hc = tmp_path / "hc"
+    fake_hc.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_hc.chmod(0o755)
+    monkeypatch.setattr(hc_lanes, "find_binary", lambda n: str(fake_hc) if n == "hc" else f"/usr/bin/{n}")
+    monkeypatch.setattr(ea, "find_binary", lambda n: str(fake_hc) if n == "hc" else f"/usr/bin/{n}")
+    monkeypatch.setattr(agent_routing, "find_binary", lambda n: str(fake_hc) if n == "hc" else f"/usr/bin/{n}")
+    monkeypatch.setattr(ea.harness_probe, "find_binary", lambda n: str(fake_hc) if n == "hc" else f"/usr/bin/{n}")
+
+    # Live terminal with status='done' does NOT consume an Astra slot; status='working' DOES
+    ls_state: list[dict[str, object]] = [
+        {"address": "t1", "state": "live", "status": "done", "template": "codex-astra", "name": "old"},
+        {"address": "t2", "state": "live", "status": "working", "template": "codex-astra", "name": "busy"},
+    ]
+
+    def fake_run(cmd, **_kw):
+        if len(cmd) >= 2 and cmd[1] == "ls":
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"terminals": ls_state}), "")
+        if len(cmd) >= 2 and cmd[1] == "run":
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"ok": True, "id": "t9", "address": "t9"}), "")
+        return subprocess.CompletedProcess(cmd, 0, "{}", "")
+
+    monkeypatch.setattr(mp.subprocess, "run", fake_run)
+    monkeypatch.setattr(hc_lanes.subprocess, "run", fake_run)
+
+    allowed, active, cap, addrs = mp.check_astra_concurrency(str(fake_hc))
+    assert (allowed, active, cap, addrs) == (False, 1, 1, ["t2"])
+
+    for tmpl in ("codex-astra", "codex-reviewer"):
+        blk = hc_lanes.hc_launch(tmpl, "audit")
+        assert blk["ok"] is False and blk["blocked"] is True and blk["policy"] == "astra-concurrency-limit"
+
+    probe = _all_usable_probe()
+    monkeypatch.setattr(ea, "resolve_route", lambda **kw: agent_routing.resolve_route(probe=probe, **kw))
+    run_blk = ea.run_agent(harness="codex", category="ultrabrain", prompt="solve", cwd=str(tmp_path))
+    assert run_blk["ok"] is False and run_blk["blocked"] is True and run_blk["policy"] == "astra-concurrency-limit"
+
+    # Non-Astra codex-sol launches cleanly while Astra is busy
+    sol_ok = hc_lanes.hc_launch("codex-sol", "implement", cwd=str(tmp_path))
+    assert sol_ok["ok"] is True
+
+    # Once t2 transitions to 'done', Astra launches cleanly
+    ls_state[1]["status"] = "done"
+    astra_ok = hc_lanes.hc_launch("codex-astra", "deep task", cwd=str(tmp_path))
+    assert astra_ok["ok"] is True
+
+    # allocate_tasks caps Astra slots at 1 and overflows remaining slots to codex-sol under hc-cross-harness
+    monkeypatch.setattr(qa, "find_binary", lambda n: str(fake_hc) if n == "hc" else f"/usr/bin/{n}")
+    alloc_hc = qa.allocate_tasks(count=4, category="deep-high", probe=probe)
+    assert alloc_hc["reason"] == "astra-concurrency-capped"
+    assert alloc_hc["counts"] == {"codex": 4, "codex_astra": 1, "codex_sol": 3}
+    assert alloc_hc["slots"][0]["template"] == "codex-astra"  # type: ignore[index]
+    assert alloc_hc["slots"][1]["template"] == "codex-sol"  # type: ignore[index]
+
+    # Under agy-native-first, allocate_tasks routes all 4 slots onto native agy
+    agy_omo_config.run_cli(["strategy", "agy-native-first", "--no-fleet"])
+    alloc_agy = qa.allocate_tasks(count=4, category="deep-high", probe=probe)
+    assert alloc_agy["counts"] == {"agy": 4}
+    assert alloc_agy["slots"][0]["harness"] == "agy"  # type: ignore[index]
+    assert alloc_agy["slots"][0]["model"] == "gemini-4-carbon-high"  # type: ignore[index]
