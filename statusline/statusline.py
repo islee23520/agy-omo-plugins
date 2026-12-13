@@ -22,7 +22,7 @@ try:
     import statusline_prefs  # noqa: E402
     import statusline_quota_cache  # noqa: E402
     from statusline_prefs import CYAN, DIM, ESC, GREEN, RED, RESET, YELLOW  # noqa: E402
-except (ImportError, SyntaxError, OSError):
+except Exception:  # noqa: BROAD_EXCEPT_OK
     if __name__ == "__main__":
         sys.exit(0)
     raise

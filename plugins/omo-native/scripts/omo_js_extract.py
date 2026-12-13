@@ -14,6 +14,8 @@ else:  # pragma: no cover
 
 from omo_catalog_data import CATEGORY_AGENT_NAMES, CURATED_AGENT_NAMES, MEMORY_PERSONA_NAMES
 
+_CATEGORY_UPSTREAM_ALIASES: Dict[str, str] = {"deep-high": "deep", "deep-low": "deep"}
+
 
 class ExtractedAgent(TypedDict, total=False):
     description: str
@@ -210,6 +212,8 @@ def extract_from_omo_task(
 
     for cat in CATEGORY_AGENT_NAMES:
         m = re.search(rf'\{{name:"{re.escape(cat)}",config:', task_js)
+        if not m and cat in _CATEGORY_UPSTREAM_ALIASES:
+            m = re.search(rf'\{{name:"{re.escape(_CATEGORY_UPSTREAM_ALIASES[cat])}",config:', task_js)
         if not m:
             warnings.append(f"Category '{cat}' not found in omo-task.js")
             continue

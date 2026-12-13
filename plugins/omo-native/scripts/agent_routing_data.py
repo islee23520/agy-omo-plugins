@@ -79,4 +79,7 @@ CLAUDE_UNAVAILABLE_PATTERNS: Final[Tuple[str, ...]] = (
     "temporarily unavailable",
     "account disabled",
     "account suspended",
+    "past due",
+    "can't use your claude subscription",
+    "renew at https://claude.ai",
 )

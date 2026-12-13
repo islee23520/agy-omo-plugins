@@ -62,21 +62,20 @@ def _prune_old_dirs(base_dir: str) -> int:
     except OSError:
         return 0
 
-    removed = 0
+    removed, deadline = 0, time.monotonic() + 0.15
     try:
-        entries = list(os.listdir(base_dir))
+        with os.scandir(base_dir) as it:
+            for ent in it:
+                if removed >= 25 or time.monotonic() >= deadline:
+                    break
+                try:
+                    if not ent.name.startswith(".") and ent.is_dir() and now - ent.stat().st_mtime > TTL_SECONDS:
+                        shutil.rmtree(ent.path, ignore_errors=True)
+                        removed += 1
+                except OSError:
+                    continue
     except OSError:
-        return 0
-    for name in entries:
-        full = os.path.join(base_dir, name)
-        if name.startswith(".") or not os.path.isdir(full):
-            continue
-        try:
-            if now - os.path.getmtime(full) > TTL_SECONDS:
-                shutil.rmtree(full, ignore_errors=True)
-                removed += 1
-        except OSError:
-            continue
+        return removed
     return removed
 
 

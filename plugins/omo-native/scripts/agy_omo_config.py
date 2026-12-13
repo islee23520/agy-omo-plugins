@@ -168,6 +168,16 @@ def get_codex_service_tier(path: Optional[str] = None, cwd: Optional[str] = None
     return raw if raw in ("default", "fast", "priority", "flex") else None
 
 
+def get_disabled_harnesses(path: Optional[str] = None, cwd: Optional[str] = None) -> frozenset[str]:
+    """Return normalized lowercase harness names disabled under `cross_harness.disabled_harnesses`."""
+    cfg, _ = load_agy_omo_config(path, cwd=cwd)
+    ch = cfg.get("cross_harness")
+    raw = ch.get("disabled_harnesses") if isinstance(ch, dict) else None
+    if not isinstance(raw, list):
+        return frozenset()
+    return frozenset(str(x).strip().lower() for x in raw if isinstance(x, str) and str(x).strip().lower() in ("claude", "codex", "agy"))
+
+
 def get_native_agy_route(
     target: Optional[str], fallback_tier: Optional[str], fallback_model: Optional[str],
     path: Optional[str] = None, cwd: Optional[str] = None,
@@ -204,9 +214,16 @@ def format_agy_model_policy_block(cwd: Optional[str] = None, path: Optional[str]
         return ""
     strat = get_routing_strategy(path, cwd=cwd) or "hc-cross-harness"
     orch = get_orchestrator_model(path=path, cwd=cwd) or "gemini-pro-orchestrator"
+    disabled = sorted(get_disabled_harnesses(path, cwd=cwd))
+    dis_note = f", disabled_harnesses={','.join(disabled)}" if disabled else ""
+    claude_guide = (
+        "`architect`/`plan-consultant`/`artistry` -> `agy` 3P Claude (`claude-opus-5-5-high`) / `codex` Astra (direct `claude` CLI disabled)"
+        if "claude" in disabled
+        else "`architect`/`plan-consultant`/`artistry` -> `claude` Fable (`claude-architect`/`claude-fable`)"
+    )
     lines = [
-        f"\n[omo-native agy-model-policy] `{target}` strategy={strat}, profile={cfg.get('model_profile') or 'daily-heavy'} (orchestrator=`{orch}`).",
-        "- Original Model Matching Guide (`hc-cross-harness`): `architect`/`plan-consultant`/`artistry` -> `claude` Fable (`claude-architect`/`claude-fable`), `ultrabrain`/`deep-high`/`plan-reviewer`/`gate-reviewer` -> `codex` Astra, `visual-engineering`/`writing`/`multimodal-looker` -> native `agy` Gemini 4, with unrestricted concurrency.",
+        f"\n[omo-native agy-model-policy] `{target}` strategy={strat}, profile={cfg.get('model_profile') or 'daily-heavy'}{dis_note} (orchestrator=`{orch}`).",
+        f"- Original Model Matching Guide (`hc-cross-harness`): {claude_guide}, `ultrabrain`/`deep-high`/`plan-reviewer`/`gate-reviewer` -> `codex` Astra, `visual-engineering`/`writing`/`multimodal-looker` -> native `agy` Gemini 4, with unrestricted concurrency.",
         "- Switchable anytime via `agy-omo config agy strategy agy-native-first|hc-cross-harness` (`agy-native-first` routes `agy` subagents first on `claude-opus-5-5-high` / `gemini-4-carbon-high`).",
     ]
     return "\n".join(lines)

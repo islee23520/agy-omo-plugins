@@ -24,7 +24,7 @@ Scalar = Union[None, bool, int, float, str]
 JsonVal = Union[Scalar, list, dict]
 JsonMap = Dict[str, JsonVal]
 
-LIVE_TTL_SEC, LIVE_COOLDOWN_SEC, LIVE_MAX_AGE_SEC, MAX_ENRICH, MAX_DEPTH = 4.0, 3.0, 120.0, 6, 3
+LIVE_TTL_SEC, LIVE_COOLDOWN_SEC, LIVE_MAX_AGE_SEC, MAX_ENRICH, MAX_DEPTH = (6.0 if os.name == "nt" else 4.0), (5.0 if os.name == "nt" else 3.0), 120.0, 6, 3
 AGENT_APPS = frozenset({"claude-code", "claude", "codex", "antigravity", "agy", "omo", "opencode", "gemini", "aider", "amp", "cursor"})
 GENERIC_TITLES = frozenset({"codex", "claude", "claude code", "antigravity", "agy", "execute", "node", "cmd", "cmd.exe", "pwsh", "pwsh.exe", "powershell", "powershell.exe", "bash", "zsh", "sh", "sh.exe"})
 GENERIC_SPINNERS = frozenset({"working", "thinking", "running", "processing"})

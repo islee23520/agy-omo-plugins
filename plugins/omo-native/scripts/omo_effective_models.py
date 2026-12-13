@@ -19,6 +19,7 @@ _MODEL_RE: Final[re.Pattern[str]] = re.compile(
 _PROVIDERS_RE: Final[re.Pattern[str]] = re.compile(r'(?:^|[,{])\s*providers\s*:\s*\[([^\]]*)\]')
 _MODEL_TABLE_ANCHOR: Final[str] = 'claudeOpus:"'
 _TIER_KEYS: Final[Dict[str, str]] = {"astra": "gptAstra", "sol": "gptSol", "luna": "gptLunaFast"}
+_CATEGORY_UPSTREAM_ALIASES: Final[Dict[str, str]] = {"deep-high": "deep", "deep-low": "deep"}
 
 
 class ChainEntry(NamedTuple):
@@ -151,4 +152,8 @@ def effective_chain(target: str, path: Optional[str] = None, cwd: Optional[str] 
     configured = omo_config.get_target_models(target, path, cwd=cwd)
     if configured:
         return EffectiveChain("omo.jsonc", [ChainEntry(e["model"], e["reasoning"], ()) for e in configured])
-    return EffectiveChain("omo-default", list(builtin_chains().get(target.strip().lower(), [])))
+    key, chains = target.strip().lower(), builtin_chains()
+    entries = chains.get(key)
+    if entries is None and key in _CATEGORY_UPSTREAM_ALIASES:
+        entries = chains.get(_CATEGORY_UPSTREAM_ALIASES[key])
+    return EffectiveChain("omo-default", list(entries or []))

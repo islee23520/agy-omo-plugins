@@ -9,6 +9,7 @@ import subprocess
 import time
 from typing import Final, Optional
 
+import agy_omo_config
 import hc_lane_runner
 import hook_state
 from harness_probe import _extended_env, find_binary
@@ -177,6 +178,24 @@ def hc_launch(
     conv_id: str | None = None,
 ) -> dict[str, object]:  # noqa: OBJECT_OK
     """Launch a persistent `hc run --bg` worker/reviewer lane with subordinate-agy & Astra guardrails."""
+    disabled = agy_omo_config.get_disabled_harnesses(cwd=cwd)
+    if (template == "claude" or template.startswith("claude-")) and "claude" in disabled:
+        return {
+            "ok": False,
+            "blocked": True,
+            "policy": "harness-disabled-in-agy-omo-config",
+            "error": (
+                f"Template '{template}' requires direct `claude` CLI, which is disabled in `agy-omo.jsonc` (`cross_harness.disabled_harnesses`). "
+                "Use active `codex-*` templates (`codex-astra`, `codex-reviewer`, `codex-sol`, `codex-quick`) or native `agy` 3P Claude (`claude-opus-5-5-high` / `claude-sonnet-5-5-high`) instead."
+            ),
+        }
+    if template.startswith("codex") and "codex" in disabled:
+        return {
+            "ok": False,
+            "blocked": True,
+            "policy": "harness-disabled-in-agy-omo-config",
+            "error": f"Template '{template}' requires `codex` CLI, which is disabled in `agy-omo.jsonc` (`cross_harness.disabled_harnesses`).",
+        }
     if template in AGY_ORCHESTRATOR_TEMPLATES:
         if not (allow_agy_orchestrator and str(orchestrator_reason or "").strip()):
             return {
