@@ -180,3 +180,56 @@ def test_project_overlay_and_dynamic_tier_guard_and_fleet_sync(
     assert hc_fleet_config.sync_agy_omo_jsonc_remote("pangyo", local_path=str(global_cfg)) is True
     assert written["pangyo:.omo/agy-omo.jsonc.bak-agy-sync"] == b'{"old": true}\n'
     assert written["pangyo:.omo/agy-omo.jsonc"] == global_cfg.read_bytes()
+
+
+def test_disabled_harnesses_blocks_claude_probe_routing_hc_and_statusline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import agent_routing  # noqa: PLC0415
+    import harness_probe  # noqa: PLC0415
+    import hc_lanes  # noqa: PLC0415
+    import statusline_agents  # noqa: PLC0415
+
+    cfg_p = tmp_path / "agy-omo.jsonc"
+    cfg_p.write_text(
+        json.dumps({"routing_strategy": "hc-cross-harness", "cross_harness": {"disabled_harnesses": ["claude"]}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(cfg_p))
+    assert agy_omo_config.get_disabled_harnesses() == frozenset({"claude"})
+
+    # 1. harness_probe forces disabled harness unusable even when binary & auth exist
+    monkeypatch.setattr(harness_probe, "find_binary", lambda n: f"/usr/bin/{n}")
+    monkeypatch.setattr(harness_probe, "_codex_auth_ready", lambda: True)
+    monkeypatch.setattr(harness_probe, "_claude_auth_ready", lambda: True)
+    monkeypatch.setattr(harness_probe, "_agy_auth_ready", lambda: True)
+    monkeypatch.setattr(harness_probe, "get_active_cooldown", lambda _n: None)
+    monkeypatch.setattr(harness_probe, "list_hc_templates", lambda: ["codex-astra", "claude-reviewer"])
+    monkeypatch.setattr(harness_probe.agent_cache, "load_readiness_cache", lambda: {})
+    monkeypatch.setattr(harness_probe.agent_cache, "save_readiness_cache", lambda _d: None)
+    probe = harness_probe.probe_harnesses(live_check=False)
+    assert probe["claude"]["usable"] is False
+    assert probe["claude"]["disabled"] is True
+    assert probe["claude"]["reason"] == "disabled in agy-omo.jsonc"
+
+    # 2. agent_routing falls back from disabled claude CLI to agy 3P Claude quota
+    monkeypatch.setattr(agent_routing, "find_binary", lambda n: f"/usr/bin/{n}")
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(tmp_path / "absent-omo.jsonc"))
+    for cat in ("architect", "plan-consultant", "artistry"):
+        routed = agent_routing.resolve_route(category=cat, probe=probe)
+        assert routed["harness"] == "agy"
+        assert str(routed["resolvedModel"]).startswith("claude-opus-5-5-")
+        assert routed["fallbackUsed"] is True
+
+    # 3. hc_lanes.hc_launch blocks claude-* templates while disabled
+    blocked = hc_lanes.hc_launch("claude-reviewer", "review diff")
+    assert blocked["ok"] is False and blocked["blocked"] is True
+    assert blocked["policy"] == "harness-disabled-in-agy-omo-config"
+
+    # 4. CLAUDE_UNAVAILABLE_PATTERNS matches billing past-due error and statusline hides disabled claude
+    assert agent_routing._is_claude_unavailable(1, "Claude Code can't use your Claude subscription, usually because a payment is past due", "") is True
+    rpath = tmp_path / "agent-readiness.json"
+    rpath.write_text(json.dumps({"harnesses": {"codex": {"usable": False}, "claude": {"usable": False, "reason": "disabled in agy-omo.jsonc"}}}), encoding="utf-8")
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(rpath))
+    chips = statusline_agents.render_agent_chips(prefs={"show_codex": True, "show_claude": True, "show_other_agents": False})
+    assert not any("claude" in c for c in chips)

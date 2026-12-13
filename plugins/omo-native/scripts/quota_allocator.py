@@ -272,11 +272,16 @@ def format_policy_and_quota_block() -> str:
     astra_txt = ", ".join(pol["astraTargets"]) if pol["astraTargets"] else "none declared"
     q = read_harness_quotas()
     q_line = f"\n- Quota-aware allocation: live {q['summary']} — `omo-native_agents` (`route`/`run`) auto-prefers the harness with more generous remaining quota on flexible tasks (`route(count=N)` splits parallel work proportionally)." if q.get("summary") else ""
+    claude_line = (
+        "- Claude CLI disabled in agy-omo.jsonc (subscription inactive): `architect`/`plan-consultant`/`artistry` route via `agy` 3P Claude (`claude-opus-5-5-high`) and Codex Astra.\n"
+        if "claude" in agy_omo_config.get_disabled_harnesses()
+        else "- Claude-first (OmO Guide #1 = Claude Fable -> fallback Codex Astra / `agy` 3P Claude): `artistry` (`fable`/`max`/`claude-fable`), `architect` (`fable`/`xhigh`/`claude-architect`), `plan-consultant` (`fable`/`max`/`claude-architect`).\n"
+    )
     return (
         agy_blk
         + f"\n[omo-native model-policy] `~/.omo/omo.jsonc` profile={pol['modelProfile'] or 'default'}.\n"
         "- AGY-first (OmO Guide #1 = Gemini 4 / Multimodal): `visual-engineering` (`pro`/Carbon), `writing` (`flash`/Hydrogen-High), `multimodal-looker` (`flash`/Neon) run directly on native `agy` (`invoke_subagent`).\n"
-        "- Claude-first (OmO Guide #1 = Claude Fable -> fallback Codex Astra / `agy` 3P Claude): `artistry` (`fable`/`max`/`claude-fable`), `architect` (`fable`/`xhigh`/`claude-architect`), `plan-consultant` (`fable`/`max`/`claude-architect`).\n"
-        f"- Astra targets in omo.jsonc: {astra_txt}.\n"
+        + claude_line
+        + f"- Astra targets in omo.jsonc: {astra_txt}.\n"
         "- Guide Policy: follow the `~/.omo/omo.jsonc` Original Model Matching Guide; Astra is never disabled, model-banned, or concurrency-capped." + q_line
     )

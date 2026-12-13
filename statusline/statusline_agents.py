@@ -143,23 +143,34 @@ def _read_claude_usage(claude_home: str, now: float, window_sec: float) -> Tuple
     summaries = hcache.get("summaries") if isinstance(hcache.get("summaries"), dict) else {}
     wkey = str(int(window_sec))
     cent = summaries.get(wkey) if isinstance(summaries.get(wkey), dict) else None
-    if cent and (now - float(cent.get("ts") or 0.0)) < (5.0 if cent.get("partial") else 30.0):
+    if cent and (now - float(cent.get("ts") or 0.0)) < 30.0:
         return int(cent.get("tok") or 0), int(cent.get("files") or 0)
 
-    cutoff = now - window_sec
+    cutoff, t0, partial = now - window_sec, time.monotonic(), False
     cands: List[Tuple[float, int, str, str]] = []
     try:
-        for sub in os.listdir(proj_dir):
-            sdir = os.path.join(proj_dir, sub)
-            if not os.path.isdir(sdir):
-                continue
-            for fn in os.listdir(sdir):
-                if not fn.endswith(".jsonl"):
+        with os.scandir(proj_dir) as subs:
+            for sub_ent in subs:
+                if not sub_ent.is_dir():
                     continue
-                fp = os.path.join(sdir, fn)
-                st = os.stat(fp)
-                if st.st_mtime >= cutoff:
-                    cands.append((st.st_mtime, st.st_size, os.path.join(sub, fn), fp))
+                if (time.monotonic() - t0) >= 0.08:
+                    partial = True
+                    break
+                with os.scandir(sub_ent.path) as entries:
+                    for ent in entries:
+                        if not ent.name.endswith(".jsonl"):
+                            continue
+                        try:
+                            st = ent.stat()
+                        except OSError:
+                            continue
+                        if st.st_mtime >= cutoff:
+                            cands.append((st.st_mtime, st.st_size, os.path.join(sub_ent.name, ent.name), ent.path))
+                        if (time.monotonic() - t0) >= 0.08:
+                            partial = True
+                            break
+                if partial:
+                    break
     except OSError:
         return 0, 0
 
@@ -167,7 +178,7 @@ def _read_claude_usage(claude_home: str, now: float, window_sec: float) -> Tuple
     fcache = hcache.get("files") if isinstance(hcache.get("files"), dict) else {}
     prune_cut = now - 691200.0
     fcache = {k: v for k, v in fcache.items() if isinstance(v, dict) and float(v.get("mt") or 0.0) >= prune_cut}
-    tok_sum, parsed, partial, t0 = 0, 0, False, time.monotonic()
+    tok_sum, parsed = 0, 0
     for mt, sz, rel, fp in cands:
         fe = fcache.get(rel)
         if isinstance(fe, dict) and abs(float(fe.get("mt") or 0.0) - mt) < 1e-6 and int(fe.get("sz") or -1) == sz:

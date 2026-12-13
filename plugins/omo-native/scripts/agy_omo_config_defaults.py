@@ -112,6 +112,7 @@ def render_default_agy_omo_jsonc() -> str:
         '  "cross_harness": {\n'
         '    "fallback_enabled": true,\n'
         '    "independent_gate_preference": "cross-model-optional",\n'
+        '    "disabled_harnesses": [],\n'
         '    // Set "fast" globally or pass `serviceTier="fast"` / `codex-sol-fast` per-call for priority speed.\n'
         '    "codex_service_tier": "default"\n'
         "  }\n"

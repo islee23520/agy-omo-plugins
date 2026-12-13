@@ -200,3 +200,43 @@ def test_windows_no_detached_with_create_no_window_and_snapshot_compact(
     win_cmd = install_tree.claude_statusline_config_for_os("windows", home=r"C:\Users\oliver")["command"]
     assert win_cmd == "python -X utf8 -I C:/Users/oliver/.gemini/antigravity-cli/claude_statusline_bridge.py"
     assert "%USERPROFILE%" not in win_cmd and '"' not in win_cmd and "\\" not in win_cmd
+
+
+def test_statusline_scandir_budget_and_bounded_prune(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json  # noqa: PLC0415
+    import statusline_agents  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    # 1. _read_claude_usage uses 30s TTL even for partial=True and enforces 0.08s scan budget
+    now = 1_800_000_000.0
+    cld_home = tmp_path / "claude"
+    proj = cld_home / "projects" / "p1"
+    proj.mkdir(parents=True)
+    for i in range(5):
+        (proj / f"s{i}.jsonl").write_text('{"message":{"usage":{"input_tokens":100,"output_tokens":50}}}\n', encoding="utf-8")
+    usage_cache = tmp_path / "claude-usage.json"
+    monkeypatch.setenv("OMO_CLAUDE_USAGE_CACHE_PATH", str(usage_cache))
+    usage_cache.write_text(json.dumps({os.path.realpath(str(cld_home)): {"files": {}, "summaries": {"604800": {"ts": now - 20.0, "tok": 777, "files": 5, "partial": True}}}}), encoding="utf-8")
+    assert statusline_agents._read_claude_usage(str(cld_home), now, 604800.0) == (777, 5)
+
+    # Exceeding scan budget breaks early and marks partial=True
+    ticks = iter([100.0, 100.09, 100.09, 100.09])
+    monkeypatch.setattr(statusline_agents.time, "monotonic", lambda: next(ticks, 100.20))
+    tok, cnt = statusline_agents._read_claude_usage(str(cld_home), now + 60.0, 604800.0)
+    assert tok >= 0 and cnt <= 1
+    saved_u = json.loads(usage_cache.read_text(encoding="utf-8"))
+    assert saved_u[os.path.realpath(str(cld_home))]["summaries"]["604800"]["partial"] is True
+
+    # 3. hook_state._prune_old_dirs caps removals per invocation at <= 25
+    surf = tmp_path / "surface"
+    surf.mkdir()
+    old_t = time.time() - (8 * 86400)
+    for i in range(30):
+        d = surf / f"conv-{i:02d}"
+        d.mkdir()
+        os.utime(d, (old_t, old_t))
+    removed = hook_state._prune_old_dirs(str(surf))
+    assert removed == 25
+    assert len([p for p in surf.iterdir() if p.is_dir()]) == 5

@@ -70,3 +70,19 @@ def test_unreadable_omo_task_falls_back_to_static_table(omo_env: Path, monkeypat
     monkeypatch.setattr(em, "task_js_path", lambda: str(omo_env / "absent.js"))
     deep = agent_routing.resolve_route(category="deep-high", probe=_probe())
     assert (deep["harness"], deep["resolvedModel"], deep["modelSource"]) == ("codex", "gpt-6.2-astra", "default")
+
+
+def test_deep_high_and_deep_low_fall_back_to_5108_deep_chain(omo_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src_5108 = (
+        'var Ea=r(()=>{la={claudeOpus:"claude-opus-5-5",gptAstra:"gpt-6.3-astra"}}),rk=r(()=>{Ea(),ek={'
+        'deep:[{providers:["chatgpt-subscription","openai"],model:la.gptAstra,variant:"medium"}]}});'
+    )
+    task_js = omo_env / "omo-task-5108.js"
+    task_js.write_text(src_5108, encoding="utf-8")
+    monkeypatch.setattr(em, "task_js_path", lambda: str(task_js))
+    (omo_env / "omo.jsonc").write_text("{}", encoding="utf-8")
+    ch = em.effective_chain("deep-high")
+    assert ch.source == "omo-default"
+    assert ch.entries == [em.ChainEntry("gpt-6.3-astra", "medium", ("chatgpt-subscription", "openai"))]
+    ch_low = em.effective_chain("deep-low")
+    assert ch_low.entries == ch.entries
