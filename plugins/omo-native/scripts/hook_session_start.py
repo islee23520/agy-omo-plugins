@@ -74,9 +74,18 @@ def _build_agent_matrix_message() -> str:
     t_count = len(templates) if isinstance(templates, list) else 0
     hc_default_line = ""
     if hc.get("usable"):
+        import agy_omo_config
+
         hc_disabled = os.environ.get("OMO_DISABLE_HC_LANES", "").strip() == "1"
         if hc_disabled:
             hc_desc = f"available ({t_count} templates) — disabled by OMO_DISABLE_HC_LANES=1 (direct CLI mode)"
+        elif agy_omo_config.get_routing_strategy() == "agy-native-first":
+            hc_desc = f"usable ({t_count} templates) — AGY-FIRST ACTIVE (`hc` available for selective cross-model / multi-machine lanes; NEVER `claude -p` / `codex exec`)"
+            hc_default_line = (
+                "\n[omo-native agy-first] `agy-native-first` is ACTIVE (`~/.omo/agy-omo.jsonc`): "
+                "prefer native `agy` subagents (`invoke_subagent`/`swarm`/`run_workflow` using Gemini 4 Carbon/Neon/Hydrogen + `agy` 3P Claude 5.5 per the OmO Model Matching Guide) FIRST for local work; "
+                "use interactive `hc` child lanes (`omo-native_agents`/`omo-native_relay`) selectively for cross-model verification, multi-machine tasks, or explicit Codex/Claude requests, strictly honoring `task.model_concurrency` Astra lane caps."
+            )
         else:
             hc_desc = f"usable ({t_count} templates) — HC-DEFAULT ORCHESTRATION ACTIVE (NEVER `claude -p` / `codex exec`)"
             hc_default_line = (

@@ -23,6 +23,7 @@ RouteTuple = Tuple[str, str, str, str, str, str, str, str, str]
 # remaining categories coordinate Codex + Claude auxiliary specialists alongside native agy tiers.
 CATEGORY_ROUTING: Final[Dict[str, RouteTuple]] = {
     "ultrabrain": ("codex", "astra", "max", "claude", "fable", "max", "implementer", "codex-astra", "claude-fable"),
+    "deep": ("codex", "astra", "medium", "claude", "fable", "medium", "implementer", "codex-astra", "claude-fable"),
     "deep-high": ("codex", "astra", "high", "claude", "fable", "high", "implementer", "codex-astra", "claude-fable"),
     "deep-low": ("codex", "sol", "medium", "claude", "sonnet", "medium", "implementer", "codex-sol", "claude-worker"),
     "gate-reviewer": ("codex", "astra", "high", "claude", "opus", "high", "reviewer", "codex-reviewer", "claude-reviewer"),

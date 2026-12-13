@@ -160,6 +160,20 @@ def is_tier_guard_enabled(path: Optional[str] = None, cwd: Optional[str] = None)
     return True
 
 
+def get_model_concurrency(path: Optional[str] = None, cwd: Optional[str] = None) -> Dict[str, int]:
+    """Return non-negative `task.model_concurrency` limits configured in `agy-omo.jsonc`."""
+    cfg, _ = load_agy_omo_config(path, cwd=cwd)
+    task = cfg.get("task")
+    mc = task.get("model_concurrency") if isinstance(task, dict) else None
+    if not isinstance(mc, dict):
+        return {}
+    return {
+        k: v
+        for k, v in mc.items()
+        if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0
+    }
+
+
 def get_codex_service_tier(path: Optional[str] = None, cwd: Optional[str] = None) -> Optional[str]:
     """Return configured `cross_harness.codex_service_tier` (`default|fast|priority|flex`)."""
     cfg, _ = load_agy_omo_config(path, cwd=cwd)
@@ -200,33 +214,29 @@ def resolve_agy_first_override(
     lookup = norm_category or defs.ROLE_DEFAULT_TARGET.get(eff_role, "deep-low")
     spec = get_target_spec(lookup, path=path, cwd=cwd)
     if not spec or not spec["models"]:
-        return None
-    picked = spec["models"][0]
-    tmpl = "agy-carbon" if ("carbon" in picked or spec["subagent_tier"] == "pro") else "agy-orch"
+        d_tup = defs.DEFAULT_AGENTS.get(lookup) or defs.DEFAULT_CATEGORIES.get(lookup)
+        if not d_tup:
+            return None
+        picked, tier = d_tup[0][0], d_tup[1]
+    else:
+        picked, tier = spec["models"][0], spec["subagent_tier"]
+    tmpl = "agy-carbon" if ("carbon" in picked or tier == "pro") else "agy-orch"
     return "agy", picked, effort, tmpl, "agy-omo.jsonc"
 
 
 def format_agy_model_policy_block(cwd: Optional[str] = None, path: Optional[str] = None) -> str:
     """Format `[omo-native agy-model-policy]` summary for SessionStart."""
-    target = config_path(path)
+    import omo_model_policy as mp
+
     cfg, _ = load_agy_omo_config(path, cwd=cwd)
     if not cfg:
         return ""
-    strat = get_routing_strategy(path, cwd=cwd) or "hc-cross-harness"
+    strat = get_routing_strategy(path, cwd=cwd) or "agy-native-first"
     orch = get_orchestrator_model(path=path, cwd=cwd) or "gemini-pro-orchestrator"
     disabled = sorted(get_disabled_harnesses(path, cwd=cwd))
     dis_note = f", disabled_harnesses={','.join(disabled)}" if disabled else ""
-    claude_guide = (
-        "`architect`/`plan-consultant`/`artistry` -> `agy` 3P Claude (`claude-opus-5-5-high`) / `codex` Astra (direct `claude` CLI disabled)"
-        if "claude" in disabled
-        else "`architect`/`plan-consultant`/`artistry` -> `claude` Fable (`claude-architect`/`claude-fable`)"
-    )
-    lines = [
-        f"\n[omo-native agy-model-policy] `{target}` strategy={strat}, profile={cfg.get('model_profile') or 'daily-heavy'}{dis_note} (orchestrator=`{orch}`).",
-        f"- Original Model Matching Guide (`hc-cross-harness`): {claude_guide}, `ultrabrain`/`deep-high`/`plan-reviewer`/`gate-reviewer` -> `codex` Astra, `visual-engineering`/`writing`/`multimodal-looker` -> native `agy` Gemini 4, with unrestricted concurrency.",
-        "- Switchable anytime via `agy-omo config agy strategy agy-native-first|hc-cross-harness` (`agy-native-first` routes `agy` subagents first on `claude-opus-5-5-high` / `gemini-4-carbon-high`).",
-    ]
-    return "\n".join(lines)
+    prof = str(cfg.get("model_profile") or "daily-heavy")
+    return defs.render_policy_block(config_path(path), strat, prof, dis_note, orch, mp.get_astra_concurrency_cap(cwd=cwd), "claude" in disabled)
 
 
 def _set_strategy(strategy: str, path: Optional[str] = None) -> str:
@@ -262,8 +272,10 @@ def run_cli(args: List[str]) -> int:
             synced = [{"machine": str(m["name"]), "synced": hc_fleet_config.sync_agy_omo_jsonc_remote(str(m["name"]), p)} for m in hc_fleet_transport.list_machines() if m.get("name") and m.get("state") == "connected"]
         print(json.dumps({"ok": True, "path": p, "strategy": get_routing_strategy(p), "fleet_sync": synced}, indent=2))
         return 0
+    import omo_model_policy as mp
+
     cfg, warn = load_agy_omo_config()
-    out = {"ok": warn is None, "path": config_path(), "exists": os.path.isfile(config_path()), "strategy": get_routing_strategy(), "orchestratorModel": get_orchestrator_model(), "warning": warn, "categories": sorted((cfg.get("categories") or {}).keys()) if isinstance(cfg.get("categories"), dict) else [], "agents": sorted((cfg.get("agents") or {}).keys()) if isinstance(cfg.get("agents"), dict) else []}
+    out = {"ok": warn is None, "path": config_path(), "exists": os.path.isfile(config_path()), "strategy": get_routing_strategy(), "orchestratorModel": get_orchestrator_model(), "astraMaxConcurrency": mp.get_astra_concurrency_cap(), "modelConcurrency": mp.get_model_concurrency_map(), "warning": warn, "categories": sorted((cfg.get("categories") or {}).keys()) if isinstance(cfg.get("categories"), dict) else [], "agents": sorted((cfg.get("agents") or {}).keys()) if isinstance(cfg.get("agents"), dict) else []}
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return 0 if warn is None else 1
 

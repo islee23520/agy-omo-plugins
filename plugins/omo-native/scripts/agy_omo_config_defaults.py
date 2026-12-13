@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Dict, Final, Tuple
+from typing import Dict, Final, Optional, Tuple
 
 VALID_TIERS: Final[frozenset[str]] = frozenset({"flash_lite", "flash", "inherit", "pro"})
 TIER_RANK: Final[Dict[str, int]] = {"flash_lite": 0, "flash": 1, "inherit": 2, "pro": 3}
@@ -40,12 +40,24 @@ ROLE_DEFAULT_TARGET: Final[Dict[str, str]] = {
     "implementer": "deep-low",
 }
 
-DEFAULT_MODEL_CONCURRENCY: Final[Dict[str, int]] = {}
+DEFAULT_MODEL_CONCURRENCY: Final[Dict[str, int]] = {
+    "gpt-6.3-astra": 1,
+    "gpt-6.2-astra": 1,
+    "gpt-6.2-sol": 3,
+    "gpt-6-luna-fast": 4,
+    "gemini-4-carbon-high": 2,
+    "claude-opus-5-5-high": 2,
+    "claude-opus-5-5-medium": 4,
+    "gemini-4-neon-xhigh": 3,
+    "gemini-4-neon-high": 4,
+    "gemini-4-hydrogen-high": 5,
+}
 
 # Maps OmO 5.1.101 Model Matching Guide philosophy strictly onto live `agy` models:
 # (models, subagent_tier, min_tier).
 DEFAULT_CATEGORIES: Final[Dict[str, Tuple[Tuple[str, ...], str, str]]] = {
     "ultrabrain": (("gemini-4-carbon-high", "claude-opus-5-5-high", "gemini-4-neon-xhigh"), "pro", "pro"),
+    "deep": (("gemini-4-carbon-medium", "gemini-4-carbon-high", "claude-opus-5-5-medium"), "pro", "pro"),
     "deep-high": (("gemini-4-carbon-high", "claude-opus-5-5-high", "gemini-4-neon-xhigh"), "pro", "pro"),
     "deep-low": (("gemini-4-neon-xhigh", "gemini-4-neon-high", "claude-sonnet-5-5-high"), "inherit", "inherit"),
     "architect": (("claude-opus-5-5-high", "gemini-4-carbon-high", "claude-opus-5-5-medium"), "pro", "pro"),
@@ -84,14 +96,14 @@ def _block_lines(spec_map: Dict[str, Tuple[Tuple[str, ...], str, str]]) -> str:
 
 
 def render_default_agy_omo_jsonc() -> str:
-    """Render default `~/.omo/agy-omo.jsonc` aligned to Original OmO Model Matching Guide."""
+    """Render default `~/.omo/agy-omo.jsonc` aligned to AGY-first OmO Model Matching Guide + Astra lane cap."""
+    conc_lines = ",\n".join(f"      {json.dumps(k)}: {v}" for k, v in DEFAULT_MODEL_CONCURRENCY.items())
     return (
         "{\n"
-        "  // agy-native knobs read by omo-native: routing strategy, agy orchestrator profiles, agy model /\n"
-        "  // subagent_tier mapping, quota balance, and cross-harness options. Codex/Claude `hc` lane models\n"
-        "  // are not set here: they follow ~/.omo/omo.jsonc, else OmO's built-in defaults from omo-ai.\n"
-        "  // Switchable to `agy-native-first` anytime.\n"
-        '  "routing_strategy": "hc-cross-harness",\n'
+        "  // agy-native knobs read by omo-native: AGY model-first routing (`agy-native-first`) aligned to\n"
+        "  // the OmO Model Matching Guide, agy orchestrator profiles, subagent_tier guard, and concurrency caps\n"
+        "  // (Astra `hc` lanes capped at 1). Switchable to `hc-cross-harness` anytime.\n"
+        '  "routing_strategy": "agy-native-first",\n'
         "  // Plugin-only: `false` keeps every category on its guide model (no quota-driven detours).\n"
         '  "quota_balance": false,\n'
         '  "model_profile": "daily-heavy",\n'
@@ -101,7 +113,10 @@ def render_default_agy_omo_jsonc() -> str:
         '    "argon": {"models": ["gemini-pro-orchestrator-argon", "gemini-4-carbon-high"]}\n'
         "  },\n"
         '  "task": {\n'
-        '    "subagent_tier_guard": true\n'
+        '    "subagent_tier_guard": true,\n'
+        '    "model_concurrency": {\n'
+        f"{conc_lines}\n"
+        "    }\n"
         "  },\n"
         '  "categories": {\n'
         f"{_block_lines(DEFAULT_CATEGORIES)}\n"
@@ -118,3 +133,28 @@ def render_default_agy_omo_jsonc() -> str:
         "  }\n"
         "}\n"
     )
+
+
+def render_policy_block(
+    target: str, strat: str, prof: str, dis_note: str, orch: str, cap: Optional[int], claude_disabled: bool
+) -> str:
+    """Render `[omo-native agy-model-policy]` SessionStart block for `agy-native-first` or `hc-cross-harness`."""
+    cap_note = f", astra_max_concurrency={cap}" if cap is not None else ""
+    cap_desc = f"Astra `hc` lane cap={cap}" if cap is not None else "unrestricted concurrency"
+    header = f"\n[omo-native agy-model-policy] `{target}` strategy={strat}, profile={prof}{dis_note}{cap_note} (orchestrator=`{orch}`)."
+    if strat == "agy-native-first":
+        return "\n".join([
+            header,
+            f"- AGY-First Model Matching Guide (`agy-native-first`, {cap_desc}): native `agy` subagents (`invoke_subagent`/`swarm`/`run_workflow`) lead — `ultrabrain`/`deep-high`/`visual-engineering`/`plan-reviewer`/`gate-reviewer` -> `gemini-4-carbon-high` (`Model=\"pro\"`), `deep` -> `gemini-4-carbon-medium` (`Model=\"pro\"`), `architect`/`plan-consultant`/`artistry`/`unspecified-high`/`code-reviewer` -> `claude-opus-5-5-high` (`Model=\"pro\"`), `deep-low`/`unspecified-low` -> `gemini-4-neon-xhigh`/`claude-sonnet-5-5-high`, `quick`/`explore`/`librarian` -> `gemini-4-hydrogen-high`.",
+            "- Selective `hc` lanes (`omo-native_agents`): use Codex/Claude `hc` lanes for cross-model review, multi-machine tasks, or explicit Codex requests (`task.model_concurrency` enforced). Switchable via `agy-omo config agy strategy hc-cross-harness|agy-native-first`.",
+        ])
+    claude_guide = (
+        "`architect`/`plan-consultant`/`artistry` -> `agy` 3P Claude (`claude-opus-5-5-high`) / `codex` Astra (direct `claude` CLI disabled)"
+        if claude_disabled
+        else "`architect`/`plan-consultant`/`artistry` -> `claude` Fable (`claude-architect`/`claude-fable`)"
+    )
+    return "\n".join([
+        header,
+        f"- Original Model Matching Guide (`hc-cross-harness`): {claude_guide}, `ultrabrain`/`deep-high`/`plan-reviewer`/`gate-reviewer` -> `codex` Astra, `visual-engineering`/`writing`/`multimodal-looker` -> native `agy` Gemini 4 ({cap_desc}).",
+        "- Switchable anytime via `agy-omo config agy strategy agy-native-first|hc-cross-harness` (`agy-native-first` routes `agy` subagents first on `claude-opus-5-5-high` / `gemini-4-carbon-high`).",
+    ])
