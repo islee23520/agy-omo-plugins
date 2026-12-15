@@ -158,3 +158,36 @@ def render_policy_block(
         f"- Original Model Matching Guide (`hc-cross-harness`): {claude_guide}, `ultrabrain`/`deep-high`/`plan-reviewer`/`gate-reviewer` -> `codex` Astra, `visual-engineering`/`writing`/`multimodal-looker` -> native `agy` Gemini 4 ({cap_desc}).",
         "- Switchable anytime via `agy-omo config agy strategy agy-native-first|hc-cross-harness` (`agy-native-first` routes `agy` subagents first on `claude-opus-5-5-high` / `gemini-4-carbon-high`).",
     ])
+
+
+def is_codex_model(name: Optional[str]) -> bool:
+    """Return True when `name` refers to an OpenAI Codex / GPT model slug rather than an `agy` model."""
+    low = (name or "").strip().lower()
+    if not low:
+        return False
+    return low.startswith(("gpt-", "chatgpt-subscription/", "openai/", "codex", "o3", "o4")) or any(
+        tok in low for tok in ("astra", "-sol", "luna")
+    )
+
+
+def pick_native_agy_model(models: List[str], fallback_model: Optional[str]) -> Optional[str]:
+    """Return first non-Codex `agy` model from `models`, or `fallback_model`."""
+    return next((m for m in models if not is_codex_model(m)), fallback_model)
+
+
+def resolve_codex_first_override(
+    harness: str, eff_role: str, effort: Optional[str], models: List[str], tier: Optional[str]
+) -> Optional[Tuple[str, str, Optional[str], str, str]]:
+    """Resolve an explicit Codex-first override declared inside `agy-omo.jsonc`."""
+    if harness == "auto":
+        import omo_model_policy as mp
+
+        mapped = mp.map_omo_model_to_harness(models[0], effort, eff_role)
+        if mapped and mapped["harness"] == "codex":
+            eff = effort or mapped["effort"] or ("xhigh" if "astra" in mapped["model"].lower() else "high")
+            return "codex", mapped["model"], eff, mapped["template"], "agy-omo.jsonc"
+    first_agy = pick_native_agy_model(models, None)
+    if not first_agy:
+        return None
+    tmpl = "agy-carbon" if ("carbon" in first_agy or tier == "pro") else "agy-orch"
+    return "agy", first_agy, effort, tmpl, "agy-omo.jsonc"

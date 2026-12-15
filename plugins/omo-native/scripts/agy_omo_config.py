@@ -200,7 +200,7 @@ def get_native_agy_route(
     if target:
         spec = get_target_spec(target, path=path, cwd=cwd)
         if spec:
-            return spec["subagent_tier"] or fallback_tier, (spec["models"][0] if spec["models"] else fallback_model)
+            return spec["subagent_tier"] or fallback_tier, defs.pick_native_agy_model(spec["models"], fallback_model)
     return fallback_tier, fallback_model
 
 
@@ -208,7 +208,7 @@ def resolve_agy_first_override(
     harness: str, norm_category: Optional[str], eff_role: str, model: Optional[str], effort: Optional[str],
     path: Optional[str] = None, cwd: Optional[str] = None,
 ) -> Optional[Tuple[str, str, Optional[str], str, str]]:
-    """When `routing_strategy == agy-native-first`, pick the primary available `agy` model first."""
+    """Resolve primary `agy-omo.jsonc` model under `agy-native-first`, honoring explicit Codex overrides."""
     if model or harness not in ("auto", "agy") or get_routing_strategy(path, cwd=cwd) != "agy-native-first":
         return None
     lookup = norm_category or defs.ROLE_DEFAULT_TARGET.get(eff_role, "deep-low")
@@ -220,6 +220,8 @@ def resolve_agy_first_override(
         picked, tier = d_tup[0][0], d_tup[1]
     else:
         picked, tier = spec["models"][0], spec["subagent_tier"]
+    if defs.is_codex_model(picked):
+        return defs.resolve_codex_first_override(harness, eff_role, effort, spec["models"] if spec else [picked], tier)
     tmpl = "agy-carbon" if ("carbon" in picked or tier == "pro") else "agy-orch"
     return "agy", picked, effort, tmpl, "agy-omo.jsonc"
 

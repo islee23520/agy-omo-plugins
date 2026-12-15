@@ -265,3 +265,38 @@ def test_session_start_emits_agy_first_and_astra_cap_when_agy_native_first(
     assert "strategy=agy-native-first" in out
     assert "astra_max_concurrency=1" in out
     assert "Astra lane cap=1" in out
+
+
+def test_agy_omo_jsonc_codex_override_routes_to_codex(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import agent_routing  # noqa: PLC0415
+
+    agy_cfg = tmp_path / "agy-omo.jsonc"
+    agy_cfg.write_text(
+        json.dumps({
+            "routing_strategy": "agy-native-first",
+            "categories": {
+                "artistry": {
+                    "models": ["gpt-6.3-astra", "gpt-6.2-sol", "claude-opus-5-5-high"],
+                    "subagent_tier": "pro",
+                    "min_tier": "pro",
+                }
+            },
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(agy_cfg))
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(tmp_path / "missing-omo.jsonc"))
+    monkeypatch.setattr(agent_routing, "find_binary", lambda n: f"/usr/bin/{n}")
+    probe = {"codex": {"installed": True, "usable": True}, "claude": {"installed": False, "usable": False}, "agy": {"installed": True, "usable": True}}
+
+    routed = agent_routing.resolve_route(category="artistry", probe=probe)
+    assert routed["harness"] == "codex"
+    assert routed["resolvedModel"] == "gpt-6.3-astra"
+    assert routed["recommendedTemplate"] == "codex-astra"
+    assert routed["nativeAgyModel"] == "claude-opus-5-5-high"
+
+    agy_only = agent_routing.resolve_route(category="artistry", harness="agy", probe=probe)
+    assert agy_only["harness"] == "agy"
+    assert agy_only["resolvedModel"] == "claude-opus-5-5-high"
