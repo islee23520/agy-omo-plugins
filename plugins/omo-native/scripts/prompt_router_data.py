@@ -31,8 +31,8 @@ _NEG_VERB_RE: Final[re.Pattern[str]] = re.compile(
 )
 _NEG_KW_CORE: Final[str] = r"(?:(?:mass[\s_-]?)?(?:ultrawork|ulw)(?:[\s_-]?(?:loop|plan|research|exec(?:ute)?|mass))?|mulw|meth)\b"
 _NEG_KW_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:avoid(?:ing)?|skip(?:ping)?|without|no|never|do\s+not|don['\u2019]t|dont)\s+"
-    rf"(?:(?:using|use\s+of|the)\s+)?{_NEG_KW_CORE}"
+    r"\b(?:avoid(?:ing)?|skip(?:ping)?|without|instead\s+of|no|not|never|do\s+not|don['\u2019]t|dont)\s+"
+    rf"(?:(?:using|use\s+of|the|an?)\s+)?{_NEG_KW_CORE}"
     rf"(?:(?:\s*,\s*{_NEG_KW_CORE})*\s*,?\s*(?:or|and|nor|/)\s*{_NEG_KW_CORE})?",
     re.IGNORECASE,
 )

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static classification tables and agent taxonomies for OmO 5.1.101 -> `agy`."""
+"""Static classification tables and agent taxonomies for OmO 5.1.130 -> `agy`."""
 from __future__ import annotations
 
 import sys

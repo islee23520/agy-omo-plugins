@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Canonical OmO 5.1.99 subsystem catalog and native Antigravity (`agy`) audit."""
+"""Canonical OmO 5.1.130 subsystem catalog and native Antigravity (`agy`) audit."""
 from __future__ import annotations
 
 import json
@@ -142,7 +142,7 @@ def _list_live_dirs(directory: str, marker: Optional[str] = None) -> List[str]:
 
 
 def build_catalog(omo_root: Optional[str] = None) -> CatalogReport:
-    """Build the full OmO 5.1.99 classification catalog and audit live `omo-ai` files."""
+    """Build the full OmO 5.1.130 classification catalog and audit live `omo-ai` files."""
     root = omo_ai_root(omo_root)
     plugin_dir = os.path.join(root, "plugin")
 

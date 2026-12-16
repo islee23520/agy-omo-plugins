@@ -20,7 +20,7 @@ try:
     import statusline_dynamic  # noqa: E402
     import statusline_omo  # noqa: E402
     import statusline_prefs  # noqa: E402
-    import statusline_quota_cache  # noqa: E402
+    import statusline_quota_fleet  # noqa: E402
     from statusline_prefs import CYAN, DIM, ESC, GREEN, RED, RESET, YELLOW  # noqa: E402
 except Exception:  # noqa: BROAD_EXCEPT_OK
     if __name__ == "__main__":
@@ -254,8 +254,7 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
     bw_ov = int(prefs.get("bar_width") or 0)
     show_reset = bool(prefs.get("show_reset", True))
     bw = statusline_prefs.bar_width_for(qmode, avail, override=bw_ov)
-    q = data.get("quota")
-    q_dict = q if (isinstance(q, dict) and q) else (statusline_quota_cache.load_cached_agy_quota(time.time(), trigger_refresh=True) or {} if qmode != "off" else {})
+    q_dict = statusline_quota_fleet.resolve_agy_quota_dict(data.get("quota"), qmode, time.time())
     quota_chips = [] if qmode == "off" else _render_quota_chips(
         q_dict, bar_width=bw, window=qwin,
         show_gemini=bool(prefs.get("show_gemini", True)), show_3p=bool(prefs.get("show_3p", True)), show_reset=show_reset,
@@ -288,8 +287,10 @@ def main() -> int:
         payload = sys.stdin.read()
         data = json.loads(payload) if payload.strip() else None
         if data is not None:
-            sys.stdout.write(render(data) + "\n")
-            sys.stdout.flush()
+            out = render(data)
+            if out:
+                sys.stdout.write(out + "\n")
+                sys.stdout.flush()
     except Exception:  # noqa: BROAD_EXCEPT_OK
         return 0
     return 0

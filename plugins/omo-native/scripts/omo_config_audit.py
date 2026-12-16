@@ -96,6 +96,26 @@ def format_git_master_directives(cwd: Optional[str] = None, path: Optional[str] 
     return "\n\n".join(blocks) if blocks else None
 
 
+def _validate_prompt_append(agent_name: str, val: object, cwd: Optional[str]) -> Optional[str]:  # noqa: OBJECT_OK
+    if not isinstance(val, str) or not val.strip().startswith("file://"):
+        return None
+    raw_ref = val.strip()[7:]
+    if not raw_ref:
+        return f'agents."{agent_name}".prompt_append has an empty file:// URI'
+    base_roots = [os.path.join(os.path.expanduser("~"), ".omo"), os.path.join(os.path.expanduser("~"), ".senpi")]
+    if cwd and os.path.isdir(cwd):
+        base_roots.insert(0, os.path.abspath(cwd))
+    real_roots = [os.path.realpath(r) for r in base_roots]
+    cands = [raw_ref] if os.path.isabs(raw_ref) else [os.path.join(r, raw_ref) for r in base_roots]
+    for cand in cands:
+        if os.path.isfile(cand):
+            rp = os.path.realpath(cand)
+            if any(rp == rr or rp.startswith(rr + os.sep) for rr in real_roots):
+                return None
+            return f'agents."{agent_name}".prompt_append file:// resolves outside allowed config/project directories: {val.strip()}'
+    return f'agents."{agent_name}".prompt_append file:// target could not be resolved: {val.strip()}'
+
+
 def audit_startup_config(cwd: Optional[str] = None, path: Optional[str] = None) -> List[str]:
     """Inspect global + project `omo.jsonc` for OmO `config-startup` diagnostics."""
     cfg, warn = omo_config.load_omo_config(path=path, cwd=cwd)
@@ -135,6 +155,11 @@ def audit_startup_config(cwd: Optional[str] = None, path: Optional[str] = None) 
         raw_val = cfg.get(list_key)
         if raw_val is not None and not isinstance(raw_val, list):
             issues.append(f"`{list_key}` in omo.jsonc must be a JSON array, got {type(raw_val).__name__}")
+    for aname, aentry in sorted(agents_map.items()):
+        if isinstance(aentry, dict) and aentry.get("prompt_append") is not None:
+            pa_err = _validate_prompt_append(str(aname), aentry.get("prompt_append"), cwd)
+            if pa_err:
+                issues.append(pa_err)
     return issues
 
 

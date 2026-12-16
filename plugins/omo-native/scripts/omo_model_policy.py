@@ -2,6 +2,7 @@
 """OmO model-matching policy: map OmO's effective model chain (omo.jsonc or omo-ai defaults) onto local CLI harnesses."""
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import subprocess
@@ -242,13 +243,52 @@ def map_omo_model_to_harness(model_ref: str, effort: Optional[str], role: str) -
     return None
 
 
+def get_allowed_providers(path: Optional[str] = None, cwd: Optional[str] = None) -> Optional[List[str]]:
+    """Return non-empty `task.allowedProviders` patterns from `omo.jsonc`, or `None` when unset."""
+    cfg, _ = omo_config.load_omo_config(path, cwd=cwd)
+    task = cfg.get("task")
+    raw = task.get("allowedProviders") if isinstance(task, dict) else None
+    if not isinstance(raw, list):
+        return None
+    cleaned = [str(x).strip() for x in raw if isinstance(x, str) and str(x).strip()]
+    return cleaned or None
+
+
+def provider_matches_allowed(provider: str, allowed: List[str]) -> bool:
+    """Match `provider` against `task.allowedProviders` patterns (case-insensitive `*` globs)."""
+    low = provider.strip().lower()
+    return any(fnmatch.fnmatchcase(low, pat.strip().lower()) for pat in allowed if pat.strip())
+
+
+def harness_allowed_by_providers(harness: Optional[str], allowed: List[str]) -> bool:
+    """Return True if any provider mapped to `harness` (or the harness alias) matches `allowed`."""
+    if not harness:
+        return False
+    h = harness.strip().lower()
+    cands = {h}
+    for hname, names in _PROVIDER_HARNESS:
+        if hname == h:
+            cands.update(names)
+    return any(provider_matches_allowed(p, allowed) for p in cands)
+
+
 def resolve_jsonc_candidate(category: Optional[str], role: str, path: Optional[str] = None) -> Optional[ResolvedJsoncCandidate]:
     """Pick the first locally runnable entry of OmO's effective chain (omo.jsonc override, else omo-ai default)."""
     if not category:
         return None
+    allowed = get_allowed_providers(path=path)
     chain = effective_chain(category, path)
     for entry in chain.entries:
         mapped = map_omo_model_to_harness(entry.model, entry.reasoning, role)
-        if mapped is not None and (not entry.providers or provider_harness(entry.providers) == mapped["harness"]):
-            return {**mapped, "source": chain.source}
+        if mapped is None:
+            continue
+        if entry.providers and provider_harness(entry.providers) != mapped["harness"]:
+            continue
+        if allowed:
+            if entry.providers:
+                if not any(provider_matches_allowed(p, allowed) for p in entry.providers):
+                    continue
+            elif not harness_allowed_by_providers(mapped["harness"], allowed):
+                continue
+        return {**mapped, "source": chain.source}
     return None

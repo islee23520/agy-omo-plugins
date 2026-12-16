@@ -230,6 +230,21 @@ def resolve_route(
     elif selected == "codex" and sel_model:
         sel_model = resolve_codex_model(sel_model)
 
+    allowed_providers = mp.get_allowed_providers()
+    if allowed_providers and selected and not mp.harness_allowed_by_providers(selected, allowed_providers):
+        err_msg = (
+            f"Provider for harness '{selected}' (model '{sel_model or ''}') is not in "
+            f"task.allowedProviders in omo.jsonc (allowing {', '.join(allowed_providers)}); the task was refused."
+        )
+        return {
+            "ok": False, "error": err_msg, "category": norm_category, "role": eff_role, "requestedHarness": harness,
+            "harness": selected, "binPath": None, "resolvedModel": sel_model, "resolvedEffort": sel_effort,
+            "agyClaudeFallbackModel": agy_claude_model, "recommendedTemplate": sel_tmpl,
+            "nativeAgyTier": nat_tier, "nativeAgyModel": nat_model,
+            "fallbackUsed": fallback_used, "fallbackReason": fallback_reason, "fallbackPolicy": fallback,
+            "modelSource": src, "quotaRebalanced": quota_rebalanced, "quotaReason": quota_reason,
+        }
+
     return {
         "ok": bool(bin_path), "category": norm_category, "role": eff_role, "requestedHarness": harness,
         "harness": selected, "binPath": bin_path, "resolvedModel": sel_model, "resolvedEffort": sel_effort,

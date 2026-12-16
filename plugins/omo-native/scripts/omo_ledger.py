@@ -10,6 +10,7 @@ import datetime
 import json
 import os
 import sys
+import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
@@ -31,10 +32,24 @@ def _utc_now():
 def _atomic_write_json(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        for attempt in range(3):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if os.name != "nt" or attempt == 2:
+                    raise
+                time.sleep(0.01 * (attempt + 1))
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError as exc:
+                sys.stderr.write(f"[omo-native] warning: temp cleanup failed for {tmp}: {exc}\n")
 
 
 def _read_json(path):
@@ -76,36 +91,21 @@ def cmd_boulder_status(args):
     works = doc.get("works")
     if isinstance(works, dict) and works:
         active_id = doc.get("active_work_id") or doc.get("activeWorkId")
-        for wid, entry in works.items():
-            if not isinstance(entry, dict):
-                continue
-            ap = entry.get("active_plan") or entry.get("activePlan") or entry.get("plan_path")
-            works_list.append(
-                {
-                    "work_id": entry.get("work_id") or wid,
-                    "is_active_work": wid == active_id,
-                    "status": entry.get("status"),
-                    "plan_name": entry.get("plan_name"),
-                    "active_plan": ap,
-                    "session_ids": entry.get("session_ids") or [],
-                    "worktree_path": entry.get("worktree_path"),
-                    "plan_counts": _plan_counts(omo_root, ap, entry.get("worktree_path")),
-                }
-            )
+        items = [(wid, wid == active_id, entry) for wid, entry in works.items() if isinstance(entry, dict)]
     else:
-        ap = doc.get("active_plan") or doc.get("activePlan") or doc.get("plan_path")
-        works_list.append(
-            {
-                "work_id": doc.get("work_id") or "default",
-                "is_active_work": True,
-                "status": doc.get("status"),
-                "plan_name": doc.get("plan_name"),
-                "active_plan": ap,
-                "session_ids": doc.get("session_ids") or [],
-                "worktree_path": doc.get("worktree_path"),
-                "plan_counts": _plan_counts(omo_root, ap, doc.get("worktree_path")),
-            }
-        )
+        items = [(doc.get("work_id") or "default", True, doc)]
+    for wid, is_active, entry in items:
+        ap = entry.get("active_plan") or entry.get("activePlan") or entry.get("plan_path")
+        works_list.append({
+            "work_id": entry.get("work_id") or wid,
+            "is_active_work": is_active,
+            "status": entry.get("status"),
+            "plan_name": entry.get("plan_name"),
+            "active_plan": ap,
+            "session_ids": entry.get("session_ids") or [],
+            "worktree_path": entry.get("worktree_path"),
+            "plan_counts": _plan_counts(omo_root, ap, entry.get("worktree_path")),
+        })
     return {
         "ok": True,
         "operation": "boulder-status",

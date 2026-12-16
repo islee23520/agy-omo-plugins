@@ -27,6 +27,7 @@ CLAUDE_MAX_AGE_SEC = 21600.0
 AGY_TTL_SEC = 300.0
 AGY_COOLDOWN_SEC = 120.0
 AGY_MAX_AGE_SEC = 900.0
+STALE_FUTURE_RESET_MAX_AGE_SEC = 21600.0
 _ISO_FRAC_RE = re.compile(r"\.\d+")
 _NUM_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
 
@@ -40,20 +41,15 @@ def parse_epoch(val: JsonVal) -> Optional[float]:
     if isinstance(val, (int, float)) and not isinstance(val, bool):
         num = float(val)
         return ((num / 1000.0) if num > 1e12 else (num if num > 0 else None)) if math.isfinite(num) else None
-    if not isinstance(val, str):
-        return None
-    text = val.strip()
+    text = val.strip() if isinstance(val, str) else ""
     if not text:
         return None
     if _NUM_RE.match(text):
         num = float(text)
         return ((num / 1000.0) if num > 1e12 else (num if num > 0 else None)) if math.isfinite(num) else None
-    iso = _ISO_FRAC_RE.sub("", text[:-1] + "+00:00" if text[-1] in ("Z", "z") else text)
     try:
-        dt = datetime.datetime.fromisoformat(iso)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=datetime.timezone.utc)
-        ts = dt.timestamp()
+        dt = datetime.datetime.fromisoformat(_ISO_FRAC_RE.sub("", text[:-1] + "+00:00" if text[-1] in ("Z", "z") else text))
+        ts = (dt.replace(tzinfo=datetime.timezone.utc) if dt.tzinfo is None else dt).timestamp()
         return ts if (math.isfinite(ts) and ts > 0) else None
     except ValueError:
         return None
@@ -103,10 +99,7 @@ def _norm_codex_win(raw: JsonVal) -> Optional[JsonMap]:
     if not (_is_finite_num(used) and _is_finite_num(w_min)):
         return None
     resets = parse_epoch(raw.get("resetsAt") if "resetsAt" in raw else raw.get("resets_at"))
-    out: JsonMap = {"used_percent": float(used), "window_minutes": float(w_min)}
-    if resets is not None:
-        out["resets_at"] = resets
-    return out
+    return {"used_percent": float(used), "window_minutes": float(w_min), **({"resets_at": resets} if resets is not None else {})}
 
 
 def normalize_codex_rate_limits(raw: JsonVal) -> Optional[JsonMap]:
@@ -132,31 +125,41 @@ def newest_codex_files(codex_home: str, limit: int = 8) -> List[str]:
     if not os.path.isdir(sess_dir):
         return []
     found: List[str] = []
-    for y in sorted((d for d in os.listdir(sess_dir) if d.isdigit()), reverse=True):
-        yd = os.path.join(sess_dir, y)
-        for m in (sorted((d for d in os.listdir(yd) if d.isdigit()), reverse=True) if os.path.isdir(yd) else []):
-            md = os.path.join(yd, m)
-            for day in (sorted((d for d in os.listdir(md) if d.isdigit()), reverse=True) if os.path.isdir(md) else []):
-                dd = os.path.join(md, day)
-                for fn in (sorted((f for f in os.listdir(dd) if f.startswith("rollout-") and f.endswith(".jsonl")), reverse=True) if os.path.isdir(dd) else []):
+    _dirs = lambda p: sorted((d for d in os.listdir(p) if d.isdigit()), reverse=True) if os.path.isdir(p) else []
+    for y in _dirs(sess_dir):
+        for m in _dirs(os.path.join(sess_dir, y)):
+            for day in _dirs(os.path.join(sess_dir, y, m)):
+                dd = os.path.join(sess_dir, y, m, day)
+                for fn in sorted((f for f in os.listdir(dd) if f.startswith("rollout-") and f.endswith(".jsonl")), reverse=True):
                     found.append(os.path.join(dd, fn))
                     if len(found) >= limit:
                         return found
     return found
 
 
-def read_codex_rollout_rl_with_mtime(files: List[str], min_mtime: float = 0.0) -> Tuple[Optional[JsonMap], float]:
-    """Read newest `rate_limits` record and its file mtime from Codex rollout JSONL files (sorted by mtime)."""
+def has_future_codex_reset(rl: Optional[JsonMap], now: float) -> bool:
+    """Return True if at least one normalized Codex rate-limit window resets in the future."""
+    return isinstance(rl, dict) and any(
+        isinstance(rl.get(k), dict) and (parse_epoch(rl[k].get("resets_at")) or 0.0) > now
+        for k in ("primary", "secondary")
+    )
+
+
+def _has_future_agy_reset(q: Dict[str, JsonMap], now: float) -> bool:
+    return any(isinstance(b, dict) and (parse_epoch(b.get("reset_time")) or 0.0) > now for b in q.values())
+
+
+def read_codex_rollout_rl_with_mtime(files: List[str], min_mtime: float = 0.0, now: Optional[float] = None) -> Tuple[Optional[JsonMap], float]:
+    """Read newest active `rate_limits` record and its file mtime from Codex rollout JSONL files."""
     stamped: List[Tuple[float, str]] = []
     for fp in files:
         try:
             mt = os.path.getmtime(fp)
+            if mt > min_mtime:
+                stamped.append((mt, fp))
         except OSError:
             continue
-        if mt > min_mtime:
-            stamped.append((mt, fp))
-    stamped.sort(key=lambda item: item[0], reverse=True)
-    for mt, fp in stamped:
+    for mt, fp in sorted(stamped, key=lambda item: item[0], reverse=True):
         try:
             with open(fp, "rb") as f:
                 f.seek(0, os.SEEK_END)
@@ -173,7 +176,7 @@ def read_codex_rollout_rl_with_mtime(files: List[str], min_mtime: float = 0.0) -
                 continue
             pl = obj.get("payload") if isinstance(obj, dict) else None
             rl = normalize_codex_rate_limits(pl.get("rate_limits") if isinstance(pl, dict) else None)
-            if rl:
+            if rl and (now is None or has_future_codex_reset(rl, now)):
                 return rl, mt
     return None, 0.0
 
@@ -184,13 +187,16 @@ def read_codex_rollout_rl(files: List[str]) -> Optional[JsonMap]:
 
 
 def load_cached_codex_rate_limits(now: float, max_age: float = CODEX_MAX_AGE_SEC) -> Tuple[Optional[JsonMap], float]:
-    """Read cached `codex app-server` rate limits if fresh within `max_age` seconds."""
+    """Read cached `codex app-server` rate limits if fresh or still within an active future reset."""
     obj = read_json(codex_rate_limits_path())
     ts_raw = obj.get("ts") if obj else None
     ts = float(ts_raw) if _is_finite_num(ts_raw) else 0.0
-    if not obj or ts <= 0.0 or (now - ts) > max_age:
+    if not obj or ts <= 0.0:
         return None, 0.0
-    return normalize_codex_rate_limits(obj.get("rate_limits")), ts
+    rl = normalize_codex_rate_limits(obj.get("rate_limits"))
+    age = now - ts
+    eff_max = STALE_FUTURE_RESET_MAX_AGE_SEC if (max_age == CODEX_MAX_AGE_SEC and has_future_codex_reset(rl, now)) else max_age
+    return (rl, ts) if age <= eff_max else (None, 0.0)
 
 
 def _maybe_spawn_refresh(cpath: Optional[str], flag: str, now: float, ttl: float, cooldown: float) -> bool:
@@ -243,8 +249,7 @@ def load_cached_claude_rate_limits(
 ) -> Optional[JsonMap]:
     """Read bridged official Claude Code `statusLine` rate limits if fresh within `max_age`."""
     obj = read_json(claude_rate_limits_path())
-    ts_raw = obj.get("ts") if obj else None
-    ts = float(ts_raw) if _is_finite_num(ts_raw) else 0.0
+    ts = float(obj["ts"]) if (obj and _is_finite_num(obj.get("ts"))) else 0.0
     if trigger_refresh and (not obj or ts <= 0.0 or (now - ts) > 300.0):
         maybe_spawn_claude_fleet_refresh(now)
     if not obj or ts <= 0.0 or (now - ts) > max_age:
@@ -254,10 +259,7 @@ def load_cached_claude_rate_limits(
         ent = obj.get(k)
         if isinstance(ent, dict) and _is_finite_num(ent.get("used_percentage")):
             resets = parse_epoch(ent.get("resets_at"))
-            win: JsonMap = {"used_percentage": max(0.0, min(100.0, float(ent["used_percentage"])))}
-            if resets is not None:
-                win["resets_at"] = resets
-            out[k] = win
+            out[k] = {"used_percentage": max(0.0, min(100.0, float(ent["used_percentage"]))), **({"resets_at": resets} if resets is not None else {})}
     return out or None
 
 
@@ -268,21 +270,21 @@ def load_cached_agy_quota_with_ts(
     if trigger_refresh:
         maybe_spawn_agy_refresh(now)
     obj = read_json(agy_usage_cache_path())
-    ts_raw = obj.get("ts") if obj else None
-    ts = float(ts_raw) if _is_finite_num(ts_raw) else 0.0
+    ts = float(obj["ts"]) if (obj and _is_finite_num(obj.get("ts"))) else 0.0
     q = obj.get("quota") if obj else None
-    if not obj or ts <= 0.0 or (now - ts) > max_age or not isinstance(q, dict) or not q:
+    if not obj or ts <= 0.0 or not isinstance(q, dict) or not q:
+        return None, 0.0
+    eff_max = STALE_FUTURE_RESET_MAX_AGE_SEC if (max_age == AGY_MAX_AGE_SEC and _has_future_agy_reset(q, now)) else max_age
+    if (now - ts) > eff_max:
         return None, 0.0
     out: Dict[str, JsonMap] = {}
     for k, b in q.items():
         if not isinstance(k, str) or not isinstance(b, dict):
             continue
         ent: JsonMap = dict(b)
-        rt = ent.get("reset_time")
-        if isinstance(rt, str) and rt.strip():
-            ep = parse_epoch(rt)
-            if ep is not None:
-                ent["reset_in_seconds"] = max(0.0, ep - now)
+        ep = parse_epoch(ent.get("reset_time"))
+        if ep is not None:
+            ent["reset_in_seconds"] = max(0.0, ep - now)
         out[k] = ent
     return (out, ts) if out else (None, 0.0)
 
