@@ -17,17 +17,17 @@ if _THIS_DIR not in sys.path:
 
 import statusline_prefs  # noqa: E402
 import statusline_quota_cache as qc  # noqa: E402
+import statusline_quota_fleet as qf  # noqa: E402
 from statusline_quota_cache import JsonMap, JsonVal  # noqa: E402
+
+pull_claude_rate_limits_from_fleet = qf.pull_claude_rate_limits_from_fleet
+pull_codex_rate_limits_from_fleet = qf.pull_codex_rate_limits_from_fleet
 
 
 def _find_bin(name: str) -> Optional[str]:
     is_win = os.name == "nt"
     home = os.path.expanduser("~")
-    if is_win:
-        appdata = os.environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming")
-        extras = [os.path.join(home, ".local", "bin"), os.path.join(home, ".bun", "bin"), os.path.join(appdata, "npm"), os.path.join(home, "AppData", "Local", "Microsoft", "WinGet", "Links")]
-    else:
-        extras = [os.path.join(home, ".local", "bin"), os.path.join(home, ".bun", "bin"), "/opt/homebrew/bin", "/usr/local/bin"]
+    extras = qf.extra_bin_dirs(is_win, home)
     exts = (".exe", ".cmd", ".bat", "") if is_win else ("",)
     for ext in exts:
         found = shutil.which(name + ext)
@@ -77,11 +77,17 @@ def _close_proc(proc: Optional[subprocess.Popen[str]]) -> None:
                 continue
 
 
+def _codex_fleet_fallback(write_cache: bool) -> Optional[JsonMap]:
+    if not write_cache or os.environ.get("PYTEST_CURRENT_TEST", "").strip():
+        return None
+    return qf.pull_codex_rate_limits_from_fleet(write_cache=True)
+
+
 def probe_codex_rate_limits(timeout: float = 6.0, write_cache: bool = True) -> Optional[JsonMap]:
     """Query unmodified `codex app-server` via official stdio JSON-RPC `account/rateLimits/read`."""
     cbin = _find_bin("codex")
     if not cbin:
-        return None
+        return _codex_fleet_fallback(write_cache)
     proc: Optional[subprocess.Popen[str]] = None
     timer: Optional[threading.Timer] = None
     try:
@@ -90,7 +96,7 @@ def probe_codex_rate_limits(timeout: float = 6.0, write_cache: bool = True) -> O
             text=True, encoding="utf-8", errors="replace", **_win_flags(),
         )
         if not proc.stdin or not proc.stdout:
-            return None
+            return _codex_fleet_fallback(write_cache)
         timer = threading.Timer(max(1.0, float(timeout)), _kill_proc, args=(proc,))
         timer.daemon = True
         timer.start()
@@ -119,11 +125,11 @@ def probe_codex_rate_limits(timeout: float = 6.0, write_cache: bool = True) -> O
                 result = res if isinstance(res, dict) else None
                 break
         if not result:
-            return None
+            return _codex_fleet_fallback(write_cache)
         rl_raw = result.get("rateLimits")
         rl = qc.normalize_codex_rate_limits(rl_raw) or qc.normalize_codex_rate_limits(result)
         if not rl:
-            return None
+            return _codex_fleet_fallback(write_cache)
         plan = rl_raw.get("planType") if isinstance(rl_raw, dict) else None
         payload: JsonMap = {"ts": time.time(), "source": "codex-app-server", "rate_limits": rl}
         if isinstance(plan, str) and plan:
@@ -133,7 +139,7 @@ def probe_codex_rate_limits(timeout: float = 6.0, write_cache: bool = True) -> O
             statusline_prefs._atomic_write_json(cpath, payload)
         return rl
     except (OSError, ValueError, subprocess.SubprocessError):
-        return None
+        return _codex_fleet_fallback(write_cache)
     finally:
         if timer is not None:
             timer.cancel()
@@ -209,49 +215,13 @@ def preview_payload() -> JsonMap:
     return sample
 
 
-def pull_claude_rate_limits_from_fleet(write_cache: bool = True) -> Optional[JsonMap]:
-    """Pull the freshest bridged `claude-rate-limits.json` from connected `hc` fleet machines (zero tokens)."""
-    for sdir in (os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "omo-native", "scripts"), os.path.join(os.path.dirname(_THIS_DIR), "plugins", "omo-native", "scripts")):
-        if os.path.isfile(os.path.join(sdir, "hc_fleet_transport.py")) and sdir not in sys.path:
-            sys.path.insert(0, sdir)
-    try:
-        import hc_fleet_transport  # noqa: PLC0415
-        machines = hc_fleet_transport.list_machines()
-    except (ImportError, OSError, ValueError, subprocess.SubprocessError):
-        return None
-    cpath = qc.claude_rate_limits_path()
-    cur = qc.read_json(cpath)
-    best_ts = float(cur["ts"]) if (cur and qc._is_finite_num(cur.get("ts"))) else 0.0
-    best_obj: Optional[JsonMap] = None
-    for m in machines:
-        name = str(m.get("name") or "")
-        if not name or m.get("state") != "connected":
-            continue
-        try:
-            raw = hc_fleet_transport.remote_read(name, ".gemini/antigravity-cli/cache/claude-rate-limits.json")
-            if not raw:
-                continue
-            obj = json.loads(raw.decode("utf-8", errors="ignore"))
-        except (OSError, ValueError, subprocess.SubprocessError, hc_fleet_transport.FleetDeployError):
-            continue
-        ts_raw = obj.get("ts") if isinstance(obj, dict) else None
-        if not isinstance(obj, dict) or not qc._is_finite_num(ts_raw) or float(ts_raw) <= best_ts:
-            continue
-        if any(isinstance(obj.get(k), dict) and qc._is_finite_num(obj[k].get("used_percentage")) for k in ("seven_day", "five_hour")):
-            best_ts, best_obj = float(ts_raw), obj
-    if best_obj and write_cache and cpath:
-        try:
-            statusline_prefs._atomic_write_json(cpath, best_obj)
-        except OSError:
-            return best_obj
-    return best_obj
-
-
 def refresh_all(timeout: float = 15.0) -> JsonMap:
-    """Synchronously refresh official Codex (`app-server`), Antigravity (`agy usage --json`), and fleet Claude caches."""
+    """Synchronously refresh official Codex (`app-server`), Antigravity (`agy usage --json`), and fleet caches."""
     cdx = probe_codex_rate_limits(timeout=min(timeout, 8.0), write_cache=True)
+    if cdx is None:
+        cdx = qf.pull_codex_rate_limits_from_fleet(write_cache=True)
     agy = probe_agy_usage(timeout=timeout, write_cache=True)
-    cld = pull_claude_rate_limits_from_fleet(write_cache=True)
+    cld = qf.pull_claude_rate_limits_from_fleet(write_cache=True)
     return {"codex": bool(cdx), "agy": bool(agy), "claude_fleet": bool(cld), "codex_rate_limits": cdx, "agy_quota_buckets": sorted(agy.keys()) if agy else []}
 
 

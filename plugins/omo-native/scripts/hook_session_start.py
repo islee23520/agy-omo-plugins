@@ -19,6 +19,7 @@ IS_WIN: Final[bool] = os.name == "nt"
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import evidence_retention  # noqa: E402
 import hook_state  # noqa: E402
 import init_deep_advisor  # noqa: E402
 import omo_config  # noqa: E402
@@ -241,6 +242,7 @@ def main() -> None:
     if cfg_notice:
         messages.append(cfg_notice)
     if roots:
+        evidence_retention.run_session_start(roots)
         if not omo_config.is_hook_disabled("session-resume", cwd=first_root):
             snapshot = resume.collect_resume_snapshot(roots, conv_id)
             resume_msg = resume.render_session_start_message(snapshot, conv_id)
@@ -259,23 +261,20 @@ def main() -> None:
             if advisor_msg:
                 messages.append(advisor_msg)
 
-    if not omo_config.is_hook_disabled("agent-matrix", cwd=first_root):
-        matrix_msg = _build_agent_matrix_message()
-        if matrix_msg:
-            messages.append(matrix_msg)
+    matrix_msg = "" if omo_config.is_hook_disabled("agent-matrix", cwd=first_root) else _build_agent_matrix_message()
+    if matrix_msg:
+        messages.append(matrix_msg)
     covers_omo = False
     if not omo_config.is_hook_disabled("tool-updates", cwd=first_root):
         updates_msg, covers_omo = _run_tool_updates_check()
         if updates_msg:
             messages.append(updates_msg)
-    if not omo_config.is_hook_disabled("plugin-auto-update", cwd=first_root):
-        plugin_msg = _run_plugin_self_update_check()
-        if plugin_msg:
-            messages.append(plugin_msg)
-    if not omo_config.is_hook_disabled("omo-update-check", cwd=first_root):
-        omo_msg = _run_omo_startup_check(skip_omo_upgrade_prompt=covers_omo)
-        if omo_msg:
-            messages.append(omo_msg)
+    plugin_msg = "" if omo_config.is_hook_disabled("plugin-auto-update", cwd=first_root) else _run_plugin_self_update_check()
+    if plugin_msg:
+        messages.append(plugin_msg)
+    omo_msg = "" if omo_config.is_hook_disabled("omo-update-check", cwd=first_root) else _run_omo_startup_check(skip_omo_upgrade_prompt=covers_omo)
+    if omo_msg:
+        messages.append(omo_msg)
 
     if not messages:
         print("{}")

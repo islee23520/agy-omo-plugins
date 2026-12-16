@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Cross-host quota fleet sync, live AGY quota persistence, and OS binary lookup dirs."""
+from __future__ import annotations
+
+import glob
+import json
+import os
+import subprocess
+import sys
+import time
+from typing import Callable, List, Optional
+
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+import statusline_prefs  # noqa: E402
+import statusline_quota_cache as qc  # noqa: E402
+from statusline_quota_cache import JsonMap, JsonVal  # noqa: E402
+
+LIVE_AGY_PERSIST_INTERVAL_SEC = 60.0
+
+
+def extra_bin_dirs(is_win: bool, home: str) -> List[str]:
+    """Return additional OS-specific CLI binary directories for `agy` and `codex`."""
+    if is_win:
+        appdata = os.environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming")
+        localapp = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
+        dirs = [
+            os.path.join(home, ".local", "bin"),
+            os.path.join(home, ".bun", "bin"),
+            os.path.join(appdata, "npm"),
+            os.path.join(localapp, "Programs", "OpenAI", "Codex", "bin"),
+            os.path.join(localapp, "Microsoft", "WinGet", "Links"),
+        ]
+        dirs.extend(sorted(glob.glob(os.path.join(localapp, "Microsoft", "WinGet", "Packages", "Google.AntigravityCLI_*"))))
+        return dirs
+    return [
+        os.path.join(home, ".local", "bin"),
+        os.path.join(home, ".bun", "bin"),
+        os.path.join(home, ".local", "state", "omarchy", "agent-accounts", "bin"),
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+    ]
+
+
+def _pull_freshest_fleet_cache(rel_path: str, validator_fn: Callable[[JsonMap], Optional[JsonMap]], best_ts: float) -> Optional[JsonMap]:
+    for sdir in (
+        os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "omo-native", "scripts"),
+        os.path.join(os.path.dirname(_THIS_DIR), "plugins", "omo-native", "scripts"),
+    ):
+        if os.path.isfile(os.path.join(sdir, "hc_fleet_transport.py")) and sdir not in sys.path:
+            sys.path.insert(0, sdir)
+    try:
+        import hc_fleet_transport  # noqa: PLC0415
+
+        machines = hc_fleet_transport.list_machines()
+    except (ImportError, OSError, ValueError, subprocess.SubprocessError):
+        return None
+    best_obj: Optional[JsonMap] = None
+    for m in machines:
+        name = str(m.get("name") or "")
+        if not name or m.get("state") != "connected":
+            continue
+        try:
+            raw = hc_fleet_transport.remote_read(name, rel_path)
+            if not raw:
+                continue
+            obj = json.loads(raw.decode("utf-8", errors="ignore"))
+        except (OSError, ValueError, subprocess.SubprocessError, hc_fleet_transport.FleetDeployError):
+            continue
+        ts_raw = obj.get("ts") if isinstance(obj, dict) else None
+        if not isinstance(obj, dict) or not qc._is_finite_num(ts_raw) or float(ts_raw) <= best_ts:
+            continue
+        norm = validator_fn(obj)
+        if norm is not None:
+            best_ts, best_obj = float(ts_raw), norm
+    return best_obj
+
+
+def pull_claude_rate_limits_from_fleet(write_cache: bool = True) -> Optional[JsonMap]:
+    """Pull the freshest bridged `claude-rate-limits.json` from connected `hc` fleet machines."""
+    cpath = qc.claude_rate_limits_path()
+    cur = qc.read_json(cpath)
+    best_ts = float(cur["ts"]) if (cur and qc._is_finite_num(cur.get("ts"))) else 0.0
+
+    def _valid(obj: JsonMap) -> Optional[JsonMap]:
+        ok = any(isinstance(obj.get(k), dict) and qc._is_finite_num(obj[k].get("used_percentage")) for k in ("seven_day", "five_hour"))
+        return obj if ok else None
+
+    best_obj = _pull_freshest_fleet_cache(".gemini/antigravity-cli/cache/claude-rate-limits.json", _valid, best_ts)
+    if best_obj and write_cache and cpath:
+        try:
+            statusline_prefs._atomic_write_json(cpath, best_obj)
+        except OSError:
+            return best_obj
+    return best_obj
+
+
+def pull_codex_rate_limits_from_fleet(write_cache: bool = True, now: Optional[float] = None) -> Optional[JsonMap]:
+    """Pull freshest active `codex-rate-limits.json` (with future reset) from connected `hc` machines."""
+    cur_now = time.time() if now is None else float(now)
+    cpath = qc.codex_rate_limits_path()
+    cur = qc.read_json(cpath)
+    cur_rl = qc.normalize_codex_rate_limits(cur.get("rate_limits")) if cur else None
+    cur_ts = float(cur["ts"]) if (cur and qc._is_finite_num(cur.get("ts")) and qc.has_future_codex_reset(cur_rl, cur_now)) else 0.0
+
+    def _valid(obj: JsonMap) -> Optional[JsonMap]:
+        rl = qc.normalize_codex_rate_limits(obj.get("rate_limits"))
+        if not rl or not qc.has_future_codex_reset(rl, cur_now):
+            return None
+        out: JsonMap = {"ts": float(obj["ts"]), "source": str(obj.get("source") or "hc-fleet"), "rate_limits": rl}
+        if isinstance(obj.get("plan_type"), str) and obj.get("plan_type"):
+            out["plan_type"] = obj["plan_type"]
+        return out
+
+    best_obj = _pull_freshest_fleet_cache(".gemini/antigravity-cli/cache/codex-rate-limits.json", _valid, cur_ts)
+    if not best_obj:
+        return None
+    rl_out = best_obj.get("rate_limits")
+    if write_cache and cpath:
+        try:
+            statusline_prefs._atomic_write_json(cpath, best_obj)
+        except OSError:
+            return rl_out if isinstance(rl_out, dict) else None
+    return rl_out if isinstance(rl_out, dict) else None
+
+
+def persist_live_agy_quota(quota_obj: JsonVal, now: float) -> bool:
+    """Persist live `agy` statusline `quota` payload to `agy-usage.json` (throttled)."""
+    if not isinstance(quota_obj, dict) or not quota_obj:
+        return False
+    if os.environ.get("PYTEST_CURRENT_TEST", "").strip() and os.environ.get("OMO_ALLOW_LIVE_AGY_PERSIST_IN_TEST", "").strip() != "1":
+        return False
+    cpath = qc.agy_usage_cache_path()
+    if not cpath:
+        return False
+    cur = qc.read_json(cpath)
+    cur_ts = float(cur["ts"]) if (cur and qc._is_finite_num(cur.get("ts"))) else 0.0
+    if cur_ts > 0.0 and (now - cur_ts) < LIVE_AGY_PERSIST_INTERVAL_SEC:
+        return False
+    try:
+        statusline_prefs._atomic_write_json(cpath, {"ts": now, "source": "agy-statusline-payload", "quota": quota_obj})
+        return True
+    except OSError:
+        return False
+
+
+def resolve_agy_quota_dict(q: JsonVal, qmode: str, now: float) -> JsonMap:
+    """Persist live `agy` quota if provided, else load cached quota when `qmode != 'off'`."""
+    if isinstance(q, dict) and q:
+        persist_live_agy_quota(q, now)
+        return q
+    if qmode == "off":
+        return {}
+    return qc.load_cached_agy_quota(now, trigger_refresh=True) or {}
+

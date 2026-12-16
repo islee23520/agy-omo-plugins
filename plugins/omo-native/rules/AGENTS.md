@@ -34,7 +34,7 @@ Translate OmO/Senpi references in bundled skills (`omo-bundle`) into complementa
 | `codex` / `claude` / cross-model subagent | `invoke_subagent(TypeName="codex-worker" \| "codex-reviewer" \| "claude-worker" \| "claude-architect" \| "claude-reviewer")` or `omo-native_agents` MCP (`cross-agent` skill) |
 | `omo-relay` (`bunshin-ts` / `thread-sdk`) | `omo-native_relay` MCP (`relay_list_machines`, `relay_shell`, `relay_fanout`, `relay_read_file`, `relay_write_file`, `relay_edit_file`, `relay_grep`, `relay_thread_*`) over `hc` (`omo-relay-native` skill) |
 
-## OmO 5.1.99 Service Classification Policy (`omo_harness_catalog.py`)
+## OmO 5.1.130 Service Classification Policy (`omo_harness_catalog.py`)
 Every `omo-ai` extension, runtime, skill, and agent is audited (`agy-omo harness` / `harness_catalog` MCP tool) into 4 tiers:
 1. **`native_direct`**: Native `agy` harness (`teamwork`, `swarm`, `boost`, `goal`, `plan`, `grill-me`, `run_workflow`, `research`, `image-generator`) enhanced by 31 `omo-native` subagents (zero custom `mainAgent`), 15 native skills, `omo-native_lsp`, `omo-native_computer`, `omo-native_sessions`, `omo-bundle_ast-grep`, `omo-bundle_omo-memory`, `ulw_loop.py`, `dag_store.py`, `omo_ledger.py`, `claim_receipt.py`, `init_deep_advisor.py`, `native_substrate.py`, `surface_guards.py`, `prompt_router.py`, `skill_resolver.py`.
 2. **`service_reimplemented`**: `omo-relay` (`bunshin-ts` / `thread-sdk` / `omo-thread-client.js` / `omo-member.js`) -> `omo-native_relay` MCP over `hc`; `visualize` (`omo-desktop-toolkit.js` / `omo-side-panel.js`) -> native `generative_ui` / `/diff` + `omo-native_visualize` MCP + `palace_diff_render.py` locally.

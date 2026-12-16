@@ -98,7 +98,7 @@ def _read_codex_rate_limits(codex_home: str, now: float, bar_width: int = 0, win
     qc.maybe_spawn_codex_refresh(now)
     cached_rl, cache_ts = qc.load_cached_codex_rate_limits(now)
     files = qc.newest_codex_files(codex_home, limit=8)
-    newer_rl, _ = qc.read_codex_rollout_rl_with_mtime(files, min_mtime=cache_ts if cached_rl else 0.0) if files else (None, 0.0)
+    newer_rl, _ = qc.read_codex_rollout_rl_with_mtime(files, min_mtime=cache_ts if cached_rl else 0.0, now=now) if files else (None, 0.0)
     chosen = newer_rl or cached_rl
     return _format_codex_rl(chosen, now, bar_width=bar_width, window=window, show_reset=show_reset) if chosen else None
 

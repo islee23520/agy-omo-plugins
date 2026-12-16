@@ -64,9 +64,23 @@ def _read_json(path: str) -> Optional[PluginApplyResult]:
 def _write_json(path: str, payload: PluginApplyResult) -> None:
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     tmp = f"{path}.tmp-{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2, ensure_ascii=False)
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+        for attempt in range(3):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if os.name != "nt" or attempt == 2:
+                    raise
+                time.sleep(0.01 * (attempt + 1))
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError as exc:
+                sys.stderr.write(f"[omo-native] warning: temp cleanup failed for {tmp}: {exc}\n")
 
 
 def get_installed_version(plugin_root: str = PLUGIN_ROOT) -> Optional[str]:
