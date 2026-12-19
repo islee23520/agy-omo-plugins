@@ -1,22 +1,37 @@
 ---
 name: orchestrator
-description: "Configure Antigravity's 2-phase Orchestrator (Planner + Executor), OmO Model Matching presets, routing strategy, and hc fleet sync via `/orchestrator` (`/orch`) or `agy-omo orch`."
+description: "Configure Antigravity's 2-phase Orchestrator (Planner + Executor), OmO Model Matching presets, routing strategy, and hc fleet sync via `/orchestrator` or `/orch`. Don't use for unrelated model questions or general coding."
 ---
 
-# `/orchestrator` (`/orch`) — Instant Orchestrator & Model Matching Configurator
+# `/orchestrator` — Native Antigravity Orchestrator & Model Matching Configurator
 
-1. **Instant Execution (`[omo-native /orchestrator instant-applied]`)**: Arguments like `/orch omo-guide`, `/orch claude-pure`, `/orch carbon-heavy`, `/orch daily-normal`, `/orch opus-high helium-high`, `/orch strategy hc-cross-harness`, or `/orch reset` are already applied directly by `PreInvocation` before your turn (with background `hc` fleet sync). Confirm the applied change in 1 concise line without running extra tools.
-2. **Fallback CLI Execution**: If `PreInvocation` did not pre-apply arguments, run `agy-omo orch <args>` via `run_command`.
-3. **Interactive Panel (`[omo-native /orchestrator interactive-panel]` or no arguments)**: Call `ask_question` with the live presets and routing strategy toggle, then apply the user's choice via `agy-omo orch <choice>` and confirm the updated state.
+Follow the first matching case below:
+
+1. **PreInvocation Already Applied (`[omo-native /orchestrator instant-applied]` in context)**:
+   - Confirm the applied `planner`, `executor`, `strategy`, and `hc` fleet sync status in 1 concise line without calling extra tools.
+2. **Arguments Provided** (e.g., `/orchestrator omo-guide`, `/orchestrator claude-pure`, `/orchestrator opus-high sonnet-high`, `/orchestrator strategy hc-cross-harness`, `/orchestrator status`, `/orchestrator reset`):
+   - Run `agy-omo orch <args>` via `run_command` (fallback if `agy-omo` is not on PATH: `python3 -X utf8 -I ~/.gemini/config/plugins/omo-native/scripts/orchestrator_ctl.py <args>`).
+   - Report the updated Planner, Executor, Strategy, and `hc` fleet sync result concisely.
+3. **No Arguments (`/orchestrator` alone)**:
+   - If `[omo-native /orchestrator interactive-panel]` is not already in context, run `agy-omo orch status --json` via `run_command` first to inspect the active `planner`, `executor`, and `strategy`.
+   - Call `ask_question` with a single-select menu:
+     - `(Recommended) omo-guide — Claude Opus 5.5 (High) + Gemini Helium (High)`
+     - `claude-pure — Claude Opus 5.5 (High) + Claude Sonnet 5.5 (High) (3P Claude 100%)`
+     - `carbon-heavy — Gemini Carbon (High) + Gemini Helium (High)`
+     - `daily-normal — Gemini Neon (High) + Gemini Helium (High)`
+     - `neon-pure — Gemini Neon (XHigh) + Gemini Neon (Medium)`
+     - `커스텀 모델 직접 조합 (Planner / Executor 개별 선택)` *(if chosen, ask 2 quick `ask_question` prompts to choose Planner and Executor)*
+     - `라우팅 전략 전환 (agy-native-first <-> hc-cross-harness)`
+   - Execute `agy-omo orch <choice>` via `run_command` and confirm the applied settings and fleet sync count.
 
 ## Presets & Shorthands
 
 | Command | Planner | Executor |
 |---|---|---|
-| `/orch omo-guide` *(default)* | `Claude Opus 5.5 (High)` | `Gemini Helium (High)` |
-| `/orch claude-pure` | `Claude Opus 5.5 (High)` | `Claude Sonnet 5.5 (High)` |
-| `/orch carbon-heavy` | `Gemini Carbon (High)` | `Gemini Helium (High)` |
-| `/orch daily-normal` | `Gemini Neon (High)` | `Gemini Helium (High)` |
-| `/orch neon-pure` | `Gemini Neon (XHigh)` | `Gemini Neon (Medium)` |
-| `/orch opus-high sonnet-high` | Custom shorthand pair (`opus`, `carbon`, `neon`, `helium`, `sonnet`, `hydrogen` + `-low/-medium/-high/-xhigh`) | |
-| `/orch strategy <agy-native-first\|hc-cross-harness>` | Switch global routing strategy | |
+| `/orchestrator omo-guide` *(default)* | `Claude Opus 5.5 (High)` | `Gemini Helium (High)` |
+| `/orchestrator claude-pure` | `Claude Opus 5.5 (High)` | `Claude Sonnet 5.5 (High)` |
+| `/orchestrator carbon-heavy` | `Gemini Carbon (High)` | `Gemini Helium (High)` |
+| `/orchestrator daily-normal` | `Gemini Neon (High)` | `Gemini Helium (High)` |
+| `/orchestrator neon-pure` | `Gemini Neon (XHigh)` | `Gemini Neon (Medium)` |
+| `/orchestrator opus-high sonnet-high` | Shorthand aliases (`opus`, `carbon`, `neon`, `helium`, `sonnet`, `hydrogen` + `-low/-medium/-high/-xhigh`) | |
+| `/orchestrator strategy <agy-native-first\|hc-cross-harness>` | Switch global routing strategy | |

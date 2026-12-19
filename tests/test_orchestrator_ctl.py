@@ -106,3 +106,20 @@ def test_orchestrator_ctl_interactive_menu_and_pre_invoke_slash(
     assert "orchestrator" in agy_omo_shortcuts.SHORTCUT_NAMES
     assert "orch" in agy_omo_shortcuts.SHORTCUT_NAMES
     assert "orchestrator_ctl" in doctor.REQUIRED_SCRIPTS
+
+
+def test_orchestrator_and_orch_skills_mirrored_globally(tmp_path: Path) -> None:
+    import install_tree  # noqa: PLC0415
+
+    src_native = REPO_ROOT / "plugins" / "omo-native"
+    for sname in ("orchestrator", "orch"):
+        sk = src_native / "skills" / sname / "SKILL.md"
+        assert sk.is_file()
+        assert f"name: {sname}" in sk.read_text(encoding="utf-8")
+
+    dst_native = tmp_path / "plugins" / "omo-native"
+    install_tree.copy_plugin_tree(str(src_native), str(dst_native), pname="omo-native")
+    for sname in ("orchestrator", "orch", "sl"):
+        mirrored = tmp_path / "skills" / sname / "SKILL.md"
+        assert mirrored.is_file(), f"Missing mirrored global skill {sname}"
+

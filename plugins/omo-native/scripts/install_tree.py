@@ -15,6 +15,7 @@ import agent_cache
 import hc_fleet_transport
 
 STALE_AGENT_FILES: Final[Tuple[str, ...]] = ("omo-orchestrator.md", "omo.md")
+GLOBAL_SLASH_SKILLS: Final[Tuple[str, ...]] = ("orchestrator", "orch", "sl")
 
 STALE_SKILL_NAMES: Final[Tuple[str, ...]] = (
     "ultimate-browsing",
@@ -196,6 +197,14 @@ def copy_plugin_tree(src_dir: str, dst_dir: str, is_win: bool = False, pname: st
                 shutil.copy2(src_file, dst_file)
     if pname:
         prune_orphans(src_dir, dst_dir, pname)
+    if pname == "omo-native" and os.path.basename(os.path.dirname(os.path.abspath(dst_dir))) == "plugins":
+        cfg_root = os.path.dirname(os.path.dirname(os.path.abspath(dst_dir)))
+        for sname in GLOBAL_SLASH_SKILLS:
+            src_sk = os.path.join(src_dir, "skills", sname, "SKILL.md")
+            if os.path.isfile(src_sk):
+                dst_sk = os.path.join(cfg_root, "skills", sname, "SKILL.md")
+                os.makedirs(os.path.dirname(dst_sk), exist_ok=True)
+                atomic_copy2(src_sk, dst_sk)
 
 
 def copy_hc_templates(src_dir: str, dst_dir: str) -> List[str]:

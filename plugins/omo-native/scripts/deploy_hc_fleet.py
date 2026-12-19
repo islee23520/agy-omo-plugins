@@ -196,7 +196,10 @@ def deploy_machine(
     files_synced: List[str] = []
     for rel in native_files:
         with open(os.path.join(PLUGIN_ROOT, rel), "rb") as f:
-            remote_write(name, f".gemini/config/plugins/omo-native/{rel}", f.read())
+            blob = f.read()
+        remote_write(name, f".gemini/config/plugins/omo-native/{rel}", blob)
+        if rel in ("skills/orchestrator/SKILL.md", "skills/orch/SKILL.md", "skills/sl/SKILL.md"):
+            remote_write(name, f".gemini/config/{rel}", blob)
         files_synced.append(rel)
     for rel in ("hooks.json", "mcp_config.json"):
         remote_write(name, f".gemini/config/plugins/omo-native/{rel}", render_for_os(rel, os_kind))
