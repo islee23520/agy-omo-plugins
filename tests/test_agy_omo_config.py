@@ -300,3 +300,34 @@ def test_agy_omo_jsonc_codex_override_routes_to_codex(
     agy_only = agent_routing.resolve_route(category="artistry", harness="agy", probe=probe)
     assert agy_only["harness"] == "agy"
     assert agy_only["resolvedModel"] == "claude-opus-5-5-high"
+
+
+def test_orchestrator_pair_presets_and_gemini_helium_support(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import omo_model_policy as mp  # noqa: PLC0415
+
+    assert "gemini-helium-high" in defs.AGY_AVAILABLE_MODELS
+    assert "gemini-helium-xhigh" in defs.AGY_AVAILABLE_MODELS
+    mapped = mp.map_omo_model_to_harness("google/gemini-helium-high", "high", "implementer")
+    assert mapped is not None
+    assert mapped["harness"] == "agy"
+    assert mapped["model"] == "gemini-helium-high"
+
+    agy_cfg = tmp_path / "agy-omo.jsonc"
+    settings_p = tmp_path / "settings.json"
+    monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(agy_cfg))
+    agy_omo_config.ensure_default_agy_omo_config()
+
+    default_pair = agy_omo_config.get_orchestrator_pair()
+    assert default_pair == {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"}
+    pol_blk = agy_omo_config.format_agy_model_policy_block()
+    assert "planner=`Claude Opus 5.5 (High)`" in pol_blk
+    assert "executor=`Gemini Helium (High)`" in pol_blk
+
+    res = defs.apply_orchestrator_cli(["claude-pure", "--no-fleet"], str(agy_cfg), settings_path=str(settings_p))
+    assert res["ok"] is True
+    assert res["orchestrator"] == {"planner": "Claude Opus 5.5 (High)", "executor": "Claude Sonnet 5.5 (High)"}
+    assert agy_omo_config.get_orchestrator_pair() == {"planner": "Claude Opus 5.5 (High)", "executor": "Claude Sonnet 5.5 (High)"}
+    saved_settings = json.loads(settings_p.read_text(encoding="utf-8"))
+    assert saved_settings["orchestrator"] == {"planner": "Claude Opus 5.5 (High)", "executor": "Claude Sonnet 5.5 (High)"}

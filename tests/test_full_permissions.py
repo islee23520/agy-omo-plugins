@@ -269,8 +269,12 @@ def test_sync_agy_ui_prefs_mirrors_local_and_clears_absent_keys() -> None:
     assert "seasonalThemesOff" not in cleared
     assert cleared["trustedWorkspaces"] == ["/work"]
 
-    propagated = fp.sync_agy_ui_prefs(dict(remote), {"seasonalThemesOff": "winter-2026"})
+    propagated = fp.sync_agy_ui_prefs(dict(remote), {"seasonalThemesOff": "winter-2026", "orchestrator": {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"}})
     assert "altScreenMode" not in propagated
     assert "seasonalThemesOptIn" not in propagated
     assert propagated["seasonalThemesOff"] == "winter-2026"
+    assert propagated["orchestrator"] == {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"}
     assert propagated["trustedWorkspaces"] == ["/work"]
+
+    merged = fp.merge_agy_full_permissions_settings({})
+    assert merged["orchestrator"] == {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"}
