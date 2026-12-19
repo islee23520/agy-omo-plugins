@@ -124,7 +124,7 @@ SLASH_CMD_RE: Final[re.Pattern[str]] = re.compile(r"^\s*/(?:skill:)?([a-z][a-z0-
 HIGHLIGHT_SLASH: Final[frozenset[str]] = frozenset({
     "dream", "reflect", "facts", "kibitzer", "palace", "memory", "remember", "memfs", "memory-repository",
     "memory-doctor", "recompile", "sleeptime", "people", "agreements", "side-panel-diff", "dag", "doctor",
-    "remote", "hc", "team", "teamwork", "swarm", "boost", "goal", "plan", "grill-me", "sl", "quota-bar", "pipeline",
+    "remote", "hc", "team", "teamwork", "swarm", "boost", "goal", "plan", "grill-me", "sl", "quota-bar", "pipeline", "orchestrator", "orch",
 })
 KEYWORD_TTL_SECONDS: Final[int] = 1800
 
@@ -170,6 +170,8 @@ SLASH_COMMAND_ROUTES: Final[dict[str, str]] = {
     "sl": "Configure live statusline, pipeline graph, and smooth animation (`mode` `bars`/`compact`/`detail`/`off`, `window` `weekly`/`all`/`5h`, `pipeline` `flow`/`graph`/`compact`/`tree`/`off`, `anim` `smooth`/`minimal`/`off`, `focus <dag:node|clear>`, `dash`, `web [--live] [--open]`, `title <on|off>`, `refresh`, `set <k=v>`, `toggle` `state`/`vcs`/`topology`/`pipeline`/`anim`/providers, and `sync --fleet`): if args were given, run `agy-omo statusline <args>` via `run_command`; otherwise offer an interactive `ask_question` picker and apply via `agy-omo statusline ...`.",
     "quota-bar": "Configure live statusline quota bar & pipeline layout (`mode`, `window` `weekly`/`all`/`5h`, `pipeline` `flow`/`graph`/`compact`/`tree`/`off`, `anim` `smooth`/`minimal`/`off`, `focus`, `dash`, `web`, `title`, `refresh`, `bar_width`, `set <k=v>`, toggles, and `sync --fleet`): run `agy-omo statusline <args>` if specified, or ask via `ask_question` and update `statusline-prefs.json` live via `agy-omo statusline`.",
     "pipeline": "Inspect or style the statusline workflow/DAG pipeline graph (`agy-omo statusline pipeline <flow|graph|compact|tree|off>`, `agy-omo statusline focus <target|clear>`, `agy-omo statusline dash graph`, or `agy-omo statusline web --live --open`).",
+    "orchestrator": "Configure Antigravity 2-phase Orchestrator (Planner + Executor), OmO Model Matching presets (`omo-guide`, `claude-pure`, `carbon-heavy`, `daily-normal`, `neon-pure`), routing strategy, and hc fleet sync: run `agy-omo orch <args>` or present an interactive `ask_question` selector.",
+    "orch": "Configure Antigravity 2-phase Orchestrator (Planner + Executor), OmO Model Matching presets (`omo-guide`, `claude-pure`, `carbon-heavy`, `daily-normal`, `neon-pure`), routing strategy, and hc fleet sync: run `agy-omo orch <args>` or present an interactive `ask_question` selector.",
 }
 
 NATIVE_AGY_ENHANCEMENT_ROUTES: Final[dict[str, str]] = {

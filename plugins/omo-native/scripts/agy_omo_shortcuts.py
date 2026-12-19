@@ -34,6 +34,8 @@ SHORTCUT_NAMES: Final[frozenset[str]] = frozenset({
     "memory",
     "init-deep",
     "fap",
+    "orchestrator",
+    "orch",
 })
 
 PY_SCRIPT_MAP: Final[Dict[str, str]] = {
@@ -46,6 +48,8 @@ PY_SCRIPT_MAP: Final[Dict[str, str]] = {
     "reload": "hot_reload_lanes.py",
     "fleet": "deploy_hc_fleet.py",
     "init-deep": "init_deep_advisor.py",
+    "orchestrator": "orchestrator_ctl.py",
+    "orch": "orchestrator_ctl.py",
 }
 
 _GH_EVAL_RUNNER: Final[str] = (

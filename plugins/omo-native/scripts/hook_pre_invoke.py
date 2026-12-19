@@ -27,6 +27,7 @@ import omo_config  # noqa: E402
 import omo_config_audit  # noqa: E402
 import omo_memory_bridge as mem_bridge  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
+import orchestrator_ctl  # noqa: E402
 import prompt_router  # noqa: E402
 import skill_resolver  # noqa: E402
 import sl_instant  # noqa: E402
@@ -219,7 +220,7 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
             if adv_msg:
                 messages.append(adv_msg)
         if not omo_config.is_hook_disabled("skill-router", cwd=mem_cwd):
-            sl_msg = sl_instant.maybe_handle_sl_command(last_input, conv_id, mem_cwd, roots)
+            sl_msg = sl_instant.maybe_handle_sl_command(last_input, conv_id, mem_cwd, roots) or orchestrator_ctl.maybe_handle_orch_command(last_input, conv_id, mem_cwd)
             if sl_msg:
                 messages.append(sl_msg)
             else:

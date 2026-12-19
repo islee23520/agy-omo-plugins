@@ -226,6 +226,10 @@ def main() -> int:
     if argv and argv[0] == "config":
         if argv[1:2] in (["statusline"], ["sl"]):
             return _cmd_statusline(argv[2:])
+        if argv[1:2] in (["orchestrator"], ["orch"]):
+            import orchestrator_ctl  # noqa: PLC0415
+
+            return orchestrator_ctl.run_cli(argv[2:])
         return agy_omo_config.run_cli(argv[2:] if argv[1:2] == ["agy"] else argv[1:])
     known = {"start", "status", "statusline", "sl", "doctor", "probe", "route", "harness", "sync-agents", "update", "-h", "--help"}
     start_flags = ("--no-update-check", "--auto-update", "--omo", "--omo-orchestrator", "--carbon", "--safe", "--no-auto-resume")
