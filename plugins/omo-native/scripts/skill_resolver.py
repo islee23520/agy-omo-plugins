@@ -68,7 +68,7 @@ SKILL_ALIASES: Final[Dict[str, str]] = {
     "hc": "hc-orchestration",
     "herdr": "hc-orchestration",
     "herdr-core": "hc-orchestration",
-    "doriterm": "hc-orchestration",
+    "doriterm": "hc-orchestration", "orch": "orchestrator",
 }
 
 OMO_COMPAT_DELTA: Final[str] = (

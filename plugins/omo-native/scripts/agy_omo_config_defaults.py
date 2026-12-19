@@ -22,6 +22,7 @@ ORCHESTRATOR_PRESETS: Final[Dict[str, Dict[str, str]]] = {
     "claude-pure": {"planner": "Claude Opus 5.5 (High)", "executor": "Claude Sonnet 5.5 (High)"},
     "carbon-heavy": {"planner": "Gemini Carbon (High)", "executor": "Gemini Helium (High)"},
     "daily-normal": {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (High)"},
+    "neon-pure": {"planner": "Gemini Neon (XHigh)", "executor": "Gemini Neon (Medium)"},
 }
 
 AGY_AVAILABLE_MODELS: Final[frozenset[str]] = frozenset({
