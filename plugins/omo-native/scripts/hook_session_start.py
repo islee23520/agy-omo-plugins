@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from typing import Final, List, Optional, Tuple
@@ -83,20 +84,11 @@ def _build_agent_matrix_message() -> str:
         elif agy_omo_config.get_routing_strategy() == "agy-native-first":
             hc_desc = f"usable ({t_count} templates) — AGY-FIRST ACTIVE (`hc` available for selective cross-model / multi-machine lanes; NEVER `claude -p` / `codex exec`)"
             hc_default_line = (
-                "\n[omo-native agy-first] `agy-native-first` is ACTIVE (`~/.omo/agy-omo.jsonc`): "
-                "prefer native `agy` subagents (`invoke_subagent`/`swarm`/`run_workflow` using Gemini 4 Carbon/Neon/Hydrogen + `agy` 3P Claude 5.5 per the OmO Model Matching Guide) FIRST for local work; "
-                "use interactive `hc` child lanes (`omo-native_agents`/`omo-native_relay`) selectively for cross-model verification, multi-machine tasks, or explicit Codex/Claude requests, strictly honoring `task.model_concurrency` Astra lane caps."
+                "\n[omo-native agy-first] Prefer native delegation; respect configured external routes."
             )
         else:
             hc_desc = f"usable ({t_count} templates) — HC-DEFAULT ORCHESTRATION ACTIVE (NEVER `claude -p` / `codex exec`)"
-            hc_default_line = (
-                "\n[omo-native hc-default] `hc` orchestration is the ALWAYS-ON DEFAULT for every task in this session: "
-                "keep this `agy` session as Orchestrator and delegate coding, debugging, refactoring, research, review, QA, "
-                "background, and multi-machine work via interactive `hc` child lanes (`omo-native_agents` "
-                "`run`/`hc_launch`/`hc_wait`/`hc_send`/`hc_kill` + `omo-native_relay`, honoring `hc templates --json` and "
-                "`~/.omo/omo.jsonc` Astra policy). AGY-first Gemini/multimodal roles (`visual-engineering`, `writing`, "
-                "`multimodal-looker`, `image-generator`) stay on native `agy` `invoke_subagent`; native `teamwork`/`swarm`/`run_workflow` compose with `hc` lanes."
-            )
+            hc_default_line = "\n[omo-native hc-default] Use interactive hc lanes for external routes."
     else:
         hc_desc = "unavailable (direct CLI fallback)"
     omo_desc = f"installed ({omo.get('version')})" if omo.get("usable") else "MISSING (omo.dev required)"
@@ -106,6 +98,12 @@ def _build_agent_matrix_message() -> str:
         import quota_allocator
 
         policy_line = quota_allocator.format_policy_and_quota_block()
+        policy_line += "\n[omo-native dispatch] Keep agy as Orchestrator. Choose by task, then use the indicated tool with a scoped prompt. Native Model is a tier, not a guaranteed backend. Refresh via omo-native_agents.route after changes; never bypass unavailable routes."
+        for category, route in ea.routing_table(ea.agent_routing.readiness(harnesses)).items():
+            call, model = route.get("dispatch"), route.get("resolvedModel") or ""
+            label = model if re.fullmatch(r"[\w./:-]{1,128}", model) else "configured"
+            target = f"{call} [{route.get('harness')}/{label}]" if call else "unavailable"
+            policy_line += f"\n- {category}: {target}"
     except (ImportError, OSError):
         policy_line = ""
 
@@ -116,7 +114,6 @@ def _build_agent_matrix_message() -> str:
         f"- `claude`: {claude_desc}\n"
         f"- `agy` 3P Claude fallback: {agy_desc}\n"
         f"- `hc`: {hc_desc}\n"
-        "Use `omo-native_agents` (`discover`, `route`, `run`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`) or `invoke_subagent` (`codex-worker`, `codex-reviewer`, `claude-worker`, `claude-architect`, `claude-reviewer`) to delegate sub-tasks automatically using the usable tools above."
         + hc_default_line
         + policy_line
     )

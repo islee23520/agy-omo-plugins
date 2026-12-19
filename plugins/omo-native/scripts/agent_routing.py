@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from typing import Dict, Optional, Tuple
+from typing import Dict, Mapping, Optional, Tuple, TypeVar
 
 if sys.version_info >= (3, 8):
     from typing import TypedDict
@@ -27,7 +27,7 @@ from agent_routing_data import (  # noqa: F401
     RouteTuple,
 )
 from harness_probe import find_binary, probe_harnesses, resolve_codex_model
-from omo_agent_specs import native_agy_route_for
+from omo_agent_specs import native_agent_name, native_agy_route_for
 from omo_harness_catalog import normalize_agent_alias
 
 
@@ -35,6 +35,15 @@ class ProbeEntry(TypedDict, total=False):
     installed: bool
     usable: bool
     reason: str
+
+
+_ProbeValue = TypeVar("_ProbeValue")
+
+
+def readiness(snapshot: Mapping[str, Mapping[str, _ProbeValue]]) -> Dict[str, ProbeEntry]:
+    """Keep only the routing fields of the host's full discovery snapshot."""
+    return {name: {"installed": bool(info.get("installed")), "usable": bool(info.get("usable")),
+                   "reason": str(info.get("reason") or "unavailable")} for name, info in snapshot.items()}
 
 
 class RouteResult(TypedDict, total=False):
@@ -51,6 +60,7 @@ class RouteResult(TypedDict, total=False):
     recommendedTemplate: Optional[str]
     nativeAgyTier: Optional[str]
     nativeAgyModel: Optional[str]
+    dispatch: Optional[str]
     fallbackUsed: bool
     fallbackReason: Optional[str]
     fallbackPolicy: str
@@ -198,7 +208,7 @@ def resolve_route(
         agy_claude_model = resolve_agy_claude_model("sonnet", eff_req_effort or "medium")
 
     if probe is None:
-        probe = probe_harnesses(live_check=False)
+        probe = readiness(probe_harnesses(live_check=False))
 
     selected: Optional[str] = p_h
     sel_model: Optional[str] = eff_req_model or p_m
@@ -210,7 +220,8 @@ def resolve_route(
     quota_rebalanced, quota_reason = False, None
 
     if bin_path and harness == "auto" and not model and fallback != "none" and selected in ("codex", "claude"):
-        rebal = qa.maybe_rebalance_route(selected, f_h, (f_m, f_e, f_t), norm_category, eff_role, probe, _is_harness_usable, find_binary)
+        rebal = qa.maybe_rebalance_route(selected, f_h, (f_m, f_e, f_t), norm_category,
+                                         bool(f_h and _is_harness_usable(f_h, probe)), find_binary)
         if rebal:
             selected, sel_model, sel_effort, sel_tmpl, bin_path, quota_reason = rebal
             quota_rebalanced, src = True, "quota-balance"
@@ -245,8 +256,15 @@ def resolve_route(
             "modelSource": src, "quotaRebalanced": quota_rebalanced, "quotaReason": quota_reason,
         }
 
+    dispatch = None
+    if bin_path and norm_category and harness == "auto" and not model and not effort:
+        if selected == "agy" and nat_tier:
+            dispatch = f'invoke_subagent(TypeName="{native_agent_name(norm_category)}", Model="{nat_tier}")'
+        elif selected in ("codex", "claude"):
+            dispatch = f'omo-native_agents.run(category="{norm_category}")'
     return {
         "ok": bool(bin_path), "category": norm_category, "role": eff_role, "requestedHarness": harness,
+        "dispatch": dispatch,
         "harness": selected, "binPath": bin_path, "resolvedModel": sel_model, "resolvedEffort": sel_effort,
         "agyClaudeFallbackModel": agy_claude_model, "recommendedTemplate": sel_tmpl,
         "nativeAgyTier": nat_tier, "nativeAgyModel": nat_model,
@@ -256,7 +274,8 @@ def resolve_route(
     }
 
 
-def routing_table() -> Dict[str, RouteResult]:
-    """Build the full OmO 5.1.99 category routing table for the current host."""
-    probe = probe_harnesses(live_check=False)
+def routing_table(probe: Optional[Dict[str, ProbeEntry]] = None) -> Dict[str, RouteResult]:
+    """Use a single host-readiness snapshot for all categories."""
+    if probe is None:
+        probe = readiness(probe_harnesses(live_check=False))
     return {cat: resolve_route(category=cat, fallback="cross", probe=probe) for cat in sorted(CATEGORY_ROUTING)}

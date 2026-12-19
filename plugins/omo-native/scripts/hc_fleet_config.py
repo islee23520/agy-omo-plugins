@@ -17,6 +17,7 @@ from hc_fleet_transport import (
     merge_json_remote,
     remote_read,
     remote_write,
+    render_python_commands,
     run_hc,
 )
 
@@ -98,19 +99,12 @@ def collect_bundle_files(bundle_root: str) -> List[str]:
 
 
 def render_bundle_os_file(bundle_root: str, rel_path: str, os_kind: str) -> Optional[bytes]:
-    """Render `omo-bundle` root JSON config with Windows `python` command translation."""
+    """Render bundle hooks and MCP launchers for the destination OS."""
     src = os.path.join(bundle_root, rel_path)
     if not os.path.isfile(src):
         return None
     with open(src, encoding="utf-8") as f:
-        text = f.read()
-    if os_kind == "windows":
-        text = (
-            text.replace('"python3"', '"python"')
-            .replace("python3 -X utf8 -I ", "python -X utf8 -I ")
-            .replace("python3 -I ", "python -I ")
-        )
-    return text.encode("utf-8")
+        return render_python_commands(f.read(), os_kind)
 
 
 def prune_remote_orphans(machine: str, os_kind: str, expected_native: List[str], expected_bundle: List[str]) -> None:

@@ -11,7 +11,7 @@
   "omo-native-pre-tool": {
     "PreToolUse": [
       {
-        "matcher": "run_command|shell_exec|write_file|write_to_file|mcp_omo-native_relay_relay_shell|mcp_omo-native_relay_relay_fanout|call_mcp_tool",
+        "matcher": "run_command|shell_exec|write_file|write_to_file|invoke_subagent|mcp_omo-native_relay_relay_shell|mcp_omo-native_relay_relay_fanout|call_mcp_tool",
         "hooks": [
           {
             "type": "command",

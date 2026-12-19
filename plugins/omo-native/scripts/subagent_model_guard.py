@@ -32,6 +32,14 @@ NON_FLASH_SUBAGENTS: Final[frozenset[str]] = frozenset({
 })
 
 
+def minimum_tier(sub_type: str, spec: Optional[agy_omo_config.AgyTargetSpec]) -> Optional[str]:
+    if spec and spec["min_tier"]:
+        return spec["min_tier"]
+    if sub_type in FRONTIER_PRO_SUBAGENTS:
+        return "pro"
+    return "inherit" if sub_type in NON_FLASH_SUBAGENTS else None
+
+
 def check_subagent_model_policy(inp: HookToolInput) -> Optional[GuardDecision]:
     """Prevent high-intelligence subagents from silently downgrading to Hydrogen/`inherit`."""
     if inp.tool_name != "invoke_subagent" or not agy_omo_config.is_tier_guard_enabled(cwd=inp.cwd):
@@ -40,9 +48,7 @@ def check_subagent_model_policy(inp: HookToolInput) -> Optional[GuardDecision]:
     if not sub_type:
         return None
     spec = agy_omo_config.get_target_spec(sub_type, cwd=inp.cwd)
-    min_tier = (spec["min_tier"] if (spec and spec["min_tier"]) else (
-        "pro" if sub_type in FRONTIER_PRO_SUBAGENTS else ("inherit" if sub_type in NON_FLASH_SUBAGENTS else None)
-    ))
+    min_tier = minimum_tier(sub_type, spec)
     primary_agy = spec["models"][0] if (spec and spec["models"]) else ""
     cfg_hint = f" (primary agy model in `~/.omo/agy-omo.jsonc`: `{primary_agy}`)" if primary_agy else ""
     model = (inp.args.get("Model") or "").strip().lower()

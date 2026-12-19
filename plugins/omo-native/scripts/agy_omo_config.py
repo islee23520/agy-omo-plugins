@@ -238,7 +238,10 @@ def format_agy_model_policy_block(cwd: Optional[str] = None, path: Optional[str]
     disabled = sorted(get_disabled_harnesses(path, cwd=cwd))
     dis_note = f", disabled_harnesses={','.join(disabled)}" if disabled else ""
     prof = str(cfg.get("model_profile") or "daily-heavy")
-    return defs.render_policy_block(config_path(path), strat, prof, dis_note, orch, mp.get_astra_concurrency_cap(cwd=cwd), "claude" in disabled)
+    cap = mp.get_astra_concurrency_cap(cwd=cwd)
+    cap_note = f", astra_max_concurrency={cap}" if cap is not None else ""
+    return (f"\n[omo-native agy-model-policy] `{config_path(path)}` strategy={strat}, "
+            f"profile={prof}{dis_note}{cap_note} (orchestrator=`{orch}`).")
 
 
 def _set_strategy(strategy: str, path: Optional[str] = None) -> str:
@@ -277,7 +280,14 @@ def run_cli(args: List[str]) -> int:
     import omo_model_policy as mp
 
     cfg, warn = load_agy_omo_config()
-    out = {"ok": warn is None, "path": config_path(), "exists": os.path.isfile(config_path()), "strategy": get_routing_strategy(), "orchestratorModel": get_orchestrator_model(), "astraMaxConcurrency": mp.get_astra_concurrency_cap(), "modelConcurrency": mp.get_model_concurrency_map(), "warning": warn, "categories": sorted((cfg.get("categories") or {}).keys()) if isinstance(cfg.get("categories"), dict) else [], "agents": sorted((cfg.get("agents") or {}).keys()) if isinstance(cfg.get("agents"), dict) else []}
+    categories, agents = cfg.get("categories"), cfg.get("agents")
+    out = {
+        "ok": warn is None, "path": config_path(), "exists": os.path.isfile(config_path()),
+        "strategy": get_routing_strategy(), "orchestratorModel": get_orchestrator_model(),
+        "astraMaxConcurrency": mp.get_astra_concurrency_cap(), "modelConcurrency": mp.get_model_concurrency_map(),
+        "warning": warn, "categories": sorted(categories) if isinstance(categories, dict) else [],
+        "agents": sorted(agents) if isinstance(agents, dict) else [],
+    }
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return 0 if warn is None else 1
 
