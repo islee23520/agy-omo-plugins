@@ -2,7 +2,7 @@
 
 ## Native-First Enhancement Philosophy (Never Bypass or Restrict `agy` Built-ins)
 Antigravity (`agy`) runs natively on its built-in harness (**`Orchestrator (Carbon)`** default, with native `swarm`, `exit_plan_mode`, `run_workflow`, `schedule`, built-in subagents `self`/`research`/`image-generator`/hidden `teamwork`, and built-in slash commands `/teamwork`, `/swarm`, `/boost`, `/goal`, `/plan`, `/grill-me`, `/run-workflow`, `/browser`, `/schedule`, `/automation`, `/generative_ui`, `/diff`, `/tasks`).
-`omo-native` + `omo-bundle` **enhance and complement** that native harness with OmO's cognitive tiering, 31 specialized subagents, compiled skills, lifecycle hooks, persistent `memfs`, and 11 MCP servers — **never** bypassing or artificially restricting built-in `agy` features.
+`omo-native` + `omo-bundle` **enhance and complement** that native harness with OmO's cognitive tiering, 31 specialized subagents, compiled skills, lifecycle hooks, persistent `memfs`, and 12 MCP servers — **never** bypassing or artificially restricting built-in `agy` features.
 
 > Plain `agy` (and `agy-omo`) launches the native `agy` harness directly — with **zero** custom `mainAgent` overrides — so native tools (`swarm`, `exit_plan_mode`) and built-in subagents (`self`, `research`, `image-generator`, `teamwork`) remain 100% intact alongside all OmO rules, hooks, 31 subagents, skills, and 11 MCP servers.
 
@@ -33,6 +33,7 @@ Translate OmO/Senpi references in bundled skills (`omo-bundle`) into complementa
 | `lsp_*` / `ast-grep` / `desktop_*` / `context7` / `grep_app` | `omo-native_lsp` / `omo-bundle_ast-grep` / `omo-native_computer` / `omo-native_context7` / `omo-native_grep_app` MCPs |
 | `codex` / `claude` / cross-model subagent | `invoke_subagent(TypeName="codex-worker" \| "codex-reviewer" \| "claude-worker" \| "claude-architect" \| "claude-reviewer")` or `omo-native_agents` MCP (`cross-agent` skill) |
 | `omo-relay` (`bunshin-ts` / `thread-sdk`) | `omo-native_relay` MCP (`relay_list_machines`, `relay_shell`, `relay_fanout`, `relay_read_file`, `relay_write_file`, `relay_edit_file`, `relay_grep`, `relay_thread_*`) over `hc` (`omo-relay-native` skill) |
+| FAP (`islee23520/fap` / `sisyphuslabs/fap-drivers`) | `omo-native_fap` MCP + `agy-omo fap` (`status`/`install`/`update`/`eval`/`harnesses`/`thread`) + `fap` skill (pairs with Doriterm/`hc` mesh and `omo-skills`) |
 
 ## OmO 5.1.130 Service Classification Policy (`omo_harness_catalog.py`)
 Every `omo-ai` extension, runtime, skill, and agent is audited (`agy-omo harness` / `harness_catalog` MCP tool) into 4 tiers:
@@ -42,7 +43,7 @@ Every `omo-ai` extension, runtime, skill, and agent is audited (`agy-omo harness
 4. **`policy_restricted`**: `ultimate-browsing` (WAF/CAPTCHA bypass prohibited; redirected to `browser` / `web-reader`).
 
 ## Core Operational Discipline (Anti-Duplication, Refusal is Final, 4-Phase Verification)
-- **Short `agy-omo` Helper Invocations (Keep Active Tasks Clean)**: Always invoke OmO helpers via short `agy-omo <subcmd>` aliases (`agy-omo gh`, `agy-omo gh eval`, `agy-omo browser`, `agy-omo loop`, `agy-omo ledger`, `agy-omo dag`, `agy-omo sessions`, `agy-omo palace`, `agy-omo memory`, `agy-omo init-deep`, `agy-omo doctor`, `agy-omo sync`, `agy-omo reload`, `agy-omo fleet`, `agy-omo unpublished`) instead of long `bun -e 'import("/.../omo-ai/...")'` or `~/.gemini/config/plugins/...` paths.
+- **Short `agy-omo` Helper Invocations (Keep Active Tasks Clean)**: Always invoke OmO helpers via short `agy-omo <subcmd>` aliases (`agy-omo gh`, `agy-omo gh eval`, `agy-omo browser`, `agy-omo fap`, `agy-omo fap eval`, `agy-omo loop`, `agy-omo ledger`, `agy-omo dag`, `agy-omo sessions`, `agy-omo palace`, `agy-omo memory`, `agy-omo init-deep`, `agy-omo doctor`, `agy-omo sync`, `agy-omo reload`, `agy-omo fleet`, `agy-omo unpublished`) instead of long `bun -e 'import("/.../omo-ai/...")'` or `~/.gemini/config/plugins/...` paths.
 - **First-Class Memory & Admin Slash Skills (`OmO 5.1.101`)**: `/memory`, `/remember`, `/memfs`, `/memory-repository`, `/memory-doctor`, `/recompile`, `/people`, `/agreements`, `/dream`, `/reflect`, `/sleeptime`, `/facts`, `/kibitzer`, `/palace`, `/side-panel-diff`, `/sl`, `/give-me-tips`, and `/onboarding` are shipped as native `SKILL.md` skills backed by `omo-bundle_omo-memory` (`omo_memory_admin` + `omo_memory*`) and `agy-omo memory`.
 - **Anti-Duplication**: Search existing helpers, base classes, and `omo_catalog_data`/`surface_guards` before writing new abstractions; share helpers cleanly.
 - **Refusal is Final**: If a provider refusal or hard access/ToS boundary blocks an operation, stop cleanly and report the exact block — never retry circumvention.

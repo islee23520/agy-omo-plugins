@@ -50,6 +50,8 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "omo_agents_sync",
     "relay_core",
     "relay_mcp",
+    "fap_installer",
+    "fap_mcp",
     "visualize_mcp",
     "palace_diff_render",
     "hook_state",
@@ -263,6 +265,12 @@ def main() -> int:
         },
         "cli_tools": {"agy": find_bin("agy"), "codex": find_bin("codex"), "hc": find_bin("hc"), "bsk": find_bin("bsk"), "omo_skills_dir": os.path.isdir(os.path.join(omo_root, "skills"))},
     }
+    try:
+        import fap_installer
+
+        report["fap_drivers"] = fap_installer.status()
+    except (ImportError, OSError):
+        report["fap_drivers"] = {"installed": False}
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0 if not report["missing_scripts"] and not probed["agents_invalid_tools"] else 1
 

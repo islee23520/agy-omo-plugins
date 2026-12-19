@@ -19,6 +19,7 @@ BUNDLE_SCRIPTS = REPO_ROOT / "plugins" / "omo-bundle" / "scripts"
         (NATIVE_SCRIPTS / "lsp_mcp.py", ("find_references", "lsp_status"), "lsp_status"),
         (NATIVE_SCRIPTS / "sessions_mcp.py", ("sessions_list", "sessions_status"), "sessions_status"),
         (NATIVE_SCRIPTS / "computer_use_mcp.py", ("desktop_windows", "computer_status"), "computer_status"),
+        (NATIVE_SCRIPTS / "fap_mcp.py", ("harnesses", "fap_status"), "fap_status"),
         (BUNDLE_SCRIPTS / "ast_grep_mcp.py", ("search", "ast_grep_status"), "ast_grep_status"),
         (BUNDLE_SCRIPTS / "bsk_mcp.py", ("bsk_session", "bsk_status"), "bsk_status"),
         (BUNDLE_SCRIPTS / "omo_memory_mcp.py", ("omo_memory_status",), "omo_memory_status"),

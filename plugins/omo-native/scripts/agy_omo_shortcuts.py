@@ -12,7 +12,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from typing import Dict, Final, List, Optional
+from typing import Dict, Final, List, Optional, Tuple
 
 IS_WIN: Final[bool] = os.name == "nt"
 SHORTCUT_NAMES: Final[frozenset[str]] = frozenset({
@@ -33,6 +33,7 @@ SHORTCUT_NAMES: Final[frozenset[str]] = frozenset({
     "query",
     "memory",
     "init-deep",
+    "fap",
 })
 
 PY_SCRIPT_MAP: Final[Dict[str, str]] = {
@@ -52,6 +53,14 @@ _GH_EVAL_RUNNER: Final[str] = (
     'const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;'
     'const fn = new AsyncFn("client", "surface", "createClient", process.env.OMO_GH_CODE);'
     'const res = await fn(client, surface, createClient);'
+    'if (res !== undefined) console.log(typeof res === "string" ? res : JSON.stringify(res, null, 2));'
+)
+
+_FAP_EVAL_RUNNER: Final[str] = (
+    'const { connect, brief, REPORT_SCHEMA, parseReport } = await import(process.env.OMO_FAP_SDK);'
+    'const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;'
+    'const fn = new AsyncFn("connect", "brief", "REPORT_SCHEMA", "parseReport", process.env.OMO_FAP_CODE);'
+    'const res = await fn(connect, brief, REPORT_SCHEMA, parseReport);'
     'if (res !== undefined) console.log(typeof res === "string" ? res : JSON.stringify(res, null, 2));'
 )
 
@@ -91,34 +100,72 @@ def _find_omowright_run(script_dir: str) -> Optional[str]:
     return next((c for c in candidates if os.path.isfile(c)), None)
 
 
-def _run_gh_eval(bun: str, omo_root: str, args: List[str]) -> int:
-    sdk_ts = os.path.join(omo_root, "plugin", "skills", "github", "scripts", "sdk.ts")
-    if not os.path.isfile(sdk_ts):
-        return _err(f"OmO GitHub SDK not found at {sdk_ts}.")
-
+def _read_eval_code(args: List[str], usage: str) -> Tuple[str, int]:
     code = ""
     if args and args[0] == "-f":
         if len(args) < 2 or not args[1].strip():
-            return _err("Usage: agy-omo gh eval [-f <script.ts> | <code> | < stdin]", rc=2)
+            return "", _err(usage, rc=2)
         try:
             with open(args[1], encoding="utf-8") as f:
                 code = f.read()
         except OSError as exc:
-            return _err(f"Failed to read {args[1]}: {exc}")
+            return "", _err(f"Failed to read {args[1]}: {exc}")
     elif len(args) == 1 and args[0] != "-":
         code = args[0]
     elif args and args[0] != "-":
-        return _err("Usage: agy-omo gh eval [-f <script.ts> | <code> | < stdin]", rc=2)
+        return "", _err(usage, rc=2)
     elif not sys.stdin.isatty():
         code = sys.stdin.read()
-
     if not code.strip():
-        return _err("Usage: agy-omo gh eval [-f <script.ts> | <code> | < stdin]", rc=2)
+        return "", _err(usage, rc=2)
+    return code, 0
 
+
+def _run_gh_eval(bun: str, omo_root: str, args: List[str]) -> int:
+    sdk_ts = os.path.join(omo_root, "plugin", "skills", "github", "scripts", "sdk.ts")
+    if not os.path.isfile(sdk_ts):
+        return _err(f"OmO GitHub SDK not found at {sdk_ts}.")
+    code, rc = _read_eval_code(args, "Usage: agy-omo gh eval [-f <script.ts> | <code> | < stdin]")
+    if rc != 0:
+        return rc
     env = os.environ.copy()
     env["OMO_GH_SDK"] = Path(sdk_ts).resolve().as_uri()
     env["OMO_GH_CODE"] = code
     return subprocess.call([bun, "-e", _GH_EVAL_RUNNER], env=env)
+
+
+def _run_fap_eval(bun: str, fap_root: str, args: List[str]) -> int:
+    sdk_ts = os.path.join(fap_root, "scripts", "sdk.ts")
+    if not os.path.isfile(sdk_ts):
+        return _err(f"FAP SDK not found at {sdk_ts}.")
+    code, rc = _read_eval_code(args, "Usage: agy-omo fap eval [-f <script.ts> | <code> | < stdin]")
+    if rc != 0:
+        return rc
+    env = os.environ.copy()
+    env["OMO_FAP_SDK"] = Path(sdk_ts).resolve().as_uri()
+    env["OMO_FAP_CODE"] = code
+    return subprocess.call([bun, "-e", _FAP_EVAL_RUNNER], env=env)
+
+
+def _dispatch_fap(rest: List[str], script_dir: str) -> int:
+    if rest and rest[0] in ("status", "install", "update"):
+        return _run_py(os.path.join(script_dir, "fap_installer.py"), rest, "fap")
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    import fap_installer
+
+    bun = _find_bun() or fap_installer.find_bun()
+    if not bun:
+        return _err("`bun` binary not found on PATH or ~/.bun/bin.")
+    fap_root = fap_installer.find_fap_drivers_root()
+    if not fap_root:
+        return _err("`fap-drivers` not found. Run: agy-omo fap install")
+    if rest and rest[0] == "eval":
+        return _run_fap_eval(bun, fap_root, rest[1:])
+    cli_ts = os.path.join(fap_root, "scripts", "cli.ts")
+    if not os.path.isfile(cli_ts):
+        return _err(f"FAP CLI not found at {cli_ts}.")
+    return subprocess.call([bun, cli_ts, *rest])
 
 
 def _run_py(target: str, rest: List[str], label: str) -> int:
@@ -160,6 +207,9 @@ def dispatch_shortcut(cmd: str, rest: List[str], script_dir: str) -> int:
         if not runner:
             return _err("omowright_run.mjs not found in omo-bundle.")
         return subprocess.call([bun, runner, *rest])
+
+    if key == "fap":
+        return _dispatch_fap(rest, script_dir)
 
     omo_root = _find_omo_ai_root()
     if not omo_root:
