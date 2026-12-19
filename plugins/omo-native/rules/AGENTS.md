@@ -20,7 +20,7 @@ Translate OmO/Senpi references in bundled skills (`omo-bundle`) into complementa
 | `task(category=...)` | Use `[omo-native dispatch]` or `omo-native_agents` `route(category=...)`; add a scoped prompt to its `dispatch`. Keep native `/boost` for hard logic/bugs. |
 | Memory personas (`dream`, `reflection`, `facts`, `kibitzer`) & Media Distiller | Native `agy` subagents (`dream`, `reflection`, `facts`, `kibitzer`, `multimodal-looker` — read-only context-firewall media distiller) |
 | `task_send` / `task_cancel` | `send_message` / `manage_subagents` (and `post_message`/`read_board`/`swarm_wait` inside active `swarm`) |
-| `workflow` / `OMO_DAG_SDK_ROOT` / `mass-ulw` | Native `run_workflow` (`/run-workflow`) enhanced with `agy-omo dag` (`DagCache`, `agy-dag` skill) |
+| `workflow` / `OMO_DAG_SDK_ROOT` / `mass-ulw` | For a task graph use the `agy-dag` skill and `agy-omo dag run --file graph.json`: launch its coordinator through `hc exec` when installed, otherwise directly via `agy`. Both use native `run_workflow` agents. Never recursively launch the DAG from its workflow or its workers. |
 | `agentToolkit` / `OMO_AGENT_TOOLKIT_SDK_ROOT` / `ulw-loop` | Complements native `/goal` with durable `.omo/ulw-loop/` checkpointing (`agy-omo loop`), `update_steps`, `Stop` hook, and `claim-receipt` (`agy-goal-loop` skill) |
 | `ulw-plan` / `hyperplan` / `.omo/boulder.json` | Complements native `/plan` & `/grill-me` (`ask_question`) with `plan-consultant`/`plan-reviewer`, native `swarm` or parallel subagents for `hyperplan`, and `agy-omo ledger` (`omo-ledger` skill) |
 | `todo` (Senpi) | `update_steps` |

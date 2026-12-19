@@ -11,9 +11,23 @@ Use this skill when the user asks for `mass-ulw`, `agy-dag`, a task DAG, staged 
 
 Read the built-in `run-workflow` skill (`~/.gemini/antigravity-cli/builtin/skills/run-workflow/SKILL.md`) before writing your first workflow script if its primitives are not in context.
 
-## 1. Category → `omo-native` Agent Routing Table (Neon Orchestrator + Selective Carbon Frontier, Codex/Claude Auxiliary)
+## 1. Automatic execution (default)
 
-Keep **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`) as the everyday DAG Orchestrator and allocate expensive **`Carbon`** (`pro` -> `gemini-4-carbon-high`, OmO Fable/Astra tier) selectively only where peak intelligence is needed. Reach for auxiliary Codex/Claude specialists (`omo-native_agents` `run` or `codex-*`/`claude-*`) when cross-model gate audit or remote `hc` execution adds value:
+For a dependency graph, write a JSON file with a unique `key` and `nodes`, then run `agy-omo dag run --file graph.json` once. If already executing the coordinator's provided `ScriptPath`, use `run_workflow` directly, **never start another coordinator**. The CLI uses `hc exec` when `hc` is on PATH, otherwise local `agy` with native workflow agents. Do not require `hc`, Codex or Claude as prerequisites. An installed but failing `hc` is an error: inspect the journal, never repeat side effects automatically.
+
+```json
+{"key":"audit","nodes":[
+  {"id":"api","category":"explore","prompt":"Read only. Identify API changes."},
+  {"id":"ui","category":"explore","prompt":"Read only. Identify affected consumers."},
+  {"id":"review","category":"architect","dependsOn":["api","ui"],"prompt":"Review the upstream results for incompatibilities. Do not edit."}
+]}
+```
+
+The runner validates the whole graph, executes independent nodes with native `parallel`, feeds actual results into downstream prompts, and returns the journal and conversation IDs. Inspect with `agy-omo dag status --key audit`. Use `workspace: "branch"` for concurrent writers and return patches; `inherit` is for read-only or disjoint work. The CLI loads the configured orchestrator and category tiers; effective routes supersede the illustrative model table below.
+
+### Category reference for hand-written workflows
+
+Keep the configured native orchestrator. Use the session's effective dispatch for actual model selection. Cross-harness wrappers are for configured external routes with `hc`; without it, prefer the native specialist and respect provider restrictions.
 
 | OmO Category | Primary Native `agy` Subagent (`tier` / CLI model) | Auxiliary Cross-Harness (`codex ↔ claude`) | When to use & `workspace` |
 |---|---|---|---|
@@ -83,7 +97,7 @@ plan = await cached_node("design", f"Propose minimal interface.\nAPI: {api_map}\
 impl = await cached_node("implement", f"Implement plan in src/:\n{plan}", "deep-worker", model="inherit", deps=[plan], workspace="branch")
 
 phase("Verify")
-qa = await cached_node("qa", f"Run real-surface QA for:\n{impl}", "qa-executor", model="flash", deps=[impl])
+qa = await cached_node("qa", f"Run real-surface QA for:\n{impl}", "qa-executor", model="inherit", deps=[impl])
 print(qa)
 ```
 
