@@ -25,27 +25,12 @@ AGY_CLI_ROOT: Final[str] = os.path.join(HOME, ".gemini", "antigravity-cli")
 REPO_ROOT_FALLBACK: Final[str] = os.path.dirname(os.path.dirname(PLUGIN_ROOT))
 
 LEGACY_BUNDLE_DUPES: Final[List[str]] = [
-    "agents",
-    "skills/computer-use",
-    "skills/hc-orchestration",
-    "skills/mass-ulw",
-    "skills/ulw-loop",
-    "skills/omo-relay",
-    "skills/visualize",
-    "skills/ultimate-browsing",
-    "skills/ultimate-browser",
-    "skills/give-me-tips",
-    "skills/onboarding",
-    "skills/x-search",
-    "scripts/computer_use_mcp.py",
-    "scripts/lsp_mcp.py",
-    "scripts/sessions_mcp.py",
-    "scripts/dag_store.py",
-    "scripts/ulw_loop.py",
-    "scripts/doctor.py",
-    "scripts/deploy_hc_fleet.py",
-    "scripts/hook_session.py",
-    "scripts/hook_pre_tool.py",
+    "agents", "skills/computer-use", "skills/hc-orchestration", "skills/mass-ulw",
+    "skills/ulw-loop", "skills/omo-relay", "skills/visualize", "skills/ultimate-browsing",
+    "skills/ultimate-browser", "skills/give-me-tips", "skills/onboarding", "skills/x-search",
+    "scripts/computer_use_mcp.py", "scripts/lsp_mcp.py", "scripts/sessions_mcp.py",
+    "scripts/dag_store.py", "scripts/ulw_loop.py", "scripts/doctor.py",
+    "scripts/deploy_hc_fleet.py", "scripts/hook_session.py", "scripts/hook_pre_tool.py",
     "scripts/hook_post_tool.py",
 ]
 
@@ -258,10 +243,27 @@ def deploy_full_permissions_env(name: str, os_kind: str) -> None:
         _upsert_remote_text(name, ".bashrc", posix_block, (fp.POSIX_BLOCK_START, fp.POSIX_BLOCK_END))
 
 
-def merge_agy_configs(name: str, status_line_cfg: Optional[StatusLineCfg]) -> None:
-    """Merge standard Antigravity CLI permissions and plugin enablement on `name`."""
+def _load_local_agy_settings(local_path: Optional[str] = None) -> Optional[JsonMap]:
+    if local_path is None and os.environ.get("PYTEST_CURRENT_TEST", "").strip():
+        return None
+    src = os.path.expanduser(local_path) if local_path else os.path.join(AGY_CLI_ROOT, "settings.json")
+    if not os.path.isfile(src):
+        return None
+    try:
+        with open(src, encoding="utf-8-sig") as f:
+            loaded = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return loaded if isinstance(loaded, dict) else None
+
+
+def merge_agy_configs(name: str, status_line_cfg: Optional[StatusLineCfg], local_settings_path: Optional[str] = None) -> None:
+    """Merge standard Antigravity CLI permissions, UI prefs, and plugin enablement on `name`."""
+    local_settings = _load_local_agy_settings(local_settings_path)
+
     def update_settings(obj: JsonMap) -> JsonMap:
         fp.merge_agy_full_permissions_settings(obj)
+        fp.sync_agy_ui_prefs(obj, local_settings)
         if status_line_cfg is not None:
             fp.merge_agy_statusline(obj, status_line_cfg)
         return obj

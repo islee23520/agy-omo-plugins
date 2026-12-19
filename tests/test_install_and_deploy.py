@@ -423,3 +423,41 @@ def test_install_auto_installs_hc_templates_when_hc_present_unless_opted_out(
     monkeypatch.setattr(sys, "argv", ["install.py"])
     assert installer.main() == 0
     assert called == ["called"]
+
+
+def test_merge_agy_configs_syncs_ui_prefs_and_agent_decides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hc_fleet_transport
+
+    remote_files: dict[str, bytes] = {
+        ".gemini/antigravity-cli/settings.json": json.dumps({
+            "altScreenMode": "always",
+            "seasonalThemesOptIn": "winter-2026",
+            "artifactReviewPolicy": "always-proceed",
+            "trustedWorkspaces": ["/work"],
+        }).encode("utf-8"),
+        ".gemini/config/config.json": b"{}\n",
+    }
+    monkeypatch.setattr(hc_fleet_transport, "remote_read", lambda _m, rel: remote_files.get(rel))
+    monkeypatch.setattr(hc_fleet_transport, "remote_write", lambda _m, rel, data: remote_files.__setitem__(rel, data))
+
+    local_default = tmp_path / "local-default.json"
+    local_default.write_text(json.dumps({"model": "Orchestrator (Carbon)"}), encoding="utf-8")
+    sl_cfg = {"type": "command", "command": "~/.gemini/antigravity-cli/statusline.py", "enabled": True, "stack_with_default": True}
+    hc_fleet_config.merge_agy_configs("mac-host", sl_cfg, local_settings_path=str(local_default))
+    synced = json.loads(remote_files[".gemini/antigravity-cli/settings.json"])
+    assert "altScreenMode" not in synced
+    assert "seasonalThemesOptIn" not in synced
+    assert synced["artifactReviewPolicy"] == "agent-decides"
+    assert synced["trustedWorkspaces"] == ["/work"]
+    assert synced["statusLine"] == sl_cfg
+
+    local_off = tmp_path / "local-off.json"
+    local_off.write_text(json.dumps({"seasonalThemesOff": "winter-2026"}), encoding="utf-8")
+    hc_fleet_config.merge_agy_configs("mac-host", sl_cfg, local_settings_path=str(local_off))
+    synced_off = json.loads(remote_files[".gemini/antigravity-cli/settings.json"])
+    assert synced_off["seasonalThemesOff"] == "winter-2026"
+    assert "altScreenMode" not in synced_off
+    assert "seasonalThemesOptIn" not in synced_off
+    assert synced_off["artifactReviewPolicy"] == "agent-decides"
