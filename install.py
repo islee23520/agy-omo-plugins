@@ -189,6 +189,7 @@ def main() -> int:
     parser.add_argument("--install-cli", action="store_true", help="Install `agy-omo` launcher into ~/.local/bin/.")
     parser.add_argument("--with-full-permissions", action="store_true", help="Register full-permission env vars, shell profiles, and CLI configs.")
     parser.add_argument("--no-full-permissions", action="store_true", help="Skip full-permission registration even when requested.")
+    parser.add_argument("--with-fap", action="store_true", help="Install or update `sisyphuslabs/fap-drivers` and link skill directories.")
     parser.add_argument("--no-default-agent", action="store_true", help="Skip configuring shell profiles and default Orchestrator (Neon) model.")
     parser.add_argument("--no-fleet", "--local-only", dest="no_fleet", action="store_true", help="Skip automatic `hc` fleet deployment after local install.")
     args = parser.parse_args()
@@ -236,6 +237,11 @@ def main() -> int:
     import agy_omo_config
     cfg_path, cfg_created = agy_omo_config.ensure_default_agy_omo_config()
     extras["agy_omo_config"] = {"path": cfg_path, "created": cfg_created}
+    import fap_installer
+    if args.with_fap:
+        extras["fap_drivers"] = fap_installer.install_or_update()
+    else:
+        extras["fap_drivers"] = fap_installer.status()
     if args.with_full_permissions and not args.no_full_permissions:
         extras["full_permissions"] = fp.apply_local_full_permissions()
     elif not args.no_default_agent:

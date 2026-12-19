@@ -1,6 +1,6 @@
 # agy-omo-plugins
 
-A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi-agent orchestration philosophy natively into **Google Antigravity (`agy`)** — enhancing Antigravity's built-in harness without bypassing or restricting native capabilities, combining `omo-native` (`v2.21.0`), hookless `omo-bundle` (`v1.2.2`), 17 `herdr-core` (`hc`) templates (including `claude-fable`, `gpt-6.3-astra` `xhigh`, `gpt-6.2-sol`, `Orchestrator (Carbon)`), `~/.omo/agy-omo.jsonc` (`agy-native-first` default) + `~/.omo/omo.jsonc` Model Matching Guide defaults with `task.model_concurrency` Astra lane cap (`1`), on-demand Codex fast-tier support (`service_tier="fast"`), the `agy-omo` CLI wrapper, and a cross-platform `statusline.py`.
+A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi-agent orchestration philosophy natively into **Google Antigravity (`agy`)** — enhancing Antigravity's built-in harness without bypassing or restricting native capabilities, combining `omo-native` (`v2.22.0`), hookless `omo-bundle` (`v1.2.2`), 17 `herdr-core` (`hc`) templates (including `claude-fable`, `gpt-6.3-astra` `xhigh`, `gpt-6.2-sol`, `Orchestrator (Carbon)`), FAP (`islee23520/fap` + `sisyphuslabs/fap-drivers`) MCP/CLI/skill integration, `~/.omo/agy-omo.jsonc` (`agy-native-first` default) + `~/.omo/omo.jsonc` Model Matching Guide defaults with `task.model_concurrency` Astra lane cap (`1`), on-demand Codex fast-tier support (`service_tier="fast"`), the `agy-omo` CLI wrapper, and a cross-platform `statusline.py`.
 
 > **Prerequisite & License Note — Requires Local `omo.dev` (`omo-ai`)**
 > This repository is an **independent companion adapter** distributed under the MIT License and does **not** redistribute proprietary `omo.dev` (`omo-ai`) prompts, skills, or runtime binaries.
@@ -115,6 +115,10 @@ agy-omo harness                   # Inspect OmO subsystem classification & 31 na
 agy-omo sync-agents               # Recompile all 21 OmO-derived native agy subagents from local omo-ai
 agy-omo probe --live              # Live readiness check for codex, claude, agy 3P Claude, and hc
 agy-omo route                     # Print host-resolved OmO category/model routing table
+agy-omo fap status                # Inspect FAP (`fap-drivers`) install, Bun, links, defaults.json
+agy-omo fap install               # Clone sisyphuslabs/fap-drivers & link ~/.agents/skills/fap-drivers
+agy-omo fap harnesses             # List available FAP drivers on this machine
+agy-omo fap eval 'return connect().harnesses()'  # Run typed Bun snippet against fap-drivers SDK
 agy-omo dag run --file graph.json # hc exec when on PATH, otherwise native agy; no replay after hc errors
 agy-omo dag status --key audit    # Inspect results, dependencies and node timestamps
 agy-omo config agy status         # Inspect ~/.omo/agy-omo.jsonc AGY-native-first model matching config
@@ -190,6 +194,7 @@ Mentioning `/<skill-name>`, `/skill:<skill-name>`, or `$<skill-name>` anywhere o
 | `hc-orchestration` | Manage persistent interactive Codex/Claude `hc` lanes and cross-machine execution (keeps `agy` orchestrator-only) | `hc`, `omo-native_agents` (`hc_*`) |
 | `omo-ledger` | Read, inspect, bind, and append `.omo/boulder.json` (v1/v2), `.omo/ulw-execute/ledger.jsonl`, and `.omo/ulw-loop/*` | `omo_ledger.py` |
 | `omo-relay-native` | Native `omo-relay` replacement for remote shell, fan-out, file read/write/edit/grep, and persistent `hc` threads | `omo-native_relay` MCP |
+| `fap` | Structured background agent threads locally or across Doriterm/`hc` mesh via FAP (`islee23520/fap`, `sisyphuslabs/fap-drivers`) with `omo-skills` handover | `omo-native_fap` MCP, `agy-omo fap`, `fap_installer.py` |
 | `reload` | Live hot-reload of rules, skills, agents, and `.omo/` state locally (`/reload`), across sibling lanes, or fleet-wide | `hook_pre_invoke.py`, `hot_reload_lanes.py` |
 | `remove-deadcode` | Safely detect and remove unused exports, orphan files, dead branches, and obsolete tests | `omo-native_lsp`, `omo-bundle_ast-grep` |
 | `teammode` | Unified Team Mode: dispatches native `agy` `teamwork` + live `swarm` board complemented by branch-isolated OmO specialists, Codex/Claude workers, and gate review | `teamwork`, `swarm`, `invoke_subagent(..., Workspace="branch")`, `gate-reviewer` |
@@ -235,6 +240,7 @@ All Python stdio MCP servers enforce UTF-8 stdio (`configure_stdio()` + `-X utf8
 |---|---|---|
 | `omo-native` | `omo-native_agents` | `discover`, `probe`, `route`, `run`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`, `hc_status`, `harness_catalog` |
 | `omo-native` | `omo-native_relay` | Multi-machine `hc` mesh: `relay_list_machines`, `relay_shell`, `relay_fanout`, `relay_read/write/edit_file`, `relay_grep`, `relay_thread_*` |
+| `omo-native` | `omo-native_fap` | FAP (`islee23520/fap` + `sisyphuslabs/fap-drivers`) stdio MCP: `harnesses`, `models`, `fleet`, `devices`, `thread_*`, `lane_*`, `request_answer`, `sessions` (with graceful `fap_status` fallback) |
 | `omo-native` | `omo-native_visualize` | Offline HTML validation & preview: `visualize_lint`, `visualize_render`, `visualize_open` (plus `/palace` & `/side-panel-diff`) |
 | `omo-native` | `omo-native_computer` | Native desktop automation via OmO's `senpi-desktop-engine` (windows, screenshots, OS AX tree, menus, input, user-only stop path) |
 | `omo-native` | `omo-native_lsp` | OmO bundled LSP daemon (diagnostics, definition, references, symbols, rename) |

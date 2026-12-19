@@ -114,6 +114,11 @@ NATIVE_SUBSTRATE_MAP: Final[Dict[str, NativeSubstrate]] = {
         ("document_deliverables",),
         "Pair DuckDB/Polars scripts with native `document_deliverables` whenever producing spreadsheets (`.xlsx`) or PDFs.",
     ),
+    "fap": NativeSubstrate(
+        "native `omo-native_fap` MCP + `agy-omo fap` + `hc` mesh (`fap.device(...)`)",
+        (),
+        "Run structured background threads locally or across connected Doriterm/`hc` mesh machines through `omo-native_fap` MCP, `agy-omo fap <cmd>`, or `agy-omo fap eval` backed by `sisyphuslabs/fap-drivers` (`islee23520/fap` spec).",
+    ),
 }
 
 
