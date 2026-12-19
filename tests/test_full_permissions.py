@@ -155,9 +155,15 @@ def test_herdr_core_templates_set_expected_permission_flags() -> None:
 def test_carbon_orchestrator_default_and_carbon_flag_in_agy_omo_cli(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    merged = fp.merge_agy_full_permissions_settings({})
+    merged = fp.merge_agy_full_permissions_settings({
+        "altScreenMode": "always",
+        "seasonalThemesOptIn": "winter-2026",
+        "artifactReviewPolicy": "always-proceed",
+    })
     assert merged["model"] == "Orchestrator (Carbon)"
-    assert merged["altScreenMode"] == "always"
+    assert merged["artifactReviewPolicy"] == "agent-decides"
+    assert "altScreenMode" not in merged
+    assert "seasonalThemesOptIn" not in merged
 
     fake_agy = tmp_path / ("agy.cmd" if os.name == "nt" else "agy")
     fake_agy.write_text("", encoding="utf-8")
@@ -190,10 +196,18 @@ def test_default_agent_only_profile_preserves_native_harness_without_skip_permis
     exe.write_text("#!/usr/bin/env sh\nprintf '%s\\n' \"$*\"\n", encoding="utf-8")
     exe.chmod(0o755)
 
+    cli_settings = tmp_path / ".gemini" / "antigravity-cli" / "settings.json"
+    cli_settings.parent.mkdir(parents=True, exist_ok=True)
+    cli_settings.write_text(
+        json.dumps({"altScreenMode": "always", "seasonalThemesOptIn": "winter-2026", "artifactReviewPolicy": "always-proceed"}),
+        encoding="utf-8",
+    )
     res_unix = fp.apply_local_default_agent(home=str(tmp_path), is_win=False)
     assert res_unix["default_agent"] == "native"
-    saved_settings = json.loads((tmp_path / ".gemini" / "antigravity-cli" / "settings.json").read_text(encoding="utf-8"))
-    assert saved_settings["altScreenMode"] == "always"
+    saved_settings = json.loads(cli_settings.read_text(encoding="utf-8"))
+    assert "altScreenMode" not in saved_settings
+    assert "seasonalThemesOptIn" not in saved_settings
+    assert saved_settings["artifactReviewPolicy"] == "agent-decides"
     rc = Path(str(res_unix["profiles"][0]))
     cmd = f'PATH="{fake_bin}:$PATH"; . "{rc}"; echo "CHAT=$(agy -c)"; echo "SUB=$(agy agent)"'
     proc = subprocess.run([shell_bin, "-c", cmd], capture_output=True, text=True, timeout=10)
@@ -240,3 +254,23 @@ def test_build_windows_reg_env_python_executes_cleanly_standalone(monkeypatch: p
     for key in fp.FULL_PERM_ENV_KEYS:
         assert written[key] == "1"
     assert r"%USERPROFILE%\.local\bin" in written["Path"]
+
+
+def test_sync_agy_ui_prefs_mirrors_local_and_clears_absent_keys() -> None:
+    remote = {
+        "altScreenMode": "always",
+        "seasonalThemesOptIn": "winter-2026",
+        "seasonalThemesOff": "old-season",
+        "trustedWorkspaces": ["/work"],
+    }
+    cleared = fp.sync_agy_ui_prefs(dict(remote), {"model": "Orchestrator (Carbon)"})
+    assert "altScreenMode" not in cleared
+    assert "seasonalThemesOptIn" not in cleared
+    assert "seasonalThemesOff" not in cleared
+    assert cleared["trustedWorkspaces"] == ["/work"]
+
+    propagated = fp.sync_agy_ui_prefs(dict(remote), {"seasonalThemesOff": "winter-2026"})
+    assert "altScreenMode" not in propagated
+    assert "seasonalThemesOptIn" not in propagated
+    assert propagated["seasonalThemesOff"] == "winter-2026"
+    assert propagated["trustedWorkspaces"] == ["/work"]

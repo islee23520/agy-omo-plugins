@@ -22,6 +22,7 @@ PS_BLOCK_END: Final[str] = "# <<< agy-omo full-permissions <<<"
 _TRUTHY: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
 _FALSY: Final[frozenset[str]] = frozenset({"0", "false", "no", "off"})
 _AGY_ALLOW_RULES: Final[Tuple[str, ...]] = ("read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "download_url(*)", "command(*)", "mcp(*)")
+AGY_SYNCED_UI_KEYS: Final[Tuple[str, ...]] = ("altScreenMode", "seasonalThemesOptIn", "seasonalThemesOff")
 
 JsonScalar = Union[str, int, float, bool, None]
 JsonMap = Dict[str, Union[JsonScalar, List[str], Dict[str, Union[JsonScalar, List[str], Dict[str, JsonScalar]]]]]
@@ -143,18 +144,24 @@ def merge_agy_statusline(obj: JsonMap, statusline_cfg: StatusLineCfg) -> JsonMap
     return obj
 
 
+def sync_agy_ui_prefs(target: JsonMap, local: Optional[JsonMap] = None) -> JsonMap:
+    """Mirror UI prefs from `local`, or clear fullscreen and seasonal opt-in by default."""
+    if local is None:
+        target.pop("altScreenMode", None)
+        target.pop("seasonalThemesOptIn", None)
+        return target
+    for key in AGY_SYNCED_UI_KEYS:
+        val = local.get(key)
+        if isinstance(val, str) and val.strip():
+            target[key] = val
+        else:
+            target.pop(key, None)
+    return target
+
+
 def merge_agy_full_permissions_settings(obj: JsonMap) -> JsonMap:
     """Merge non-blocking full-permission keys into Antigravity CLI `settings.json`."""
-    obj.update({
-        "model": DEFAULT_ORCHESTRATOR_MODEL,
-        "altScreenMode": "always",
-        "agentMode": "accept-edits",
-        "toolPermission": "always-proceed",
-        "artifactReviewPolicy": "always-proceed",
-        "allowNonWorkspaceAccess": True,
-        "enableTerminalSandbox": False,
-        "queuedMessages": "send-immediately",
-    })
+    obj.update({"model": DEFAULT_ORCHESTRATOR_MODEL, "agentMode": "accept-edits", "toolPermission": "always-proceed", "artifactReviewPolicy": "agent-decides", "allowNonWorkspaceAccess": True, "enableTerminalSandbox": False, "queuedMessages": "send-immediately"})
     perms = obj.get("permissions")
     if not isinstance(perms, dict):
         perms = {}
@@ -165,7 +172,7 @@ def merge_agy_full_permissions_settings(obj: JsonMap) -> JsonMap:
         if rule not in allow_list:
             allow_list.append(rule)
     perms["allow"] = allow_list
-    return obj
+    return sync_agy_ui_prefs(obj)
 
 
 def merge_agy_full_permissions_config(obj: JsonMap) -> JsonMap:
@@ -266,7 +273,7 @@ def apply_local_default_agent(home: Optional[str] = None, is_win: Optional[bool]
     """Configure `agy` shell profiles and default model (`Orchestrator (Carbon)`) on native harness without full-permissions."""
     root = home or os.path.expanduser("~")
     win = IS_WIN_DEFAULT if is_win is None else is_win
-    update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), lambda obj: {**obj, "model": obj.get("model") or DEFAULT_ORCHESTRATOR_MODEL, "altScreenMode": "always"})
+    update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), lambda obj: sync_agy_ui_prefs({**obj, "model": obj.get("model") or DEFAULT_ORCHESTRATOR_MODEL, "artifactReviewPolicy": "agent-decides"}))
     return _apply_shell_profiles(root, win, full_perms=False, register_win_env=home is None)
 
 
