@@ -1,6 +1,6 @@
 # agy-omo-plugins
 
-A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi-agent orchestration philosophy natively into **Google Antigravity (`agy`)** — enhancing Antigravity's built-in harness without bypassing or restricting native capabilities, combining `omo-native` (`v2.20.0`), hookless `omo-bundle` (`v1.2.2`), 17 `herdr-core` (`hc`) templates (including `claude-fable`, `gpt-6.3-astra` `xhigh`, `gpt-6.2-sol`, `Orchestrator (Carbon)`), `~/.omo/agy-omo.jsonc` (`agy-native-first` default) + `~/.omo/omo.jsonc` Model Matching Guide defaults with `task.model_concurrency` Astra lane cap (`1`), on-demand Codex fast-tier support (`service_tier="fast"`), the `agy-omo` CLI wrapper, and a cross-platform `statusline.py`.
+A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi-agent orchestration philosophy natively into **Google Antigravity (`agy`)** — enhancing Antigravity's built-in harness without bypassing or restricting native capabilities, combining `omo-native` (`v2.21.0`), hookless `omo-bundle` (`v1.2.2`), 17 `herdr-core` (`hc`) templates (including `claude-fable`, `gpt-6.3-astra` `xhigh`, `gpt-6.2-sol`, `Orchestrator (Carbon)`), `~/.omo/agy-omo.jsonc` (`agy-native-first` default) + `~/.omo/omo.jsonc` Model Matching Guide defaults with `task.model_concurrency` Astra lane cap (`1`), on-demand Codex fast-tier support (`service_tier="fast"`), the `agy-omo` CLI wrapper, and a cross-platform `statusline.py`.
 
 > **Prerequisite & License Note — Requires Local `omo.dev` (`omo-ai`)**
 > This repository is an **independent companion adapter** distributed under the MIT License and does **not** redistribute proprietary `omo.dev` (`omo-ai`) prompts, skills, or runtime binaries.
@@ -115,11 +115,15 @@ agy-omo harness                   # Inspect OmO subsystem classification & 31 na
 agy-omo sync-agents               # Recompile all 21 OmO-derived native agy subagents from local omo-ai
 agy-omo probe --live              # Live readiness check for codex, claude, agy 3P Claude, and hc
 agy-omo route                     # Print host-resolved OmO category/model routing table
+agy-omo dag run --file graph.json # hc exec when on PATH, otherwise native agy; no replay after hc errors
+agy-omo dag status --key audit    # Inspect results, dependencies and node timestamps
 agy-omo config agy status         # Inspect ~/.omo/agy-omo.jsonc AGY-native-first model matching config
 agy-omo config agy strategy <m>   # Switch agy-native-first vs hc-cross-harness & sync across hc fleet
 agy-omo update                    # Upgrade local omo-ai & auto-deploy/hot-reload all connected hc machines (use --no-fleet / --local-only to skip fleet)
 agy-omo doctor                    # Diagnose plugins, MCP servers, hooks, templates, and scripts
 ```
+
+Use the [DAG example](plugins/omo-native/skills/agy-dag/SKILL.md) for `graph.json`. Both paths use real `run_workflow` agents with the configured orchestrator. `OMO_DISABLE_HC_LANES=1` explicitly selects local execution. Use trusted task files only: running a graph consumes model quota, and results are persisted in `.omo/dags/runs/`. Change the key or invalidate nodes to force fresh work. `--timeout` accepts 1–570 seconds (default 540).
 
 ---
 

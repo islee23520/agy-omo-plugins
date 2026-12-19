@@ -12,7 +12,6 @@ import os
 import re
 import sys
 
-
 class DagStoreError(Exception):
     """Raised when a DAG cache or library operation fails."""
 
@@ -230,19 +229,52 @@ def cmd_show(args):
     return meta
 
 
-    handlers = {
-        "save": cmd_save, "list": cmd_list, "show": cmd_show,
-        "run-init": lambda a: DagCache(a.key, cwd=a.cwd, name=a.name).summary(),
-        "node-check": lambda a: (lambda hit, res: {"hit": hit, "id": a.id, "fingerprint": a.fingerprint, "result": res})(*DagCache(a.key, cwd=a.cwd).get(a.id, a.fingerprint)),
-        "node-set": lambda a: {"id": a.id, "entry": DagCache(a.key, cwd=a.cwd).set(a.id, a.fingerprint, json.loads(a.result_json), status=a.status, error=a.error)},
-        "invalidate": lambda a: (lambda c: {"removed": c.invalidate(node_ids=[n.strip() for n in a.nodes.split(",") if n.strip()] if a.nodes else None, failed_only=a.failed_only), "summary": c.summary()})(DagCache(a.key, cwd=a.cwd)),
-        "status": lambda a: DagCache(a.key, cwd=a.cwd).summary(),
-    }
-    handler = handlers.get(args.command)
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run agy DAGs; inspect the DAG cache and script library.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name, flags in (
+        ("save", "name script"), ("list", ""), ("show", "name"), ("run", "file"),
+        ("run-init", "key"), ("node-check", "key id fingerprint"), ("status", "key"),
+        ("node-set", "key id fingerprint"), ("invalidate", "key"),
+    ):
+        cmd = sub.add_parser(name)
+        cmd.add_argument("--cwd", default=os.getcwd())
+        for flag in flags.split():
+            cmd.add_argument("--" + flag, required=True)
+        if name == "save":
+            cmd.add_argument("--description", default="")
+        elif name == "run":
+            cmd.add_argument("--timeout", type=int, default=540)
+        elif name == "run-init":
+            cmd.add_argument("--name")
+        elif name == "node-set":
+            cmd.add_argument("--status", required=True, choices=("completed", "failed", "skipped"))
+            cmd.add_argument("--result-json", default="null")
+            cmd.add_argument("--error")
+        elif name == "invalidate":
+            cmd.add_argument("--nodes")
+            cmd.add_argument("--failed-only", action="store_true")
+    args = parser.parse_args()
+    library = {"save": cmd_save, "list": cmd_list, "show": cmd_show}
     try:
-        if handler is None:
-            raise DagStoreError(f"Unknown command: {args.command}")
-        print(json.dumps(handler(args), ensure_ascii=False))
+        if args.command == "run":
+            from dag_run import launch
+            result = launch(args.file, args.cwd, args.timeout)
+        elif args.command in library:
+            result = library[args.command](args)
+        else:
+            cache = DagCache(args.key, cwd=args.cwd, name=getattr(args, "name", None))
+            result = cache.summary() if args.command in ("status", "run-init") else None
+            if args.command == "node-check":
+                hit, value = cache.get(args.id, args.fingerprint)
+                result = {"hit": hit, "id": args.id, "fingerprint": args.fingerprint, "result": value}
+            if args.command == "node-set":
+                entry = cache.set(args.id, args.fingerprint, json.loads(args.result_json), status=args.status, error=args.error)
+                result = {"id": args.id, "entry": entry}
+            if args.command == "invalidate":
+                ids = [n.strip() for n in args.nodes.split(",") if n.strip()] if args.nodes else None
+                result = {"removed": cache.invalidate(ids, args.failed_only), "summary": cache.summary()}
+        print(json.dumps(result, ensure_ascii=False))
         return 0
     except (DagStoreError, OSError, json.JSONDecodeError, ValueError) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
@@ -250,4 +282,6 @@ def cmd_show(args):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    sys.modules["dag_store"] = sys.modules[__name__]
     sys.exit(main())
