@@ -179,14 +179,13 @@ def read_harness_quotas(now: Optional[float] = None) -> Dict[str, object]:  # no
 
 def maybe_rebalance_route(
     primary_h: str, alt_h: Optional[str], alt_spec: Tuple[Optional[str], Optional[str], Optional[str]],
-    norm_category: Optional[str], eff_role: str, probe: Dict[str, object],  # noqa: OBJECT_OK
-    is_usable_fn: Callable[[str, Dict[str, object]], bool], find_bin_fn: Callable[[str], Optional[str]],  # noqa: OBJECT_OK
+    norm_category: Optional[str], alt_usable: bool, find_bin_fn: Callable[[str], Optional[str]],
 ) -> Optional[Tuple[str, Optional[str], Optional[str], Optional[str], str, str]]:
     """Shift a flexible Codex/Claude route to whichever harness has more generous remaining quota."""
     pinned = AGY_GUIDE_FIRST_CATEGORIES | CLAUDE_GUIDE_FIRST_CATEGORIES | mp.DEFAULT_ASTRA_TARGETS
     if not is_quota_balance_enabled() or (norm_category or "").strip().lower() in pinned:
         return None
-    if primary_h not in ("codex", "claude") or alt_h not in ("codex", "claude") or primary_h == alt_h or not is_usable_fn(alt_h, probe):
+    if primary_h not in ("codex", "claude") or alt_h not in ("codex", "claude") or primary_h == alt_h or not alt_usable:
         return None
     alt_bin = find_bin_fn(alt_h)
     if not alt_bin:
@@ -239,7 +238,7 @@ def allocate_tasks(count: int, role: str = "implementer", category: Optional[str
         r = agent_routing.resolve_route(category=norm_cat, role=eff_role, fallback="cross", probe=cast(Dict[str, agent_routing.ProbeEntry], pr))
         h = str(r.get("harness") or base[0])
         slot = {"harness": h, "model": r.get("resolvedModel"), "effort": r.get("resolvedEffort"), "template": r.get("recommendedTemplate")}
-        capped = mp.cap_astra_slots(n, slot, resolve_codex_model("sol"))
+        capped = mp.cap_astra_slots(n, slot, resolve_codex_model("sol") or "sol")
         if capped is not None:
             return {"ok": bool(r.get("ok")), "count": n, "quotas": quotas, "counts": capped[1], "slots": capped[0], "astraMaxConcurrency": capped[2], "reason": "astra-concurrency-capped"}
         return {"ok": bool(r.get("ok")), "count": n, "quotas": quotas, "counts": {h: n}, "slots": [{"index": i + 1, **slot} for i in range(n)], "reason": "pinned-or-single-harness"}
@@ -270,19 +269,11 @@ def format_policy_and_quota_block() -> str:
     """Format `[omo-native agy-model-policy]` + `[omo-native model-policy]` + quota hint for SessionStart."""
     agy_blk = agy_omo_config.format_agy_model_policy_block()
     pol = mp.summarize_model_policy()
-    astra_txt = ", ".join(pol["astraTargets"]) if pol["astraTargets"] else "none declared"
     q = read_harness_quotas()
-    q_line = f"\n- Quota-aware allocation: live {q['summary']} — `omo-native_agents` (`route`/`run`) auto-prefers the harness with more generous remaining quota on flexible tasks (`route(count=N)` splits parallel work proportionally)." if q.get("summary") else ""
-    claude_line = (
-        "- Claude CLI disabled in agy-omo.jsonc (subscription inactive): `architect`/`plan-consultant`/`artistry` route via `agy` 3P Claude (`claude-opus-5-5-high`) and Codex Astra.\n"
-        if "claude" in agy_omo_config.get_disabled_harnesses()
-        else "- Claude-first (OmO Guide #1 = Claude Fable -> fallback Codex Astra / `agy` 3P Claude): `artistry` (`fable`/`max`/`claude-fable`), `architect` (`fable`/`xhigh`/`claude-architect`), `plan-consultant` (`fable`/`max`/`claude-architect`).\n"
-    )
+    q_line = f"\n- Quota-aware allocation: {q['summary']}; use route(count=N) for flexible tasks." if q["enabled"] and q.get("summary") else ""
     cap = pol.get("astraMaxConcurrency")
     cap_txt = f"Astra lane cap={cap} via `task.model_concurrency` (active Astra lanes >= {cap} are blocked with Sol/AGY fallback guidance)." if cap is not None else "Astra concurrency unrestricted."
     return (
         agy_blk + f"\n[omo-native model-policy] `~/.omo/omo.jsonc` profile={pol['modelProfile'] or 'default'}.\n"
-        "- AGY-first (OmO Guide #1 = Gemini 4 / Multimodal): `visual-engineering` (`pro`/Carbon), `writing` (`flash`/Hydrogen-High), `multimodal-looker` (`flash`/Neon) run directly on native `agy` (`invoke_subagent`).\n"
-        + claude_line + f"- Astra targets in omo.jsonc: {astra_txt}.\n"
-        + f"- Guide Policy: follow `~/.omo/omo.jsonc` + `~/.omo/agy-omo.jsonc` Model Matching Guide; {cap_txt}" + q_line
+        + f"- {cap_txt}" + q_line
     )
