@@ -241,7 +241,7 @@ def main() -> int:
         "combined_mcp_servers": sorted(set(own_mcps) | set(bundle_mcps)),
         "hooks_count": len(hooks), "scripts": scripts_status,
         "missing_scripts": [k for k, ok in scripts_status.items() if not ok],
-        "external_harnesses_count": ext_harnesses, "settings_model": settings.get("model"),
+        "external_harnesses_count": ext_harnesses, "settings_model": settings.get("model"), "settings_orchestrator": settings.get("orchestrator"),
         "swarm_enabled": isinstance(swarm_cfg, dict) and swarm_cfg.get("enabled") is True,
         "hc_orchestration_default": bool(hc_orch.get("enabled")),
         "hc_orchestration_mode": str(hc_orch.get("mode") or "direct-fallback"),

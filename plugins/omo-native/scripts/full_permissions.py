@@ -12,6 +12,7 @@ IS_WIN_DEFAULT: Final[bool] = os.name == "nt"
 DEFAULT_ORCHESTRATOR_MODEL: Final[str] = "Orchestrator (Carbon)"
 DEFAULT_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator"
 CARBON_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator"
+DEFAULT_ORCHESTRATOR_PAIR: Final[Dict[str, str]] = {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"}
 DEFAULT_AGENT_ENV_KEYS: Final[Tuple[str, ...]] = ("AGY_OMO_DEFAULT_ORCHESTRATOR",)
 FULL_PERM_ENV_KEYS: Final[Tuple[str, ...]] = ("AGY_OMO_FULL_PERMISSIONS", "AGY_DANGEROUSLY_SKIP_PERMISSIONS", "CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS", "AGY_OMO_DEFAULT_ORCHESTRATOR")
 POSIX_BLOCK_START: Final[str] = "# >>> agy-omo full-permissions >>>"
@@ -132,8 +133,7 @@ def merge_claude_full_permissions(obj: JsonMap) -> JsonMap:
     obj["skipDangerousModePermissionPrompt"] = True
     perms = obj.get("permissions")
     if not isinstance(perms, dict):
-        perms = {}
-        obj["permissions"] = perms
+        perms = obj["permissions"] = {}
     perms["defaultMode"] = "bypassPermissions"
     return obj
 
@@ -145,7 +145,7 @@ def merge_agy_statusline(obj: JsonMap, statusline_cfg: StatusLineCfg) -> JsonMap
 
 
 def sync_agy_ui_prefs(target: JsonMap, local: Optional[JsonMap] = None) -> JsonMap:
-    """Mirror UI prefs from `local`, or clear fullscreen and seasonal opt-in by default."""
+    """Mirror UI prefs & orchestrator pair from `local`, or clear fullscreen and seasonal opt-in by default."""
     if local is None:
         target.pop("altScreenMode", None)
         target.pop("seasonalThemesOptIn", None)
@@ -156,16 +156,29 @@ def sync_agy_ui_prefs(target: JsonMap, local: Optional[JsonMap] = None) -> JsonM
             target[key] = val
         else:
             target.pop(key, None)
+    orch = local.get("orchestrator")
+    if isinstance(orch, dict):
+        clean = {k: v.strip() for k, v in orch.items() if k in ("planner", "executor") and isinstance(v, str) and v.strip()}
+        if clean:
+            target["orchestrator"] = clean
     return target
+
+
+def _resolved_orchestrator_pair() -> Dict[str, str]:
+    try:
+        import agy_omo_config
+
+        return agy_omo_config.get_orchestrator_pair()
+    except (ImportError, OSError):
+        return dict(DEFAULT_ORCHESTRATOR_PAIR)
 
 
 def merge_agy_full_permissions_settings(obj: JsonMap) -> JsonMap:
     """Merge non-blocking full-permission keys into Antigravity CLI `settings.json`."""
-    obj.update({"model": DEFAULT_ORCHESTRATOR_MODEL, "agentMode": "accept-edits", "toolPermission": "always-proceed", "artifactReviewPolicy": "agent-decides", "allowNonWorkspaceAccess": True, "enableTerminalSandbox": False, "queuedMessages": "send-immediately"})
+    obj.update({"model": DEFAULT_ORCHESTRATOR_MODEL, "orchestrator": _resolved_orchestrator_pair(), "agentMode": "accept-edits", "toolPermission": "always-proceed", "artifactReviewPolicy": "agent-decides", "allowNonWorkspaceAccess": True, "enableTerminalSandbox": False, "queuedMessages": "send-immediately"})
     perms = obj.get("permissions")
     if not isinstance(perms, dict):
-        perms = {}
-        obj["permissions"] = perms
+        perms = obj["permissions"] = {}
     existing = perms.get("allow")
     allow_list = list(existing) if isinstance(existing, list) else []
     for rule in _AGY_ALLOW_RULES:
@@ -179,15 +192,8 @@ def merge_agy_full_permissions_config(obj: JsonMap) -> JsonMap:
     """Merge full-permission `userSettings` keys into `~/.gemini/config/config.json`."""
     us = obj.get("userSettings")
     if not isinstance(us, dict):
-        us = {}
-        obj["userSettings"] = us
-    us.update({
-        "autoExecutionPolicy": "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER",
-        "enableTerminalSandbox": False,
-        "nonWorkspaceFileAccessPolicy": "AGENT_SETTING_POLICY_ALLOW",
-        "permissionGrantsV2Migrated": True,
-        "permissionPreset": "AGENT_PERMISSION_PRESET_TURBO",
-    })
+        us = obj["userSettings"] = {}
+    us.update({"autoExecutionPolicy": "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER", "enableTerminalSandbox": False, "nonWorkspaceFileAccessPolicy": "AGENT_SETTING_POLICY_ALLOW", "permissionGrantsV2Migrated": True, "permissionPreset": "AGENT_PERMISSION_PRESET_TURBO"})
     return obj
 
 
@@ -271,9 +277,8 @@ def _apply_shell_profiles(root: str, win: bool, full_perms: bool, register_win_e
 
 def apply_local_default_agent(home: Optional[str] = None, is_win: Optional[bool] = None) -> Dict[str, Union[bool, str, List[str]]]:
     """Configure `agy` shell profiles and default model (`Orchestrator (Carbon)`) on native harness without full-permissions."""
-    root = home or os.path.expanduser("~")
-    win = IS_WIN_DEFAULT if is_win is None else is_win
-    update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), lambda obj: sync_agy_ui_prefs({**obj, "model": obj.get("model") or DEFAULT_ORCHESTRATOR_MODEL, "artifactReviewPolicy": "agent-decides"}))
+    root, win = home or os.path.expanduser("~"), IS_WIN_DEFAULT if is_win is None else is_win
+    update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), lambda obj: sync_agy_ui_prefs({**obj, "model": obj.get("model") or DEFAULT_ORCHESTRATOR_MODEL, "orchestrator": obj.get("orchestrator") or _resolved_orchestrator_pair(), "artifactReviewPolicy": "agent-decides"}))
     return _apply_shell_profiles(root, win, full_perms=False, register_win_env=home is None)
 
 

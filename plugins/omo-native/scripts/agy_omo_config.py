@@ -109,6 +109,11 @@ def get_orchestrator_model(profile: Optional[str] = None, path: Optional[str] = 
     return None
 
 
+def get_orchestrator_pair(path: Optional[str] = None, cwd: Optional[str] = None) -> Dict[str, str]:
+    """Return configured Antigravity 2-phase `{planner, executor}` orchestrator pair."""
+    return defs.extract_orchestrator_pair(load_agy_omo_config(path, cwd=cwd)[0])
+
+
 def get_routing_strategy(path: Optional[str] = None, cwd: Optional[str] = None) -> Optional[str]:
     """Return `routing_strategy` (`hc-cross-harness` | `agy-native-first`), or `None` if unconfigured."""
     cfg, _ = load_agy_omo_config(path, cwd=cwd)
@@ -167,11 +172,7 @@ def get_model_concurrency(path: Optional[str] = None, cwd: Optional[str] = None)
     mc = task.get("model_concurrency") if isinstance(task, dict) else None
     if not isinstance(mc, dict):
         return {}
-    return {
-        k: v
-        for k, v in mc.items()
-        if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0
-    }
+    return {k: v for k, v in mc.items() if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0}
 
 
 def get_codex_service_tier(path: Optional[str] = None, cwd: Optional[str] = None) -> Optional[str]:
@@ -240,8 +241,9 @@ def format_agy_model_policy_block(cwd: Optional[str] = None, path: Optional[str]
     prof = str(cfg.get("model_profile") or "daily-heavy")
     cap = mp.get_astra_concurrency_cap(cwd=cwd)
     cap_note = f", astra_max_concurrency={cap}" if cap is not None else ""
+    pair = defs.extract_orchestrator_pair(cfg)
     return (f"\n[omo-native agy-model-policy] `{config_path(path)}` strategy={strat}, "
-            f"profile={prof}{dis_note}{cap_note} (orchestrator=`{orch}`).")
+            f"profile={prof}{dis_note}{cap_note} (orchestrator=`{orch}` [planner=`{pair['planner']}`, executor=`{pair['executor']}`]).")
 
 
 def _set_strategy(strategy: str, path: Optional[str] = None) -> str:
@@ -267,6 +269,9 @@ def run_cli(args: List[str]) -> int:
         p, created = ensure_default_agy_omo_config(force=force)
         print(json.dumps({"ok": True, "path": p, "created": created, "strategy": get_routing_strategy(p)}, indent=2))
         return 0
+    if sub == "orchestrator":
+        print(json.dumps(defs.apply_orchestrator_cli(args[1:], config_path()), indent=2, ensure_ascii=False))
+        return 0
     if sub == "strategy" and len(args) >= 2:
         p = _set_strategy(args[1])
         synced: List[Dict[str, object]] = []  # noqa: OBJECT_OK
@@ -283,7 +288,7 @@ def run_cli(args: List[str]) -> int:
     categories, agents = cfg.get("categories"), cfg.get("agents")
     out = {
         "ok": warn is None, "path": config_path(), "exists": os.path.isfile(config_path()),
-        "strategy": get_routing_strategy(), "orchestratorModel": get_orchestrator_model(),
+        "strategy": get_routing_strategy(), "orchestratorModel": get_orchestrator_model(), "orchestratorPair": get_orchestrator_pair(),
         "astraMaxConcurrency": mp.get_astra_concurrency_cap(), "modelConcurrency": mp.get_model_concurrency_map(),
         "warning": warn, "categories": sorted(categories) if isinstance(categories, dict) else [],
         "agents": sorted(agents) if isinstance(agents, dict) else [],

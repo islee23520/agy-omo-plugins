@@ -3,11 +3,26 @@
 from __future__ import annotations
 
 import json
-from typing import Dict, Final, List, Optional, Tuple
+import os
+import re
+from typing import Dict, Final, List, Mapping, Optional, Tuple
 
 VALID_TIERS: Final[frozenset[str]] = frozenset({"flash_lite", "flash", "inherit", "pro"})
 TIER_RANK: Final[Dict[str, int]] = {"flash_lite": 0, "flash": 1, "inherit": 2, "pro": 3}
 VALID_ROUTING_STRATEGIES: Final[Tuple[str, ...]] = ("agy-native-first", "hc-cross-harness")
+
+DEFAULT_ORCHESTRATOR_PAIR: Final[Dict[str, str]] = {
+    "planner": "Claude Opus 5.5 (High)",
+    "executor": "Gemini Helium (High)",
+}
+
+ORCHESTRATOR_PRESETS: Final[Dict[str, Dict[str, str]]] = {
+    "omo-guide": {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"},
+    "daily-heavy": {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"},
+    "claude-pure": {"planner": "Claude Opus 5.5 (High)", "executor": "Claude Sonnet 5.5 (High)"},
+    "carbon-heavy": {"planner": "Gemini Carbon (High)", "executor": "Gemini Helium (High)"},
+    "daily-normal": {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (High)"},
+}
 
 AGY_AVAILABLE_MODELS: Final[frozenset[str]] = frozenset({
     "gemini-pro-orchestrator-neon",
@@ -20,6 +35,10 @@ AGY_AVAILABLE_MODELS: Final[frozenset[str]] = frozenset({
     "gemini-4-neon-high",
     "gemini-4-neon-medium",
     "gemini-4-neon-low",
+    "gemini-helium-xhigh",
+    "gemini-helium-high",
+    "gemini-helium-medium",
+    "gemini-helium-low",
     "gemini-4-hydrogen-xhigh",
     "gemini-4-hydrogen-high",
     "gemini-4-hydrogen-medium",
@@ -107,6 +126,10 @@ def render_default_agy_omo_jsonc() -> str:
         "  // Plugin-only: `false` keeps every category on its guide model (no quota-driven detours).\n"
         '  "quota_balance": false,\n'
         '  "model_profile": "daily-heavy",\n'
+        '  "orchestrator": {\n'
+        '    "planner": "Claude Opus 5.5 (High)",\n'
+        '    "executor": "Gemini Helium (High)"\n'
+        "  },\n"
         '  "model_profiles": {\n'
         '    "daily-normal": {"models": ["gemini-pro-orchestrator-neon", "claude-opus-5-5-medium", "gemini-4-neon-high"]},\n'
         '    "daily-heavy": {"models": ["gemini-pro-orchestrator", "claude-opus-5-5-high", "gemini-4-carbon-high"]},\n'
@@ -166,3 +189,73 @@ def resolve_codex_first_override(
         return None
     tmpl = "agy-carbon" if ("carbon" in first_agy or tier == "pro") else "agy-orch"
     return "agy", first_agy, effort, tmpl, "agy-omo.jsonc"
+
+
+def extract_orchestrator_pair(cfg: Mapping[str, object]) -> Dict[str, str]:  # noqa: OBJECT_OK
+    """Return normalized `{planner, executor}` pair from `agy-omo.jsonc` overlaid on defaults."""
+    out = dict(DEFAULT_ORCHESTRATOR_PAIR)
+    raw = cfg.get("orchestrator") if isinstance(cfg, Mapping) else None
+    if isinstance(raw, Mapping):
+        for role in ("planner", "executor"):
+            val = raw.get(role)
+            if isinstance(val, str) and val.strip():
+                out[role] = val.strip()
+    return out
+
+
+def _upsert_jsonc_orchestrator(raw: str, pair: Dict[str, str]) -> str:
+    block = f'"orchestrator": {{\n    "planner": {json.dumps(pair["planner"])},\n    "executor": {json.dumps(pair["executor"])}\n  }}'
+    pat = re.compile(r'"orchestrator"\s*:\s*\{[^{}]*\}')
+    if pat.search(raw):
+        return pat.sub(block, raw, count=1)
+    return re.sub(r"^\{", f"{{\n  {block},", raw, count=1)
+
+
+def apply_orchestrator_cli(
+    args: List[str], cfg_path: str, settings_path: Optional[str] = None
+) -> Dict[str, object]:  # noqa: OBJECT_OK
+    """Handle `agy-omo config agy orchestrator [status|<preset>|--planner X --executor Y] [--no-fleet]`."""
+    import agy_omo_config
+    import full_permissions as fp
+    import omo_config
+
+    cur_cfg, _ = agy_omo_config.load_agy_omo_config(cfg_path)
+    pair = extract_orchestrator_pair(cur_cfg)
+    if not args or args[0].lower() == "status":
+        return {"ok": True, "path": cfg_path, "orchestrator": pair, "presets": ORCHESTRATOR_PRESETS}
+    preset_used: Optional[str] = None
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok in ("--no-fleet", "--local-only", "--fleet"):
+            i += 1
+        elif tok == "--planner" and i + 1 < len(args):
+            pair["planner"], i = args[i + 1].strip(), i + 2
+        elif tok == "--executor" and i + 1 < len(args):
+            pair["executor"], i = args[i + 1].strip(), i + 2
+        elif tok.lower() in ORCHESTRATOR_PRESETS:
+            preset_used = tok.lower()
+            pair = dict(ORCHESTRATOR_PRESETS[preset_used])
+            i += 1
+        else:
+            raise agy_omo_config.AgyOmoConfigError(f"Unknown orchestrator preset/arg '{tok}'. Presets: {sorted(ORCHESTRATOR_PRESETS)}")
+    target, _ = agy_omo_config.ensure_default_agy_omo_config(cfg_path, force=False)
+    with open(target, "r", encoding="utf-8-sig") as f:
+        updated = _upsert_jsonc_orchestrator(f.read(), pair)
+    json.loads(omo_config.strip_jsonc(updated))
+    with open(f"{target}.tmp", "w", encoding="utf-8") as f:
+        f.write(updated)
+    os.replace(f"{target}.tmp", target)
+    s_path = settings_path or os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "settings.json")
+    fp.update_json_file(s_path, lambda o: {**o, "model": o.get("model") or fp.DEFAULT_ORCHESTRATOR_MODEL, "orchestrator": dict(pair)})
+    synced: List[Dict[str, object]] = []  # noqa: OBJECT_OK
+    if "--no-fleet" not in args and "--local-only" not in args and os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() != "1":
+        import hc_fleet_config
+        import hc_fleet_transport
+
+        for m in hc_fleet_transport.list_machines():
+            if m.get("name") and m.get("state") == "connected":
+                m_name = str(m["name"])
+                hc_fleet_config.merge_agy_configs(m_name, None, local_settings_path=s_path)
+                synced.append({"machine": m_name, "synced": hc_fleet_config.sync_agy_omo_jsonc_remote(m_name, target)})
+    return {"ok": True, "path": target, "settingsPath": s_path, "preset": preset_used, "orchestrator": pair, "fleet_sync": synced}

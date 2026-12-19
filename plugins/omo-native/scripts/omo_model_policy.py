@@ -237,7 +237,7 @@ def map_omo_model_to_harness(model_ref: str, effort: Optional[str], role: str) -
     if "haiku" in low:
         return {"harness": "claude", "model": "haiku", "effort": effort, "template": "claude-quick", "rawModel": model_ref}
     if low.startswith("gemini"):
-        agy_m = slug.strip() if low.startswith(("gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-pro-orchestrator")) else "gemini-4-carbon-high"
+        agy_m = slug.strip() if low.startswith(("gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-pro-orchestrator")) else "gemini-4-carbon-high"
         tmpl = "agy-carbon" if "carbon" in agy_m.lower() else "agy-orch"
         return {"harness": "agy", "model": agy_m, "effort": effort, "template": tmpl, "rawModel": model_ref}
     return None
