@@ -34,9 +34,15 @@ def test_orchestrator_ctl_presets_aliases_strategy_and_validation(
 
     st = orchestrator_ctl.execute_action(["status"])
     assert st["ok"] is True
-    assert st["orchestrator"] == {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"}
+    assert st["orchestrator"] == {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (High)"}
 
-    # Preset switch
+    # Preset switches
+    r_nh = orchestrator_ctl.execute_action(["neon-heavy", "--no-fleet"])
+    assert r_nh["ok"] is True
+    assert r_nh["orchestrator"] == {"planner": "Gemini Neon (XHigh)", "executor": "Gemini Helium (High)"}
+    r_og = orchestrator_ctl.execute_action(["omo-guide", "--no-fleet"])
+    assert r_og["ok"] is True
+    assert r_og["orchestrator"] == {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"}
     r1 = orchestrator_ctl.execute_action(["claude-pure", "--no-fleet"])
     assert r1["ok"] is True
     assert r1["orchestrator"] == {"planner": "Claude Opus 5.5 (High)", "executor": "Claude Sonnet 5.5 (High)"}
@@ -53,10 +59,10 @@ def test_orchestrator_ctl_presets_aliases_strategy_and_validation(
     assert r3["orchestrator"] == {"planner": "Gemini Neon (XHigh)", "executor": "Claude Sonnet 5.5 (Medium)"}
     assert r3["strategy"] == "hc-cross-harness"
 
-    # Reset restores OmO Guide default + agy-native-first
+    # Reset restores neon-guide default + agy-native-first
     r4 = orchestrator_ctl.execute_action(["reset", "--no-fleet"])
     assert r4["ok"] is True
-    assert r4["orchestrator"] == {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"}
+    assert r4["orchestrator"] == {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (High)"}
     assert r4["strategy"] == "agy-native-first"
     assert cfg_p.is_file()
 
@@ -70,12 +76,12 @@ def test_orchestrator_ctl_interactive_menu_and_pre_invoke_slash(
 ) -> None:
     _, set_p = _setup_env(tmp_path, monkeypatch)
 
-    # Interactive TTY preset selection (choice 2 -> claude-pure)
+    # Interactive TTY preset selection (choice 2 -> neon-heavy)
     monkeypatch.setattr(builtins, "input", lambda _prompt="": "2")
     assert orchestrator_ctl.run_interactive(no_fleet=True) == 0
     assert json.loads(set_p.read_text(encoding="utf-8"))["orchestrator"] == {
-        "planner": "Claude Opus 5.5 (High)",
-        "executor": "Claude Sonnet 5.5 (High)",
+        "planner": "Gemini Neon (XHigh)",
+        "executor": "Gemini Helium (High)",
     }
 
     # PreInvocation bare `/orch` -> interactive panel

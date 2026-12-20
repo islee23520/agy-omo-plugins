@@ -320,9 +320,9 @@ def test_orchestrator_pair_presets_and_gemini_helium_support(
     agy_omo_config.ensure_default_agy_omo_config()
 
     default_pair = agy_omo_config.get_orchestrator_pair()
-    assert default_pair == {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"}
+    assert default_pair == {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (High)"}
     pol_blk = agy_omo_config.format_agy_model_policy_block()
-    assert "planner=`Claude Opus 5.5 (High)`" in pol_blk
+    assert "planner=`Gemini Neon (High)`" in pol_blk
     assert "executor=`Gemini Helium (High)`" in pol_blk
 
     res = defs.apply_orchestrator_cli(["claude-pure", "--no-fleet"], str(agy_cfg), settings_path=str(settings_p))
