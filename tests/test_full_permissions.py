@@ -256,7 +256,10 @@ def test_build_windows_reg_env_python_executes_cleanly_standalone(monkeypatch: p
     assert r"%USERPROFILE%\.local\bin" in written["Path"]
 
 
-def test_sync_agy_ui_prefs_mirrors_local_and_clears_absent_keys() -> None:
+def test_sync_agy_ui_prefs_mirrors_local_and_clears_absent_keys(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(tmp_path / "absent-agy-omo.jsonc"))
     remote = {
         "altScreenMode": "always",
         "seasonalThemesOptIn": "winter-2026",
@@ -277,4 +280,4 @@ def test_sync_agy_ui_prefs_mirrors_local_and_clears_absent_keys() -> None:
     assert propagated["trustedWorkspaces"] == ["/work"]
 
     merged = fp.merge_agy_full_permissions_settings({})
-    assert merged["orchestrator"] == {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"}
+    assert merged["orchestrator"] == {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (High)"}

@@ -143,7 +143,7 @@ def execute_action(argv: List[str], cfg_path: Optional[str] = None, settings_pat
 
     mutated, new_strat, preset_used = False, None, None
     if head == "reset":
-        pair, new_strat, preset_used, mutated = dict(defs.DEFAULT_ORCHESTRATOR_PAIR), "agy-native-first", "omo-guide", True
+        pair, new_strat, preset_used, mutated = dict(defs.DEFAULT_ORCHESTRATOR_PAIR), "agy-native-first", "neon-guide", True
     elif head == "strategy":
         if len(args) < 2 or args[1].lower() not in defs.VALID_ROUTING_STRATEGIES:
             return _base(False, "strategy", f"expected one of: {', '.join(defs.VALID_ROUTING_STRATEGIES)}")
@@ -193,15 +193,15 @@ def run_interactive(cfg_path: Optional[str] = None, settings_path: Optional[str]
     """Interactive terminal configurator for Antigravity 2-phase Orchestrator settings."""
     st = execute_action(["status"], cfg_path=cfg_path, settings_path=settings_path)
     pair, strat = _pair_of(st), str(st["strategy"])
-    preset_keys = ("omo-guide", "claude-pure", "carbon-heavy", "daily-normal", "neon-pure")
+    preset_keys = ("neon-guide", "neon-heavy", "omo-guide", "claude-pure", "carbon-heavy", "neon-pure")
     alt_s = "hc-cross-harness" if strat == "agy-native-first" else "agy-native-first"
     sys.stdout.write(f"\n=== Antigravity Orchestrator Configurator ===\nActive: Planner={pair['planner']} | Executor={pair['executor']} | Strategy={strat}\n\n")
     for idx, k in enumerate(preset_keys, 1):
         p = defs.ORCHESTRATOR_PRESETS[k]
         sys.stdout.write(f"  [{idx}] {k:<13} Planner: {p['planner']:<24} | Executor: {p['executor']}\n")
-    sys.stdout.write(f"  [6] custom        Pick Planner & Executor individually\n  [7] strategy      Switch routing_strategy -> {alt_s}\n  [8] sync          Push current settings to hc fleet\n  [q] quit\n")
+    sys.stdout.write(f"  [7] custom        Pick Planner & Executor individually\n  [8] strategy      Switch routing_strategy -> {alt_s}\n  [9] sync          Push current settings to hc fleet\n  [q] quit\n")
     try:
-        sel = input("\nChoice [1-8, q]: ").strip().lower()
+        sel = input("\nChoice [1-9, q]: ").strip().lower()
     except EOFError:
         return 0
     if not sel or sel in ("q", "quit", "exit"):
@@ -209,15 +209,15 @@ def run_interactive(cfg_path: Optional[str] = None, settings_path: Optional[str]
     extra = ["--no-fleet"] if no_fleet else []
     if sel.isdigit() and 1 <= int(sel) <= len(preset_keys):
         argv = [preset_keys[int(sel) - 1], *extra]
-    elif sel == "6":
+    elif sel == "7":
         p_pick = _pick_from_list("Planner model", [lbl for lbl, _ in PLANNER_SPECS], pair["planner"])
         e_pick = _pick_from_list("Executor model", [lbl for lbl, _ in EXECUTOR_SPECS], pair["executor"])
         if not p_pick or not e_pick:
             sys.stderr.write("[agy-omo orchestrator] Invalid selection.\n")
             return 1
         argv = ["--planner", p_pick, "--executor", e_pick, *extra]
-    elif sel in ("7", "8"):
-        argv = (["strategy", alt_s, *extra] if sel == "7" else ["sync", *extra])
+    elif sel in ("8", "9"):
+        argv = (["strategy", alt_s, *extra] if sel == "8" else ["sync", *extra])
     else:
         sys.stderr.write(f"[agy-omo orchestrator] Unknown choice: {sel}\n")
         return 1
@@ -255,11 +255,10 @@ def maybe_handle_orch_command(last_input: str, _conv_id: str, _cwd: str) -> Opti
             f"[omo-native /orchestrator interactive-panel] Current Antigravity 2-phase Orchestrator state:\n"
             f"- planner=`{pair['planner']}` | executor=`{pair['executor']}` | strategy=`{st['strategy']}`\n"
             "- Call `ask_question` immediately (1 focused question) offering presets: "
-            "`(Recommended) omo-guide — Claude Opus 5.5 (High) + Gemini Helium (High)`, "
-            "`claude-pure — Claude Opus 5.5 (High) + Claude Sonnet 5.5 (High)`, "
-            "`carbon-heavy — Gemini Carbon (High) + Gemini Helium (High)`, "
-            "`daily-normal — Gemini Neon (High) + Gemini Helium (High)`, "
-            "or `routing_strategy` toggle (`agy-native-first` <-> `hc-cross-harness`), then apply via `agy-omo orch <choice>`."
+            "`(Recommended) neon-guide — Gemini Neon (High) + Gemini Helium (High)`, `neon-heavy — Gemini Neon (XHigh) + Gemini Helium (High)`, "
+            "`omo-guide — Claude Opus 5.5 (High) + Gemini Helium (High)`, `claude-pure — Claude Opus 5.5 (High) + Claude Sonnet 5.5 (High)`, "
+            "`carbon-heavy — Gemini Carbon (High) + Gemini Helium (High)`, or `routing_strategy` toggle (`agy-native-first` <-> `hc-cross-harness`), "
+            "then apply via `agy-omo orch <choice>`."
         )
     try:
         tokens = shlex.split(rest)
