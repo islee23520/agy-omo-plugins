@@ -13,6 +13,7 @@ from typing import Dict, Final, List, Optional, Tuple
 import omo_memory_core as core
 import omo_memory_ops as ops
 import omo_memory_recall as recall
+from omo_memory_win import pid_alive as _pid_alive
 
 SYSTEM_TOKEN_WARN: Final[int] = 5000
 RUNTIME_MB_WARN: Final[float] = 100.0
@@ -20,18 +21,6 @@ RECENT_LOCK_MS: Final[int] = 60_000
 STALE_LOCK_MS: Final[int] = 120_000
 FM_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^name\s*:", re.MULTILINE)
 LEVEL_RANK: Final[Dict[str, int]] = {"ok": 0, "warn": 1, "fail": 2}
-
-
-def _pid_alive(pid: object) -> bool:  # noqa: OBJECT_OK
-    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0 or os.name == "nt":
-        return bool(isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 and os.name == "nt")
-    try:
-        os.kill(pid, 0)
-        return True
-    except PermissionError:
-        return True
-    except OSError:
-        return False
 
 
 def _lock_candidates(identity: Dict[str, object]) -> List[str]:  # noqa: OBJECT_OK

@@ -20,27 +20,27 @@ class NativeSubstrate(NamedTuple):
 
 NATIVE_SUBSTRATE_MAP: Final[Dict[str, NativeSubstrate]] = {
     "teammode": NativeSubstrate(
-        'native `teamwork` (`invoke_subagent(TypeName="teamwork")`) + native `swarm` board (`@verifier`) + default `hc` lanes',
+        'native `teamwork` (`invoke_subagent(TypeName="teamwork")`) + native `swarm` board (when `/swarm` is invoked or active) + configured `[omo-native dispatch]`',
         ("native_swarm_coordination", "swarm_pane"),
-        'Attach to Antigravity\'s native team harness first: dispatch `invoke_subagent(TypeName="teamwork")` for multi-milestone/repo-scale adversarial teams or use the native `swarm` tool + live board (`native_swarm_coordination`) for broad parallel slices; default worker/reviewer execution to interactive `hc` Codex/Claude child lanes (`omo-native_agents`) alongside OmO cognitive tiering and ONE `gate-reviewer`.',
+        'Attach to Antigravity\'s native team harness first: dispatch `invoke_subagent(TypeName="teamwork")` for multi-milestone/repo-scale adversarial teams or complement the native `swarm` tool + live board (`native_swarm_coordination`) when `/swarm` is invoked or active; follow configured `[omo-native dispatch]` for selective interactive `hc` Codex/Claude child lanes alongside OmO cognitive tiering and ONE `gate-reviewer`.',
     ),
     "agy-dag": NativeSubstrate(
-        "native `run_workflow` (`/run-workflow`) + `schedule` / `/automation` + default `hc` lanes",
+        "native `run_workflow` (`/run-workflow`) + `schedule` / `/automation` + configured `[omo-native dispatch]`",
         ("run-workflow",),
-        "Attach to Antigravity's native `run_workflow` harness (`run-workflow` builtin skill) and layer `DagCache` (`dag_store.py`) fingerprint resume + default `hc` child-lane routing (`omo-native_agents`) on top.",
+        "Attach to Antigravity's native `run_workflow` harness (`run-workflow` builtin skill) and layer `DagCache` (`dag_store.py`) fingerprint resume + selective interactive `hc` child-lane routing (`omo-native_agents`) per `[omo-native dispatch]` on top.",
     ),
     "agy-goal-loop": NativeSubstrate(
-        "native `/goal` continuation + native `teamwork`/`swarm`/`run_workflow` + default `hc` lanes",
+        "native `/goal` continuation + native `teamwork`/`run_workflow` (and `swarm` when active/requested) + configured `[omo-native dispatch]`",
         ("native_swarm_coordination", "run-workflow"),
-        "Attach to Antigravity's native `/goal` loop and native `teamwork`/`swarm`/`run_workflow` primitives; default delegated work to `hc` child lanes (`omo-native_agents`) and layer durable `.omo/ulw-loop/` checkpointing (`ulw_loop.py`), `Stop` continuation, and `claim-receipt` on top.",
+        "Attach to Antigravity's native `/goal` loop and native `teamwork`/`run_workflow` primitives (`swarm` when invoked or active); follow configured `[omo-native dispatch]` for selective interactive `hc` child lanes and layer durable `.omo/ulw-loop/` checkpointing (`ulw_loop.py`), `Stop` continuation, and `claim-receipt` on top.",
     ),
     "ultrawork": NativeSubstrate(
-        "native `/goal` continuation + native `teamwork`/`swarm`/`run_workflow` + default `hc` lanes",
+        "native `/goal` continuation + native `teamwork`/`run_workflow` (and `swarm` when active/requested) + configured `[omo-native dispatch]`",
         ("native_swarm_coordination", "run-workflow"),
-        "Run on top of Antigravity's native `/goal` + `teamwork`/`swarm`/`run_workflow` harness; default delegated tasks to interactive `hc` child lanes (`omo-native_agents`) and layer OmO `ultrawork` discipline, durable `.omo/ulw-loop/` goals (`ulw_loop.py`), and `claim-receipt` on top.",
+        "Run on top of Antigravity's native `/goal` + `teamwork`/`run_workflow` harness (`swarm` when invoked or active); follow configured `[omo-native dispatch]` for selective interactive `hc` child lanes and layer OmO `ultrawork` discipline, durable `.omo/ulw-loop/` goals (`ulw_loop.py`), and `claim-receipt` on top.",
     ),
     "ulw-cheat": NativeSubstrate(
-        "native `/goal` + `/plan` + `swarm` + `run_workflow` + `hc` interactive lanes",
+        "native `/goal` + `/plan` + `run_workflow` (and `swarm` when active/requested) + configured `[omo-native dispatch]`",
         ("native_swarm_coordination", "run-workflow"),
         "Run the modular core-philosophy `ulwcheat` (마법프롬트) workflow: load `ulw-cheat/SKILL.md` and selectively read its `references/` playbooks matching the task & provided references, driving 1:1 ideal-state/gap closure, native `/goal` + `agy-omo loop`, fine-grained parallel `quick` lanes, and real-surface QA.",
     ),
@@ -50,19 +50,19 @@ NATIVE_SUBSTRATE_MAP: Final[Dict[str, NativeSubstrate]] = {
         "Attach planning to Antigravity's native `/plan` & `/grill-me` harness (codebase-first discovery, one-at-a-time `ask_question` with `(Recommended)`, reviewable Plan artifact) and layer `plan-consultant`/`plan-reviewer` (`pro`/Claude Opus) + `.omo/plans/` Boulder tracking on top.",
     ),
     "ulw-execute": NativeSubstrate(
-        'native `swarm` board / `run_workflow` + `Workspace="branch"|"share"` + default `hc` lanes + `update_steps`',
+        'native `run_workflow` / `swarm` board (when active/requested) + `Workspace="branch"|"share"` + configured `[omo-native dispatch]` + `update_steps`',
         ("native_swarm_coordination", "run-workflow"),
-        "Attach parallel plan execution to Antigravity's native `swarm` board or `run_workflow` DAG (isolated `share`/`branch` workspaces) with interactive `hc` child lanes (`omo-native_agents`) as default workers, and layer `.omo/boulder.json` + `omo_ledger.py` evidence receipts on top.",
+        "Attach parallel plan execution to Antigravity's native `run_workflow` DAG or `swarm` board (when invoked or active) with isolated `share`/`branch` workspaces and selective interactive `hc` child lanes per `[omo-native dispatch]`, layering `.omo/boulder.json` + `omo_ledger.py` evidence receipts on top.",
     ),
     "hyperplan": NativeSubstrate(
-        "native `swarm` board (cross-critique) + native `/plan` artifact + `hc` lanes",
+        "native `swarm` board (when active/requested) or parallel `invoke_subagent` + native `/plan` artifact + configured `[omo-native dispatch]`",
         ("native_swarm_coordination",),
-        'Attach adversarial cross-critique to Antigravity\'s native `swarm` board (or `hc` Codex/Claude lanes / parallel `invoke_subagent`) and formalize surviving decisions via native Plan artifact + `plan-consultant` (`Model="pro"`) handoff.',
+        'Attach adversarial cross-critique to Antigravity\'s native `swarm` board (when invoked or active) or parallel `invoke_subagent` / selective `hc` Codex/Claude lanes, and formalize surviving decisions via native Plan artifact + `plan-consultant` (`Model="pro"`) handoff.',
     ),
     "ulw-research": NativeSubstrate(
-        "built-in `research` subagent + native `swarm` / `run_workflow` fan-out + `hc` lanes",
+        "built-in `research` subagent + native `run_workflow` / `swarm` fan-out (when active/requested) + configured `[omo-native dispatch]`",
         ("native_swarm_coordination",),
-        "Attach broad investigation tracks to Antigravity's built-in `research` subagent and native `swarm` board / `hc` Codex+Claude child-lane fan-out; layer OmO claim-graph gating and `web-reader` on top.",
+        "Attach broad investigation tracks to Antigravity's built-in `research` subagent and native `run_workflow` / `swarm` fan-out (when invoked or active) or selective `hc` child-lane fan-out; layer OmO claim-graph gating and `web-reader` on top.",
     ),
     "frontend": NativeSubstrate(
         "native `generative_ui` (App HTML widgets) + `/browser` + `document_deliverables`",
@@ -80,14 +80,14 @@ NATIVE_SUBSTRATE_MAP: Final[Dict[str, NativeSubstrate]] = {
         "Attach live local Antigravity conversation lifecycle ops to native `conversations` and pair with `omo-native_sessions` MCP for cross-harness transcript search/read.",
     ),
     "debugging": NativeSubstrate(
-        "native `/boost` multi-round challenge/verify pipeline + `hc` `ultrabrain`/`deep-high` lanes",
+        "native `/boost` multi-round challenge/verify pipeline + configured `[omo-native dispatch]` (`ultrabrain`/`deep-high`)",
         (),
-        "Attach hard root-cause debugging to Antigravity's native `/boost` challenge-and-verify paradigm and default delegated diagnostic/fix tracks to interactive `hc` child lanes (`omo-native_agents`), layering hypothesis-driven debugging + locking regression tests on top.",
+        "Attach hard root-cause debugging to Antigravity's native `/boost` challenge-and-verify paradigm and follow configured `[omo-native dispatch]` for selective interactive `hc` child lanes, layering hypothesis-driven debugging + locking regression tests on top.",
     ),
     "refactor": NativeSubstrate(
-        "native `swarm` (disjoint slices + `@verifier`) / `teamwork` + default `hc` lanes + CLI `/diff`",
+        "native `teamwork` / `swarm` (when active/requested, disjoint slices + `@verifier`) + configured `[omo-native dispatch]` + CLI `/diff`",
         ("native_swarm_coordination",),
-        "Attach multi-file refactors to Antigravity's native `swarm` board (or native `teamwork` for repo-scale migrations) and CLI `/diff`; default worker/reviewer execution to interactive `hc` child lanes (`omo-native_agents`) with clean decomposition and single-gate verification.",
+        "Attach multi-file refactors to Antigravity's native `teamwork` (or `swarm` when invoked or active) and CLI `/diff`; follow configured `[omo-native dispatch]` for selective interactive `hc` child lanes with clean decomposition and single-gate verification.",
     ),
     "init-deep": NativeSubstrate(
         "native `run_workflow` fan-out + native `agy-customizations` (`AGENTS.md` hierarchy)",
@@ -137,11 +137,24 @@ def resolve_builtin_skill_path(builtin_name: str, builtin_roots: Optional[Tuple[
     return None
 
 
-def format_attachment_note(skill_name: str, builtin_roots: Optional[Tuple[str, ...]] = None) -> Optional[str]:
+def format_attachment_note(
+    skill_name: str,
+    builtin_roots: Optional[Tuple[str, ...]] = None,
+    cwd: Optional[str] = None,
+    strategy: Optional[str] = None,
+) -> Optional[str]:
     """Render a concise `[omo-native native-attach]` directive linking live builtin skill paths."""
     sub = get_substrate(skill_name)
     if sub is None:
         return None
+    strat = strategy
+    if strat is None:
+        try:
+            import agy_omo_config
+
+            strat = agy_omo_config.get_routing_strategy(cwd=cwd)
+        except (ImportError, OSError):
+            strat = None
     paths: List[str] = []
     for bname in sub.builtin_skills:
         p = resolve_builtin_skill_path(bname, builtin_roots)
@@ -151,6 +164,15 @@ def format_attachment_note(skill_name: str, builtin_roots: Optional[Tuple[str, .
         f"[omo-native native-attach] `{skill_name}` runs ON TOP OF Antigravity's native substrate ({sub.native_harness}):",
         f"- {sub.directive}",
     ]
+    if strat == "agy-native-first":
+        lines.append(
+            "- Active routing strategy (`agy-native-first`): prefer native `agy` delegation "
+            "(`invoke_subagent` / `run_workflow`; `swarm` when active or requested) and use `hc` selectively per `[omo-native dispatch]`."
+        )
+    elif strat == "hc-cross-harness":
+        lines.append(
+            "- Active routing strategy (`hc-cross-harness`): default delegated external lanes to interactive `hc` child lanes (`omo-native_agents`)."
+        )
     if paths:
         lines.append("- Attached native builtin skill(s) (read via `read_file` before executing): " + ", ".join(paths))
     return "\n".join(lines)

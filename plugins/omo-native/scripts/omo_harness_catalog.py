@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Canonical OmO 5.1.130 subsystem catalog and native Antigravity (`agy`) audit."""
+"""Canonical OmO 5.1.164 subsystem catalog and native Antigravity (`agy`) audit."""
 from __future__ import annotations
 
 import json
@@ -24,6 +24,7 @@ from omo_catalog_data import (  # noqa: E402, F401
     CURATED_AGENT_NAMES,
     EXTENSION_CLASSIFICATION,
     MEMORY_PERSONA_NAMES,
+    NATIVE_OWNED_COMPONENTS,
     ORCHESTRATOR_AGENT_NAMES,
     POLICY_OVERRIDES,
     RUNTIME_CLASSIFICATION,
@@ -68,7 +69,9 @@ class CatalogReport(TypedDict):
     agents: AgentCatalogSection
     extensions: ExtensionCatalogSection
     runtimes: ExtensionCatalogSection
+    runtime_files: List[str]
     skills: SkillCatalogSection
+    native_owned_components: Dict[str, CatalogEntry]
     policy_overrides: List[PolicyOverride]
 
 
@@ -141,8 +144,18 @@ def _list_live_dirs(directory: str, marker: Optional[str] = None) -> List[str]:
     return out
 
 
+def _list_live_files(directory: str) -> List[str]:
+    if not os.path.isdir(directory):
+        return []
+    return sorted(
+        entry
+        for entry in os.listdir(directory)
+        if not entry.startswith(".") and os.path.isfile(os.path.join(directory, entry))
+    )
+
+
 def build_catalog(omo_root: Optional[str] = None) -> CatalogReport:
-    """Build the full OmO 5.1.130 classification catalog and audit live `omo-ai` files."""
+    """Build the full OmO 5.1.164 classification catalog and audit live `omo-ai` files."""
     root = omo_ai_root(omo_root)
     plugin_dir = os.path.join(root, "plugin")
 
@@ -192,11 +205,13 @@ def build_catalog(omo_root: Optional[str] = None) -> CatalogReport:
             "tier_counts": _tier_counts(RUNTIME_CLASSIFICATION),
             "unclassified": unclassified_runtimes,
         },
+        "runtime_files": _list_live_files(os.path.join(plugin_dir, "runtime")),
         "skills": {
             "live_count": len(live_skills),
             "classified": skill_entries,
             "tier_counts": _tier_counts(skill_entries),
         },
+        "native_owned_components": dict(NATIVE_OWNED_COMPONENTS),
         "policy_overrides": list(POLICY_OVERRIDES),
     }
 

@@ -275,16 +275,9 @@ def test_omo_bundle_overlap_suppression_and_tos_skill_unlink(
         spec.loader.exec_module(mod)
         return mod
 
-    b_stop = load_bundle_mod("hook_stop.py")
-    monkeypatch.setenv("OMO_NATIVE_ENABLED", "1")
-    assert b_stop.evaluate_stop_payload({"terminationReason": "NO_TOOL_CALL", "cwd": str(tmp_path)}) == {}
-
-    b_pre = load_bundle_mod("hook_pre_invoke.py")
-    monkeypatch.setattr(b_pre, "state_path", lambda cid: str(tmp_path / f"b_{cid}.json"))
-    out = b_pre.process_pre_invoke({"conversationId": "c1", "lastUserInput": "ulw run omo-relay", "cwd": str(tmp_path)})
-    assert out == {}
-    out_browser = b_pre.process_pre_invoke({"conversationId": "c2", "lastUserInput": "use omowright", "cwd": str(tmp_path)})
-    assert "injectSteps" in out_browser
+    assert (REPO_ROOT / "plugins" / "omo-bundle" / "hooks.json").read_text(encoding="utf-8").strip() == "{}"
+    assert not (BUNDLE_SCRIPTS / "hook_stop.py").exists()
+    assert not (BUNDLE_SCRIPTS / "hook_pre_invoke.py").exists()
 
     linker = load_bundle_mod("link_omo_skills.py")
     assert "ultimate-browsing" in linker.EXCLUDED

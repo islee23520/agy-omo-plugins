@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static classification tables and agent taxonomies for OmO 5.1.130 -> `agy`."""
+"""Static classification tables and agent taxonomies for OmO 5.1.164 -> `agy`."""
 from __future__ import annotations
 
 import sys
@@ -138,3 +138,13 @@ POLICY_OVERRIDES: Final[Tuple[PolicyOverride, ...]] = (
         "reason": "agy stays top-level Orchestrator only; subordinate workers/reviewers run on codex/claude unless allowAgyOrchestrator=true with orchestratorReason.",
     },
 )
+
+NATIVE_OWNED_COMPONENTS: Final[Dict[str, CatalogEntry]] = {
+    "question-gates": _e("native_owned", "native ask_question + /grill-me", "Owned natively by agy; never overridden by OmO hooks"),
+    "model-profile": _e("native_owned", "native /model + agy-omo.jsonc + Orchestrator presets", "Owned natively by agy model selection & /orch presets"),
+    "fallback-architect": _e("native_owned", "native Orchestrator + agent_routing.py", "Owned natively by agy planner/executor fallback"),
+    "native-badge": _e("native_owned", "native agy UI + statusline.py", "Owned natively by agy UI & statusline"),
+    "config-watch": _e("native_owned", "hook_pre_invoke.py bundle digest + /reload", "Handled cleanly via PreInvocation digest and /reload"),
+    "js-kernel-guard": _e("native_owned", "shell_safety.py + WriteExistingFileGuard", "Pi eval-kernel internal; replaced by agy PreToolUse guards"),
+    "rollback-migrate.js": _e("pi_internal", "standalone OmO plugin/runtime/rollback-migrate.js", "Not loaded by agy; classified explicitly for 5.1.164 audit"),
+}

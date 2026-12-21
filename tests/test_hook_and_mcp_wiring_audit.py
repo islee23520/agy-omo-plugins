@@ -295,22 +295,11 @@ def test_compaction_over_64kb_midline_seek_and_subagent_message_do_not_false_tri
     state: dict[str, object] = {}
     assert hook_pre_invoke._detect_compaction(str(tr), state) is False
 
-    # Same check for omo-bundle standalone hook_pre_invoke
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("bundle_pre_invoke_audit", BUNDLE_SCRIPTS / "hook_pre_invoke.py")
-    assert spec is not None and spec.loader is not None
-    bundle_mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(bundle_mod)
-    bundle_state: dict[str, object] = {}
-    assert bundle_mod._detect_compaction(str(tr), bundle_state) is False
-
     # Appending a real CHECKPOINT record past 64 KB MUST trigger exactly once
     with open(tr, "a", encoding="utf-8") as f:
         f.write(json.dumps({"step_index": 99, "source": "SYSTEM", "type": "CHECKPOINT", "content": "# Resuming from a compaction\n"}) + "\n")
     assert hook_pre_invoke._detect_compaction(str(tr), state) is True
     assert hook_pre_invoke._detect_compaction(str(tr), state) is False
-    assert bundle_mod._detect_compaction(str(tr), bundle_state) is True
 
 
 def test_claim_receipt_catches_nonzero_exit_code_and_background_task_when_post_tool_error_empty(
@@ -847,13 +836,7 @@ def test_transcript_scan_prefix_collision_large_turn_fallback_and_mcp_edge_cases
     sym.symlink_to(fresh_main)
     assert omo_memory_core.resolve_identity(cwd=str(sym))["agent_id"] == id_main["agent_id"]
 
-    # omo-bundle suppresses ulw-plan & ulw-research when omo-native is enabled (while keeping browser owned by omo-bundle)
-    spec = importlib.util.spec_from_file_location("bundle_pre_overlap", BUNDLE_SCRIPTS / "hook_pre_invoke.py")
-    assert spec is not None and spec.loader is not None
-    bmod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(bmod)
-    monkeypatch.setenv("OMO_NATIVE_ENABLED", "1")
-    for prompt in ("ulw-plan auth", "ulw-research perf"):
-        out = bmod.process_pre_invoke({"conversationId": f"c-ov-{prompt}", "cwd": str(work), "lastUserInput": prompt})
-        txt = out.get("injectSteps", [{}])[0].get("systemMessage", {}).get("systemMessage", "") if out else ""
-        assert "[omo-bundle skill-router]" not in txt, f"duplicate bundle route on {prompt!r}"
+    # Retired omo-bundle hooks remain empty and absent so omo-native is the sole hook owner
+    assert (REPO_ROOT / "plugins" / "omo-bundle" / "hooks.json").read_text(encoding="utf-8").strip() == "{}"
+    assert not (BUNDLE_SCRIPTS / "hook_pre_invoke.py").exists()
+    assert not (BUNDLE_SCRIPTS / "hook_stop.py").exists()

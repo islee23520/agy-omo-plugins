@@ -11,6 +11,7 @@ from typing import Dict, Final, List, Optional, Tuple, Union
 
 import hook_state
 import omo_state_resume as resume
+import proc_liveness
 import transcript_scan
 
 HOME: Final[str] = os.path.expanduser("~")
@@ -227,15 +228,7 @@ def _parse_resume_conv_id(launch_args: List[str], cwd: str) -> Optional[str]:
 
 
 def _is_pid_alive(pid: PidValue) -> bool:
-    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0 or os.name == "nt":
-        return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except PermissionError:
-        return True
-    except OSError:
-        return False
+    return proc_liveness.is_pid_alive(pid)
 
 
 def _is_session_interrupted(conv_id: str, transcript_path: str) -> bool:
@@ -245,7 +238,7 @@ def _is_session_interrupted(conv_id: str, transcript_path: str) -> bool:
     last_pid = resume.load_hook_state(resume.hook_state_path(conv_id)).get("lastParentPid")
     if _is_pid_alive(last_pid):
         return False
-    pid_known_dead = os.name != "nt" and isinstance(last_pid, int) and not isinstance(last_pid, bool) and last_pid > 0
+    pid_known_dead = isinstance(last_pid, int) and not isinstance(last_pid, bool) and last_pid > 0
     if not transcript_path or not os.path.isfile(transcript_path):
         return False
     try:

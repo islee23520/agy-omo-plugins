@@ -10,6 +10,7 @@ import sys
 import time
 from typing import List, Optional
 
+import agy_omo_config
 import hook_state
 import native_substrate
 import omo_config
@@ -72,8 +73,15 @@ def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Op
     cleaned = sanitize_prompt_for_triggers(last_input)
     bare_ulw_text = strip_compound_ulw(cleaned)
     loop_cmd = _py_cmd("ulw_loop.py")
-    hc_default = bool(shutil.which("hc")) and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1"
-    hc_hint = " Default workers/reviewers via interactive `hc` child lanes (`omo-native_agents` `run`/`hc_launch`)." if hc_default else ""
+    strat = agy_omo_config.get_routing_strategy(cwd=cwd)
+    hc_on = bool(shutil.which("hc")) and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1"
+    hc_default = hc_on and strat != "agy-native-first"
+    if hc_default:
+        hc_hint = " Default workers/reviewers via interactive `hc` child lanes (`omo-native_agents` `run`/`hc_launch`)."
+    elif hc_on and strat == "agy-native-first":
+        hc_hint = " Prefer native `agy` subagents (`invoke_subagent` / `run_workflow`; `swarm` when active or requested); use `hc` selectively per `[omo-native dispatch]`."
+    else:
+        hc_hint = ""
     if ULW_RE.search(bare_ulw_text) and not omo_config.is_keyword_disabled("ultrawork", cwd=cwd) and not omo_config.is_hook_disabled("ultrawork", cwd=cwd):
         was_armed = bool((hook_state.read_turn_state(conv_id, "ultrawork_armed") or {}).get("armed"))
         hook_state.write_turn_state(conv_id, "ultrawork_armed", {"armed": True})
@@ -112,8 +120,8 @@ def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Op
             "- `teammode` (Attach Native `agy` Teamwork / Swarm + OmO): Run ON TOP OF Antigravity's native team harness"
             f"{_builtin_refs('teammode')} — "
             'dispatch native **`teamwork`** via `invoke_subagent(TypeName="teamwork", Role="Teamwork Coordinator", Prompt=...)` for multi-milestone/repo-scale adversarial teams, '
-            "native **`swarm`** tool (`swarm` + shared board + `@verifier`) freely for broad parallel slices, "
-            'or parallel `invoke_subagent(..., Workspace="branch"|"share")` + default interactive `hc` Codex/Claude child lanes (`omo-native_agents`) + ONE `gate-reviewer` for category/cross-model work.'
+            "native **`swarm`** tool (`swarm` + shared board + `@verifier`) when `/swarm` is invoked or active, "
+            'or parallel `invoke_subagent(..., Workspace="branch"|"share")` + selective interactive `hc` Codex/Claude child lanes (per routing_strategy) + ONE `gate-reviewer` for category/cross-model work.'
         )
     if REVIEW_WORK_RE.search(cleaned):
         matched.append(f"- `review-work`: Run manual surface QA on native `/diff` & `/browser` (or `omo-bundle_bsk`) first, then spawn ONE `gate-reviewer` (`Model=\"pro\"`).{hc_hint}")
@@ -142,7 +150,7 @@ def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Op
     if CROSS_AGENT_RE.search(cleaned):
         if shutil.which("hc"):
             matched.append(
-                "- `cross-agent` (**HC-NATIVE LANE MODE**): `hc` is installed — run Codex/Claude strictly as interactive "
+                "- `cross-agent` (**HC-NATIVE LANE MODE**): `hc` is installed — honor active `routing_strategy` (keep `agy-native-first` for native tasks), and when Codex/Claude is requested run strictly as interactive "
                 "`hc` child lanes (`hc_launch`/`hc_wait`/`hc_send`/`hc_kill` or `omo-native_agents run`, honoring `hc templates --json` "
                 "models), NEVER `claude -p` or `codex exec`. Or delegate via `invoke_subagent(TypeName=\"codex-worker\" | \"codex-reviewer\" | \"claude-worker\")`."
             )
