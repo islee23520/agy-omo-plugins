@@ -22,8 +22,10 @@ from agent_cache import (
     clear_cooldown,
     get_active_cooldown,
     load_codex_cached_models,
+    normalize_codex_model_and_tier,
     record_harness_cooldown,
     resolve_codex_model,
+    split_codex_fast_slug,
 )
 
 IS_WIN: Final[bool] = os.name == "nt"
@@ -35,8 +37,8 @@ DEFAULT_AGY_CLAUDE_3P_MODELS: Final[list[str]] = [
 __all__ = [
     "CLAUDE_COOLDOWN_SECONDS", "CODEX_TIER_CANDIDATES", "HOME", "IS_WIN", "READINESS_CACHE_PATH",
     "_extended_env", "_probe_version", "clear_cooldown", "find_binary", "get_active_cooldown",
-    "list_hc_templates", "load_codex_cached_models", "probe_harnesses", "record_harness_cooldown",
-    "resolve_codex_model",
+    "list_hc_templates", "load_codex_cached_models", "normalize_codex_model_and_tier", "probe_harnesses", "record_harness_cooldown",
+    "resolve_codex_model", "split_codex_fast_slug",
 ]
 
 

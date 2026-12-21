@@ -78,6 +78,7 @@ def discover(include_remote: bool = False) -> dict[str, object]:  # noqa: OBJECT
 
 def _run_codex(bin_path: str, work_dir: str, prompt: str, read_only: bool, unsafe: bool, model: str | None, effort: str | None, resume_id: str | None, timeout_seconds: int, env: dict[str, str], service_tier: str | None = None) -> tuple[int, str | None, str, str]:
     last_msg_file: Path | None = None
+    model, service_tier = agent_cache.normalize_codex_model_and_tier(model, service_tier)
     tier_args = ["-c", f'service_tier="{service_tier}"'] if service_tier else []
     try:
         if resume_id:
@@ -163,9 +164,12 @@ def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = ""
     eff_role = str(route.get("role") or role)
     eff_model = route["resolvedModel"] if isinstance(route.get("resolvedModel"), str) else model
     eff_effort = route["resolvedEffort"] if isinstance(route.get("resolvedEffort"), str) else effort
-    if norm_tier is None and selected == "codex" and not mp.is_astra_model(eff_model):
-        cfg_tier = agy_omo_config.get_codex_service_tier(cwd=work_dir)
-        norm_tier = cfg_tier if cfg_tier in ("fast", "priority", "flex") else None
+    if selected == "codex":
+        route_tier = route["resolvedServiceTier"] if isinstance(route.get("resolvedServiceTier"), str) else None
+        eff_model, norm_tier = agent_cache.normalize_codex_model_and_tier(eff_model, norm_tier or route_tier)
+        if norm_tier is None and not mp.is_astra_model(eff_model):
+            cfg_tier = agy_omo_config.get_codex_service_tier(cwd=work_dir)
+            norm_tier = cfg_tier if cfg_tier in ("fast", "priority", "flex") else None
     fallback_used, fallback_reason = bool(route.get("fallbackUsed")), route.get("fallbackReason")
     rec_tmpl = route["recommendedTemplate"] if isinstance(route.get("recommendedTemplate"), str) else None
     read_only, env, t0 = eff_role in READ_ONLY_ROLES, _extended_env(), time.monotonic()

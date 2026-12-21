@@ -15,6 +15,7 @@ else:  # pragma: no cover
     from typing_extensions import TypedDict
 
 import omo_config
+from agent_cache import split_codex_fast_slug
 from omo_effective_models import effective_chain
 
 DEFAULT_ASTRA_TARGETS: Final[frozenset[str]] = frozenset({
@@ -38,6 +39,7 @@ class HarnessMapping(TypedDict):
     effort: Optional[str]
     template: str
     rawModel: str
+    serviceTier: Optional[str]
 
 
 class ResolvedJsoncCandidate(HarnessMapping):
@@ -215,31 +217,30 @@ def provider_harness(providers: Tuple[str, ...]) -> Optional[str]:
 
 def map_omo_model_to_harness(model_ref: str, effort: Optional[str], role: str) -> Optional[HarnessMapping]:
     """Map an OmO model slug (e.g. `cpa/gpt-6.2-sol`) to a local CLI harness, exact Codex slug, and template."""
-    slug = (model_ref.split("/", 1)[1] if "/" in model_ref else model_ref).strip()
-    low = slug.lower()
+    raw_slug = (model_ref.split("/", 1)[1] if "/" in model_ref else model_ref).strip()
+    base_slug, tier = split_codex_fast_slug(raw_slug)
+    slug, low = base_slug or raw_slug, (base_slug or raw_slug).lower()
     is_ro = role in ("reviewer", "architect", "researcher")
     if "astra" in low:
-        tmpl = "codex-reviewer" if is_ro else "codex-astra"
-        return {"harness": "codex", "model": slug, "effort": effort, "template": tmpl, "rawModel": model_ref}
+        return {"harness": "codex", "model": slug, "effort": effort, "template": "codex-reviewer" if is_ro else "codex-astra", "rawModel": model_ref, "serviceTier": tier}
     if "-sol" in low or low == "sol":
-        return {"harness": "codex", "model": slug, "effort": effort, "template": "codex-sol", "rawModel": model_ref}
+        return {"harness": "codex", "model": slug, "effort": effort, "template": "codex-sol-fast" if tier == "fast" else "codex-sol", "rawModel": model_ref, "serviceTier": tier}
     if "luna" in low:
-        return {"harness": "codex", "model": slug, "effort": effort, "template": "codex-quick", "rawModel": model_ref}
+        return {"harness": "codex", "model": slug, "effort": effort, "template": "codex-quick-fast" if tier == "fast" else "codex-quick", "rawModel": model_ref, "serviceTier": tier}
     if "fable" in low:
         tmpl = "claude-architect" if role == "architect" else ("claude-reviewer" if role == "reviewer" else "claude-fable")
-        return {"harness": "claude", "model": "fable", "effort": effort, "template": tmpl, "rawModel": model_ref}
+        return {"harness": "claude", "model": "fable", "effort": effort, "template": tmpl, "rawModel": model_ref, "serviceTier": None}
     if "opus" in low:
         tmpl = "claude-architect" if role == "architect" else ("claude-reviewer" if role == "reviewer" else "claude-opus")
-        return {"harness": "claude", "model": "opus", "effort": effort, "template": tmpl, "rawModel": model_ref}
+        return {"harness": "claude", "model": "opus", "effort": effort, "template": tmpl, "rawModel": model_ref, "serviceTier": None}
     if "sonnet" in low:
         tmpl = "claude-reviewer" if role == "reviewer" else "claude-worker"
-        return {"harness": "claude", "model": "sonnet", "effort": effort, "template": tmpl, "rawModel": model_ref}
+        return {"harness": "claude", "model": "sonnet", "effort": effort, "template": tmpl, "rawModel": model_ref, "serviceTier": None}
     if "haiku" in low:
-        return {"harness": "claude", "model": "haiku", "effort": effort, "template": "claude-quick", "rawModel": model_ref}
+        return {"harness": "claude", "model": "haiku", "effort": effort, "template": "claude-quick", "rawModel": model_ref, "serviceTier": None}
     if low.startswith("gemini"):
         agy_m = slug.strip() if low.startswith(("gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-pro-orchestrator")) else "gemini-4-carbon-high"
-        tmpl = "agy-carbon" if "carbon" in agy_m.lower() else "agy-orch"
-        return {"harness": "agy", "model": agy_m, "effort": effort, "template": tmpl, "rawModel": model_ref}
+        return {"harness": "agy", "model": agy_m, "effort": effort, "template": "agy-carbon" if "carbon" in agy_m.lower() else "agy-orch", "rawModel": model_ref, "serviceTier": None}
     return None
 
 

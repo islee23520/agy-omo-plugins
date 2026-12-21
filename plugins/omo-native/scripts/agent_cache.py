@@ -19,8 +19,26 @@ READINESS_CACHE_PATH: str = os.path.join(HOME, ".gemini", "antigravity-cli", "ca
 CODEX_TIER_CANDIDATES: Final[dict[str, list[str]]] = {
     "astra": ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6-astra"],
     "sol": ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"],
-    "luna": ["gpt-6-luna-fast", "gpt-6-luna"],
+    "luna": ["gpt-6-luna"],
 }
+
+
+def split_codex_fast_slug(slug: str | None) -> tuple[str | None, str | None]:
+    """Split an OmO `-fast` Codex alias into `(base_slug, 'fast')`."""
+    s = str(slug or "").strip()
+    if not s:
+        return None, None
+    low = s.lower()
+    if low.startswith("gpt-") and low.endswith("-fast") and len(s) > 9:
+        return s[:-5], "fast"
+    return s, None
+
+
+def normalize_codex_model_and_tier(model: str | None, service_tier: str | None = None) -> tuple[str | None, str | None]:
+    """Normalize an OmO Codex model slug and explicit/implied `service_tier`."""
+    base, implied = split_codex_fast_slug(model)
+    explicit = str(service_tier or "").strip().lower() or None
+    return base, (explicit if explicit is not None else implied)
 
 
 def _slug_matches_tier(slug: str, tier: str) -> bool:
@@ -52,14 +70,16 @@ def configured_codex_tier_slug(tier: str) -> str | None:
             model_ref = entries[0]["model"]
             slug = (model_ref.split("/", 1)[1] if "/" in model_ref else model_ref).strip()
             if _slug_matches_tier(slug, tier):
-                return slug
+                base, _ = split_codex_fast_slug(slug)
+                return base or slug
     return None
 
 
 def codex_tier_candidates(tier: str) -> list[str]:
     """Return ordered slugs for a Codex tier: OmO's model-table slug first, then static fallbacks."""
     static = CODEX_TIER_CANDIDATES.get(tier, [])
-    omo_slug = omo_effective_models.tier_slug(tier)
+    raw_omo = omo_effective_models.tier_slug(tier)
+    omo_slug = split_codex_fast_slug(raw_omo)[0] if raw_omo else None
     return ([omo_slug] if omo_slug else []) + [s for s in static if s != omo_slug]
 
 
@@ -79,15 +99,16 @@ def load_codex_cached_models() -> list[str]:
 
 def resolve_codex_model(tier_or_slug: str | None) -> str | None:
     """Resolve a Codex logical tier (`astra`/`sol`/`luna`) against `omo.jsonc` overrides then host cache."""
-    if not tier_or_slug:
+    base_in, _ = split_codex_fast_slug(tier_or_slug)
+    if not base_in:
         return None
-    override = configured_codex_tier_slug(tier_or_slug)
+    override = configured_codex_tier_slug(base_in)
     if override:
         return override
-    candidates = codex_tier_candidates(tier_or_slug)
+    candidates = codex_tier_candidates(base_in)
     if not candidates:
-        return tier_or_slug
-    cached = set(load_codex_cached_models())
+        return base_in
+    cached = {split_codex_fast_slug(s)[0] or s for s in load_codex_cached_models()}
     if cached:
         for slug in candidates:
             if slug in cached:

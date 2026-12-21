@@ -100,8 +100,10 @@ def _build_agent_matrix_message() -> str:
         policy_line = quota_allocator.format_policy_and_quota_block()
         policy_line += "\n[omo-native dispatch] Keep agy as Orchestrator. Choose by task, then use the indicated tool with a scoped prompt. Native Model is a tier, not a guaranteed backend. Refresh via omo-native_agents.route after changes; never bypass unavailable routes."
         for category, route in ea.routing_table(ea.agent_routing.readiness(harnesses)).items():
-            call, model = route.get("dispatch"), route.get("resolvedModel") or ""
+            call, model, tier = route.get("dispatch"), route.get("resolvedModel") or "", route.get("resolvedServiceTier") or ""
             label = model if re.fullmatch(r"[\w./:-]{1,128}", model) else "configured"
+            if tier in ("fast", "priority"):
+                label = f"{label}:{tier}"
             target = f"{call} [{route.get('harness')}/{label}]" if call else "unavailable"
             policy_line += f"\n- {category}: {target}"
     except (ImportError, OSError):

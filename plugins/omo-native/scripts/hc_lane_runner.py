@@ -12,7 +12,7 @@ import time
 import uuid
 from typing import Dict, Final, List, Optional, Tuple, TypedDict
 
-from harness_probe import HOME, IS_WIN, _extended_env
+from harness_probe import HOME, IS_WIN, _extended_env, normalize_codex_model_and_tier
 import hook_state
 
 AGY_ORCH_TMPLS: Final[frozenset[str]] = frozenset({"agy", "agy-orch", "agy-carbon", "agy-neon", "agy-lane"})
@@ -104,6 +104,7 @@ def hc_templates_catalog(hc_bin: Optional[str] = None) -> List[HcTemplateInfo]:
 def build_interactive_argv(selected: str, model: Optional[str], effort: Optional[str], read_only: bool, unsafe: bool, service_tier: Optional[str] = None) -> List[str]:
     """Build interactive (non-print-mode) argv for Codex or Claude Code inside `hc`."""
     if selected == "codex":
+        model, service_tier = normalize_codex_model_and_tier(model, service_tier)
         perm = ["--sandbox", "read-only"] if read_only else (
             ["--dangerously-bypass-approvals-and-sandbox"] if unsafe else ["--sandbox", "workspace-write"]
         )
@@ -203,17 +204,16 @@ def _hc_read_screen(hc_bin: str, address: str, lines: int = 200) -> str:
 
 def _pick_template(catalog: List[HcTemplateInfo], selected: str, read_only: bool, rec_tmpl: Optional[str], model: Optional[str], effort: Optional[str], machine: Optional[str], has_explicit: bool, service_tier: Optional[str] = None) -> Optional[str]:
     want_fast = (service_tier or "").strip().lower() in ("fast", "priority")
-    eff_rec = f"{rec_tmpl}-fast" if (want_fast and rec_tmpl in ("codex-sol", "codex-quick")) else rec_tmpl
+    eff_rec = (f"{rec_tmpl}-fast" if rec_tmpl in ("codex-sol", "codex-quick") else rec_tmpl) if want_fast else (rec_tmpl[:-5] if rec_tmpl in ("codex-sol-fast", "codex-quick-fast") else rec_tmpl)
     if machine and machine != "local":
-        return None if (service_tier and service_tier not in ("default", "fast", "priority")) else (eff_rec if (eff_rec and eff_rec not in AGY_ORCH_TMPLS) else None)
+        bad_tier = (service_tier and service_tier not in ("default", "fast", "priority")) or (want_fast and eff_rec not in ("codex-sol-fast", "codex-quick-fast"))
+        return None if bad_tier else (eff_rec if (eff_rec and eff_rec not in AGY_ORCH_TMPLS) else None)
     if service_tier and not want_fast and service_tier != "default":
         return None
     matches = [t for t in catalog if t.get("harness") == selected and bool(t.get("readOnly")) == bool(read_only) and (t.get("serviceTier") in ("fast", "priority")) == want_fast]
-    if not matches:
-        return None
     if has_explicit:
         return next((str(t["name"]) for t in matches if (not model or t.get("model") == model) and (not effort or not t.get("effort") or t.get("effort") == effort)), None)
-    return next((str(t["name"]) for t in matches if eff_rec and t.get("name") == eff_rec), str(matches[0]["name"]))
+    return next((str(t["name"]) for t in matches if eff_rec and t.get("name") == eff_rec), next((str(t["name"]) for t in matches if model and t.get("model") == model), None if eff_rec else (str(matches[0]["name"]) if matches else None)))
 
 
 def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Optional[str], model: Optional[str], effort: Optional[str], read_only: bool, unsafe: bool, recommended_template: Optional[str], machine: Optional[str] = None, resume_id: Optional[str] = None, timeout_seconds: int = 300, keep_lane: bool = True, explicit_override: bool = False, conv_id: Optional[str] = None, category: Optional[str] = None, service_tier: Optional[str] = None) -> Dict[str, object]:  # noqa: OBJECT_OK
@@ -228,6 +228,7 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
         out = _hc_read_screen(hc_bin, resume_id, lines=200)
         return {"ok": bool(s_res.get("ok")), "executionMode": "hc-lane", "harness": selected, "role": role, "laneAddress": resume_id, "sessionId": resume_id, "machine": target_machine or "local", "cwd": work_dir, "output": out, "keepLane": keep_lane, "elapsedMs": int((time.monotonic() - t0) * 1000)}
 
+    model, service_tier = normalize_codex_model_and_tier(model, service_tier) if selected == "codex" else (model, service_tier)
     catalog = hc_templates_catalog(hc_bin)
     chosen_tmpl = _pick_template(catalog, selected, read_only, recommended_template, model, effort, target_machine, explicit_override, service_tier=service_tier)
     lane_name = re.sub(r"[^a-z0-9_-]", "-", f"{selected[:6]}-{role[:5]}-{uuid.uuid4().hex[:6]}".lower())[:32]
