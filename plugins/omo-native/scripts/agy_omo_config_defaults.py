@@ -78,33 +78,33 @@ DEFAULT_MODEL_CONCURRENCY: Final[Dict[str, int]] = {
 # Maps OmO 5.1.101 Model Matching Guide philosophy strictly onto live `agy` models:
 # (models, subagent_tier, min_tier).
 DEFAULT_CATEGORIES: Final[Dict[str, Tuple[Tuple[str, ...], str, str]]] = {
-    "ultrabrain": (("gemini-4-carbon-high", "claude-opus-5-5-high", "gemini-4-neon-xhigh"), "pro", "pro"),
-    "deep": (("gemini-4-carbon-medium", "gemini-4-carbon-high", "claude-opus-5-5-medium"), "pro", "pro"),
-    "deep-high": (("gemini-4-carbon-high", "claude-opus-5-5-high", "gemini-4-neon-xhigh"), "pro", "pro"),
-    "deep-low": (("gemini-4-neon-xhigh", "gemini-4-neon-high", "claude-sonnet-5-5-high"), "inherit", "inherit"),
-    "architect": (("claude-opus-5-5-high", "gemini-4-carbon-high", "claude-opus-5-5-medium"), "pro", "pro"),
-    "artistry": (("claude-opus-5-5-high", "gemini-4-carbon-high", "claude-opus-5-5-medium"), "pro", "pro"),
-    "visual-engineering": (("gemini-4-carbon-high", "gemini-4-carbon-medium", "claude-opus-5-5-high"), "pro", "pro"),
-    "writing": (("gemini-4-carbon-high", "gemini-4-carbon-low", "claude-opus-5-5-high"), "pro", "inherit"),
-    "unspecified-high": (("gemini-4-carbon-high", "claude-opus-5-5-high", "gemini-4-neon-xhigh"), "pro", "pro"),
-    "unspecified-low": (("gemini-4-neon-high", "gemini-helium-high", "claude-sonnet-5-5-high"), "inherit", "inherit"),
-    "quick": (("gemini-helium-high", "gemini-4-hydrogen-high", "claude-sonnet-5-5-low"), "flash", "flash_lite"),
+    "ultrabrain": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
+    "deep": (("gemini-4-carbon-medium", "gemini-4-carbon-high", "gemini-4-neon-xhigh"), "pro", "pro"),
+    "deep-high": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
+    "deep-low": (("gemini-4-neon-xhigh", "gemini-4-neon-high", "gemini-helium-xhigh"), "inherit", "inherit"),
+    "architect": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
+    "artistry": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
+    "visual-engineering": (("gemini-4-carbon-high", "gemini-4-carbon-medium", "gemini-4-neon-high"), "pro", "pro"),
+    "writing": (("gemini-4-carbon-low", "gemini-4-neon-high", "gemini-4-hydrogen-high"), "pro", "inherit"),
+    "unspecified-high": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
+    "unspecified-low": (("gemini-4-neon-high", "gemini-helium-high", "gemini-4-hydrogen-high"), "inherit", "inherit"),
+    "quick": (("gemini-helium-high", "gemini-4-hydrogen-high", "gemini-4-hydrogen-medium"), "flash", "flash_lite"),
 }
 
 DEFAULT_AGENTS: Final[Dict[str, Tuple[Tuple[str, ...], str, str]]] = {
-    "plan-consultant": (("claude-opus-5-5-high", "gemini-4-carbon-high", "claude-opus-5-5-medium"), "pro", "pro"),
-    "plan-reviewer": (("gemini-4-carbon-high", "claude-opus-5-5-high", "gemini-4-neon-xhigh"), "pro", "pro"),
-    "omo-native-gate-reviewer": (("gemini-4-carbon-high", "claude-opus-5-5-high", "gemini-4-neon-xhigh"), "pro", "pro"),
-    "omo-native-code-reviewer": (("gemini-4-carbon-high", "claude-opus-5-5-high", "gemini-4-neon-xhigh"), "pro", "pro"),
-    "omo-native-qa-executor": (("gemini-helium-high", "gemini-4-neon-high", "claude-sonnet-5-5-high"), "inherit", "inherit"),
+    "plan-consultant": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
+    "plan-reviewer": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
+    "omo-native-gate-reviewer": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
+    "omo-native-code-reviewer": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
+    "omo-native-qa-executor": (("gemini-helium-high", "gemini-4-neon-high", "gemini-4-hydrogen-high"), "inherit", "inherit"),
     "explore": (("gemini-4-hydrogen-high", "gemini-4-hydrogen-medium"), "flash_lite", "flash_lite"),
-    "librarian": (("gemini-helium-high", "gemini-4-hydrogen-high", "claude-sonnet-5-5-low"), "flash", "flash_lite"),
+    "librarian": (("gemini-helium-high", "gemini-4-hydrogen-high"), "flash", "flash_lite"),
     "multimodal-looker": (("gemini-4-carbon-medium", "gemini-4-neon-high", "gemini-4-carbon-high"), "inherit", "flash"),
-    "dream": (("gemini-4-neon-xhigh", "gemini-4-carbon-medium", "claude-opus-5-5-high"), "inherit", "inherit"),
-    "reflection": (("gemini-4-neon-high", "claude-sonnet-5-5-high", "gemini-4-hydrogen-high"), "flash", "flash"),
+    "dream": (("gemini-4-neon-xhigh", "gemini-4-carbon-medium", "gemini-4-neon-high"), "inherit", "inherit"),
+    "reflection": (("gemini-4-neon-high", "gemini-helium-high", "gemini-4-hydrogen-high"), "flash", "flash"),
     "facts": (("gemini-4-hydrogen-low", "gemini-4-hydrogen-medium"), "flash_lite", "flash_lite"),
     "kibitzer": (("gemini-4-hydrogen-low", "gemini-4-hydrogen-medium"), "flash_lite", "flash_lite"),
-    "deep-worker": (("gemini-4-neon-xhigh", "gemini-4-neon-high", "claude-sonnet-5-5-high"), "inherit", "inherit"),
+    "deep-worker": (("gemini-4-neon-xhigh", "gemini-4-neon-high", "gemini-helium-xhigh"), "inherit", "inherit"),
     "quick-worker": (("gemini-helium-high", "gemini-4-hydrogen-high"), "flash", "flash_lite"),
 }
 
@@ -134,9 +134,9 @@ def render_default_agy_omo_jsonc() -> str:
         '    "executor": "Gemini Helium (High)"\n'
         "  },\n"
         '  "model_profiles": {\n'
-        '    "daily-normal": {"models": ["gemini-pro-orchestrator-neon", "claude-opus-5-5-medium", "gemini-4-neon-high"]},\n'
-        '    "daily-heavy": {"models": ["gemini-pro-orchestrator", "claude-opus-5-5-high", "gemini-4-carbon-high"]},\n'
-        '    "argon": {"models": ["gemini-pro-orchestrator-argon", "gemini-4-carbon-high"]}\n'
+        '    "daily-normal": {"models": ["gemini-pro-orchestrator-neon", "gemini-4-neon-high", "gemini-helium-high"]},\n'
+        '    "daily-heavy": {"models": ["gemini-pro-orchestrator", "gemini-4-carbon-high", "gemini-4-neon-xhigh"]},\n'
+        '    "argon": {"models": ["gemini-pro-orchestrator", "gemini-4-carbon-high"]}\n'
         "  },\n"
         '  "task": {\n'
         '    "subagent_tier_guard": true,\n'

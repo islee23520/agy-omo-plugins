@@ -62,6 +62,10 @@ def test_default_agy_omo_jsonc_uses_live_agy_catalog_and_tiers(tmp_path: Path, m
             assert isinstance(models, list) and models, f"{section}.{name} missing models"
             for mdl in models:
                 assert mdl in defs.AGY_AVAILABLE_MODELS, f"Unexpected agy model {mdl} in {section}.{name}"
+            assert not str(models[0]).startswith("claude-"), f"3P Claude must not be primary in {section}.{name}"
+            first_claude = next((i for i, m in enumerate(models) if str(m).startswith("claude-")), len(models))
+            last_gemini = max((i for i, m in enumerate(models) if str(m).startswith("gemini-")), default=-1)
+            assert last_gemini < first_claude, f"3P Claude precedes native Gemini in {section}.{name}: {models}"
             assert raw_entry.get("subagent_tier") in defs.VALID_TIERS
             assert raw_entry.get("min_tier") in defs.VALID_TIERS
 
@@ -81,8 +85,8 @@ def test_agy_native_first_routing_and_cross_harness_override(
     # Default agy-native-first prioritizes agy's own available models (incl. deep)
     assert agy_omo_config.get_routing_strategy() == "agy-native-first"
     expected_primary = {
-        "plan-consultant": ("claude-opus-5-5-high", "pro", "agy-carbon"),
-        "architect": ("claude-opus-5-5-high", "pro", "agy-carbon"),
+        "plan-consultant": ("gemini-4-carbon-high", "pro", "agy-carbon"),
+        "architect": ("gemini-4-carbon-high", "pro", "agy-carbon"),
         "ultrabrain": ("gemini-4-carbon-high", "pro", "agy-carbon"),
         "deep": ("gemini-4-carbon-medium", "pro", "agy-carbon"),
         "deep-high": ("gemini-4-carbon-high", "pro", "agy-carbon"),
