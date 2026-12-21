@@ -242,3 +242,41 @@ def test_strategy_aware_non_override_routing_for_agy_native_first_and_hc_cross_h
 
     assert "follow effective `[omo-native dispatch]`" in skill_resolver.OMO_COMPAT_DELTA
     assert "default to interactive `hc` child lanes" not in skill_resolver.OMO_COMPAT_DELTA
+
+
+def test_hc_status_direct_and_mcp_do_not_raise_name_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir, _log_path = _setup_fake_bins(tmp_path, monkeypatch)
+    listed = ea.hc_status()
+    assert listed["ok"] is True
+    assert listed["terminals"] == []
+    assert listed["machines"] == []
+
+    detailed = ea.hc_status(address="t7", lines=20)
+    assert detailed["ok"] is True
+    assert detailed["detail"] == {"terminal": {"id": "t7", "status": "idle"}}
+    assert "hc lane output done" in str(detailed["tail"])
+
+    iso_env = dict(os.environ, HOME=str(tmp_path), PATH=f"{bin_dir}:{os.path.dirname(sys.executable)}", HC_CALL_LOG=str(tmp_path / "mcp_hc_status.jsonl"))
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "hc_status", "arguments": {"address": "t7", "lines": 20}}},
+    ]
+    proc = subprocess.run(
+        [sys.executable, "-I", str(SCRIPTS_DIR / "external_agents_mcp.py")],
+        input="\n".join(json.dumps(r) for r in requests) + "\n",
+        env=iso_env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert proc.returncode == 0, proc.stderr
+    replies = [json.loads(line) for line in proc.stdout.strip().splitlines() if line.strip()]
+    res = replies[1]["result"]
+    assert res["isError"] is False
+    payload = json.loads(res["content"][0]["text"])
+    assert payload["ok"] is True
+    assert isinstance(payload["terminals"], list) and isinstance(payload["machines"], list)
+    assert payload["detail"] == {"terminal": {"id": "t7", "status": "idle"}}
+    assert "hc lane output done" in payload["tail"]

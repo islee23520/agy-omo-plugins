@@ -256,9 +256,6 @@ def hc_status(address: str | None = None, lines: int = 60) -> dict[str, object]:
     hc_bin = find_binary("hc")
     if not hc_bin:
         return {"ok": False, "error": "hc binary not found."}
-    cap_blk = mp.astra_concurrency_block(hc_bin, template=template, cwd=cwd)
-    if cap_blk is not None:
-        return cap_blk
     ls_res = subprocess.run([hc_bin, "ls", "--json"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, env=_extended_env())
     if ls_res.returncode != 0:
         return {"ok": False, "error": (ls_res.stderr or ls_res.stdout or "").strip()}
