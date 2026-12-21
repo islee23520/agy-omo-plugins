@@ -19,6 +19,24 @@ HOME: Final[str] = os.path.expanduser("~")
 IS_WIN: Final[bool] = os.name == "nt"
 DEFAULT_FAP_DRIVERS_REPO: Final[str] = "https://github.com/sisyphuslabs/fap-drivers.git"
 DEFAULT_FAP_SPEC_REPO: Final[str] = "https://github.com/islee23520/fap"
+PLATFORM_FALLBACK_HINT: Final[str] = (
+    "On Windows, use `omo-native_relay` over `hc` to run threads on POSIX fleet machines, "
+    "or native `agy` `invoke_subagent`/`swarm`."
+)
+PLATFORM_UNSUPPORTED_REASON: Final[str] = (
+    "Local `fap-drivers` runtime requires POSIX (macOS/Linux): upstream `openat-ffi.ts` "
+    '(`dlopen("libc.so.6")`) and `exec-harness.ts` are POSIX-only.'
+)
+
+
+def is_local_fap_supported() -> bool:
+    """Return True when the local OS can run `fap-drivers` directly (POSIX only)."""
+    return not IS_WIN
+
+
+def platform_unsupported_reason() -> str:
+    """Return a user-facing explanation and fallback hint for unsupported platforms."""
+    return f"{PLATFORM_UNSUPPORTED_REASON} {PLATFORM_FALLBACK_HINT}"
 
 
 def find_bun() -> Optional[str]:
@@ -111,8 +129,15 @@ def status() -> Dict[str, object]:  # noqa: OBJECT_OK
     sdk_path = os.path.join(root, "scripts", "sdk.ts") if root else None
     bun = find_bun()
     defaults_path = os.path.join(HOME, ".config", "fap-drivers", "defaults.json")
+    cli_present = bool(root and cli_path and os.path.isfile(cli_path))
+    supported = is_local_fap_supported()
     return {
-        "installed": bool(root and cli_path and os.path.isfile(cli_path)),
+        "installed": cli_present,
+        "cli_present": cli_present,
+        "local_acp_supported": supported,
+        "usable": bool(cli_present and bun and supported),
+        "platform_reason": None if supported else platform_unsupported_reason(),
+        "fallback_hint": None if supported else PLATFORM_FALLBACK_HINT,
         "root": root,
         "cli_path": cli_path if cli_path and os.path.isfile(cli_path) else None,
         "sdk_path": sdk_path if sdk_path and os.path.isfile(sdk_path) else None,

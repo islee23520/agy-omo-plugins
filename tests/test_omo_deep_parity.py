@@ -120,15 +120,22 @@ def test_claim_receipt_lsp_satisfies_typecheck_new_patterns_and_gate_flags(
     assert flagged is not None and "0 failed" in flagged["reason"]
     assert "typecheck" not in flagged["reason"]
 
-    # Continuation PreInvocation emits <claim-receipt-flags> once, then clears on new user turn.
+    # Parent continuation PreInvocation must NOT self-consume <claim-receipt-flags>.
     cont = hook_pre_invoke.process_pre_invoke({
         "conversationId": "c-cr", "cwd": str(tmp_path), "transcriptPath": str(tr), "lastUserInput": "verify", "invocationNum": 1,
     })
-    assert "<claim-receipt-flags>" in cont["injectSteps"][0]["systemMessage"]["systemMessage"]
-    cont2 = hook_pre_invoke.process_pre_invoke({
-        "conversationId": "c-cr", "cwd": str(tmp_path), "transcriptPath": str(tr), "lastUserInput": "verify", "invocationNum": 2,
+    assert cont == {}
+    peeked = claim_receipt.render_gate_reviewer_flags("c-cr", consume=False)
+    assert peeked is not None and "<claim-receipt-flags>" in peeked and "0 failed" in peeked
+    consumed = claim_receipt.render_gate_reviewer_flags("c-cr", consume=True)
+    assert consumed is not None and "0 failed" in consumed
+    assert claim_receipt.render_gate_reviewer_flags("c-cr", consume=True) is None
+
+    # New user turn clears claim_flags.
+    hook_pre_invoke.process_pre_invoke({
+        "conversationId": "c-cr", "cwd": str(tmp_path), "transcriptPath": str(tr), "lastUserInput": "next", "invocationNum": 0,
     })
-    assert cont2 == {}
+    assert claim_receipt.render_gate_reviewer_flags("c-cr", consume=False) is None
 
 
 def test_ultrawork_arming_todo_fanout_and_omo_jsonc_keyword_gh_toggles(

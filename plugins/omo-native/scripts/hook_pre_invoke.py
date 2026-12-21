@@ -19,7 +19,7 @@ PLUGIN_ROOT: Final[str] = os.path.dirname(SCRIPT_DIR)
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-import claim_receipt  # noqa: E402
+import agy_omo_config  # noqa: E402
 import hook_state  # noqa: E402
 import hook_stop  # noqa: E402
 import init_deep_advisor  # noqa: E402
@@ -192,10 +192,17 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
             else:
                 messages.append(f"[omo-native todo-resume] Unfinished steps from `update_steps` ({len(todos)} remaining):\n" + "\n".join(todo_lines))
     if resume_reason in ("compaction", "session-resume") and find_binary("hc") and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1":
-        messages.append(
-            "[omo-native hc-default] Always-on `hc` orchestration remains active: delegate coding/debug/research/review/QA "
-            "work via `omo-native_agents` (`run`/`hc_launch`/`hc_wait`/`hc_send`/`hc_kill`) & `omo-native_relay` (NEVER `-p`/`codex exec`)."
-        )
+        strat = agy_omo_config.get_routing_strategy(cwd=mem_cwd)
+        if strat == "agy-native-first":
+            messages.append(
+                "[omo-native agy-first] Native `agy` orchestration (`invoke_subagent`, `run_workflow`, and `swarm` when active/requested) "
+                "remains primary; use interactive `hc` lanes (`omo-native_agents` / `omo-native_relay`) selectively for configured external or cross-machine routes (NEVER `-p`/`codex exec`)."
+            )
+        else:
+            messages.append(
+                "[omo-native hc-default] Always-on `hc` orchestration remains active: delegate coding/debug/research/review/QA "
+                "work via `omo-native_agents` (`run`/`hc_launch`/`hc_wait`/`hc_send`/`hc_kill`) & `omo-native_relay` (NEVER `-p`/`codex exec`)."
+            )
     if initial_steps is not None and initial_steps != prev_steps:
         state["lastInitialNumSteps"] = initial_steps
 
@@ -238,10 +245,6 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
                 state["mountedSkills"] = updated_mounted
                 if mount_msg:
                     messages.append(mount_msg)
-    elif not is_new_turn:
-        gate_flags = claim_receipt.render_gate_reviewer_flags(conv_id, consume=True)
-        if gate_flags:
-            messages.append(gate_flags)
     if compacted and isinstance(state.get("mountedSkills"), dict) and not (last_input.strip() and not handled_reload and is_new_turn):
         state["mountedSkills"] = {}
 

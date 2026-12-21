@@ -13,7 +13,20 @@ import time
 import unicodedata
 import uuid
 
+from omo_memory_win import pid_alive as _pid_alive
+
 HOME, IS_WIN = os.path.expanduser("~"), os.name == "nt"
+_RO_GIT_CMDS = frozenset({"rev-parse", "ls-tree", "show", "status", "log", "diff", "cat-file"})
+_BRANCH_WRITE_FLAGS = frozenset({"-d", "-D", "-m", "-M", "-c", "-C", "--delete", "--move", "--copy"})
+
+
+def _is_ro_git_args(args: list) -> bool:
+    if not args:
+        return False
+    cmd, rest = str(args[0]), [str(a) for a in args[1:]]
+    if cmd in _RO_GIT_CMDS or (cmd == "remote" and (not rest or rest[0] in ("get-url", "show", "-v"))):
+        return True
+    return cmd == "branch" and all(a.startswith("-") and a not in _BRANCH_WRITE_FLAGS for a in rest)
 DEFAULT_MAX_SYSTEM_BYTES, DEFAULT_MAX_EXT_BYTES, MAX_READ_BYTES = 20000, 4000, 40000
 
 SECRET_PATTERNS = [
@@ -149,6 +162,8 @@ def resolve_identity(cwd: str | None = None, agent_id: str | None = None) -> dic
 def git_run(repo: str, args: list, timeout: int = 15, input_text: str | None = None, extra_env: dict | None = None):
     env = os.environ.copy()
     env["GIT_TERMINAL_PROMPT"] = "0"
+    if _is_ro_git_args(args):
+        env.setdefault("GIT_OPTIONAL_LOCKS", "0")
     if extra_env:
         env.update(extra_env)
     kwargs = {}
@@ -231,18 +246,6 @@ def check_no_secrets(*texts: str | None) -> None:
         for kind, pat in SECRET_PATTERNS:
             if pat.search(t):
                 raise MemoryError(f"Refusing to write secret-like content ({kind}) into plaintext OmO git memory. Use a dedicated secret manager for secrets instead.")
-
-
-def _pid_alive(pid) -> bool:
-    if not isinstance(pid, int) or pid <= 0 or IS_WIN:
-        return bool(isinstance(pid, int) and pid > 0 and IS_WIN)
-    try:
-        os.kill(pid, 0)
-        return True
-    except PermissionError:
-        return True
-    except OSError:
-        return False
 
 
 class RepoWriteLock:

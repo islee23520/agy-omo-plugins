@@ -31,7 +31,7 @@ LEGACY_BUNDLE_DUPES: Final[List[str]] = [
     "scripts/computer_use_mcp.py", "scripts/lsp_mcp.py", "scripts/sessions_mcp.py",
     "scripts/dag_store.py", "scripts/ulw_loop.py", "scripts/doctor.py",
     "scripts/deploy_hc_fleet.py", "scripts/hook_session.py", "scripts/hook_pre_tool.py",
-    "scripts/hook_post_tool.py",
+    "scripts/hook_post_tool.py", "scripts/hook_pre_invoke.py", "scripts/hook_stop.py",
 ]
 
 

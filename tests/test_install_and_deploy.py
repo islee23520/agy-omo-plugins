@@ -111,7 +111,11 @@ def test_deploy_collect_plugin_files_matches_install_tree_and_syncs_bundle(tmp_p
     assert "scripts/hook_pre_tool.py" in collected
     assert "hooks.json" not in collected
     assert "scripts/link_omo_skills.py" in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
-    assert "scripts/hook_stop.py" in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
+    assert "scripts/omo_memory_win.py" in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
+    assert "scripts/hook_stop.py" not in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
+    assert "scripts/hook_pre_invoke.py" not in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
+    assert "scripts/hook_stop.py" in deploy_hc_fleet.LEGACY_BUNDLE_DUPES
+    assert "scripts/hook_pre_invoke.py" in deploy_hc_fleet.LEGACY_BUNDLE_DUPES
 
 
 def test_render_template_for_host_adapts_codex_slugs_and_keeps_claude_untouched(

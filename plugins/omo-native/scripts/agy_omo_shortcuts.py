@@ -158,6 +158,8 @@ def _dispatch_fap(rest: List[str], script_dir: str) -> int:
         sys.path.insert(0, script_dir)
     import fap_installer
 
+    if not fap_installer.is_local_fap_supported():
+        return _err(f"{fap_installer.platform_unsupported_reason()} Run `agy-omo fap status` for details.")
     bun = _find_bun() or fap_installer.find_bun()
     if not bun:
         return _err("`bun` binary not found on PATH or ~/.bun/bin.")

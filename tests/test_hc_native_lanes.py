@@ -198,3 +198,47 @@ def test_hc_orchestration_default_status_and_hc_launch_guardrails(
     blocked = ea.hc_launch(template="codex-sol", prompt="fix", cwd=str(tmp_path), machine="omarchy")
     assert blocked["ok"] is False and blocked["blocked"] is True
     assert blocked["laneAddress"] == "omarchy/t9"
+
+
+def test_strategy_aware_non_override_routing_for_agy_native_first_and_hc_cross_harness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import agy_omo_config  # noqa: E402
+    import hook_pre_invoke  # noqa: E402
+    import hook_state  # noqa: E402
+    import native_substrate  # noqa: E402
+    import prompt_router  # noqa: E402
+    import skill_resolver  # noqa: E402
+
+    _setup_fake_bins(tmp_path, monkeypatch)
+    monkeypatch.setattr(hook_state, "SURFACE_BASE", str(tmp_path / "surface"))
+    monkeypatch.delenv("OMO_DISABLE_HC_LANES", raising=False)
+    monkeypatch.setattr(hook_pre_invoke, "find_binary", lambda n: str(tmp_path / "bin" / n) if n == "hc" else None)
+    monkeypatch.setattr(prompt_router.shutil, "which", lambda n: str(tmp_path / "bin" / n) if n == "hc" else None)
+
+    monkeypatch.setattr(agy_omo_config, "get_routing_strategy", lambda cwd=None: "agy-native-first")
+    routed_native = prompt_router.route_prompt("ulw fix this", "c-strat-native", cwd=str(tmp_path))
+    assert routed_native is not None
+    assert "Prefer native `agy` subagents" in routed_native
+    assert "Default workers/reviewers via interactive `hc`" not in routed_native
+    note_native = native_substrate.format_attachment_note("teammode", strategy="agy-native-first")
+    assert note_native is not None and "agy-native-first" in note_native and "default `hc` lanes" not in note_native
+    res_native = hook_pre_invoke.process_pre_invoke({
+        "conversationId": "c-strat-native", "cwd": str(tmp_path), "initialNumSteps": 5, "lastUserInput": "",
+    })
+    txt_native = res_native.get("injectSteps", [{}])[0].get("systemMessage", {}).get("systemMessage", "")
+    assert "[omo-native agy-first]" in txt_native and "[omo-native hc-default]" not in txt_native
+
+    monkeypatch.setattr(agy_omo_config, "get_routing_strategy", lambda cwd=None: "hc-cross-harness")
+    routed_hc = prompt_router.route_prompt("ulw fix this", "c-strat-hc", cwd=str(tmp_path))
+    assert routed_hc is not None and "Default workers/reviewers via interactive `hc`" in routed_hc
+    note_hc = native_substrate.format_attachment_note("teammode", strategy="hc-cross-harness")
+    assert note_hc is not None and "hc-cross-harness" in note_hc
+    res_hc = hook_pre_invoke.process_pre_invoke({
+        "conversationId": "c-strat-hc", "cwd": str(tmp_path), "initialNumSteps": 5, "lastUserInput": "",
+    })
+    txt_hc = res_hc.get("injectSteps", [{}])[0].get("systemMessage", {}).get("systemMessage", "")
+    assert "[omo-native hc-default]" in txt_hc
+
+    assert "follow effective `[omo-native dispatch]`" in skill_resolver.OMO_COMPAT_DELTA
+    assert "default to interactive `hc` child lanes" not in skill_resolver.OMO_COMPAT_DELTA

@@ -160,7 +160,7 @@ SLASH_COMMAND_ROUTES: Final[dict[str, str]] = {
     "task-kill": "Terminate background tasks/subagents via `manage_task(Action='kill', ...)` or `manage_subagents(Action='kill', ...)`.",
     "dag": "Inspect or run dependency DAGs via native `run_workflow` + `agy-omo dag` (`agy-dag` skill).",
     "computer": "Drive desktop automation/capture via `omo-native_computer` MCP (`computer-use` skill; stop path is user-only).",
-    "hc": "Default interactive `hc` orchestration: call `omo-native_agents` (`discover`, `route`, `run`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`) or `omo-native_relay` (`relay_list_machines`, `relay_shell`, `relay_fanout`) — see `hc-orchestration` skill.",
+    "hc": "Interactive `hc` orchestration for configured external or cross-machine lanes (honoring `agy-native-first` vs `hc-cross-harness`): call `omo-native_agents` (`discover`, `route`, `run`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`) or `omo-native_relay` (`relay_list_machines`, `relay_shell`, `relay_fanout`) — see `hc-orchestration` skill.",
     "team": 'Run `teammode` ON TOP OF Antigravity\'s native team harness: dispatch `invoke_subagent(TypeName="teamwork")` for multi-milestone/repo-scale adversarial teams, native `swarm` board (`@verifier`) for parallel slices, or interactive `hc` child lanes (`omo-native_agents`) + ONE `gate-reviewer`.',
     "remote": "List/run across connected `hc` fleet machines via `omo-native_relay` MCP (`relay_list_machines`, `relay_shell`, `relay_fanout`).",
     "palace": "Render self-contained HTML Memory Palace via `agy-omo palace --mode palace --open` (uses `omo-native_visualize` lint/open).",

@@ -73,7 +73,7 @@ SKILL_ALIASES: Final[Dict[str, str]] = {
 
 OMO_COMPAT_DELTA: Final[str] = (
     "[OmO -> Antigravity Native Harness Enhancement]\n"
-    "- `task(...)` -> default to interactive `hc` child lanes via `omo-native_agents` (`run`/`hc_launch`) whenever `hc` is installed (keep AGY-first Gemini/multimodal roles on `invoke_subagent`); `team_create` -> native `teamwork` (`invoke_subagent(TypeName=\"teamwork\")`), native `swarm` board, or parallel `invoke_subagent(..., Workspace=\"branch\"|\"share\")` + `hc` lanes\n"
+    "- `task(...)` -> follow effective `[omo-native dispatch]` / `omo-native_agents.route(category=...)` (native `invoke_subagent` under `agy-native-first`, interactive `hc` child lanes under `hc-cross-harness`); `team_create` -> native `teamwork` (`invoke_subagent(TypeName=\"teamwork\")`), native `swarm` board (when active/requested), or parallel `invoke_subagent(..., Workspace=\"branch\"|\"share\")` + selective `hc` lanes\n"
     "- `todo` -> `update_steps`; `ask_user_question` -> `ask_question` (`/grill-me`); `tool.monitor` -> `manage_task`/`schedule`/`automation`; `eval` -> `run_command`/`run_workflow`\n"
     "- `ulw-loop` -> complements native `/goal` via `ulw_loop.py`; `omo-relay` -> `omo-native_relay`; `visualize` -> native `generative_ui` (App) + `omo-native_visualize` (CLI/offline)\n"
     "- `browser` -> native `/browser` + `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff)"
@@ -185,7 +185,7 @@ def _render_skill_block(match: SkillMatch, inline_budget_left: int) -> Tuple[str
 
 
 def _attach_native_substrate(
-    skill_name: str, mounted: Dict[str, str], budget_left: int
+    skill_name: str, mounted: Dict[str, str], budget_left: int, cwd: Optional[str] = None
 ) -> Tuple[List[str], int]:
     """Attach paired Antigravity native harness directive and co-mount builtin skill(s)."""
     builtin_roots = (BUILTIN_SKILLS_DIR, BUILTIN_SKILLS_DIRS[1])
@@ -193,7 +193,7 @@ def _attach_native_substrate(
     if sub is None:
         return [], budget_left
     out: List[str] = []
-    note = native_substrate.format_attachment_note(skill_name, builtin_roots)
+    note = native_substrate.format_attachment_note(skill_name, builtin_roots, cwd=cwd)
     if note:
         out.append(note)
     for bname in sub.builtin_skills:
@@ -246,7 +246,7 @@ def resolve_skill_mounts(req: MountRequest) -> Tuple[Optional[str], Dict[str, st
 
         match = _lookup_skill(ns, name, req.roots)
         if match is None:
-            sub_blocks, budget_left = _attach_native_substrate(name, mounted, budget_left)
+            sub_blocks, budget_left = _attach_native_substrate(name, mounted, budget_left, cwd=first_root)
             if sub_blocks:
                 blocks.extend(sub_blocks)
                 processed += 1
@@ -257,7 +257,7 @@ def resolve_skill_mounts(req: MountRequest) -> Tuple[Optional[str], Dict[str, st
             continue
         mounted[match.name] = match.sha16
         if match.tier != "builtin":
-            sub_blocks, budget_left = _attach_native_substrate(match.name, mounted, budget_left)
+            sub_blocks, budget_left = _attach_native_substrate(match.name, mounted, budget_left, cwd=first_root)
             blocks.extend(sub_blocks)
         rendered, spent = _render_skill_block(match, budget_left)
         budget_left -= spent

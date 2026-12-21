@@ -41,11 +41,26 @@ def test_fap_installer_locates_root_and_reports_status(tmp_path: Path, monkeypat
 
     fap_root = _make_fake_fap_root(tmp_path)
     monkeypatch.setenv("FAP_DRIVERS_ROOT", str(fap_root))
+    monkeypatch.setattr(fap_installer, "IS_WIN", False)
+    monkeypatch.setattr(fap_installer, "find_bun", lambda: "/usr/bin/bun")
     assert fap_installer.find_fap_drivers_root() == str(fap_root)
     st_ok = fap_installer.status()
     assert st_ok["installed"] is True
+    assert st_ok["cli_present"] is True
+    assert st_ok["local_acp_supported"] is True
+    assert st_ok["usable"] is True
+    assert st_ok["platform_reason"] is None
+    assert st_ok["fallback_hint"] is None
     assert st_ok["cli_path"] == str(fap_root / "scripts" / "cli.ts")
     assert st_ok["sdk_path"] == str(fap_root / "scripts" / "sdk.ts")
+
+    monkeypatch.setattr(fap_installer, "IS_WIN", True)
+    st_win = fap_installer.status()
+    assert st_win["cli_present"] is True
+    assert st_win["local_acp_supported"] is False
+    assert st_win["usable"] is False
+    assert "libc.so.6" in str(st_win["platform_reason"])
+    assert "omo-native_relay" in str(st_win["fallback_hint"])
 
 
 def test_fap_mcp_fallback_exposes_fap_status(tmp_path: Path) -> None:

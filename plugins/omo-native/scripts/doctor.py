@@ -74,7 +74,7 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "hook_post_tool",
     "hook_pre_invoke",
     "hook_stop",
-    "todo_resume",
+    "todo_resume", "proc_liveness",
     "hot_reload_lanes",
     "hc_fleet_transport",
     "hc_fleet_config",
