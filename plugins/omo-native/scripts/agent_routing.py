@@ -26,7 +26,7 @@ from agent_routing_data import (  # noqa: F401
     VALID_SERVICE_TIERS,
     RouteTuple,
 )
-from harness_probe import find_binary, probe_harnesses, resolve_codex_model
+from harness_probe import find_binary, probe_harnesses, resolve_codex_model, split_codex_fast_slug
 from omo_agent_specs import native_agent_name, native_agy_route_for
 from omo_harness_catalog import normalize_agent_alias
 
@@ -56,6 +56,7 @@ class RouteResult(TypedDict, total=False):
     binPath: Optional[str]
     resolvedModel: Optional[str]
     resolvedEffort: Optional[str]
+    resolvedServiceTier: Optional[str]
     agyClaudeFallbackModel: Optional[str]
     recommendedTemplate: Optional[str]
     nativeAgyTier: Optional[str]
@@ -153,24 +154,24 @@ def _select_fallback(
 
 def _apply_jsonc_override(
     harness: str, norm_category: Optional[str], eff_role: str, model: Optional[str], effort: Optional[str]
-) -> Tuple[str, Optional[str], Optional[str], Optional[str], str]:
+) -> Tuple[str, Optional[str], Optional[str], Optional[str], str, Optional[str]]:
     if model:
-        return harness, model, effort, None, "explicit"
+        return harness, model, effort, None, "explicit", split_codex_fast_slug(model)[1]
     agy_hit = agy_omo_config.resolve_agy_first_override(harness, norm_category, eff_role, model, effort)
     if agy_hit is not None:
-        return agy_hit
+        return (*agy_hit, split_codex_fast_slug(agy_hit[1])[1])
     cand = mp.resolve_jsonc_candidate(norm_category, eff_role)
     if harness == "auto" and norm_category in AGY_GUIDE_FIRST_CATEGORIES:
         if cand and cand["harness"] == "agy":
-            return "agy", cand["model"], effort or cand["effort"], cand["template"], cand["source"]
-        return "auto", None, effort, None, "agy-guide-first"
+            return "agy", cand["model"], effort or cand["effort"], cand["template"], cand["source"], None
+        return "auto", None, effort, None, "agy-guide-first", None
     if harness == "auto" and norm_category in CLAUDE_GUIDE_FIRST_CATEGORIES:
         if cand and cand["harness"] == "claude":
-            return "claude", cand["model"], effort or cand["effort"], cand["template"], cand["source"]
-        return "auto", None, effort, None, "claude-guide-first"
+            return "claude", cand["model"], effort or cand["effort"], cand["template"], cand["source"], None
+        return "auto", None, effort, None, "claude-guide-first", None
     if cand and harness in ("auto", cand["harness"]):
-        return cand["harness"], cand["model"], effort or cand["effort"], cand["template"], cand["source"]
-    return harness, model, effort, None, "default"
+        return cand["harness"], cand["model"], effort or cand["effort"], cand["template"], cand["source"], cand.get("serviceTier")
+    return harness, model, effort, None, "default", None
 
 
 def resolve_route(
@@ -195,7 +196,7 @@ def resolve_route(
 
     base = CATEGORY_ROUTING[norm_category] if norm_category else ROLE_DEFAULT_ROUTING[role]
     eff_role = base[6] if norm_category else role
-    eff_req_harness, eff_req_model, eff_req_effort, jsonc_tmpl, src = _apply_jsonc_override(harness, norm_category, eff_role, model, effort)
+    eff_req_harness, eff_req_model, eff_req_effort, jsonc_tmpl, src, cand_tier = _apply_jsonc_override(harness, norm_category, eff_role, model, effort)
     p_h, p_m, p_e, p_t, f_h, f_m, f_e, f_t = _resolve_requested_pair(eff_req_harness, base, eff_req_model, eff_req_effort)
 
     if p_h == "claude":
@@ -214,6 +215,7 @@ def resolve_route(
     sel_model: Optional[str] = eff_req_model or p_m
     sel_effort: Optional[str] = eff_req_effort or p_e
     sel_tmpl: Optional[str] = jsonc_tmpl or p_t
+    sel_service_tier: Optional[str] = cand_tier
     fallback_used = False
     fallback_reason: Optional[str] = None
     bin_path = find_binary(selected) if (selected and _is_harness_usable(selected, probe)) else None
@@ -235,11 +237,15 @@ def resolve_route(
 
     nat_tier, nat_model = native_agy_route_for(norm_category, eff_role)
     if selected == "agy" and not fallback_used:
-        sel_model = eff_req_model or p_m or nat_model
-        sel_effort = eff_req_effort if eff_req_model else None
+        sel_model, sel_effort, sel_service_tier = eff_req_model or p_m or nat_model, (eff_req_effort if eff_req_model else None), None
         sel_tmpl = "agy-carbon" if ((sel_model and "carbon" in sel_model) or nat_tier == "pro") else "agy-orch"
-    elif selected == "codex" and sel_model:
-        sel_model = resolve_codex_model(sel_model)
+    elif selected == "codex":
+        base_m, slug_tier = split_codex_fast_slug(sel_model)
+        sel_model = resolve_codex_model(base_m) if base_m else sel_model
+        sel_service_tier = sel_service_tier or slug_tier or ("fast" if sel_tmpl in ("codex-sol-fast", "codex-quick-fast") else None)
+        sel_tmpl = f"{sel_tmpl}-fast" if (sel_service_tier == "fast" and sel_tmpl in ("codex-sol", "codex-quick")) else sel_tmpl
+    else:
+        sel_service_tier = None
 
     allowed_providers = mp.get_allowed_providers()
     if allowed_providers and selected and not mp.harness_allowed_by_providers(selected, allowed_providers):
@@ -249,7 +255,7 @@ def resolve_route(
         )
         return {
             "ok": False, "error": err_msg, "category": norm_category, "role": eff_role, "requestedHarness": harness,
-            "harness": selected, "binPath": None, "resolvedModel": sel_model, "resolvedEffort": sel_effort,
+            "harness": selected, "binPath": None, "resolvedModel": sel_model, "resolvedEffort": sel_effort, "resolvedServiceTier": sel_service_tier,
             "agyClaudeFallbackModel": agy_claude_model, "recommendedTemplate": sel_tmpl,
             "nativeAgyTier": nat_tier, "nativeAgyModel": nat_model,
             "fallbackUsed": fallback_used, "fallbackReason": fallback_reason, "fallbackPolicy": fallback,
@@ -265,7 +271,7 @@ def resolve_route(
     return {
         "ok": bool(bin_path), "category": norm_category, "role": eff_role, "requestedHarness": harness,
         "dispatch": dispatch,
-        "harness": selected, "binPath": bin_path, "resolvedModel": sel_model, "resolvedEffort": sel_effort,
+        "harness": selected, "binPath": bin_path, "resolvedModel": sel_model, "resolvedEffort": sel_effort, "resolvedServiceTier": sel_service_tier,
         "agyClaudeFallbackModel": agy_claude_model, "recommendedTemplate": sel_tmpl,
         "nativeAgyTier": nat_tier, "nativeAgyModel": nat_model,
         "fallbackUsed": fallback_used, "fallbackReason": fallback_reason, "fallbackPolicy": fallback,

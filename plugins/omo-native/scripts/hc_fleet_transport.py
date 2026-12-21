@@ -9,7 +9,7 @@ import subprocess
 from collections.abc import Callable
 from typing import Final
 
-from agent_cache import codex_tier_candidates, configured_codex_tier_slug
+from agent_cache import codex_tier_candidates, configured_codex_tier_slug, split_codex_fast_slug
 
 HOME: Final[str] = os.path.expanduser("~")
 PLUGIN_ROOT: Final[str] = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -137,13 +137,14 @@ def pick_codex_slug(tier: str, cached_slugs: set[str]) -> str:
     """Choose the highest matching Codex model slug for a logical tier (`omo.jsonc` override wins)."""
     override = configured_codex_tier_slug(tier)
     if override:
-        return override
+        return split_codex_fast_slug(override)[0] or override
     cands = codex_tier_candidates(tier)
-    if cached_slugs:
+    cached_base = {split_codex_fast_slug(s)[0] or s for s in cached_slugs}
+    if cached_base:
         for slug in cands:
-            if slug in cached_slugs:
+            if slug in cached_base:
                 return slug
-    return cands[0]
+    return split_codex_fast_slug(cands[0])[0] or cands[0]
 
 
 def _format_codex_label(slug: str, tier_title: str) -> str:

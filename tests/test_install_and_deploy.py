@@ -126,12 +126,27 @@ def test_render_template_for_host_adapts_codex_slugs_and_keeps_claude_untouched(
     ).decode("utf-8")
     assert "gpt-6.2-sol" in upgraded
     assert "gpt-6.2-astra" in upgraded
-    assert "gpt-6-luna-fast" in upgraded
+    assert "gpt-6-luna" in upgraded
+    assert "gpt-6-luna-fast" not in upgraded
     assert "GPT-6.2 Sol" in upgraded
     assert "GPT-6.2 Astra" in upgraded
 
     claude_tmpl = b"model: sonnet\nuses gpt-6.1-sol in comment\n"
     assert deploy_hc_fleet.render_template_for_host("claude-worker.md", claude_tmpl, {"gpt-6.2-sol"}) == claude_tmpl
+
+    # omo.jsonc `-fast` alias still renders base `-m gpt-6-luna` in codex-quick*.md templates
+    fast_omo_cfg = tmp_path / "fast-omo.jsonc"
+    fast_omo_cfg.write_text(
+        json.dumps({"categories": {"quick": {"models": [{"model": "chatgpt-subscription/gpt-6-luna-fast", "reasoning": "low"}]}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(fast_omo_cfg))
+    for tmpl_name in ("codex-quick.md", "codex-quick-fast.md"):
+        raw_t = (REPO_ROOT / "templates" / "herdr-core" / tmpl_name).read_bytes()
+        rendered_t = deploy_hc_fleet.render_template_for_host(tmpl_name, raw_t, {"gpt-6-luna"}).decode("utf-8")
+        assert "-m gpt-6-luna" in rendered_t
+        assert "gpt-6-luna-fast" not in rendered_t
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(tmp_path / "missing-omo.jsonc"))
 
     # Local copy_hc_templates adapts codex slugs to local cached models
     import agent_cache

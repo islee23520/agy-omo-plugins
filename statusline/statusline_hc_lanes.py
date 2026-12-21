@@ -30,7 +30,7 @@ GENERIC_TITLES = frozenset({"codex", "claude", "claude code", "antigravity", "ag
 GENERIC_SPINNERS = frozenset({"working", "thinking", "running", "processing"})
 TMPL_CATEGORIES: Dict[str, str] = {
     "codex-reviewer": "gate-reviewer", "claude-reviewer": "gate-reviewer", "claude-architect": "architect",
-    "codex-astra": "deep-high", "codex-sol": "deep-low", "codex-quick": "quick", "claude-quick": "quick",
+    "codex-astra": "deep-high", "codex-sol": "deep-low", "codex-sol-fast": "deep-low", "codex-quick": "quick", "codex-quick-fast": "quick", "claude-quick": "quick",
     "claude-opus": "unspecified-high", "claude-fable": "artistry", "claude-worker": "unspecified-low", "agy-carbon": "visual-engineering",
     "agy-orch": "orchestrator", "agy-neon": "orchestrator", "agy-lane": "orchestrator",
 }
@@ -38,6 +38,7 @@ SPINNER_LINE_RE = re.compile(r"^[◦•✶✻✢✽·⠋⠙⠹⠸⠼⠴⠦⠧⠇
 SPINNER_LEAD_RE = re.compile(r"^[◦•✶✻✢✽·⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏\s]+")
 MODEL_ARG_RE = re.compile(r"(?:^|\s)(?:-m|--model)\s+([^\s\"']+|\"[^\"]+\"|'[^']+')")
 EFFORT_ARG_RE = re.compile(r"(?:model_reasoning_effort\s*=\s*[\"']?([a-z0-9_-]+)[\"']?|--effort\s+([a-z0-9_-]+))")
+TIER_ARG_RE = re.compile(r"service_tier\s*=\s*[\"']?([a-z0-9_-]+)[\"']?")
 CODEX_BAR_RE = re.compile(r"^\s*(GPT-[0-9A-Za-z._-]+(?:\s+(?:low|medium|high|xhigh|max))?)\s+·\s+Context", re.MULTILINE | re.IGNORECASE)
 
 
@@ -127,13 +128,15 @@ def _extract_model(term: JsonMap, detail: Optional[JsonMap], screen_text: str, c
     for raw_argv in (fg.get("argv"), src.get("argv")):
         if isinstance(raw_argv, list) and raw_argv:
             cmd_s = " ".join(str(x) for x in raw_argv)
-            mm, em = MODEL_ARG_RE.search(cmd_s), EFFORT_ARG_RE.search(cmd_s)
+            mm, em, tm = MODEL_ARG_RE.search(cmd_s), EFFORT_ARG_RE.search(cmd_s), TIER_ARG_RE.search(cmd_s)
             eff = ((em.group(1) or em.group(2) or "").strip() if em else "")
+            tier = (tm.group(1).strip("\"'").lower() if tm else "")
             if mm:
                 mdl = mm.group(1).strip("\"'").rsplit("/", 1)[-1]
                 if mdl.lower() in ("fable", "opus", "sonnet", "haiku"):
                     mdl = _resolve_claude_alias(mdl.lower(), bare, cld_cache, now)
-                return f"{mdl} ({eff})" if (eff and eff.lower() not in mdl.lower()) else mdl
+                tag = f"{eff}, {tier}" if (eff and tier in ("fast", "priority")) else (eff or (tier if tier in ("fast", "priority") else ""))
+                return f"{mdl} ({tag})" if (tag and tag.lower() not in mdl.lower()) else mdl
     bm = CODEX_BAR_RE.search(screen_text or "")
     if bm:
         parts = bm.group(1).split()
