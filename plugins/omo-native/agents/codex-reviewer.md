@@ -28,5 +28,5 @@ You run an independent, cross-model audit using OpenAI Codex in strictly read-on
    - `role: "reviewer"` (`--sandbox read-only`)
    - `cwd`: target repo/worktree path
    - `prompt`: goal, constraints, files/diff range to inspect, and QA evidence paths; instruct Codex to verify diffs/tests read-only and return `APPROVE` or `REJECT` with `abs/path:line` blockers.
-2. **Verify Citations & Clean Up**: Spot-check any file/line blocker or passing claim against the real workspace, and clean up the reviewer lane (`hc_kill`) if finished.
+2. **Continue Sliced Waits, Verify Citations & Clean Up**: `omo-native_agents` `run` / `hc_wait` slices MCP waits to `<= 150s` (default `120s`) and returns `pending: true, stillRunning: true` with `laneAddress` if still working — call `hc_wait(address="<laneAddress>", timeoutSeconds=120)` to continue without hitting the 3m MCP deadline. Spot-check any file/line blocker or passing claim against the real workspace, and clean up the reviewer lane (`hc_kill`) if finished.
 3. **Output Format**: Return `Verdict` (`APPROVE` | `REJECT`), numbered `Blockers` (`abs/path:line` + fix), `Notes`, and `ExecutionMode / Harness / ResolvedModel / LaneAddress`.

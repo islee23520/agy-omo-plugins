@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -15,6 +14,7 @@ import external_agents as ea  # noqa: E402
 import external_agents_mcp_tools as mcp_tools  # noqa: E402
 import hc_lane_runner  # noqa: E402
 import hook_state  # noqa: E402
+import mcp_jsonrpc_server as rpc  # noqa: E402
 import omo_agents_sync  # noqa: E402
 import omo_harness_catalog  # noqa: E402
 import quota_allocator as qa  # noqa: E402
@@ -34,6 +34,47 @@ def _require_hc() -> str:
     return hc_bin
 
 
+def _is_async_tool(name: str, args: dict[str, object]) -> bool:  # noqa: OBJECT_OK
+    return name in ("run", "hc_wait") or (name == "hc_send" and bool(args.get("wait", False)))
+
+
+def _req_timeout(raw: object, default_sec: int) -> int:  # noqa: OBJECT_OK
+    if raw is None or str(raw).strip() == "":
+        return default_sec
+    try:
+        return max(1, int(float(str(raw).strip())))
+    except ValueError:
+        return default_sec
+
+
+def _normalize_pending_wait(
+    res: dict[str, object], addr: str, waited_sec: int, req_sec: int  # noqa: OBJECT_OK
+) -> dict[str, object]:  # noqa: OBJECT_OK
+    lane = str(res.get("laneAddress") or addr or "")
+    out = dict(res)
+    out.update({
+        "ok": True,
+        "pending": True,
+        "stillRunning": True,
+        "timedOut": True,
+        "status": "running",
+        "waitedSeconds": waited_sec,
+        "requestedTimeoutSeconds": req_sec,
+        "nextAction": (
+            f"Lane `{lane}` is still running; call hc_wait(address='{lane}', timeoutSeconds={rpc.MCP_DEFAULT_WAIT_SECONDS}) "
+            f"or hc_status(address='{lane}') to continue, or hc_kill(address='{lane}') to abort."
+            if lane else "Target is still running; retry hc_wait or hc_status."
+        ),
+    })
+    return out
+
+
+def _is_still_running_timeout(res: dict[str, object]) -> bool:  # noqa: OBJECT_OK
+    st_raw = str(res.get("status") or "").strip().lower()
+    reason = str(res.get("waitReason") or res.get("reason") or "").strip().lower()
+    return reason == "timeout" and st_raw not in ("blocked", "error")
+
+
 def _handle_hc_lifecycle(name: str, args: dict[str, object], conv_id: str = "") -> tuple[bool, dict[str, object]]:  # noqa: OBJECT_OK
     if name == "hc_launch":
         res = ea.hc_launch(
@@ -51,13 +92,19 @@ def _handle_hc_lifecycle(name: str, args: dict[str, object], conv_id: str = "") 
     if name == "hc_wait":
         hc_bin = _require_hc()
         addr = args.get("address") if isinstance(args.get("address"), str) else None
+        req_sec = _req_timeout(args.get("timeoutSeconds"), rpc.MCP_DEFAULT_WAIT_SECONDS)
+        eff_sec = rpc.clamp_mcp_timeout(req_sec, default_sec=rpc.MCP_DEFAULT_WAIT_SECONDS)
         res = hc_lane_runner.hc_wait(
             hc_bin,
             address=addr,
             children=args.get("children") if isinstance(args.get("children"), str) else None,
-            timeout_seconds=int(str(args.get("timeoutSeconds") or 180)),
+            timeout_seconds=eff_sec,
             output_pattern=args.get("outputPattern") if isinstance(args.get("outputPattern"), str) else None,
         )
+        if _is_still_running_timeout(res):
+            if addr:
+                hook_state.update_hc_lane_state(addr, status="running", conv_id=conv_id)
+            return False, _normalize_pending_wait(res, addr or "", eff_sec, req_sec)
         if addr:
             st_raw = str(res.get("status") or "").strip().lower()
             wait_st = st_raw if st_raw in ("done", "completed", "failed", "blocked", "idle") else ("done" if res.get("ok") else "failed")
@@ -66,6 +113,8 @@ def _handle_hc_lifecycle(name: str, args: dict[str, object], conv_id: str = "") 
     if name == "hc_send":
         hc_bin, addr, text = _require_hc(), str(args.get("address") or ""), str(args.get("text") or "")
         wait = bool(args.get("wait", False))
+        req_sec = _req_timeout(args.get("timeoutSeconds"), rpc.MCP_DEFAULT_WAIT_SECONDS)
+        eff_sec = rpc.clamp_mcp_timeout(req_sec, default_sec=rpc.MCP_DEFAULT_WAIT_SECONDS) if wait else req_sec
         if addr:
             first_ln = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
             hook_state.update_hc_lane_state(addr, status="running", conv_id=conv_id, task=" ".join(first_ln.split())[:56])
@@ -74,10 +123,14 @@ def _handle_hc_lifecycle(name: str, args: dict[str, object], conv_id: str = "") 
             address=addr,
             text=text,
             wait=wait,
-            timeout_seconds=int(str(args.get("timeoutSeconds") or 180)),
+            timeout_seconds=eff_sec,
             if_status=args.get("ifStatus") if isinstance(args.get("ifStatus"), str) else None,
             force=bool(args.get("force", False)),
         )
+        if wait and _is_still_running_timeout(res):
+            if addr:
+                hook_state.update_hc_lane_state(addr, status="running", conv_id=conv_id)
+            return False, _normalize_pending_wait(res, addr, eff_sec, req_sec)
         if wait and addr:
             hook_state.update_hc_lane_state(addr, status=("done" if res.get("ok") else "failed"), conv_id=conv_id)
         return not bool(res.get("ok")), res
@@ -112,6 +165,8 @@ def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple
         return False, {"ok": True, "routes": ea.routing_table(), "quotas": qa.read_harness_quotas()}
     if name == "run":
         keep = args.get("keepLane")
+        req_sec = _req_timeout(args.get("timeoutSeconds"), 300)
+        eff_sec = rpc.clamp_mcp_timeout(req_sec, default_sec=rpc.MCP_DEFAULT_WAIT_SECONDS)
         res = ea.run_agent(
             harness=str(args.get("harness") or "auto"),
             role=str(args.get("role") or "implementer"),
@@ -121,7 +176,7 @@ def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple
             effort=args.get("effort") if isinstance(args.get("effort"), str) else None,
             machine=args.get("machine") if isinstance(args.get("machine"), str) else None,
             resume_id=args.get("resumeId") if isinstance(args.get("resumeId"), str) else None,
-            timeout_seconds=int(str(args.get("timeoutSeconds") or 300)),
+            timeout_seconds=eff_sec,
             fallback=str(args.get("fallback") or "cross"),
             category=args.get("category") if isinstance(args.get("category"), str) else None,
             json_schema=args.get("jsonSchema") if isinstance(args.get("jsonSchema"), str) else None,
@@ -130,6 +185,11 @@ def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple
             conv_id=conv_id or None,
             service_tier=args.get("serviceTier") if isinstance(args.get("serviceTier"), str) else None,
         )
+        if res.get("executionMode") == "hc-lane" and bool(res.get("keepLane")) and _is_still_running_timeout(res):
+            lane_addr = str(res.get("laneAddress") or "")
+            if lane_addr:
+                hook_state.update_hc_lane_state(lane_addr, status="running", conv_id=conv_id)
+            return False, _normalize_pending_wait(res, lane_addr, eff_sec, req_sec)
         return not bool(res.get("ok")), res
     if name in ("hc_launch", "hc_wait", "hc_send", "hc_kill", "hc_status"):
         return _handle_hc_lifecycle(name, args, conv_id=conv_id)
@@ -142,48 +202,15 @@ def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple
 
 
 def main() -> None:
-    """Serve JSON-RPC 2.0 MCP requests over stdio."""
-    hook_state.configure_stdio()
-    for raw in sys.stdin:
-        raw = raw.strip()
-        if not raw:
-            continue
-        try:
-            msg = json.loads(raw)
-        except ValueError:
-            continue
-        mid = msg.get("id")
-        if mid is None:
-            continue
-        method = msg.get("method")
-        params = msg.get("params") or {}
-
-        if method == "initialize":
-            res: dict[str, object] = {  # noqa: OBJECT_OK
-                "protocolVersion": params.get("protocolVersion", "2025-06-18"),
-                "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "omo-native-external-agents", "version": "1.1.0"},
-            }
-        elif method == "ping":
-            res = {}
-        elif method == "tools/list":
-            res = {"tools": TOOLS}
-        elif method == "tools/call":
-            tname = str(params.get("name") or "")
-            targs = params.get("arguments") or {}
-            conv_id = hook_state.extract_mcp_conv_id(params)
-            try:
-                is_err, payload = _handle_call(tname, targs, conv_id=conv_id)
-                res = {"isError": is_err, "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}]}
-            except (UnknownToolError, ValueError, TypeError, OSError, subprocess.SubprocessError) as exc:
-                res = {"isError": True, "content": [{"type": "text", "text": json.dumps({"ok": False, "error": str(exc)})}]}
-        else:
-            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}}) + "\n")
-            sys.stdout.flush()
-            continue
-
-        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": res}) + "\n")
-        sys.stdout.flush()
+    """Serve JSON-RPC 2.0 MCP requests over stdio with non-blocking async waits."""
+    rpc.serve_stdio(
+        "omo-native-external-agents",
+        "1.2.0",
+        TOOLS,
+        _handle_call,
+        is_async_tool=_is_async_tool,
+        extract_conv_id=hook_state.extract_mcp_conv_id,
+    )
 
 
 if __name__ == "__main__":

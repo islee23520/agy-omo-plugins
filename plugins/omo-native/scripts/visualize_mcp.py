@@ -13,7 +13,7 @@ SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-import hook_state  # noqa: E402
+import mcp_jsonrpc_server as rpc  # noqa: E402
 from harness_probe import HOME, IS_WIN, _extended_env, find_binary  # noqa: E402
 from visualize_lint import lint_html  # noqa: E402, F401
 from visualize_lint import run_draft_guard as _run_draft_guard  # noqa: E402, F401
@@ -172,37 +172,7 @@ def _handle_call(name: str, args: Dict[str, object]) -> Tuple[bool, Dict[str, ob
 
 def main() -> None:
     """Serve JSON-RPC 2.0 MCP requests over stdio."""
-    hook_state.configure_stdio()
-    for raw in sys.stdin:
-        raw = raw.strip()
-        if not raw:
-            continue
-        try:
-            msg = json.loads(raw)
-        except ValueError:
-            continue
-        mid = msg.get("id")
-        if mid is None:
-            continue
-        method, params = msg.get("method"), msg.get("params") or {}
-        if method == "initialize":
-            res: Dict[str, object] = {"protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {"listChanged": False}}, "serverInfo": {"name": "omo-native-visualize", "version": "1.0.0"}}  # noqa: OBJECT_OK
-        elif method == "ping":
-            res = {}
-        elif method == "tools/list":
-            res = {"tools": TOOLS}
-        elif method == "tools/call":
-            try:
-                is_err, payload = _handle_call(str(params.get("name") or ""), params.get("arguments") or {})
-                res = {"isError": is_err, "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}]}
-            except (UnknownToolError, ValueError, TypeError, OSError, subprocess.SubprocessError) as exc:
-                res = {"isError": True, "content": [{"type": "text", "text": json.dumps({"ok": False, "error": str(exc)})}]}
-        else:
-            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}}) + "\n")
-            sys.stdout.flush()
-            continue
-        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": res}) + "\n")
-        sys.stdout.flush()
+    rpc.serve_stdio("omo-native-visualize", "1.1.0", TOOLS, lambda n, a, _c="": _handle_call(n, a))
 
 
 if __name__ == "__main__":

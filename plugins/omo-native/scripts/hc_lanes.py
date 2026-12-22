@@ -22,16 +22,11 @@ def hc_orchestration_status(hc_bin: Optional[str] = None) -> dict[str, object]: 
     """Return active `hc` orchestration default status for the current host."""
     resolved_hc = hc_bin if hc_bin is not None else find_binary("hc")
     disabled = os.environ.get("OMO_DISABLE_HC_LANES", "").strip() == "1"
-    enabled = bool(resolved_hc) and not disabled
-    mode = "hc-default" if enabled else ("disabled-by-env" if resolved_hc else "direct-fallback")
+    native_first = bool(resolved_hc) and not disabled and agy_omo_config.get_routing_strategy() == "agy-native-first"
+    enabled = bool(resolved_hc) and not disabled and not native_first
+    mode = "agy-native-first" if native_first else ("hc-default" if enabled else ("disabled-by-env" if resolved_hc else "direct-fallback"))
     tmpl_count = len(hc_lane_runner.hc_templates_catalog(resolved_hc)) if resolved_hc else 0
-    return {
-        "enabled": enabled,
-        "mode": mode,
-        "defaultExecutionMode": "hc" if enabled else "direct",
-        "hcAvailable": bool(resolved_hc),
-        "templatesCount": tmpl_count,
-    }
+    return {"enabled": enabled, "mode": mode, "defaultExecutionMode": "hc" if (resolved_hc and not disabled) else "direct", "hcAvailable": bool(resolved_hc), "templatesCount": tmpl_count}
 
 
 def _is_remote_unix(hc_bin: str, machine: str) -> bool:

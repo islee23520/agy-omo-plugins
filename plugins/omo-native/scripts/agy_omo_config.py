@@ -119,8 +119,8 @@ def get_routing_strategy(path: Optional[str] = None, cwd: Optional[str] = None) 
     cfg, _ = load_agy_omo_config(path, cwd=cwd)
     if not cfg:
         return None
-    raw = str(cfg.get("routing_strategy") or "hc-cross-harness").strip().lower()
-    return raw if raw in defs.VALID_ROUTING_STRATEGIES else "hc-cross-harness"
+    raw = str(cfg.get("routing_strategy") or "agy-native-first").strip().lower()
+    return raw if raw in defs.VALID_ROUTING_STRATEGIES else "agy-native-first"
 
 
 def get_target_spec(target: str, path: Optional[str] = None, cwd: Optional[str] = None) -> Optional[AgyTargetSpec]:

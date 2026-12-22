@@ -41,6 +41,7 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/omo_effective_models.py",
     "plugins/omo-native/scripts/engine_installer.py",
     "plugins/omo-native/scripts/mcp_stdio_proxy.py",
+    "plugins/omo-native/scripts/mcp_jsonrpc_server.py",
     "plugins/omo-native/scripts/computer_use_mcp.py",
     "plugins/omo-native/scripts/fap_installer.py",
     "plugins/omo-native/scripts/fap_mcp.py",

@@ -39,7 +39,7 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "omo_sync",
     "plugin_self_update",
     "engine_installer",
-    "mcp_stdio_proxy",
+    "mcp_stdio_proxy", "mcp_jsonrpc_server",
     "computer_use_mcp",
     "omo_catalog_data",
     "omo_harness_catalog",

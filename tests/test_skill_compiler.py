@@ -51,6 +51,9 @@ def test_compile_skill_markdown_splits_oversized_and_sanitizes_cloak() -> None:
     assert 'TypeName="teamwork"' in compiled_md
     assert "only on explicit /swarm" not in compiled_md
     assert "Native Substrate (Attach First)" in compiled_md
+    assert "AGY-Native-First & Selective `hc` Tiering" in compiled_md
+    assert "`hc`-Default & AGY-First Tiering" not in compiled_md
+    assert "default delegated coding/debug/research/review/QA work to persistent interactive `hc`" not in compiled_md
 
     for sk, expected_ref in (
         ("frontend", "generative_ui/SKILL.md"),
