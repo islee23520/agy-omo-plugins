@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Dict, Final, List, Optional, Tuple
 
-ADAPTER_VERSION: Final[str] = "2.4.0"
+ADAPTER_VERSION: Final[str] = "2.5.0"
 STAMP_PREFIX: Final[str] = "<!-- agy-omo-adapter:"
 MAX_SKILL_FILE_BYTES: Final[int] = 22800
 
@@ -112,10 +112,10 @@ def build_adapter_block(skill_name: str, omo_version: str, sanitized_cloak: bool
         )
     if skill_name in ORCHESTRATION_SKILLS:
         lines.append(
-            "- **`hc`-Default & AGY-First Tiering**: Keep orchestration on `Orchestrator (Neon)`; default delegated coding/debug/research/review/QA work to persistent interactive `hc` child lanes via `omo-native_agents` (`run`/`hc_launch`, never `-p`/`codex exec`) while keeping AGY-first Gemini/multimodal roles (`visual-engineering`, `writing`, `multimodal-looker`) on native `agy` `invoke_subagent`. Escalate `Model=\"pro\"` (`Carbon`) only for deep reasoning/review (`ultrabrain`, `architect`, `deep-high`, `gate-reviewer`, `plan-*`, `artistry`, `visual-engineering`); use `inherit` (`Neon`) for everyday impl and `flash`/`flash_lite` (`Hydrogen`) for QA/discovery."
+            "- **AGY-Native-First & Selective `hc` Tiering**: Keep orchestration on native `agy` (`Orchestrator (Neon)` planner + `Helium` executor default); prefer native `invoke_subagent` / `teamwork` / `swarm` / `run_workflow` for default categories per `[omo-native dispatch]`, and use persistent interactive `hc` child lanes (`omo-native_agents` `run`/`hc_launch`, never `-p`/`codex exec`) only for configured cross-model, remote, or `hc-cross-harness` routes. Escalate `Model=\"pro\"` (`Carbon`) only for deep reasoning/review (`ultrabrain`, `architect`, `deep-high`, `gate-reviewer`, `plan-*`, `artistry`, `visual-engineering`); use `inherit` (`Neon`) for everyday impl and `flash`/`flash_lite` (`Hydrogen`) for QA/discovery."
         )
         lines.append(
-            "- **Senpi -> AGY Native + `hc` Harness**: `task(...)` -> `omo-native_agents` (`run`/`hc_launch`, default when `hc` is installed) or `invoke_subagent(..., Workspace=\"branch\"|\"share\"|\"inherit\")`; `team_create` -> native `teamwork` (`invoke_subagent(TypeName=\"teamwork\")`), native `swarm` board (`swarm` + `@verifier`), or parallel `invoke_subagent` + `hc` lanes; `task_send` -> `send_message`; `task_cancel` -> `manage_subagents`; `todo` -> `update_steps`; `ask_user_question`/`request_user_input` -> `ask_question` (`/grill-me`); `tool.monitor` -> `manage_task`/`schedule`/`automation`; `eval` -> `run_command`/`run_workflow`; `omo-senpi-*` -> `omo-native-*`."
+            "- **Senpi -> AGY Native + Selective `hc` Harness**: `task(...)` -> follow effective `[omo-native dispatch]` (`invoke_subagent(..., Workspace=\"branch\"|\"share\"|\"inherit\")` under `agy-native-first`, or `omo-native_agents` `run`/`hc_launch` for external/remote routes); `team_create` -> native `teamwork` (`invoke_subagent(TypeName=\"teamwork\")`), native `swarm` board (`swarm` + `@verifier`), or parallel `invoke_subagent` + selective `hc` lanes; `task_send` -> `send_message`; `task_cancel` -> `manage_subagents`; `todo` -> `update_steps`; `ask_user_question`/`request_user_input` -> `ask_question` (`/grill-me`); `tool.monitor` -> `manage_task`/`schedule`/`automation`; `eval` -> `run_command`/`run_workflow`; `omo-senpi-*` -> `omo-native-*`."
         )
     binding = SKILL_BINDINGS.get(skill_name)
     if binding:

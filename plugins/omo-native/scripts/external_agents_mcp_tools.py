@@ -32,7 +32,7 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
         },
         {
             "name": "route",
-            "description": "Return quota-aware OmO category routing or proportional multi-task allocation across Codex/Claude.",
+            "description": "Return active OmO category routing (`agy-native-first` primary or configured cross-model/remote `hc` lane) or proportional multi-task allocation.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -45,10 +45,10 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
         {
             "name": "run",
             "description": (
-                "Run a scoped Codex or Claude subagent task. Whenever `hc` is installed (`executionMode='auto'|'hc'`), "
-                "Codex and Claude automatically launch as persistent interactive `hc` child lanes (`hc run --bg` via "
-                "host `hc templates --json` models) — NEVER one-shot `-p` or `codex exec`. Falls back to direct CLI "
-                "only when `hc` is absent or `executionMode='direct'`."
+                "Run a scoped external Codex/Claude (or explicit `harness='agy'`) lane. Under `agy-native-first`, prefer native "
+                "`invoke_subagent` for default categories; use `run` for configured cross-model/remote routes. Whenever `hc` is "
+                "installed (`executionMode='auto'|'hc'`), Codex/Claude run as persistent interactive `hc` child lanes (`hc run --bg`). "
+                "MCP waits are safely sliced to <=150s (default 120s) — returning `pending: true` + `laneAddress` while still running."
             ),
             "inputSchema": {
                 "type": "object",
@@ -96,7 +96,7 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
         },
         {
             "name": "hc_wait",
-            "description": "Wait (blocking one call, never polling) for one `hc` lane or `--children all|any`.",
+            "description": "Wait for one `hc` lane or `--children all|any`, safely sliced to <=150s (default 120s). Returns `pending: true` and `stillRunning: true` with `laneAddress` if still working so you can call `hc_wait` again without hitting the 3m MCP deadline.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -109,7 +109,7 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
         },
         {
             "name": "hc_send",
-            "description": "Send a follow-up turn to a live interactive `hc` child lane (optionally waiting).",
+            "description": "Send a follow-up turn to a live interactive `hc` child lane. When `wait=true`, waits are safely sliced to <=150s (default 120s) and return `pending: true` while still running.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

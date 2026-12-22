@@ -2,9 +2,7 @@
 """Pure-stdlib stdio MCP server exposing native OmO-relay over `hc` (`omo-native_relay`)."""
 from __future__ import annotations
 
-import json
 import os
-import subprocess
 import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -12,6 +10,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import hook_state  # noqa: E402
+import mcp_jsonrpc_server as rpc  # noqa: E402
 import relay_core as relay  # noqa: E402
 import relay_mcp_tools  # noqa: E402
 
@@ -28,21 +27,23 @@ def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple
         res = relay.list_machines()
         return not bool(res.get("ok")), res
     if name == "relay_shell":
+        eff_sec = rpc.clamp_mcp_timeout(args.get("timeoutSeconds"), default_sec=30)
         res = relay.run_shell(
             machine=str(args.get("machine") or "local"),
             command=str(args.get("command") or ""),
             cwd=args.get("cwd") if isinstance(args.get("cwd"), str) else None,
-            timeout_seconds=int(str(args.get("timeoutSeconds") or 30)),
+            timeout_seconds=eff_sec,
         )
         return res.get("kind") == "rejected", res
     if name == "relay_fanout":
         raw_machines = args.get("machines")
         machines_arg = raw_machines if isinstance(raw_machines, (str, list)) else None
+        eff_sec = rpc.clamp_mcp_timeout(args.get("timeoutSeconds"), default_sec=30)
         res = relay.fanout_shell(
             command=str(args.get("command") or ""),
             machines=machines_arg,
             cwd=args.get("cwd") if isinstance(args.get("cwd"), str) else None,
-            timeout_seconds=int(str(args.get("timeoutSeconds") or 30)),
+            timeout_seconds=eff_sec,
         )
         return not bool(res.get("ok")), res
     if name == "relay_read_file":
@@ -100,13 +101,19 @@ def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple
         res = relay.thread_read(address=str(args.get("address") or ""), lines=int(str(args.get("lines") or 80)))
         return not bool(res.get("ok")), res
     if name == "relay_thread_send":
+        wait = bool(args.get("wait", False))
+        eff_sec = rpc.clamp_mcp_timeout(args.get("timeout"), default_sec=rpc.MCP_DEFAULT_WAIT_SECONDS) if wait else rpc.MCP_DEFAULT_WAIT_SECONDS
         res = relay.thread_send(
             address=str(args.get("address") or ""),
             message=str(args.get("message") or ""),
             force=bool(args.get("force", False)),
-            wait=bool(args.get("wait", False)),
-            timeout=int(str(args.get("timeout") or 180)),
+            wait=wait,
+            timeout=eff_sec,
         )
+        if wait and str(res.get("reason") or "").strip().lower() == "timeout":
+            out = dict(res)
+            out.update({"ok": True, "pending": True, "stillRunning": True, "timedOut": True, "status": "running", "waitedSeconds": eff_sec})
+            return False, out
         return not bool(res.get("ok")), res
     if name == "relay_thread_close":
         res = relay.thread_close(address=str(args.get("address") or ""))
@@ -115,48 +122,15 @@ def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple
 
 
 def main() -> None:
-    """Serve JSON-RPC 2.0 MCP requests over stdio."""
-    hook_state.configure_stdio()
-    for raw in sys.stdin:
-        raw = raw.strip()
-        if not raw:
-            continue
-        try:
-            msg = json.loads(raw)
-        except ValueError:
-            continue
-        mid = msg.get("id")
-        if mid is None:
-            continue
-        method = msg.get("method")
-        params = msg.get("params") or {}
-
-        if method == "initialize":
-            res: dict[str, object] = {  # noqa: OBJECT_OK
-                "protocolVersion": params.get("protocolVersion", "2025-06-18"),
-                "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "omo-native-relay", "version": "1.0.0"},
-            }
-        elif method == "ping":
-            res = {}
-        elif method == "tools/list":
-            res = {"tools": TOOLS}
-        elif method == "tools/call":
-            tname = str(params.get("name") or "")
-            targs = params.get("arguments") or {}
-            conv_id = hook_state.extract_mcp_conv_id(params)
-            try:
-                is_err, payload = _handle_call(tname, targs, conv_id=conv_id)
-                res = {"isError": is_err, "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}]}
-            except (UnknownToolError, ValueError, TypeError, OSError, subprocess.SubprocessError) as exc:
-                res = {"isError": True, "content": [{"type": "text", "text": json.dumps({"ok": False, "error": str(exc)})}]}
-        else:
-            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}}) + "\n")
-            sys.stdout.flush()
-            continue
-
-        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": res}) + "\n")
-        sys.stdout.flush()
+    """Serve JSON-RPC 2.0 MCP requests over stdio with non-blocking waits."""
+    rpc.serve_stdio(
+        "omo-native-relay",
+        "1.1.0",
+        TOOLS,
+        _handle_call,
+        is_async_tool=lambda n, a: n == "relay_thread_send" and bool(a.get("wait", False)),
+        extract_conv_id=hook_state.extract_mcp_conv_id,
+    )
 
 
 if __name__ == "__main__":
