@@ -70,7 +70,7 @@ def test_live_inventory_counts_and_no_stale_doc_tokens() -> None:
     template_count = len(list((REPO_ROOT / "templates" / "herdr-core").glob("*.md")))
 
     assert agent_count == 31, f"Expected 31 agents, got {agent_count}"
-    assert skill_count == 37, f"Expected 37 skills, got {skill_count}"
+    assert skill_count == 38, f"Expected 38 skills, got {skill_count}"
     assert hook_count == 5, f"Expected 5 hooks, got {hook_count}"
     assert template_count == 17, f"Expected 17 hc templates, got {template_count}"
 

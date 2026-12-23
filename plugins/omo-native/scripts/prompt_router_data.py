@@ -124,7 +124,7 @@ SLASH_CMD_RE: Final[re.Pattern[str]] = re.compile(r"^\s*/(?:skill:)?([a-z][a-z0-
 HIGHLIGHT_SLASH: Final[frozenset[str]] = frozenset({
     "dream", "reflect", "facts", "kibitzer", "palace", "memory", "remember", "memfs", "memory-repository",
     "memory-doctor", "recompile", "sleeptime", "people", "agreements", "side-panel-diff", "dag", "doctor",
-    "remote", "hc", "team", "teamwork", "swarm", "boost", "goal", "plan", "grill-me", "sl", "quota-bar", "pipeline", "orchestrator", "orch",
+    "remote", "hc", "team", "teamwork", "swarm", "boost", "goal", "plan", "grill-me", "sl", "quota-bar", "pipeline", "orchestrator", "orch", "report-issue",
 })
 KEYWORD_TTL_SECONDS: Final[int] = 1800
 
@@ -166,7 +166,8 @@ SLASH_COMMAND_ROUTES: Final[dict[str, str]] = {
     "palace": "Render self-contained HTML Memory Palace via `agy-omo palace --mode palace --open` (uses `omo-native_visualize` lint/open).",
     "side-panel-diff": "Complement native CLI `/diff` with a self-contained HTML diff viewer via `agy-omo palace --mode diff --open` (uses `omo-native_visualize` lint/open).",
     "feedback": "For local plugin diagnostics, run `agy-omo doctor` and inspect logs under `~/.gemini/antigravity-cli/log/` (native Antigravity `/feedback` panel remains unobstructed).",
-    "bug": "Run `agy-omo doctor` and collect reproducible surface logs under `~/.gemini/antigravity-cli/log/`.",
+    "bug": "Run `agy-omo doctor`, collect reproducible surface logs under `~/.gemini/antigravity-cli/log/`, and file via `agy-omo report-issue --with-doctor` so GoNow dispatches fixes to the maintainer session.",
+    "report-issue": "File a sanitized, deduplicated `agy-omo-plugins` bug report to `islee23520/agy-omo-plugins` via `agy-omo report-issue --title ... --component ... --summary ... --with-doctor` (auto-relays via `hc` when local GitHub auth is absent; GoNow dispatches to the maintainer session for fix & fleet redeploy).",
     "sl": "Configure live statusline, pipeline graph, and smooth animation (`mode` `bars`/`compact`/`detail`/`off`, `window` `weekly`/`all`/`5h`, `pipeline` `flow`/`graph`/`compact`/`tree`/`off`, `anim` `smooth`/`minimal`/`off`, `focus <dag:node|clear>`, `dash`, `web [--live] [--open]`, `title <on|off>`, `refresh`, `set <k=v>`, `toggle` `state`/`vcs`/`topology`/`pipeline`/`anim`/providers, and `sync --fleet`): if args were given, run `agy-omo statusline <args>` via `run_command`; otherwise offer an interactive `ask_question` picker and apply via `agy-omo statusline ...`.",
     "quota-bar": "Configure live statusline quota bar & pipeline layout (`mode`, `window` `weekly`/`all`/`5h`, `pipeline` `flow`/`graph`/`compact`/`tree`/`off`, `anim` `smooth`/`minimal`/`off`, `focus`, `dash`, `web`, `title`, `refresh`, `bar_width`, `set <k=v>`, toggles, and `sync --fleet`): run `agy-omo statusline <args>` if specified, or ask via `ask_question` and update `statusline-prefs.json` live via `agy-omo statusline`.",
     "pipeline": "Inspect or style the statusline workflow/DAG pipeline graph (`agy-omo statusline pipeline <flow|graph|compact|tree|off>`, `agy-omo statusline focus <target|clear>`, `agy-omo statusline dash graph`, or `agy-omo statusline web --live --open`).",

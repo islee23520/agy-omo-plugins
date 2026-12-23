@@ -77,8 +77,8 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "todo_resume", "proc_liveness",
     "hot_reload_lanes",
     "hc_fleet_transport",
-    "hc_fleet_config",
-    "deploy_hc_fleet",
+    "hc_fleet_config", "deploy_hc_fleet",
+    "issue_report_fmt", "issue_reporter", "maintainer_dispatch",
 )
 
 
