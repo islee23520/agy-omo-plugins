@@ -58,7 +58,7 @@ Combine FAP with [`sisyphuslabs/doriterm`](https://github.com/sisyphuslabs/dorit
 
 ```js
 const fap = connect();
-const far = fap.device("ilseoblees-mac-mini"); // any connected hc mesh machine
+const far = fap.device("<machine-name>"); // any connected hc mesh machine
 const made = await far.thread_create({ harness: "codex", prompt: "Reply with: pong" });
 ```
 
