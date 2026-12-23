@@ -109,6 +109,16 @@ class TestOmoPathsPrecedence:
         root, method = omo_paths.resolve_omo_install()
         assert (root, method) == (str(highest), "standalone")
 
+    def test_unpinned_stale_binary_runtime_loses_to_bun_global(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        fake_home = tmp_path / "home"
+        empty_path = tmp_path / "bin"
+        empty_path.mkdir()
+        _clear_omo_env(monkeypatch, fake_home, empty_path)
+        _make_plugin_dir(fake_home / ".omo" / "binary-runtime" / "5.1.59")
+        bun_global = _make_plugin_dir(fake_home / ".bun" / "install" / "global" / "node_modules" / "omo-ai")
+
+        assert omo_paths.resolve_omo_install() == (str(bun_global), "bun")
+
     def test_bun_primary_and_cache_fallback(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         fake_home = tmp_path / "home"
         empty_path = tmp_path / "bin"
@@ -390,4 +400,17 @@ def test_omowright_run_mjs_standalone_omo_home_precedence(tmp_path: Path) -> Non
         timeout=15,
     )
     assert proc2.returncode == 0, f"stdout={proc2.stdout}\nstderr={proc2.stderr}"
-    assert "PICKED:2.0.0" in proc2.stdout
+    assert "PICKED:bun" in proc2.stdout
+
+    shutil.rmtree(fake_home / ".bun")
+    proc3 = subprocess.run(
+        [bun_bin, str(script), "doctor"],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=15,
+    )
+    assert proc3.returncode == 0, f"stdout={proc3.stdout}\nstderr={proc3.stderr}"
+    assert "PICKED:2.0.0" in proc3.stdout

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from collections.abc import Callable
 from typing import Final
 
@@ -70,13 +71,29 @@ def remote_read(machine: str, rel_path: str) -> bytes | None:
     return res.stdout if res.returncode == 0 else None
 
 
+_TRANSIENT_WIN_WRITE_MARKERS: Final[tuple[str, ...]] = (
+    "os error 5",
+    "os error 32",
+    "access is denied",
+    "액세스가 거부",
+)
+
+
 def remote_write(machine: str, rel_path: str, data_bytes: bytes) -> None:
     """Write bytes to a file on a remote `hc` machine relative to its home/profile directory."""
     target = _resolve_remote_path(machine, rel_path)
-    res = run_hc(["file", "write", "--on", machine, target], input_bytes=data_bytes, timeout=20)
-    if res.returncode != 0:
-        err = res.stderr.decode("utf-8", errors="replace").strip()
-        raise FleetDeployError(f"hc file write failed for {machine}:{target}: {err}")
+    last_err = ""
+    for attempt in range(3):
+        res = run_hc(["file", "write", "--on", machine, target], input_bytes=data_bytes, timeout=20)
+        if res.returncode == 0:
+            return
+        last_err = res.stderr.decode("utf-8", errors="replace").strip()
+        lowered = last_err.lower()
+        if attempt < 2 and any(marker in lowered for marker in _TRANSIENT_WIN_WRITE_MARKERS):
+            time.sleep(0.3 * (attempt + 1))
+            continue
+        break
+    raise FleetDeployError(f"hc file write failed for {machine}:{target}: {last_err}")
 
 
 def merge_json_remote(
