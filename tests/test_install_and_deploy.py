@@ -75,9 +75,17 @@ def test_copy_plugin_tree_rewrites_windows_python_fresh_and_existing(
     assert "python -I hook.py" in (dst / "hooks.json").read_text(encoding="utf-8")
     assert '"python"' in (dst / "mcp_config.json").read_text(encoding="utf-8")
 
-    (src / "hooks.json").write_text('{"command": "python3 -X utf8 -I hook_v2.py"}', encoding="utf-8")
-    installer._copy_plugin_tree(str(src), str(dst))
+    import hc_fleet_transport
+    import install_tree
+
+    hooks_v2 = '{"command": "python3 -X utf8 -I hook_v2.py"}'
+    mcp_v2 = '{"command": "python3"}'
+    (src / "hooks.json").write_text(hooks_v2, encoding="utf-8")
+    (src / "mcp_config.json").write_text(mcp_v2, encoding="utf-8")
+    install_tree.copy_plugin_tree(str(src), str(dst), is_win=True)
     assert "python -X utf8 -I hook_v2.py" in (dst / "hooks.json").read_text(encoding="utf-8")
+    assert (dst / "hooks.json").read_bytes() == hc_fleet_transport.render_python_commands(hooks_v2, "windows")
+    assert (dst / "mcp_config.json").read_bytes() == hc_fleet_transport.render_python_commands(mcp_v2, "windows")
     assert not (dst / "__pycache__").exists()
     assert not (dst / ".linked-omo-skills.json").exists()
 
@@ -112,6 +120,7 @@ def test_deploy_collect_plugin_files_matches_install_tree_and_syncs_bundle(tmp_p
     assert "hooks.json" not in collected
     assert "scripts/link_omo_skills.py" in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
     assert "scripts/omo_memory_win.py" in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
+    assert "scripts/omo_paths.py" in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
     assert "scripts/hook_stop.py" not in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
     assert "scripts/hook_pre_invoke.py" not in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
     assert "scripts/hook_stop.py" in deploy_hc_fleet.LEGACY_BUNDLE_DUPES
@@ -480,3 +489,57 @@ def test_merge_agy_configs_syncs_ui_prefs_and_agent_decides(
     assert "altScreenMode" not in synced_off
     assert "seasonalThemesOptIn" not in synced_off
     assert synced_off["artifactReviewPolicy"] == "agent-decides"
+
+
+def test_prune_remote_orphans_handles_nested_scripts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured_cmds: list[list[str]] = []
+
+    def fake_run_hc(args: list[str], input_bytes=None, timeout: int = 30) -> subprocess.CompletedProcess[bytes]:
+        captured_cmds.append(list(args))
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    monkeypatch.setattr(hc_fleet_config, "run_hc", fake_run_hc)
+    hc_fleet_config.prune_remote_orphans(
+        "mac-host",
+        "unix",
+        ["scripts/keep.py", "scripts/sub/keep_nested.py"],
+        ["scripts/bundle_keep.py"],
+    )
+    assert len(captured_cmds) == 1
+    exec_str = captured_cmds[0][3]
+    assert exec_str.startswith('python3 -c "') and exec_str.endswith('"')
+    one_liner = exec_str[len('python3 -c "'):-1]
+
+    fake_home = tmp_path / "home"
+    nat_scripts = fake_home / ".gemini" / "config" / "plugins" / "omo-native" / "scripts"
+    bun_scripts = fake_home / ".gemini" / "config" / "plugins" / "omo-bundle" / "scripts"
+    (nat_scripts / "sub").mkdir(parents=True)
+    (nat_scripts / "orphan_dir").mkdir(parents=True)
+    (nat_scripts / "__pycache__").mkdir(parents=True)
+    (bun_scripts).mkdir(parents=True)
+
+    (nat_scripts / "keep.py").write_text("# keep\n", encoding="utf-8")
+    (nat_scripts / "sub" / "keep_nested.py").write_text("# keep nested\n", encoding="utf-8")
+    (nat_scripts / "sub" / "old.py").write_text("# stale nested\n", encoding="utf-8")
+    (nat_scripts / "orphan_dir" / "old.py").write_text("# stale dir\n", encoding="utf-8")
+    (nat_scripts / "__pycache__" / "keep.cpython-311.pyc").write_bytes(b"pyc")
+    (bun_scripts / "bundle_keep.py").write_text("# keep\n", encoding="utf-8")
+    (bun_scripts / "old_bundle.py").write_text("# stale\n", encoding="utf-8")
+
+    proc = subprocess.run(
+        [sys.executable, "-c", one_liner],
+        env=dict(os.environ, HOME=str(fake_home)),
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert (nat_scripts / "keep.py").is_file()
+    assert (nat_scripts / "sub" / "keep_nested.py").is_file()
+    assert not (nat_scripts / "sub" / "old.py").exists()
+    assert not (nat_scripts / "orphan_dir").exists()
+    assert (nat_scripts / "__pycache__" / "keep.cpython-311.pyc").is_file()
+    assert (bun_scripts / "bundle_keep.py").is_file()
+    assert not (bun_scripts / "old_bundle.py").exists()

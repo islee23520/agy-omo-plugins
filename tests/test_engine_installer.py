@@ -25,7 +25,7 @@ def _setup_fake_download(
     asset = "senpi-desktop-engine-win32-x64.exe"
     checksums = f"{sha}  {asset}\n".encode("utf-8")
 
-    monkeypatch.setattr(engine_installer, "HOME", str(tmp_path))
+    monkeypatch.setenv("OMO_HOME", str(tmp_path / ".omo"))
     monkeypatch.setattr(engine_installer, "IS_WIN", True)
     monkeypatch.setattr(engine_installer, "detect_host", lambda: host)
     monkeypatch.setattr(time, "sleep", lambda _s: None)
@@ -103,7 +103,7 @@ def test_windows_rename_aside_rolls_back_when_all_retries_fail(
 def test_installed_engine_version_survives_corrupt_engines_release_and_reads_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(engine_installer, "HOME", str(tmp_path))
+    monkeypatch.setenv("OMO_HOME", str(tmp_path / ".omo"))
     monkeypatch.setattr(engine_installer, "detect_host", lambda: "darwin-arm64")
     eng = tmp_path / ".omo" / "engines" / "senpi-desktop-engine" / "darwin-arm64"
     cache = tmp_path / ".omo" / "cache" / "senpi-desktop-engine" / "darwin-arm64"

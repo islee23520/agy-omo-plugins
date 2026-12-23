@@ -13,6 +13,7 @@ import time
 import unicodedata
 import uuid
 
+import omo_paths
 from omo_memory_win import pid_alive as _pid_alive
 
 HOME, IS_WIN = os.path.expanduser("~"), os.name == "nt"
@@ -46,7 +47,7 @@ class MemoryError(Exception):
 
 def memory_root() -> str:
     override = os.environ.get("OMO_MEMORY_HOME", "").strip()
-    return os.path.abspath(os.path.expanduser(override)) if override else os.path.join(HOME, ".omo", "memory")
+    return os.path.abspath(os.path.expanduser(override)) if override else os.path.join(omo_paths.omo_home(), "memory")
 
 
 def _strip_accents_lower(text: str) -> str:

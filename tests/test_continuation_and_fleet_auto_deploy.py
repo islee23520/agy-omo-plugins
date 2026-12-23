@@ -222,7 +222,7 @@ def test_updates_auto_deploy_to_hc_fleet_and_respect_recursion_guard(
         seen.append((cmd, flag))
         return subprocess.CompletedProcess(cmd, 0, json.dumps({"results": [{"machine": "windows", "status": "deployed"}]}), "")
 
-    monkeypatch.setattr(install_tree.shutil, "which", lambda _n: "/usr/local/bin/hc")
+    monkeypatch.setattr(install_tree.shutil, "which", lambda _n, **_kw: "/usr/local/bin/hc")
     monkeypatch.setattr(install_tree.subprocess, "run", fake_subproc)
     res = install_tree.run_auto_fleet_deploy(str(fake_deploy), upgrade_omo=True)
     assert res["ran"] is True and res["returncode"] == 0

@@ -27,6 +27,7 @@ if NATIVE_SCRIPTS_DIR not in sys.path:
 
 import full_permissions as fp  # noqa: E402
 import install_tree  # noqa: E402
+import omo_paths  # noqa: E402
 
 
 class InstallError(Exception):
@@ -35,37 +36,17 @@ class InstallError(Exception):
 
 def omo_ai_root() -> str:
     """Resolve the active global `omo-ai` installation directory."""
-    override = os.environ.get("OMO_AI_ROOT", "").strip()
-    return override or os.path.join(HOME, ".bun", "install", "global", "node_modules", "omo-ai")
+    return omo_paths.resolve_omo_root()
 
 
 def get_omo_version() -> str | None:
     """Return installed `omo-ai` version from `package.json`, or `None`."""
-    pkg = os.path.join(omo_ai_root(), "package.json")
-    try:
-        with open(pkg, encoding="utf-8") as f:
-            ver = json.load(f).get("version")
-        return ver.strip() if isinstance(ver, str) and ver.strip() else None
-    except (OSError, json.JSONDecodeError):
-        return None
+    return omo_paths.resolve_omo_version()
 
 
 def find_bun() -> str | None:
     """Locate the `bun` binary if installed."""
-    names = ("bun.exe", "bun") if IS_WIN else ("bun",)
-    for name in names:
-        p = os.path.join(HOME, ".bun", "bin", name)
-        if os.path.isfile(p) and (IS_WIN or os.access(p, os.X_OK)):
-            return p
-    for name in names:
-        found = shutil.which(name)
-        if found:
-            return found
-    if not IS_WIN:
-        for p in ("/opt/homebrew/bin/bun", "/usr/local/bin/bun"):
-            if os.path.isfile(p) and os.access(p, os.X_OK):
-                return p
-    return None
+    return omo_paths.find_bun()
 
 
 def check_prereqs() -> dict[str, object]:  # noqa: OBJECT_OK

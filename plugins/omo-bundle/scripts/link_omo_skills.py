@@ -18,6 +18,7 @@ SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.append(SCRIPT_DIR)
 
+import omo_paths  # noqa: E402
 import skill_compiler  # noqa: E402
 
 
@@ -63,8 +64,7 @@ LEGACY_STALE_SKILLS: Final[Tuple[str, ...]] = (
 
 def omo_ai_root() -> str:
     """Resolve the active global `omo-ai` installation directory."""
-    override = os.environ.get("OMO_AI_ROOT", "").strip()
-    return override or os.path.join(HOME, ".bun", "install", "global", "node_modules", "omo-ai")
+    return omo_paths.resolve_omo_root()
 
 
 def omo_skills_root() -> str:

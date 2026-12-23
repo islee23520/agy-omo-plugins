@@ -1,46 +1,31 @@
 #!/usr/bin/env python3
 """Cross-platform stdio MCP launcher for OmO's coding-agent-sessions server."""
+from __future__ import annotations
+
 import json
 import os
-import shutil
 import subprocess
 import sys
 
-HOME = os.path.expanduser("~")
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+import omo_paths  # noqa: E402
+
 IS_WIN = os.name == "nt"
 
 
 def find_bun():
-    bun_names = ["bun.exe", "bun"] if IS_WIN else ["bun"]
-    for name in bun_names:
-        p = os.path.join(HOME, ".bun", "bin", name)
-        if os.path.isfile(p) and (IS_WIN or os.access(p, os.X_OK)):
-            return p
-        found = shutil.which(name)
-        if found:
-            return found
-    if not IS_WIN:
-        for p in ("/opt/homebrew/bin/bun", "/usr/local/bin/bun"):
-            if os.path.isfile(p) and os.access(p, os.X_OK):
-                return p
-    return None
+    return omo_paths.find_bun()
 
 
 def find_cli():
-    override = os.environ.get("OMO_AI_ROOT", "").strip()
-    roots = [override] if override else []
-    roots.append(os.path.join(HOME, ".bun", "install", "global", "node_modules", "omo-ai"))
-    for root in roots:
-        cli = os.path.join(root, "plugin", "skills", "coding-agent-sessions", "scripts", "cli.ts")
-        if os.path.isfile(cli):
-            return cli
-    return None
+    cli = os.path.join(omo_paths.resolve_omo_plugin_dir(), "skills", "coding-agent-sessions", "scripts", "cli.ts")
+    return cli if os.path.isfile(cli) else None
 
 
 def serve_fallback(reason):
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    if script_dir not in sys.path:
-        sys.path.insert(0, script_dir)
     import hook_state
 
     hook_state.configure_stdio()
@@ -88,11 +73,12 @@ def main():
     bun = find_bun()
     cli = find_cli()
     if not bun or not cli:
-        serve_fallback("OmO coding-agent-sessions MCP not available (missing bun or ~/.bun/install/global/node_modules/omo-ai).")
+        serve_fallback("OmO coding-agent-sessions MCP not available (missing bun or omo-ai plugin installation).")
         return
+    env = omo_paths.extended_env()
     if not IS_WIN:
-        os.execv(bun, [bun, cli, "mcp"])
-    rc = subprocess.call([bun, cli, "mcp"])
+        os.execve(bun, [bun, cli, "mcp"], env)
+    rc = subprocess.call([bun, cli, "mcp"], env=env)
     sys.exit(rc)
 
 

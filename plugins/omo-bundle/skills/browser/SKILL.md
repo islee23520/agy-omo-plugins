@@ -5,7 +5,7 @@ description: "Drives the user's Chrome browser via BrowserSkill (omowright attac
 
 # Browser (`omowright` + Chrome BrowserSkill for `agy`)
 
-This skill adapts OmO's bundled `browser` skill (`~/.bun/install/global/node_modules/omo-ai/plugin/skills/browser/`) for Antigravity (`agy`).
+This skill adapts OmO's bundled `browser` skill (`$OMO_AI_ROOT/plugin/skills/browser/`) for Antigravity (`agy`).
 
 ## Access Boundaries
 
@@ -29,7 +29,7 @@ Run via `run_command`:
 agy-omo browser doctor
 ```
 
-If `state` is not `ready`, inspect `~/.bun/install/global/node_modules/omo-ai/plugin/skills/browser/references/install.md` or run:
+If `state` is not `ready`, inspect `$OMO_AI_ROOT/plugin/skills/browser/references/install.md` or run:
 
 ```bash
 agy-omo browser install --browser=chrome --json
@@ -70,7 +70,7 @@ try {
 EOF
 ```
 
-`omowright_run.mjs` automatically loads OmO's live `scripts/omowright.mjs` (`~/.bun/install/global/node_modules/omo-ai/plugin/skills/browser/scripts/omowright.mjs`) and injects `omowright`, `loadOmowright`, and `browserSkillDir` into the async script scope.
+`omowright_run.mjs` automatically resolves and loads OmO's live `scripts/omowright.mjs` (`$OMO_AI_ROOT/plugin/skills/browser/scripts/omowright.mjs`, via `agy-omo browser`) and injects `omowright`, `loadOmowright`, and `browserSkillDir` into the async script scope.
 
 ## 4. Non-Negotiable Safety Rules
 - **Never read credentials through the page** (no `evaluate` extracting passwords, tokens, cookies, or recovery codes).
@@ -81,5 +81,5 @@ EOF
 ## 5. Safe Reference & Layered Web Reading
 For public articles, APIs, and media before escalating to a browser, follow the native `web-reader` skill (`~/.gemini/config/plugins/omo-native/skills/web-reader/SKILL.md`).
 Detailed command and installation docs for ToS-compliant attached/owned Chrome flows:
-- `~/.bun/install/global/node_modules/omo-ai/plugin/skills/browser/references/commands.md`
-- `~/.bun/install/global/node_modules/omo-ai/plugin/skills/browser/references/install.md`
+- `$OMO_AI_ROOT/plugin/skills/browser/references/commands.md`
+- `$OMO_AI_ROOT/plugin/skills/browser/references/install.md`

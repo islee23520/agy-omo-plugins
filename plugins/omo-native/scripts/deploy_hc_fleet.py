@@ -93,6 +93,7 @@ OMO_BUNDLE_SYNC_FILES: Final[Tuple[str, ...]] = (
     "scripts/omo_memory_admin.py",
     "scripts/omo_memory_mcp_schema.py",
     "scripts/omo_memory_mcp.py",
+    "scripts/omo_paths.py",
     "scripts/omowright_run.mjs",
     "skills/browser/SKILL.md",
     "rules/AGENTS.md",

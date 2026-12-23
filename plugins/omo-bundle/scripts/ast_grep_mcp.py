@@ -8,6 +8,12 @@ import subprocess
 import sys
 import threading
 
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.append(SCRIPT_DIR)
+
+import omo_paths  # noqa: E402
+
 HOME = os.path.expanduser("~")
 IS_WIN = os.name == "nt"
 VALID_TOOL_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
@@ -15,31 +21,22 @@ SAFE_NOTIFICATIONS = frozenset({"notifications/initialized"})
 
 
 def find_runtime():
-    bun_names = ["bun.exe", "bun"] if IS_WIN else ["bun"]
-    for name in bun_names:
-        p = os.path.join(HOME, ".bun", "bin", name)
-        if os.path.isfile(p) and (IS_WIN or os.access(p, os.X_OK)):
-            return p
-    for cmd in ("bun", "node"):
-        found = shutil.which(cmd)
-        if found:
-            return found
+    bun = omo_paths.find_bun()
+    if bun:
+        return bun
+    found = shutil.which("node", path=omo_paths.extended_env()["PATH"])
+    if found:
+        return found
     if not IS_WIN:
-        for p in ("/opt/homebrew/bin/bun", "/opt/homebrew/bin/node", "/usr/local/bin/node"):
+        for p in ("/opt/homebrew/bin/node", "/usr/local/bin/node"):
             if os.path.isfile(p) and os.access(p, os.X_OK):
                 return p
     return None
 
 
 def find_cli():
-    override = os.environ.get("OMO_AI_ROOT", "").strip()
-    roots = [override] if override else []
-    roots.append(os.path.join(HOME, ".bun", "install", "global", "node_modules", "omo-ai"))
-    for root in roots:
-        cli = os.path.join(root, "plugin", "runtime", "ast-grep-mcp", "cli.js")
-        if os.path.isfile(cli):
-            return cli
-    return None
+    cli = os.path.join(omo_paths.resolve_omo_plugin_dir(), "runtime", "ast-grep-mcp", "cli.js")
+    return cli if os.path.isfile(cli) else None
 
 
 def _configure_stdio():
@@ -217,7 +214,7 @@ def main():
     runtime = find_runtime()
     cli = find_cli()
     if not runtime or not cli:
-        serve_fallback("OmO bundled ast-grep-mcp not available (missing bun/node or ~/.bun/install/global/node_modules/omo-ai).")
+        serve_fallback("OmO bundled ast-grep-mcp not available (missing bun/node or omo-ai installation).")
         return
     extra_dirs = [os.path.join(HOME, ".local", "bin"), os.path.join(HOME, ".bun", "bin")]
     if not IS_WIN:

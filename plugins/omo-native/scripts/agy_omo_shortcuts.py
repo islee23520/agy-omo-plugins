@@ -9,12 +9,16 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from typing import Dict, Final, List, Optional, Tuple
 
-IS_WIN: Final[bool] = os.name == "nt"
+_SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+import omo_paths  # noqa: E402
+
 SHORTCUT_NAMES: Final[frozenset[str]] = frozenset({
     "gh",
     "github",
@@ -61,10 +65,11 @@ _GH_EVAL_RUNNER: Final[str] = (
 )
 
 _FAP_EVAL_RUNNER: Final[str] = (
-    'const { connect, brief, REPORT_SCHEMA, parseReport } = await import(process.env.OMO_FAP_SDK);'
+    'const sdk = await import(process.env.OMO_FAP_SDK);'
+    'const { connect, brief, REPORT_SCHEMA, parseReport, op_list, harness, eventLine, LEVELS, PRESETS } = sdk;'
     'const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;'
-    'const fn = new AsyncFn("connect", "brief", "REPORT_SCHEMA", "parseReport", process.env.OMO_FAP_CODE);'
-    'const res = await fn(connect, brief, REPORT_SCHEMA, parseReport);'
+    'const fn = new AsyncFn("sdk", "connect", "brief", "REPORT_SCHEMA", "parseReport", "op_list", "harness", "eventLine", "LEVELS", "PRESETS", process.env.OMO_FAP_CODE);'
+    'const res = await fn(sdk, connect, brief, REPORT_SCHEMA, parseReport, op_list, harness, eventLine, LEVELS, PRESETS);'
     'if (res !== undefined) console.log(typeof res === "string" ? res : JSON.stringify(res, null, 2));'
 )
 
@@ -75,24 +80,12 @@ def _err(msg: str, rc: int = 1) -> int:
 
 
 def _find_bun() -> Optional[str]:
-    found = shutil.which("bun")
-    if found:
-        return found
-    home = os.path.expanduser("~")
-    cand = os.path.join(home, ".bun", "bin", "bun.exe" if IS_WIN else "bun")
-    return cand if os.path.isfile(cand) else None
+    return omo_paths.find_bun()
 
 
 def _find_omo_ai_root() -> Optional[str]:
-    env_root = os.environ.get("OMO_AI_ROOT", "").strip()
-    if env_root and os.path.isdir(env_root):
-        return env_root
-    home = os.path.expanduser("~")
-    for base in (os.path.join(home, ".bun"), os.path.join(home, ".cache", ".bun")):
-        cand = os.path.join(base, "install", "global", "node_modules", "omo-ai")
-        if os.path.isdir(cand):
-            return cand
-    return None
+    root, method = omo_paths.resolve_omo_install()
+    return root if method != "missing" else None
 
 
 def _find_omowright_run(script_dir: str) -> Optional[str]:
@@ -132,7 +125,8 @@ def _run_gh_eval(bun: str, omo_root: str, args: List[str]) -> int:
     code, rc = _read_eval_code(args, "Usage: agy-omo gh eval [-f <script.ts> | <code> | < stdin]")
     if rc != 0:
         return rc
-    env = os.environ.copy()
+    env = omo_paths.extended_env()
+    env["OMO_AI_ROOT"] = omo_root
     env["OMO_GH_SDK"] = Path(sdk_ts).resolve().as_uri()
     env["OMO_GH_CODE"] = code
     return subprocess.call([bun, "-e", _GH_EVAL_RUNNER], env=env)
@@ -145,7 +139,7 @@ def _run_fap_eval(bun: str, fap_root: str, args: List[str]) -> int:
     code, rc = _read_eval_code(args, "Usage: agy-omo fap eval [-f <script.ts> | <code> | < stdin]")
     if rc != 0:
         return rc
-    env = os.environ.copy()
+    env = omo_paths.extended_env()
     env["OMO_FAP_SDK"] = Path(sdk_ts).resolve().as_uri()
     env["OMO_FAP_CODE"] = code
     return subprocess.call([bun, "-e", _FAP_EVAL_RUNNER], env=env)
@@ -166,12 +160,15 @@ def _dispatch_fap(rest: List[str], script_dir: str) -> int:
     fap_root = fap_installer.find_fap_drivers_root()
     if not fap_root:
         return _err("`fap-drivers` not found. Run: agy-omo fap install")
+    bun_ver = fap_installer._read_bun_version(bun)
+    if not omo_paths.bun_meets_min(bun_ver, fap_installer.BUN_MIN_VERSION):
+        return _err(fap_installer.bun_unsupported_reason(bun_ver))
     if rest and rest[0] == "eval":
         return _run_fap_eval(bun, fap_root, rest[1:])
     cli_ts = os.path.join(fap_root, "scripts", "cli.ts")
     if not os.path.isfile(cli_ts):
         return _err(f"FAP CLI not found at {cli_ts}.")
-    return subprocess.call([bun, cli_ts, *rest])
+    return subprocess.call([bun, cli_ts, *rest], env=omo_paths.extended_env())
 
 
 def _run_py(target: str, rest: List[str], label: str) -> int:
@@ -212,7 +209,7 @@ def dispatch_shortcut(cmd: str, rest: List[str], script_dir: str) -> int:
         runner = _find_omowright_run(script_dir)
         if not runner:
             return _err("omowright_run.mjs not found in omo-bundle.")
-        return subprocess.call([bun, runner, *rest])
+        return subprocess.call([bun, runner, *rest], env=omo_paths.extended_env())
 
     if key == "fap":
         return _dispatch_fap(rest, script_dir)
@@ -235,12 +232,16 @@ def dispatch_shortcut(cmd: str, rest: List[str], script_dir: str) -> int:
         cli_ts = os.path.join(omo_root, "plugin", "skills", "github", "scripts", "cli.ts")
         if not os.path.isfile(cli_ts):
             return _err(f"OmO GitHub CLI not found at {cli_ts}.")
-        return subprocess.call([bun, cli_ts, *rest])
+        env = omo_paths.extended_env()
+        env["OMO_AI_ROOT"] = omo_root
+        return subprocess.call([bun, cli_ts, *rest], env=env)
 
     if key == "sessions":
         cli_ts = os.path.join(omo_root, "plugin", "skills", "coding-agent-sessions", "scripts", "cli.ts")
         if not os.path.isfile(cli_ts):
             return _err(f"OmO sessions CLI not found at {cli_ts}.")
-        return subprocess.call([bun, cli_ts, *rest])
+        env = omo_paths.extended_env()
+        env["OMO_AI_ROOT"] = omo_root
+        return subprocess.call([bun, cli_ts, *rest], env=env)
 
     return _err(f"Unknown shortcut command: {cmd}", rc=2)

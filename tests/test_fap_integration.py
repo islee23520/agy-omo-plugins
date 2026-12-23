@@ -43,22 +43,44 @@ def test_fap_installer_locates_root_and_reports_status(tmp_path: Path, monkeypat
     monkeypatch.setenv("FAP_DRIVERS_ROOT", str(fap_root))
     monkeypatch.setattr(fap_installer, "IS_WIN", False)
     monkeypatch.setattr(fap_installer, "find_bun", lambda: "/usr/bin/bun")
+    monkeypatch.setattr(fap_installer, "_read_bun_version", lambda _b: "1.5.0")
     assert fap_installer.find_fap_drivers_root() == str(fap_root)
     st_ok = fap_installer.status()
     assert st_ok["installed"] is True
     assert st_ok["cli_present"] is True
     assert st_ok["local_acp_supported"] is True
+    assert st_ok["bun_supported"] is True
     assert st_ok["usable"] is True
     assert st_ok["platform_reason"] is None
     assert st_ok["fallback_hint"] is None
     assert st_ok["cli_path"] == str(fap_root / "scripts" / "cli.ts")
     assert st_ok["sdk_path"] == str(fap_root / "scripts" / "sdk.ts")
 
+    # Bun 1.4.5 negative test
+    monkeypatch.setattr(fap_installer, "_read_bun_version", lambda _b: "1.4.5")
+    st_old_bun = fap_installer.status()
+    assert st_old_bun["bun_supported"] is False
+    assert st_old_bun["usable"] is False
+    assert "1.5.0" in str(st_old_bun["bun_reason"])
+    assert "bun upgrade" in str(st_old_bun["bun_reason"])
+
+    # Invalid defaults.json is non-fatal and sets defaults_valid=False + defaults_warning
+    defaults_file = fake_home / ".config" / "fap-drivers" / "defaults.json"
+    defaults_file.parent.mkdir(parents=True)
+    defaults_file.write_text("{broken json", encoding="utf-8")
+    monkeypatch.setattr(fap_installer, "_read_bun_version", lambda _b: "1.5.0")
+    st_bad_defaults = fap_installer.status()
+    assert st_bad_defaults["defaults_exists"] is True
+    assert st_bad_defaults["defaults_valid"] is False
+    assert bool(str(st_bad_defaults["defaults_warning"] or "").strip())
+    assert st_bad_defaults["usable"] is True
+
     monkeypatch.setattr(fap_installer, "IS_WIN", True)
     st_win = fap_installer.status()
     assert st_win["cli_present"] is True
     assert st_win["local_acp_supported"] is False
     assert st_win["usable"] is False
+    assert "libSystem.B.dylib" in str(st_win["platform_reason"])
     assert "libc.so.6" in str(st_win["platform_reason"])
     assert "omo-native_relay" in str(st_win["fallback_hint"])
 
@@ -95,6 +117,8 @@ def test_agy_omo_fap_shortcut_dispatch_and_eval(
     bun_bin.write_text("#!/bin/sh\n", encoding="utf-8")
     monkeypatch.setenv("FAP_DRIVERS_ROOT", str(fap_root))
     monkeypatch.setattr(agy_omo_shortcuts, "_find_bun", lambda: str(bun_bin))
+    monkeypatch.setattr(fap_installer, "IS_WIN", False)
+    monkeypatch.setattr(fap_installer, "_read_bun_version", lambda _b: "1.5.0")
 
     calls: list[tuple[list[str], dict[str, str] | None]] = []
 
@@ -130,6 +154,55 @@ def test_agy_omo_fap_shortcut_dispatch_and_eval(
     monkeypatch.setattr(sys, "argv", ["agy-omo", "fap", "eval"])
     assert agy_omo.main() == 2
     assert "Usage: agy-omo fap eval" in capsys.readouterr().err
+
+    for sym in ("sdk", "op_list", "connect", "brief", "REPORT_SCHEMA", "parseReport"):
+        assert sym in agy_omo_shortcuts._FAP_EVAL_RUNNER
+
+    # Bun 1.4.5 rejects `agy-omo fap harnesses` with >= 1.5.0 message before calling bun
+    calls_before = len(calls)
+    monkeypatch.setattr(fap_installer, "_read_bun_version", lambda _b: "1.4.5")
+    monkeypatch.setattr(sys, "argv", ["agy-omo", "fap", "harnesses"])
+    assert agy_omo.main() != 0
+    assert len(calls) == calls_before
+    assert ">= 1.5.0" in capsys.readouterr().err
+
+
+def test_fap_install_or_update_windows_guard_and_posix_codex_skill_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git_calls: list[list[str]] = []
+
+    def spy_run(cmd, **_kwargs):
+        git_calls.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(fap_installer.subprocess, "run", spy_run)
+    monkeypatch.setattr(fap_installer, "IS_WIN", True)
+    win_res = fap_installer.install_or_update()
+    assert win_res["ok"] is False
+    assert win_res["unsupported_os"] is True
+    assert git_calls == []
+
+    fake_home = tmp_path / "home"
+    (fake_home / ".codex").mkdir(parents=True)
+    src_repo = fake_home / ".fap-drivers-skill-src"
+    (src_repo / ".git").mkdir(parents=True)
+    (src_repo / "scripts").mkdir(parents=True)
+    (src_repo / "scripts" / "cli.ts").write_text("// cli\n", encoding="utf-8")
+
+    monkeypatch.setattr(fap_installer, "IS_WIN", False)
+    monkeypatch.setattr(fap_installer, "HOME", str(fake_home))
+    monkeypatch.delenv("FAP_DRIVERS_ROOT", raising=False)
+    monkeypatch.setattr(fap_installer.shutil, "which", lambda name, **_k: "/usr/bin/git" if name == "git" else None)
+    monkeypatch.setattr(fap_installer, "find_bun", lambda: "/usr/bin/bun")
+    monkeypatch.setattr(fap_installer, "_read_bun_version", lambda _b: "1.5.0")
+
+    res = fap_installer.install_or_update()
+    assert res["ok"] is True
+    assert res["action"] == "updated"
+    codex_link = fake_home / ".codex" / "skills" / "fap-drivers"
+    assert codex_link.is_symlink()
+    assert os.path.realpath(codex_link) == os.path.realpath(src_repo)
 
 
 def test_fap_mcp_config_skill_and_substrate_wired() -> None:

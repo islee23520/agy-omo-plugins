@@ -95,13 +95,17 @@ def render_bundle_os_file(bundle_root: str, rel_path: str, os_kind: str) -> Opti
 def prune_remote_orphans(machine: str, os_kind: str, expected_native: List[str], expected_bundle: List[str]) -> None:
     """Remove deleted files in remote `omo-native/scripts` & `omo-bundle/scripts` without touching compiled artifacts."""
     py_cmd = "python" if os_kind == "windows" else "python3"
-    keep_nat = {r.split("/", 1)[1] for r in expected_native if r.startswith("scripts/") and "/" not in r[8:]}
-    keep_bun = {r.split("/", 1)[1] for r in expected_bundle if r.startswith("scripts/") and "/" not in r[8:]}
+    keep_nat = {r[len("scripts/"):].replace("\\", "/") for r in expected_native if r.startswith("scripts/")}
+    keep_bun = {r[len("scripts/"):].replace("\\", "/") for r in expected_bundle if r.startswith("scripts/")}
     one_liner = (
         "import os; n=os.path.expanduser('~/.gemini/config/plugins/omo-native/scripts'); "
         "b=os.path.expanduser('~/.gemini/config/plugins/omo-bundle/scripts'); "
-        f"kn={sorted(keep_nat)!r}; kb={sorted(keep_bun)!r}; "
-        "[os.remove(os.path.join(d,f)) for d,k in ((n,kn),(b,kb)) if os.path.isdir(d) for f in os.listdir(d) if os.path.isfile(os.path.join(d,f)) and not f.endswith('.pyc') and f not in k]"
+        f"kn=set({sorted(keep_nat)!r}); kb=set({sorted(keep_bun)!r}); "
+        "[([os.remove(os.path.join(r,f)) for f in fs if not f.endswith(('.pyc','.pyo')) and (f if r==d else os.path.relpath(r,d).replace(os.sep,'/')+'/'+f) not in k], "
+        "os.rmdir(r) if (r!=d and not os.listdir(r)) else None) "
+        "for d,k in ((n,kn),(b,kb)) if os.path.isdir(d) "
+        "for r,_,fs in os.walk(d,topdown=False) "
+        "if '__pycache__' not in os.path.relpath(r,d).split(os.sep)]"
     )
     run_hc(["exec", "--on", machine, f'{py_cmd} -c "{one_liner}"'], timeout=20)
 

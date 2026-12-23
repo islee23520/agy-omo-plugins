@@ -15,8 +15,16 @@ import subprocess
 import sys
 from typing import Dict, Final, List, Optional, Tuple
 
+SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+import omo_paths  # noqa: E402
+
 HOME: Final[str] = os.path.expanduser("~")
 IS_WIN: Final[bool] = os.name == "nt"
+BUN_MIN_VERSION: Final[Tuple[int, int, int]] = (1, 5, 0)
+BUN_MIN_VERSION_STR: Final[str] = "1.5.0"
 DEFAULT_FAP_DRIVERS_REPO: Final[str] = "https://github.com/sisyphuslabs/fap-drivers.git"
 DEFAULT_FAP_SPEC_REPO: Final[str] = "https://github.com/islee23520/fap"
 PLATFORM_FALLBACK_HINT: Final[str] = (
@@ -25,7 +33,8 @@ PLATFORM_FALLBACK_HINT: Final[str] = (
 )
 PLATFORM_UNSUPPORTED_REASON: Final[str] = (
     "Local `fap-drivers` runtime requires POSIX (macOS/Linux): upstream `openat-ffi.ts` "
-    '(`dlopen("libc.so.6")`) and `exec-harness.ts` are POSIX-only.'
+    '(`dlopen("libSystem.B.dylib")` on macOS / `dlopen("libc.so.6")` on Linux) and '
+    "`exec-harness.ts` (`fchdir`/`execve`) are POSIX-only."
 )
 
 
@@ -41,38 +50,31 @@ def platform_unsupported_reason() -> str:
 
 def find_bun() -> Optional[str]:
     """Locate the `bun` executable across `PATH` and standard install folders."""
-    names: Tuple[str, ...] = ("bun.exe", "bun") if IS_WIN else ("bun",)
-    for name in names:
-        cand = os.path.join(HOME, ".bun", "bin", name)
-        if os.path.isfile(cand) and (IS_WIN or os.access(cand, os.X_OK)):
-            return cand
-    for name in names:
-        found = shutil.which(name)
-        if found:
-            return found
-    if not IS_WIN:
-        for cand in ("/opt/homebrew/bin/bun", "/usr/local/bin/bun"):
-            if os.path.isfile(cand) and os.access(cand, os.X_OK):
-                return cand
-    return None
+    return omo_paths.find_bun()
 
 
 def _read_bun_version(bun_bin: Optional[str]) -> Optional[str]:
-    if not bun_bin:
-        return None
+    return omo_paths.read_bun_version(bun_bin)
+
+
+def bun_unsupported_reason(bun_ver: Optional[str], has_bun: bool = True) -> str:
+    """Return a user-facing explanation when Bun is missing or below the minimum version."""
+    if not has_bun:
+        return f"Bun not found; install Bun >= {BUN_MIN_VERSION_STR} (https://bun.sh)"
+    return f"fap-drivers requires Bun >= {BUN_MIN_VERSION_STR} (found {bun_ver or 'unknown'}); run: bun upgrade"
+
+
+def _inspect_defaults(defaults_path: str) -> Tuple[Optional[bool], Optional[str]]:
+    if not os.path.isfile(defaults_path):
+        return (None, None)
     try:
-        proc = subprocess.run(
-            [bun_bin, "--version"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=5,
-        )
-        ver = (proc.stdout or "").strip()
-        return ver if proc.returncode == 0 and ver else None
-    except (OSError, subprocess.SubprocessError):
-        return None
+        with open(defaults_path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        return (False, f"invalid defaults.json: {exc}")
+    if isinstance(data, dict):
+        return (True, None)
+    return (False, "invalid defaults.json: expected JSON object")
 
 
 def _candidate_roots() -> List[str]:
@@ -128,28 +130,38 @@ def status() -> Dict[str, object]:  # noqa: OBJECT_OK
     cli_path = os.path.join(root, "scripts", "cli.ts") if root else None
     sdk_path = os.path.join(root, "scripts", "sdk.ts") if root else None
     bun = find_bun()
+    bun_ver = _read_bun_version(bun)
+    bun_ok = bool(bun and omo_paths.bun_meets_min(bun_ver, BUN_MIN_VERSION))
     defaults_path = os.path.join(HOME, ".config", "fap-drivers", "defaults.json")
+    d_ok, d_warn = _inspect_defaults(defaults_path)
     cli_present = bool(root and cli_path and os.path.isfile(cli_path))
     supported = is_local_fap_supported()
     return {
         "installed": cli_present,
         "cli_present": cli_present,
         "local_acp_supported": supported,
-        "usable": bool(cli_present and bun and supported),
+        "usable": bool(cli_present and bun_ok and supported),
         "platform_reason": None if supported else platform_unsupported_reason(),
         "fallback_hint": None if supported else PLATFORM_FALLBACK_HINT,
         "root": root,
         "cli_path": cli_path if cli_path and os.path.isfile(cli_path) else None,
         "sdk_path": sdk_path if sdk_path and os.path.isfile(sdk_path) else None,
         "bun": bun,
-        "bun_version": _read_bun_version(bun),
+        "bun_version": bun_ver,
+        "bun_min_version": BUN_MIN_VERSION_STR,
+        "bun_supported": bun_ok,
+        "bun_reason": None if bun_ok else bun_unsupported_reason(bun_ver, has_bun=bool(bun)),
         "git_head": _read_git_head(root),
         "skill_links": [
             _link_state(os.path.join(HOME, ".agents", "skills", "fap-drivers")),
             _link_state(os.path.join(HOME, ".claude", "skills", "fap-drivers")),
+            _link_state(os.path.join(HOME, ".codex", "skills", "fap-drivers")),
         ],
         "defaults_path": defaults_path,
         "defaults_exists": os.path.isfile(defaults_path),
+        "defaults_valid": d_ok,
+        "defaults_warning": d_warn,
+        "omo_skills_bin": shutil.which("omo-skills", path=omo_paths.extended_env()["PATH"]),
         "spec_repo": DEFAULT_FAP_SPEC_REPO,
         "drivers_repo": DEFAULT_FAP_DRIVERS_REPO,
     }
@@ -181,6 +193,8 @@ def install_or_update(
     link_skills: bool = True,
 ) -> Dict[str, object]:  # noqa: OBJECT_OK
     """Clone or fast-forward `fap-drivers` and wire `~/.agents/skills/fap-drivers`."""
+    if not is_local_fap_supported():
+        return {"ok": False, "unsupported_os": True, "error": platform_unsupported_reason()}
     target_dir = os.path.expanduser(dest) if dest else os.path.join(HOME, ".fap-drivers-skill-src")
     git_bin = shutil.which("git")
     if not git_bin:
@@ -220,8 +234,9 @@ def install_or_update(
     links: List[Dict[str, object]] = []  # noqa: OBJECT_OK
     if link_skills:
         links.append(_ensure_skill_link(target_dir, os.path.join(HOME, ".agents", "skills", "fap-drivers")))
-        if os.path.isdir(os.path.join(HOME, ".claude")):
-            links.append(_ensure_skill_link(target_dir, os.path.join(HOME, ".claude", "skills", "fap-drivers")))
+        for dotdir in (".claude", ".codex"):
+            if os.path.isdir(os.path.join(HOME, dotdir)):
+                links.append(_ensure_skill_link(target_dir, os.path.join(HOME, dotdir, "skills", "fap-drivers")))
 
     rep = status()
     return {

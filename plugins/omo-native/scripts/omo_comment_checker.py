@@ -10,6 +10,7 @@ import subprocess
 from typing import Callable, Dict, Final, List, Optional, Tuple
 
 import hook_state
+import omo_paths
 
 HOME: Final[str] = os.path.expanduser("~")
 CODE_EXTS: Final[frozenset[str]] = frozenset({
@@ -39,7 +40,7 @@ def find_comment_checker_bin() -> Optional[str]:
     cands: List[Optional[str]] = [
         shutil.which("comment-checker"),
         os.path.join(HOME, ".cache", "oh-my-opencode", "bin", exe),
-        os.path.join(HOME, ".omo", "cache", "comment-checker", exe),
+        os.path.join(omo_paths.omo_home(), "cache", "comment-checker", exe),
         os.path.join(HOME, ".cache", "comment-checker", exe),
     ]
     local_app = os.environ.get("LOCALAPPDATA", "").strip()

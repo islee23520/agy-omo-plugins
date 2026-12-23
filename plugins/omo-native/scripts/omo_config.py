@@ -12,6 +12,12 @@ if sys.version_info >= (3, 8):
 else:  # pragma: no cover
     from typing_extensions import TypedDict
 
+SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+from omo_paths import omo_home  # noqa: E402
+
 DEFAULT_CONFIG_REL: Final[Tuple[str, str]] = (".omo", "omo.jsonc")
 _AGENT_KEY_ALIASES: Final[Dict[str, Tuple[str, ...]]] = {
     "gate-reviewer": ("omo-native-gate-reviewer", "gate-reviewer", "omo-senpi-gate-reviewer"),
@@ -38,7 +44,7 @@ def config_path(override: Optional[str] = None) -> str:
     if override and override.strip():
         return os.path.expanduser(override.strip())
     env_p = os.environ.get("OMO_CONFIG_PATH", "").strip()
-    return os.path.expanduser(env_p) if env_p else os.path.join(os.path.expanduser("~"), *DEFAULT_CONFIG_REL)
+    return os.path.expanduser(env_p) if env_p else os.path.join(omo_home(), "omo.jsonc")
 
 
 def strip_jsonc(raw: str) -> str:
@@ -138,7 +144,7 @@ def load_omo_config(path: Optional[str] = None, cwd: Optional[str] = None) -> Tu
     target = config_path(path)
     explicit = bool(path) or bool(os.environ.get("OMO_CONFIG_PATH", "").strip())
     if not explicit and not os.path.isfile(target):
-        alt = os.path.join(os.path.expanduser("~"), ".omo", "omo.json")
+        alt = os.path.join(omo_home(), "omo.json")
         if os.path.isfile(alt):
             target = alt
     cfg, warn = _load_single_config(target)
