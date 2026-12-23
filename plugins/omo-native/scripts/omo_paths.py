@@ -99,14 +99,14 @@ def resolve_omo_install() -> Tuple[Optional[str], str]:
     version = meta.get("version", "").strip()
     if meta.get("method") == "standalone" and version and os.path.isdir(os.path.join(runtime_dir, version, "plugin")):
         return (os.path.join(runtime_dir, version), "standalone")
-    scanned = _scan_standalone(runtime_dir)
-    if scanned is not None:
-        return (scanned, "standalone")
     home = os.path.expanduser("~")
     for rel in _BUN_RELS:
         cand = os.path.join(home, *rel)
         if os.path.isdir(cand):
             return (cand, "bun")
+    scanned = _scan_standalone(runtime_dir)
+    if scanned is not None:
+        return (scanned, "standalone")
     omo_bin = shutil.which("omo", path=extended_env()["PATH"])
     if omo_bin:
         cand = os.path.realpath(omo_bin)

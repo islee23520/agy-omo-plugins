@@ -543,3 +543,21 @@ def test_prune_remote_orphans_handles_nested_scripts(
     assert (nat_scripts / "__pycache__" / "keep.cpython-311.pyc").is_file()
     assert (bun_scripts / "bundle_keep.py").is_file()
     assert not (bun_scripts / "old_bundle.py").exists()
+
+
+def test_remote_write_retries_transient_windows_access_denied(monkeypatch: pytest.MonkeyPatch) -> None:
+    import hc_fleet_transport
+
+    attempts: list[int] = []
+    monkeypatch.setattr(hc_fleet_transport, "_resolve_remote_path", lambda _m, rel: rf"C:\Users\oliver\{rel}")
+    monkeypatch.setattr(hc_fleet_transport.time, "sleep", lambda _s: None)
+
+    def _fake_run_hc(args: list[str], input_bytes: bytes | None = None, timeout: int = 30) -> subprocess.CompletedProcess[bytes]:
+        attempts.append(len(attempts) + 1)
+        if len(attempts) < 3:
+            return subprocess.CompletedProcess(args, 1, b"", "액세스가 거부되었습니다. (os error 5)".encode("utf-8"))
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    monkeypatch.setattr(hc_fleet_transport, "run_hc", _fake_run_hc)
+    hc_fleet_transport.remote_write("windows", "scripts/fap_installer.py", b"ok")
+    assert attempts == [1, 2, 3]

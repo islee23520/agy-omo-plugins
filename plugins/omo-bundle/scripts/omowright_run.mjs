@@ -57,8 +57,7 @@ function scanStandalone(runtimeDir) {
 function resolveOmoAiRoot() {
   const envRoot = (process.env.OMO_AI_ROOT || "").trim();
   if (envRoot) {
-    const expanded = resolve(expandHome(envRoot));
-    if (isDir(expanded)) return expanded;
+    return resolve(expandHome(envRoot));
   }
   const rawHome = (process.env.OMO_HOME || "").trim();
   const omoHome = rawHome ? resolve(expandHome(rawHome)) : join(HOME, ".omo");
@@ -73,8 +72,6 @@ function resolveOmoAiRoot() {
   } catch {
     // Missing or unreadable install.json; continue fallback scan.
   }
-  const scanned = scanStandalone(runtimeDir);
-  if (scanned) return scanned;
   const bunCands = [
     join(HOME, ".bun", "install", "global", "node_modules", "omo-ai"),
     join(HOME, ".cache", ".bun", "install", "global", "node_modules", "omo-ai"),
@@ -82,6 +79,8 @@ function resolveOmoAiRoot() {
   for (const cand of bunCands) {
     if (isDir(cand)) return cand;
   }
+  const scanned = scanStandalone(runtimeDir);
+  if (scanned) return scanned;
   return bunCands[0];
 }
 
