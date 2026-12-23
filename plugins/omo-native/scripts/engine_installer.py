@@ -17,9 +17,13 @@ if sys.version_info >= (3, 8):
 else:  # pragma: no cover
     from typing_extensions import TypedDict
 
-HOME: Final[str] = os.path.expanduser("~")
+SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+import omo_paths  # noqa: E402
+
 IS_WIN: Final[bool] = os.name == "nt"
-DEFAULT_VERSION: Final[str] = "5.1.99"
 RETRY_BACKOFFS: Final[Tuple[float, ...]] = (0.1, 0.25, 0.5)
 
 
@@ -60,16 +64,8 @@ def detect_host() -> Optional[str]:
 
 
 def omo_version() -> str:
-    """Read installed `omo-ai` version, falling back to `DEFAULT_VERSION`."""
-    pkg = os.path.join(HOME, ".bun", "install", "global", "node_modules", "omo-ai", "package.json")
-    try:
-        with open(pkg, encoding="utf-8") as f:
-            ver = json.load(f).get("version")
-            if isinstance(ver, str) and ver.strip():
-                return ver.strip()
-    except (OSError, json.JSONDecodeError):
-        return DEFAULT_VERSION
-    return DEFAULT_VERSION
+    """Read installed `omo-ai` version, returning an empty string when unavailable."""
+    return omo_paths.resolve_omo_version() or ""
 
 
 def engine_filename() -> str:
@@ -87,7 +83,7 @@ def find_engine() -> Optional[str]:
         return None
     fname = engine_filename()
     for base in ("engines", "cache"):
-        p = os.path.join(HOME, ".omo", base, "senpi-desktop-engine", host, fname)
+        p = os.path.join(omo_paths.omo_home(), base, "senpi-desktop-engine", host, fname)
         if os.path.isfile(p) and (IS_WIN or os.access(p, os.X_OK)):
             return p
     return None
@@ -99,7 +95,7 @@ def installed_engine_version() -> Optional[str]:
     if not host:
         return None
     for base in ("engines", "cache"):
-        meta_path = os.path.join(HOME, ".omo", base, "senpi-desktop-engine", host, "release.json")
+        meta_path = os.path.join(omo_paths.omo_home(), base, "senpi-desktop-engine", host, "release.json")
         if not os.path.isfile(meta_path):
             continue
         try:
@@ -195,7 +191,15 @@ def _replace_with_rename_aside(tmp_bin: str, dest_bin: str) -> Tuple[bool, bool,
 
 
 def _resolve_release_checksums(ver: str, asset_name: str) -> Tuple[str, str, str]:
-    resolved_ver = ver
+    resolved_ver = ver.strip()
+    if not resolved_ver:
+        try:
+            fetched = _fetch_latest_release_version()
+        except (OSError, urllib.error.URLError, ValueError) as exc:
+            raise EngineInstallError(f"Unable to resolve latest release version: {exc}") from exc
+        if not fetched:
+            raise EngineInstallError("Unable to resolve latest release version: empty tag")
+        resolved_ver = fetched
     base_url = f"https://github.com/code-yeongyu/oh-my-openagent/releases/download/v{resolved_ver}"
     try:
         text = fetch_bytes(f"{base_url}/senpi-desktop-engine-checksums.txt").decode("utf-8", errors="replace")
@@ -227,7 +231,7 @@ def install_engine(target_version: Optional[str] = None, if_outdated: bool = Fal
         raise EngineInstallError(f"Unsupported platform/arch: {sys.platform}/{platform.machine()}")
     ver = (target_version or omo_version()).strip()
     existing = find_engine()
-    if if_outdated and existing and installed_engine_version() == ver:
+    if if_outdated and existing and ver and installed_engine_version() == ver:
         return {"installed": True, "up_to_date": True, "path": existing, "version": ver}
 
     asset_name = f"senpi-desktop-engine-{host}.exe" if IS_WIN else f"senpi-desktop-engine-{host}"
@@ -237,7 +241,7 @@ def install_engine(target_version: Optional[str] = None, if_outdated: bool = Fal
     if actual_sha != expected_sha:
         raise EngineInstallError(f"SHA-256 mismatch for {asset_name}: expected {expected_sha}, got {actual_sha}")
 
-    dest_dir = os.path.join(HOME, ".omo", "engines", "senpi-desktop-engine", host)
+    dest_dir = os.path.join(omo_paths.omo_home(), "engines", "senpi-desktop-engine", host)
     os.makedirs(dest_dir, exist_ok=True)
     _sweep_stale_old(dest_dir)
     dest_bin = os.path.join(dest_dir, engine_filename())
@@ -258,13 +262,14 @@ def install_engine(target_version: Optional[str] = None, if_outdated: bool = Fal
             "error": err,
         }
 
-    meta: Dict[str, str] = {"version": ver, "sha256": actual_sha}
-    if resolved_ver != ver:
+    stored_ver = ver or resolved_ver
+    meta: Dict[str, str] = {"version": stored_ver, "sha256": actual_sha}
+    if resolved_ver != stored_ver:
         meta["resolved_version"] = resolved_ver
     _atomic_write_json(os.path.join(dest_dir, "release.json"), meta)
 
-    out: InstallResult = {"installed": True, "path": dest_bin, "version": ver, "sha256": actual_sha}
-    if resolved_ver != ver:
+    out: InstallResult = {"installed": True, "path": dest_bin, "version": stored_ver, "sha256": actual_sha}
+    if resolved_ver != stored_ver:
         out["resolved_version"] = resolved_ver
     if replaced_running:
         out["replaced_while_running"] = True

@@ -39,7 +39,7 @@ def config_path(override: Optional[str] = None) -> str:
     if override and override.strip():
         return os.path.expanduser(override.strip())
     env_p = os.environ.get("AGY_OMO_CONFIG_PATH", "").strip()
-    return os.path.expanduser(env_p) if env_p else os.path.join(os.path.expanduser("~"), *DEFAULT_AGY_CONFIG_REL)
+    return os.path.expanduser(env_p) if env_p else os.path.join(omo_config.omo_home(), "agy-omo.jsonc")
 
 
 def _find_project_config(cwd: Optional[str]) -> Optional[str]:
@@ -67,7 +67,7 @@ def load_agy_omo_config(path: Optional[str] = None, cwd: Optional[str] = None) -
         return {}, None
     target = config_path(path)
     if not explicit and not os.path.isfile(target):
-        alt = os.path.join(os.path.expanduser("~"), ".omo", "agy-omo.json")
+        alt = os.path.join(omo_config.omo_home(), "agy-omo.json")
         if os.path.isfile(alt):
             target = alt
     cfg, warn = omo_config._load_single_config(target)

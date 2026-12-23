@@ -14,6 +14,7 @@ from typing import Final
 
 import agent_cache
 import agy_omo_config
+import omo_paths
 from agent_cache import (
     CLAUDE_COOLDOWN_SECONDS,
     CODEX_TIER_CANDIDATES,
@@ -54,16 +55,16 @@ def _extra_bin_dirs() -> list[str]:
 
 
 def _extended_env() -> dict[str, str]:
-    cur_path = os.environ.get("PATH", "")
-    cur_parts = [p for p in cur_path.split(os.pathsep) if p] if cur_path else []
-    seen = {os.path.normcase(os.path.normpath(p)) if IS_WIN else os.path.normpath(p) for p in cur_parts}
-    extra = []
+    if not IS_WIN:
+        return omo_paths.extended_env(tuple(d for d in _extra_bin_dirs() if os.path.isdir(d)))
+    cur_parts = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    seen = {os.path.normcase(os.path.normpath(p)) for p in cur_parts}
+    extra: list[str] = []
     for d in _extra_bin_dirs():
-        if os.path.isdir(d):
-            norm = os.path.normcase(os.path.normpath(d)) if IS_WIN else os.path.normpath(d)
-            if norm not in seen:
-                seen.add(norm)
-                extra.append(d)
+        norm = os.path.normcase(os.path.normpath(d))
+        if os.path.isdir(d) and norm not in seen:
+            seen.add(norm)
+            extra.append(d)
     return dict(os.environ, PATH=os.pathsep.join(cur_parts + extra))
 
 
@@ -175,14 +176,8 @@ def _probe_agy_claude3p_models(agy_bin: str) -> list[str]:
 
 def probe_harnesses(live_check: bool = False) -> dict[str, dict[str, object]]:  # noqa: OBJECT_OK
     """Probe usability of `omo`, `codex`, `claude`, `agy`, and `hc` on this machine."""
-    omo_root = os.environ.get("OMO_AI_ROOT", "").strip() or os.path.join(HOME, ".bun", "install", "global", "node_modules", "omo-ai")
-    omo_ver = None
-    try:
-        with open(os.path.join(omo_root, "package.json"), encoding="utf-8") as f:
-            ver = json.load(f).get("version")
-            omo_ver = ver.strip() if isinstance(ver, str) and ver.strip() else None
-    except (OSError, json.JSONDecodeError):
-        omo_ver = None
+    omo_root = omo_paths.resolve_omo_root()
+    omo_ver = omo_paths.resolve_omo_version()
     omo_ok = bool(omo_ver and os.path.isdir(os.path.join(omo_root, "plugin", "skills")))
 
     codex_bin, claude_bin, agy_bin, hc_bin = (find_binary(n) for n in ("codex", "claude", "agy", "hc"))

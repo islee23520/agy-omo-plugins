@@ -11,6 +11,7 @@ from typing import Dict, Final, List, Optional, Tuple, Union
 
 import omo_comment_checker as cc
 import omo_config
+import omo_paths
 
 HOME: Final[str] = os.path.expanduser("~")
 CODE_EXTS = cc.CODE_EXTS
@@ -95,7 +96,7 @@ def track_memfs_file_read(cwd: str, file_path: str) -> None:
     """Record direct `read_file` access to committed `$MEMORY_DIR` files into usage ledgers."""
     if not file_path:
         return
-    mem_root = os.environ.get("OMO_MEMORY_HOME", "").strip() or os.path.join(HOME, ".omo", "memory")
+    mem_root = os.environ.get("OMO_MEMORY_HOME", "").strip() or os.path.join(omo_paths.omo_home(), "memory")
     root_norm = os.path.normcase(os.path.realpath(mem_root))
     file_norm = os.path.normcase(os.path.realpath(file_path))
     if not file_norm.startswith(root_norm + os.sep):

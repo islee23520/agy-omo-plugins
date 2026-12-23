@@ -96,7 +96,7 @@ def _memfs_ids(path_str: str) -> Tuple[str, str]:
 
 
 def _memfs_chip(roots: List[str], conv_id: str, base: str, max_len: int = 16) -> Optional[str]:
-    adir = os.path.join(os.environ.get("OMO_MEMORY_HOME", "").strip() or os.path.join(os.path.expanduser("~"), ".omo", "memory"), "agents")
+    adir = os.path.join(os.environ.get("OMO_MEMORY_HOME", "").strip() or os.path.join(os.path.expanduser(os.environ.get("OMO_HOME", "").strip()) or os.path.join(os.path.expanduser("~"), ".omo"), "memory"), "agents")
     aid = next((sid for r in roots for cand in (r, os.path.realpath(r)) for sid in _memfs_ids(cand) if os.path.isdir(os.path.join(adir, sid, "repo", ".git"))), "") if roots and os.path.isdir(adir) else ""
     if not aid:
         return None

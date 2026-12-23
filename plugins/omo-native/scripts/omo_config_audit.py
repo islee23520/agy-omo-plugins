@@ -8,6 +8,7 @@ import re
 from typing import Final, List, Optional
 
 import omo_config
+import omo_paths
 
 CURATED_AGENT_KEYS: Final[frozenset[str]] = frozenset({
     "explore",
@@ -102,7 +103,7 @@ def _validate_prompt_append(agent_name: str, val: object, cwd: Optional[str]) ->
     raw_ref = val.strip()[7:]
     if not raw_ref:
         return f'agents."{agent_name}".prompt_append has an empty file:// URI'
-    base_roots = [os.path.join(os.path.expanduser("~"), ".omo"), os.path.join(os.path.expanduser("~"), ".senpi")]
+    base_roots = [omo_paths.omo_home(), os.path.join(os.path.expanduser("~"), ".senpi")]
     if cwd and os.path.isdir(cwd):
         base_roots.insert(0, os.path.abspath(cwd))
     real_roots = [os.path.realpath(r) for r in base_roots]

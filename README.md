@@ -1,10 +1,10 @@
 # agy-omo-plugins
 
-A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi-agent orchestration philosophy natively into **Google Antigravity (`agy`)** — enhancing Antigravity's built-in harness without bypassing or restricting native capabilities, combining `omo-native` (`v2.26.0`), hookless `omo-bundle` (`v1.2.2`), 17 `herdr-core` (`hc`) templates (including `claude-fable`, `gpt-6.3-astra` `xhigh`, `gpt-6.2-sol`, `Orchestrator (Carbon)`), 2-phase Orchestrator pairing (`Gemini Neon (High)` Planner + `Gemini Helium (High)` Executor default `neon-guide`, plus `neon-heavy` / `omo-guide`, via native `/orchestrator` / `/orch` skills & `agy-omo orch`), FAP (`islee23520/fap` + `sisyphuslabs/fap-drivers`) MCP/CLI/skill integration, `~/.omo/agy-omo.jsonc` (`agy-native-first` default) + `~/.omo/omo.jsonc` Model Matching Guide defaults with `task.model_concurrency` Astra lane cap (`1`), on-demand Codex fast-tier support (`service_tier="fast"`), the `agy-omo` CLI wrapper, and a cross-platform `statusline.py`.
+A one-line installable companion plugin suite bringing **OmO (`omo.dev` `5.1.164`)** multi-agent orchestration philosophy natively into **Google Antigravity (`agy`)** — enhancing Antigravity's built-in harness without bypassing or restricting native capabilities, combining `omo-native` (`v2.29.0`), hookless `omo-bundle` (`v2.29.0`), 17 `herdr-core` (`hc`) templates (including `claude-fable`, `gpt-6.3-astra` `xhigh`, `gpt-6.2-sol`, `Orchestrator (Carbon)`), 2-phase Orchestrator pairing (`Gemini Neon (High)` Planner + `Gemini Helium (High)` Executor default `neon-guide`, plus `neon-heavy` / `omo-guide`, via native `/orchestrator` / `/orch` skills & `agy-omo orch`), FAP (`islee23520/fap` + `sisyphuslabs/fap-drivers`) MCP/CLI/skill integration, `~/.omo/agy-omo.jsonc` (`agy-native-first` default) + `~/.omo/omo.jsonc` Model Matching Guide defaults with `task.model_concurrency` Astra lane cap (`1`), on-demand Codex fast-tier support (`service_tier="fast"`), the `agy-omo` CLI wrapper, and a cross-platform `statusline.py`.
 
 > **Prerequisite & License Note — Requires Local `omo.dev` (`omo-ai`)**
 > This repository is an **independent companion adapter** distributed under the MIT License and does **not** redistribute proprietary `omo.dev` (`omo-ai`) prompts, skills, or runtime binaries.
-> During installation (`install.py` / `omo_sync.py`), it compiles 21 derived native `agy` agents and 20 eligible skills (each `< 24 KB` and passing `agy plugin validate --strict`, excluding direct-in-AGY policy-restricted or superseded skills) from your own local `omo-ai` installation and connects them to 11 local/remote MCP servers.
+> During installation (`install.py` / `omo_sync.py`), it compiles 21 derived native `agy` agents and 20 eligible skills (each `< 24 KB` and passing `agy plugin validate --strict`, excluding direct-in-AGY policy-restricted or superseded skills) from your own local `omo-ai` installation and connects them to 12 local/remote MCP servers.
 
 ## Contents
 
@@ -12,7 +12,7 @@ A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi
 - [2. One-Line Install](#2-one-line-install)
 - [3. Usage Guide & Day-to-Day Workflows](#3-usage-guide--day-to-day-workflows)
 - [4. Prompt Keywords, Rainbow Modes & Slash Commands](#4-prompt-keywords-rainbow-modes--slash-commands)
-- [5. Skills Catalog (36 Skills)](#5-skills-catalog-36-skills)
+- [5. Skills Catalog (58 Skills)](#5-skills-catalog-58-skills)
 - [6. Agents & Cognitive Tiering (31 Native Subagents)](#6-agents--cognitive-tiering-31-native-subagents)
 - [7. MCP Servers & Core Subsystems](#7-mcp-servers--core-subsystems)
 - [8. Repository Structure](#8-repository-structure)
@@ -25,7 +25,7 @@ A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi
 `agy-omo-plugins` adapts OmO's multi-agent discipline to Antigravity's native primitives rather than wrapping `agy` inside an opaque shell. Five principles govern every hook, skill, and routing decision:
 
 1. **Native-First Harness Enhancement (Never Bypass or Restrict Built-ins)**
-   - Plain `agy` (and `agy-omo`) launches **Antigravity's native built-in harness** on **`Orchestrator (Carbon)`** (`gemini-pro-orchestrator`) — keeping 100% of native tools (`swarm`, `exit_plan_mode`, `run_workflow`, `schedule`), built-in subagents (`self`, `research`, `image-generator`, hidden `teamwork`), and native slash commands (`/teamwork`, `/swarm`, `/boost`, `/goal`, `/plan`, `/grill-me`, `/run-workflow`, `/browser`, `/automation`, `/generative_ui`, `/diff`, `/tasks`) completely intact, while `omo-native` + `omo-bundle` enhance it with OmO rules, 31 specialized subagents, compiled skills, lifecycle hooks, `memfs`, and 11 MCP servers.
+   - Plain `agy` (and `agy-omo`) launches **Antigravity's native built-in harness** on **`Orchestrator (Carbon)`** (`gemini-pro-orchestrator`) — keeping 100% of native tools (`swarm`, `exit_plan_mode`, `run_workflow`, `schedule`), built-in subagents (`self`, `research`, `image-generator`, hidden `teamwork`), and native slash commands (`/teamwork`, `/swarm`, `/boost`, `/goal`, `/plan`, `/grill-me`, `/run-workflow`, `/browser`, `/automation`, `/generative_ui`, `/diff`, `/tasks`) completely intact, while `omo-native` + `omo-bundle` enhance it with OmO rules, 31 specialized subagents, compiled skills, lifecycle hooks, `memfs`, and 12 MCP servers.
    - **Automatic Native Substrate Attachment**: Whenever an OmO skill is invoked (via `/<skill>`, `$<skill>`, natural keyword, or `<skills>`), `native_substrate.py`, `skill_resolver.py`, `prompt_router.py`, and `skill_compiler.py` (`v2.4.0`) automatically attach and co-mount the paired Antigravity native harness & builtin skill (`~/.gemini/antigravity-cli/builtin/.../SKILL.md`) — so `teammode`/`hyperplan`/`refactor` attach onto `teamwork` + `native_swarm_coordination`, `mass-ulw`/`agy-dag`/`init-deep` attach onto `run-workflow`, `frontend`/`visualize` attach onto `generative_ui` + `document_deliverables`, `coding-agent-sessions` attaches onto `conversations`, `ulw`/`ulw-loop` attach onto `/goal`, `ulw-plan` attaches onto `/plan` & `/grill-me`, `debugging` attaches onto `/boost`, and `browser`/`visual-qa` attach onto `/browser`. *(Zero custom `mainAgent` overrides exist, eliminating any conflict with native built-ins.)*
 
 2. **Cognitive Tiering & Model-Matching Discipline**
@@ -55,7 +55,7 @@ A one-line installable companion plugin suite bringing **OmO (`omo.dev`)** multi
 ## 2. One-Line Install
 
 > **Permissions & Native Harness Note**
-> Installing configures **`Orchestrator (Carbon)`** in Antigravity `settings.json`, enables built-in `swarm` alongside `omo-native` and `omo-bundle`, and runs plain `agy`, `agy-omo`, and `hc` templates directly on **Antigravity's native built-in harness** with zero custom `mainAgent` overrides (preserving `swarm`, `exit_plan_mode`, `self`, `research`, `image-generator`, and `teamwork` while loading all OmO rules, hooks, 31 subagents, skills, and 11 MCP servers). In addition, `install.sh` / `install.ps1` enables `--with-full-permissions` (`AGY_OMO_FULL_PERMISSIONS=1`, `AGY_DANGEROUSLY_SKIP_PERMISSIONS=1`, `CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS=1`, `~/.claude/settings.json` `bypassPermissions`, `agy` `always-proceed`); pass `--no-full-permissions` (`install.sh`) or `-NoFullPermissions` (`install.ps1`) to configure the default native model/profile without full-permissions.
+> Installing configures **`Orchestrator (Carbon)`** in Antigravity `settings.json`, enables built-in `swarm` alongside `omo-native` and `omo-bundle`, and runs plain `agy`, `agy-omo`, and `hc` templates directly on **Antigravity's native built-in harness** with zero custom `mainAgent` overrides (preserving `swarm`, `exit_plan_mode`, `self`, `research`, `image-generator`, and `teamwork` while loading all OmO rules, hooks, 31 subagents, skills, and 12 MCP servers). In addition, `install.sh` / `install.ps1` enables `--with-full-permissions` (`AGY_OMO_FULL_PERMISSIONS=1`, `AGY_DANGEROUSLY_SKIP_PERMISSIONS=1`, `CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS=1`, `~/.claude/settings.json` `bypassPermissions`, `agy` `always-proceed`); pass `--no-full-permissions` (`install.sh`) or `-NoFullPermissions` (`install.ps1`) to configure the default native model/profile without full-permissions.
 
 ### macOS / Linux
 
@@ -179,9 +179,9 @@ Mentioning `/<skill-name>`, `/skill:<skill-name>`, or `$<skill-name>` anywhere o
 
 ---
 
-## 5. Skills Catalog (36 Skills)
+## 5. Skills Catalog (58 Skills)
 
-### `omo-native` Native Skills (15 Tracked in Repo)
+### `omo-native` Native Skills (37 Tracked in Repo)
 
 | Skill | Purpose & When to Use | Key Tools / Scripts |
 |---|---|---|
@@ -265,8 +265,8 @@ All Python stdio MCP servers enforce UTF-8 stdio (`configure_stdio()` + `-X utf8
 |---|---|
 | `install.sh` / `install.ps1` | macOS/Linux & Windows one-line bootstrap installers |
 | `install.py` | Core installer: syncs `omo-ai`, compiles skills/agents, deploys templates, `statusline.py`, `agy-omo`, and permissions |
-| `plugins/omo-native/` (`v2.18.0`) | 31 pure native `agy` subagents (10 tracked + 21 compiled locally; zero custom `mainAgent`), 34 native skills (incl. `ulw-cheat`), 8 MCP servers, 5 lifecycle hooks (incl. `SubagentModelTierGuard`), `~/.omo/agy-omo.jsonc` (`agy-native-first` default, `daily-heavy`, `task.model_concurrency` Astra lane cap), native-first keyword/`/<skill>`/slash-command router with `native_substrate.py`, and multi-host `hc` fleet deployer |
-| `plugins/omo-bundle/` (`v1.1.0`) | Hookless (`hooks.json: {}`) container: `browser` + 20 compiled `< 24 KB` OmO skills via `skill_compiler.py`, plus `bsk` (`omowright`), `ast-grep`, and `omo-memory` MCP servers |
+| `plugins/omo-native/` (`v2.29.0`) | 31 pure native `agy` subagents (10 tracked + 21 compiled locally; zero custom `mainAgent`), 37 native skills (incl. `ulw-cheat`, `fap`, `orchestrator`, `orch`, and memory/admin skills), 9 MCP servers, 5 lifecycle hooks (incl. `SubagentModelTierGuard`), `~/.omo/agy-omo.jsonc` (`agy-native-first` default, `daily-heavy`, `task.model_concurrency` Astra lane cap), native-first keyword/`/<skill>`/slash-command router with `native_substrate.py`, and multi-host `hc` fleet deployer |
+| `plugins/omo-bundle/` (`v2.29.0`) | Hookless (`hooks.json: {}`) container: `browser` + 20 compiled `< 24 KB` OmO skills via `skill_compiler.py`, plus `bsk` (`omowright`), `ast-grep`, and `omo-memory` MCP servers (3 MCPs) |
 | `templates/herdr-core/` | 17 standardized `hc` interactive templates (`agy*`, `codex-*`, `codex-sol-fast`, `codex-quick-fast`, `claude*`, `claude-fable`; all Claude templates include `--dangerously-skip-permissions`) |
 | `statusline/statusline.py` | Cross-platform Antigravity CLI status line with 24-bit ANSI rainbow mode highlight (`Python 3.8.2+`, no `jq` required) |
 

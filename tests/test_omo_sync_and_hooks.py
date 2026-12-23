@@ -12,7 +12,9 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import agy_omo  # noqa: E402
 import hook_session_start as hss  # noqa: E402
+import omo_harness_catalog  # noqa: E402
 import omo_sync  # noqa: E402
+import omo_sync_audit  # noqa: E402
 
 
 def _setup_fake_omo(tmp_path: Path, version: str, skills: list[str], manifest: object, win_copy: bool = False) -> tuple[Path, Path]:  # noqa: OBJECT_OK
@@ -23,6 +25,7 @@ def _setup_fake_omo(tmp_path: Path, version: str, skills: list[str], manifest: o
         "runtime/lsp-daemon/dist/cli.js",
         "skills/coding-agent-sessions/scripts/cli.ts",
         "skills/browser/scripts/omowright.mjs",
+        "skills/browser/runtime/omowright/index.js",
     ):
         p = plugin / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -79,6 +82,49 @@ def test_omo_sync_audit_marks_stale_copy_manifest_and_broken_adapters(
     broken = omo_sync.audit_adapters()
     assert "ast_grep_cli" in broken["broken_adapters"]
     assert broken["status"] == "broken_adapter"
+
+
+def test_omo_sync_audit_missing_omowright_entry_and_unclassified_conditional_skill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    omo_root, bundle = _setup_fake_omo(
+        tmp_path,
+        "5.1.99",
+        ["git"],
+        {"version": "5.1.99", "mode": "symlink", "skills": ["git"]},
+    )
+    monkeypatch.setenv("OMO_AI_ROOT", str(omo_root))
+    monkeypatch.delenv("OMOWRIGHT_ROOT", raising=False)
+    monkeypatch.setattr(omo_sync, "OMO_BUNDLE_ROOT", str(bundle))
+
+    (omo_root / "plugin" / "skills" / "browser" / "runtime" / "omowright" / "index.js").unlink()
+    missing_entry = omo_sync.audit_adapters(latest_version="5.1.99")
+    assert "omowright_entry" in missing_entry["broken_adapters"]
+    assert missing_entry["status"] == "broken_adapter"
+
+    # Restore omowright entry and add an unclassified conditional skill
+    entry_path = omo_root / "plugin" / "skills" / "browser" / "runtime" / "omowright" / "index.js"
+    entry_path.write_text("// stub", encoding="utf-8")
+    (omo_root / "plugin" / "skills-conditional" / "new-skill").mkdir(parents=True)
+    (omo_root / "plugin" / "skills-conditional" / "new-skill" / "SKILL.md").write_text("# new", encoding="utf-8")
+
+    catalog = omo_harness_catalog.build_catalog(omo_root=str(omo_root))
+    assert catalog["ok"] is False
+    assert "new-skill" in catalog["conditional_skills"]["unclassified"]
+
+    # compute_status directly flags unclassified_conditional_skills as drift_detected
+    sample_audit: omo_sync_audit.AuditSummary = {
+        **omo_sync.audit_adapters(latest_version="5.1.99"),
+        "broken_adapters": [],
+        "unclassified_conditional_skills": ["new-skill"],
+    }
+    assert omo_sync_audit.compute_status("5.1.99", "5.1.99", sample_audit) == "drift_detected"
+
+    # And audit_adapters surfaces it when plugin/extensions is present
+    (omo_root / "plugin" / "extensions").mkdir(parents=True)
+    ext_audit = omo_sync.audit_adapters(latest_version="5.1.99")
+    assert "new-skill" in ext_audit["unclassified_conditional_skills"]
+    assert ext_audit["status"] == "drift_detected"
 
 
 def test_hook_session_start_omo_startup_check_states(

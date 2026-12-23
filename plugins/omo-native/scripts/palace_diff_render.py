@@ -19,9 +19,10 @@ SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import omo_paths  # noqa: E402
 import visualize_mcp  # noqa: E402
 
-HOME: Final[str] = os.path.expanduser("~")
+HOME: str = os.path.expanduser("~")
 MAX_DIFF_BYTES: Final[int] = 204800
 EMOJI_RE: Final[re.Pattern[str]] = re.compile(r"[\U0001F300-\U0001FAFF]")
 SLOP_WORDS_RE: Final[re.Pattern[str]] = re.compile(
@@ -71,7 +72,12 @@ def _wrap_html(title: str, subtitle: str, sections_html: str) -> str:
 
 def _discover_memfs_repos() -> List[Tuple[str, str]]:
     mem_home = os.environ.get("OMO_MEMORY_HOME", "").strip()
-    base = os.path.abspath(os.path.expanduser(mem_home)) if mem_home else os.path.join(HOME, ".omo", "memory")
+    if mem_home:
+        base = os.path.abspath(os.path.expanduser(mem_home))
+    elif os.environ.get("OMO_HOME", "").strip():
+        base = os.path.join(omo_paths.omo_home(), "memory")
+    else:
+        base = os.path.join(HOME, ".omo", "memory")
     agents_dir = os.path.join(base, "agents")
     if not os.path.isdir(agents_dir):
         return []

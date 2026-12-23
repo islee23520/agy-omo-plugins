@@ -16,6 +16,7 @@ SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import omo_paths  # noqa: E402
 from omo_catalog_data import (  # noqa: E402, F401
     AGENT_ALIASES,
     ALIAS_AGENT_NAMES,
@@ -33,8 +34,6 @@ from omo_catalog_data import (  # noqa: E402, F401
     CatalogEntry,
     PolicyOverride,
 )
-
-HOME: Final[str] = os.path.expanduser("~")
 
 
 class AgentCatalogSection(TypedDict):
@@ -63,6 +62,11 @@ class SkillCatalogSection(TypedDict):
     tier_counts: Dict[str, int]
 
 
+class ConditionalSkillCatalogSection(TypedDict):
+    live_count: int
+    unclassified: List[str]
+
+
 class CatalogReport(TypedDict):
     ok: bool
     omo_root: str
@@ -71,6 +75,7 @@ class CatalogReport(TypedDict):
     runtimes: ExtensionCatalogSection
     runtime_files: List[str]
     skills: SkillCatalogSection
+    conditional_skills: ConditionalSkillCatalogSection
     native_owned_components: Dict[str, CatalogEntry]
     policy_overrides: List[PolicyOverride]
 
@@ -79,8 +84,7 @@ def omo_ai_root(override: Optional[str] = None) -> str:
     """Resolve the active global `omo-ai` installation directory."""
     if override and override.strip():
         return override.strip()
-    env_override = os.environ.get("OMO_AI_ROOT", "").strip()
-    return env_override or os.path.join(HOME, ".bun", "install", "global", "node_modules", "omo-ai")
+    return omo_paths.resolve_omo_root()
 
 
 def normalize_agent_alias(name: str) -> str:
@@ -162,9 +166,11 @@ def build_catalog(omo_root: Optional[str] = None) -> CatalogReport:
     live_extensions = _list_live_extensions(os.path.join(plugin_dir, "extensions"))
     live_runtimes = _list_live_dirs(os.path.join(plugin_dir, "runtime"))
     live_skills = _list_live_dirs(os.path.join(plugin_dir, "skills"), marker="SKILL.md")
+    live_cond = _list_live_dirs(os.path.join(plugin_dir, "skills-conditional"), marker="SKILL.md")
 
     unclassified_extensions = sorted(set(live_extensions) - set(EXTENSION_CLASSIFICATION))
     unclassified_runtimes = sorted(set(live_runtimes) - set(RUNTIME_CLASSIFICATION))
+    unclassified_cond = sorted(set(live_cond) - set(SKILL_CLASSIFICATION))
 
     skill_entries: Dict[str, CatalogEntry] = {}
     for sk in live_skills:
@@ -179,7 +185,7 @@ def build_catalog(omo_root: Optional[str] = None) -> CatalogReport:
 
     expected_agents = all_expected_native_agents()
     return {
-        "ok": not unclassified_extensions and not unclassified_runtimes,
+        "ok": not unclassified_extensions and not unclassified_runtimes and not unclassified_cond,
         "omo_root": root,
         "agents": {
             "orchestrator": list(ORCHESTRATOR_AGENT_NAMES),
@@ -210,6 +216,10 @@ def build_catalog(omo_root: Optional[str] = None) -> CatalogReport:
             "live_count": len(live_skills),
             "classified": skill_entries,
             "tier_counts": _tier_counts(skill_entries),
+        },
+        "conditional_skills": {
+            "live_count": len(live_cond),
+            "unclassified": unclassified_cond,
         },
         "native_owned_components": dict(NATIVE_OWNED_COMPONENTS),
         "policy_overrides": list(POLICY_OVERRIDES),

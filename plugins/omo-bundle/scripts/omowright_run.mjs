@@ -3,14 +3,89 @@
  * Cross-platform helper for driving OmO's bundled `omowright` browser runtime
  * (doctor, install, and arbitrary async JS scripts) from Antigravity (`agy`).
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 
 const HOME = homedir();
-const OMO_AI_ROOT = process.env.OMO_AI_ROOT || join(HOME, ".bun", "install", "global", "node_modules", "omo-ai");
+
+function expandHome(raw) {
+  if (raw === "~") return HOME;
+  if (raw.startsWith("~/") || raw.startsWith("~\\")) return join(HOME, raw.slice(2));
+  return raw;
+}
+
+function isDir(p) {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function parseSemver(raw) {
+  const m = typeof raw === "string" ? /(\d+)\.(\d+)\.(\d+)/.exec(raw) : null;
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function compareSemver(a, b) {
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+}
+
+function scanStandalone(runtimeDir) {
+  let entries = [];
+  try {
+    entries = readdirSync(runtimeDir);
+  } catch {
+    return null;
+  }
+  let best = null;
+  for (const name of entries) {
+    const ver = parseSemver(name);
+    if (!ver) continue;
+    const cand = join(runtimeDir, name);
+    if (!isDir(join(cand, "plugin"))) continue;
+    if (!best || compareSemver(ver, best.ver) > 0 || (compareSemver(ver, best.ver) === 0 && cand > best.path)) {
+      best = { ver, path: cand };
+    }
+  }
+  return best ? best.path : null;
+}
+
+function resolveOmoAiRoot() {
+  const envRoot = (process.env.OMO_AI_ROOT || "").trim();
+  if (envRoot) {
+    const expanded = resolve(expandHome(envRoot));
+    if (isDir(expanded)) return expanded;
+  }
+  const rawHome = (process.env.OMO_HOME || "").trim();
+  const omoHome = rawHome ? resolve(expandHome(rawHome)) : join(HOME, ".omo");
+  const runtimeDir = join(omoHome, "binary-runtime");
+  try {
+    const meta = JSON.parse(readFileSync(join(omoHome, "install.json"), "utf8"));
+    const version = typeof meta?.version === "string" ? meta.version.trim() : "";
+    if (meta?.method === "standalone" && version) {
+      const cand = join(runtimeDir, version);
+      if (isDir(join(cand, "plugin"))) return cand;
+    }
+  } catch {
+    // Missing or unreadable install.json; continue fallback scan.
+  }
+  const scanned = scanStandalone(runtimeDir);
+  if (scanned) return scanned;
+  const bunCands = [
+    join(HOME, ".bun", "install", "global", "node_modules", "omo-ai"),
+    join(HOME, ".cache", ".bun", "install", "global", "node_modules", "omo-ai"),
+  ];
+  for (const cand of bunCands) {
+    if (isDir(cand)) return cand;
+  }
+  return bunCands[0];
+}
+
+const OMO_AI_ROOT = resolveOmoAiRoot();
 const BROWSER_SKILL_DIR = join(OMO_AI_ROOT, "plugin", "skills", "browser");
 const SCRIPTS_DIR = join(BROWSER_SKILL_DIR, "scripts");
 

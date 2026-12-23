@@ -35,7 +35,7 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "external_agents_mcp",
     "agy_omo",
     "agy_omo_shortcuts",
-    "omo_sync_audit",
+    "omo_sync_audit", "omo_paths",
     "omo_sync",
     "plugin_self_update",
     "engine_installer",
@@ -183,6 +183,7 @@ def main() -> int:
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     import hook_state
+    import omo_paths
 
     hook_state.configure_stdio()
     plugin = read_json(os.path.join(PLUGIN_ROOT, "plugin.json")) or {}
@@ -210,7 +211,7 @@ def main() -> int:
         else os.path.join(HOME, ".config", "herdr-core", "templates")
     )
     hc_templates = sorted(os.path.splitext(f)[0] for f in (os.listdir(tmpl_dir) if os.path.isdir(tmpl_dir) else []) if f.endswith(".md"))
-    omo_root = os.path.join(HOME, ".bun", "install", "global", "node_modules", "omo-ai", "plugin")
+    omo_root = omo_paths.resolve_omo_plugin_dir()
 
     probed = _probe_omo_modules(scripts_dir, agents_dir)
     ext_harnesses: Optional[str] = None

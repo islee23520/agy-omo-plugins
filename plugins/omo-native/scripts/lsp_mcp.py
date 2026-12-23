@@ -1,46 +1,42 @@
 #!/usr/bin/env python3
 """Cross-platform stdio MCP launcher for OmO's bundled LSP daemon."""
+from __future__ import annotations
+
 import json
 import os
 import shutil
 import sys
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+import omo_paths  # noqa: E402
 
 HOME = os.path.expanduser("~")
 IS_WIN = os.name == "nt"
 
 
 def find_runtime():
-    bun_names = ["bun.exe", "bun"] if IS_WIN else ["bun"]
-    for name in bun_names:
-        p = os.path.join(HOME, ".bun", "bin", name)
-        if os.path.isfile(p) and (IS_WIN or os.access(p, os.X_OK)):
-            return p
-    for cmd in ("bun", "node"):
-        found = shutil.which(cmd)
-        if found:
-            return found
+    bun = omo_paths.find_bun()
+    if bun:
+        return bun
+    found = shutil.which("node", path=omo_paths.extended_env()["PATH"])
+    if found:
+        return found
     if not IS_WIN:
-        for p in ("/opt/homebrew/bin/bun", "/opt/homebrew/bin/node", "/usr/local/bin/node"):
+        for p in ("/opt/homebrew/bin/node", "/usr/local/bin/node"):
             if os.path.isfile(p) and os.access(p, os.X_OK):
                 return p
     return None
 
 
 def find_cli():
-    override = os.environ.get("OMO_AI_ROOT", "").strip()
-    roots = [override] if override else []
-    roots.append(os.path.join(HOME, ".bun", "install", "global", "node_modules", "omo-ai"))
-    for root in roots:
-        cli = os.path.join(root, "plugin", "runtime", "lsp-daemon", "dist", "cli.js")
-        if os.path.isfile(cli):
-            return cli
-    return None
+    cli = os.path.join(omo_paths.resolve_omo_plugin_dir(), "runtime", "lsp-daemon", "dist", "cli.js")
+    return cli if os.path.isfile(cli) else None
 
 
 def serve_fallback(reason):
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    if script_dir not in sys.path:
-        sys.path.insert(0, script_dir)
     import hook_state
 
     hook_state.configure_stdio()
@@ -88,21 +84,14 @@ def main():
     runtime = find_runtime()
     cli = find_cli()
     if not runtime or not cli:
-        serve_fallback("OmO bundled lsp-daemon not available (missing bun/node or ~/.bun/install/global/node_modules/omo-ai).")
+        serve_fallback("OmO bundled lsp-daemon not available (missing bun/node or omo-ai plugin installation).")
         return
-    extra_dirs = [
-        os.path.join(HOME, ".local", "bin"),
-        os.path.join(HOME, ".bun", "bin"),
-        os.path.join(HOME, ".cargo", "bin"),
-        os.path.join(HOME, "go", "bin"),
-    ]
-    if not IS_WIN:
-        extra_dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"])
-    path_parts = [d for d in extra_dirs if os.path.isdir(d)] + [os.environ.get("PATH", "")]
-    env = dict(os.environ, PATH=os.pathsep.join(p for p in path_parts if p))
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    if script_dir not in sys.path:
-        sys.path.insert(0, script_dir)
+    env = omo_paths.extended_env(
+        extra_dirs=(
+            os.path.join(HOME, ".cargo", "bin"),
+            os.path.join(HOME, "go", "bin"),
+        )
+    )
     import mcp_stdio_proxy
 
     rc = mcp_stdio_proxy.run_stdio_proxy(

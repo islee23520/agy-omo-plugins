@@ -117,6 +117,8 @@ V240_PYTHON_FILES = (
     "plugins/omo-bundle/scripts/skill_compiler.py",
     "plugins/omo-bundle/scripts/link_omo_skills.py",
     "plugins/omo-bundle/scripts/omo_memory_win.py",
+    "plugins/omo-bundle/scripts/omo_paths.py",
+    "plugins/omo-native/scripts/omo_paths.py",
     "plugins/omo-native/scripts/proc_liveness.py",
 )
 

@@ -56,6 +56,7 @@ class AuditSummary(TypedDict):
     drifted_agents: List[str]
     frontmatter_errors: List[str]
     unclassified_extensions: List[str]
+    unclassified_conditional_skills: List[str]
     engine_path: Optional[str]
     engine_version: Optional[str]
     engine_matches_omo: bool
@@ -164,6 +165,19 @@ def audit_skills(skills_dir: str, installed_ver: Optional[str], bundle_root: str
     return wanted_skills, sorted(wanted_skills - (manifest_skills & live_linked)), sorted((manifest_skills - wanted_skills) | stale_on_disk)
 
 
+def _resolve_omowright_entry(root: str) -> Optional[str]:
+    """Return the first existing runnable `omowright` entry path, or `None`."""
+    env_root = os.environ.get("OMOWRIGHT_ROOT", "").strip()
+    candidates: List[str] = [os.path.join(env_root, "index.js")] if env_root else []
+    candidates.extend([
+        os.path.join(root, "plugin", "skills", "browser", "runtime", "omowright", "index.js"),
+        os.path.join(root, "node_modules", "omowright", "src", "index.ts"),
+        os.path.join(root, "node_modules", "omowright", "src", "index.js"),
+        os.path.join(root, "node_modules", "omowright", "dist", "index.js"),
+    ])
+    return next((p for p in candidates if os.path.isfile(p)), None)
+
+
 def compute_status(installed_ver: Optional[str], latest_ver: Optional[str], audit: AuditSummary) -> str:
     """Compute overall synchronization health status string."""
     if audit["broken_adapters"]:
@@ -175,6 +189,7 @@ def compute_status(installed_ver: Optional[str], latest_ver: Optional[str], audi
         or audit["drifted_agents"]
         or audit["frontmatter_errors"]
         or audit["unclassified_extensions"]
+        or audit["unclassified_conditional_skills"]
     ):
         return "drift_detected"
     if latest_ver and installed_ver != latest_ver:
@@ -197,6 +212,7 @@ def audit_adapters(
         "skills_dir": os.path.join(plugin_dir, "skills"),
     }
     adapters = {k: (os.path.isdir(p) if k == "skills_dir" else os.path.isfile(p)) for k, p in required_paths.items()}
+    adapters["omowright_entry"] = _resolve_omowright_entry(root) is not None
     broken_adapters = [k for k, ok in adapters.items() if not ok]
 
     runtime_dir = os.path.join(plugin_dir, "runtime")
@@ -241,6 +257,7 @@ def audit_adapters(
         "drifted_agents": list(agents_audit["drifted_agents"]) if agents_audit else [],
         "frontmatter_errors": list(agents_audit["frontmatter_errors"]) if agents_audit else [],
         "unclassified_extensions": list(catalog_summary["extensions"]["unclassified"]) if catalog_summary else [],
+        "unclassified_conditional_skills": list(catalog_summary["conditional_skills"]["unclassified"]) if catalog_summary else [],
         "engine_path": engine_path,
         "engine_version": engine_ver,
         "engine_matches_omo": engine_matches,

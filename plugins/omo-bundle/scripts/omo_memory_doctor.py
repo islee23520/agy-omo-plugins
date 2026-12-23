@@ -108,7 +108,7 @@ def repair_skill_frontmatter(identity: Dict[str, object]) -> Dict[str, object]: 
     repaired: List[str] = []
     skipped: List[Dict[str, str]] = []
     scanned = 0
-    changed_rels: List[str] = []
+    pending: List[Tuple[str, str, str, str]] = []
     for entry in sorted(os.listdir(skills_root)):
         skill_md = os.path.join(skills_root, entry, "SKILL.md")
         if not os.path.isfile(skill_md):
@@ -129,14 +129,25 @@ def repair_skill_frontmatter(identity: Dict[str, object]) -> Dict[str, object]: 
             fm_body = m.group(1).strip("\n")
             rest = raw[m.end() :]
             new_raw = f"---\nname: {entry}\n{fm_body}\n---\n{rest}"
-        with open(skill_md, "w", encoding="utf-8") as f:
-            f.write(new_raw)
-        repaired.append(entry)
-        changed_rels.append(rel)
-    if changed_rels:
+        pending.append((skill_md, new_raw, entry, rel))
+    if pending:
         with core.RepoWriteLock(identity["locks"], "agy-memory-skill-repair"):
-            core._git(repo, ["add", "--", *changed_rels])
-            core._git(repo, core._git_commit_args(identity["agent_id"], f"repair: add missing skill frontmatter ({len(repaired)})"))
+            changed_rels: List[str] = []
+            for skill_md, new_raw, entry, rel in pending:
+                if not os.path.isfile(skill_md):
+                    skipped.append({"path": rel, "reason": "file vanished before lock"})
+                    continue
+                try:
+                    with open(skill_md, "w", encoding="utf-8") as f:
+                        f.write(new_raw)
+                except OSError as exc:
+                    skipped.append({"path": rel, "reason": str(exc)})
+                    continue
+                repaired.append(entry)
+                changed_rels.append(rel)
+            if changed_rels:
+                core._git(repo, ["add", "--", *changed_rels])
+                core._git(repo, core._git_commit_args(identity["agent_id"], f"repair: add missing skill frontmatter ({len(repaired)})"))
     return {"scanned": scanned, "repaired": repaired, "skipped": skipped}
 
 

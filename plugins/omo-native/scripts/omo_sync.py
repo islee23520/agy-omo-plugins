@@ -25,6 +25,7 @@ if SCRIPT_DIR not in sys.path:
 
 import hook_state  # noqa: E402
 import install_tree  # noqa: E402
+import omo_paths  # noqa: E402
 from engine_installer import InstallResult  # noqa: E402
 from omo_agents_sync import SyncReport  # noqa: E402
 from omo_sync_audit import (  # noqa: E402, F401
@@ -56,6 +57,7 @@ class SyncCacheState(TypedDict):
     drifted_agents: List[str]
     frontmatter_errors: List[str]
     unclassified_extensions: List[str]
+    unclassified_conditional_skills: List[str]
     status: str
 
 
@@ -74,6 +76,8 @@ class SyncCommandResult(TypedDict, total=False):
     upgraded_from: Optional[str]
     upgraded_to: Optional[str]
     upgrade_ran: bool
+    upgrade_skipped: str
+    install_method: str
     bun_rc: int
 
 
@@ -83,19 +87,12 @@ class OmoSyncError(Exception):
 
 def omo_root() -> str:
     """Resolve the active global `omo-ai` installation directory."""
-    override = os.environ.get("OMO_AI_ROOT", "").strip()
-    return override or os.path.join(HOME, ".bun", "install", "global", "node_modules", "omo-ai")
+    return omo_paths.resolve_omo_root()
 
 
 def get_installed_omo_version() -> Optional[str]:
     """Return installed `omo-ai` version from `package.json`, or `None`."""
-    pkg = os.path.join(omo_root(), "package.json")
-    try:
-        with open(pkg, encoding="utf-8") as f:
-            ver = json.load(f).get("version")
-        return ver.strip() if isinstance(ver, str) and ver.strip() else None
-    except (OSError, json.JSONDecodeError):
-        return None
+    return omo_paths.resolve_omo_version()
 
 
 def fetch_latest_npm_version(timeout: float = 5) -> Optional[str]:
@@ -115,20 +112,7 @@ def fetch_latest_npm_version(timeout: float = 5) -> Optional[str]:
 
 def find_bun() -> Optional[str]:
     """Locate the `bun` binary if installed."""
-    names = ("bun.exe", "bun") if IS_WIN else ("bun",)
-    for name in names:
-        p = os.path.join(HOME, ".bun", "bin", name)
-        if os.path.isfile(p) and (IS_WIN or os.access(p, os.X_OK)):
-            return p
-    for name in names:
-        found = shutil.which(name)
-        if found:
-            return found
-    if not IS_WIN:
-        for p in ("/opt/homebrew/bin/bun", "/usr/local/bin/bun"):
-            if os.path.isfile(p) and os.access(p, os.X_OK):
-                return p
-    return None
+    return omo_paths.find_bun()
 
 
 def audit_adapters(latest_version: Optional[str] = None) -> AuditSummary:
@@ -156,6 +140,7 @@ def write_cache(audit: AuditSummary, latest_version: Optional[str]) -> SyncCache
         "drifted_agents": list(audit.get("drifted_agents") or []),
         "frontmatter_errors": list(audit.get("frontmatter_errors") or []),
         "unclassified_extensions": list(audit.get("unclassified_extensions") or []),
+        "unclassified_conditional_skills": list(audit.get("unclassified_conditional_skills") or []),
         "status": str(audit.get("status") or "ok"),
     }
     tmp = f"{CACHE_PATH}.{os.getpid()}.tmp"
@@ -208,9 +193,23 @@ def run_sync(latest_version: Optional[str] = None) -> SyncCommandResult:
 
 
 def run_upgrade(force: bool = False) -> SyncCommandResult:
-    """Upgrade global `omo-ai` via `bun` if outdated, then synchronize adapters."""
+    """Upgrade global `omo-ai` via `bun` if outdated (or skip on standalone), then synchronize adapters."""
+    _, install_method = omo_paths.resolve_omo_install()
     installed_before = get_installed_omo_version()
     latest_ver = fetch_latest_npm_version(timeout=10)
+    if install_method == "standalone":
+        print("note: standalone omo-ai install detected; run `omo update` to upgrade (running sync only).", file=sys.stderr)
+        sync_res = run_sync(latest_version=latest_ver or installed_before)
+        sync_res.update({
+            "mode": "upgrade",
+            "upgraded_from": installed_before,
+            "upgraded_to": installed_before,
+            "upgrade_ran": False,
+            "upgrade_skipped": "standalone",
+            "install_method": "standalone",
+            "bun_rc": 0,
+        })
+        return sync_res
     bun_bin = find_bun()
     if not bun_bin:
         raise OmoSyncError("`bun` binary not found; cannot upgrade omo-ai.")
@@ -238,6 +237,7 @@ def run_upgrade(force: bool = False) -> SyncCommandResult:
         "upgraded_from": installed_before,
         "upgraded_to": installed_after,
         "upgrade_ran": need_upgrade,
+        "install_method": install_method,
         "bun_rc": bun_rc,
     })
     return sync_res

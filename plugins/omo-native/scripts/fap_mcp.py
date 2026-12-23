@@ -18,6 +18,7 @@ if SCRIPT_DIR not in sys.path:
 import fap_installer  # noqa: E402
 import hook_state  # noqa: E402
 import mcp_stdio_proxy  # noqa: E402
+import omo_paths  # noqa: E402
 
 
 def _handle_fallback_line(raw_bytes: bytes, reason: str) -> None:
@@ -53,47 +54,56 @@ def _handle_fallback_line(raw_bytes: bytes, reason: str) -> None:
     sys.stdout.flush()
 
 
-def serve_fallback(
-    reason: str,
-    initial_lines: Optional[List[bytes]] = None,
-    line_queue: Optional[queue.Queue] = None,
-) -> None:
+def serve_fallback(reason: str, initial_lines: Optional[List[bytes]] = None, line_queue: Optional[queue.Queue] = None) -> None:
     """Serve a minimal MCP fallback when `bun`/`fap-drivers` is missing, unsupported, or crashes."""
     hook_state.configure_stdio()
     for raw in initial_lines or []:
         _handle_fallback_line(raw, reason)
-    if line_queue is not None:
-        while True:
-            item = line_queue.get()
-            if item is None:
-                return
-            _handle_fallback_line(item, reason)
     while True:
-        raw_line = sys.stdin.buffer.readline()
-        if not raw_line:
+        item = line_queue.get() if line_queue is not None else sys.stdin.buffer.readline()
+        if not item:
             return
-        _handle_fallback_line(raw_line, reason)
+        _handle_fallback_line(item, reason)
 
 
-def _is_response_with_id(filtered_line: bytes) -> bool:
-    stripped = filtered_line.strip()
+def _parse_json_object(raw_line: bytes) -> Optional[Dict[str, object]]:  # noqa: OBJECT_OK
+    stripped = raw_line.strip()
     if not stripped.startswith(b"{"):
-        return False
+        return None
     try:
         obj = json.loads(stripped.decode("utf-8", errors="replace"))
     except (ValueError, UnicodeDecodeError):
-        return False
-    return isinstance(obj, dict) and obj.get("id") is not None
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _is_init_response(filtered_line: bytes, init_id: object) -> bool:  # noqa: OBJECT_OK
+    obj = _parse_json_object(filtered_line) if init_id is not None else None
+    mid = obj.get("id") if obj is not None else None
+    return obj is not None and mid == init_id and type(mid) is type(init_id)
+
+
+def _safe_close_stdin(proc: subprocess.Popen) -> None:
+    if proc.stdin is None:
+        return
+    try:
+        proc.stdin.close()
+    except OSError:
+        sys.stderr.flush()
+
+
+def _safe_terminate(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+    except OSError:
+        sys.stderr.flush()
 
 
 def _start_stdio_threads(
-    proc: subprocess.Popen,
-    line_queue: queue.Queue,
-    initialized_evt: threading.Event,
-    fallback_evt: threading.Event,
-    buffered: List[bytes],
-    buf_lock: threading.Lock,
-    stderr_lines: Deque[str],
+    proc: subprocess.Popen, line_queue: queue.Queue, initialized_evt: threading.Event, fallback_evt: threading.Event,
+    buffered: List[bytes], buf_lock: threading.Lock, init_state: Dict[str, object], stderr_lines: Deque[str],  # noqa: OBJECT_OK
 ) -> Tuple[threading.Thread, threading.Thread, threading.Thread]:
     assert proc.stdin is not None and proc.stderr is not None
     child_stdin, child_stderr = proc.stdin, proc.stderr
@@ -109,6 +119,7 @@ def _start_stdio_threads(
             line_queue.put(None)
 
     def write_child_stdin() -> None:
+        terminate_proc = False
         try:
             while not fallback_evt.is_set():
                 try:
@@ -123,7 +134,16 @@ def _start_stdio_threads(
                         if fallback_evt.is_set():
                             line_queue.put(item)
                             break
-                        if len(buffered) < 32:
+                        if not initialized_evt.is_set():
+                            obj = _parse_json_object(item)
+                            if obj is not None and obj.get("method") == "initialize" and obj.get("id") is not None:
+                                init_state["id"] = obj["id"]
+                            if len(buffered) >= 32:
+                                init_state["overflow"] = True
+                                buffered.append(item)
+                                fallback_evt.set()
+                                terminate_proc = True
+                                break
                             buffered.append(item)
                 try:
                     child_stdin.write(item)
@@ -131,10 +151,9 @@ def _start_stdio_threads(
                 except (BrokenPipeError, OSError):
                     break
         finally:
-            try:
-                child_stdin.close()
-            except OSError:
-                sys.stderr.flush()
+            if terminate_proc:
+                _safe_terminate(proc)
+            _safe_close_stdin(proc)
 
     def read_stderr() -> None:
         try:
@@ -151,17 +170,17 @@ def _start_stdio_threads(
         except (BrokenPipeError, OSError):
             sys.stderr.flush()
 
-    threads = (
-        threading.Thread(target=read_stdin, daemon=True),
-        threading.Thread(target=write_child_stdin, daemon=True),
-        threading.Thread(target=read_stderr, daemon=True),
-    )
-    for t in threads:
+    t_in = threading.Thread(target=read_stdin, daemon=True)
+    t_wr = threading.Thread(target=write_child_stdin, daemon=True)
+    t_err = threading.Thread(target=read_stderr, daemon=True)
+    for t in (t_in, t_wr, t_err):
         t.start()
-    return threads
+    return (t_in, t_wr, t_err)
 
 
-def _wait_proc(proc: subprocess.Popen) -> int:
+def _wait_proc(proc: subprocess.Popen, force_terminate: bool = False) -> int:
+    if force_terminate:
+        _safe_terminate(proc)
     try:
         return proc.wait(timeout=2.0)
     except subprocess.TimeoutExpired:
@@ -176,7 +195,7 @@ def _wait_proc(proc: subprocess.Popen) -> int:
 def run_proxy_or_fallback(cmd: Sequence[str], server_prefix: str, fallback_fn: Callable[..., None]) -> int:
     """Spawn FAP MCP and fall back cleanly if the child fails before answering its first request."""
     try:
-        proc = subprocess.Popen(list(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = subprocess.Popen(list(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=omo_paths.extended_env())
     except OSError as exc:
         fallback_fn(f"Failed to start FAP MCP: {exc}", [], None)
         return 0
@@ -186,35 +205,50 @@ def run_proxy_or_fallback(cmd: Sequence[str], server_prefix: str, fallback_fn: C
     initialized_evt, fallback_evt = threading.Event(), threading.Event()
     buffered: List[bytes] = []
     buf_lock = threading.Lock()
+    init_state: Dict[str, object] = {"id": None, "overflow": False}  # noqa: OBJECT_OK
     stderr_lines: Deque[str] = collections.deque(maxlen=32)
-    _t_in, t_wr, t_err = _start_stdio_threads(proc, line_queue, initialized_evt, fallback_evt, buffered, buf_lock, stderr_lines)
+    _t_in, t_wr, t_err = _start_stdio_threads(proc, line_queue, initialized_evt, fallback_evt, buffered, buf_lock, init_state, stderr_lines)
 
     for line in iter(proc.stdout.readline, b""):
         filtered = mcp_stdio_proxy.filter_server_line(line, drop_null_id_errors=True, server_prefix=server_prefix)
         if filtered is None:
             continue
-        if not initialized_evt.is_set() and _is_response_with_id(filtered):
-            initialized_evt.set()
+        if not initialized_evt.is_set():
             with buf_lock:
-                buffered.clear()
+                init_id = init_state["id"]
+                can_latch = not fallback_evt.is_set()
+            if can_latch and _is_init_response(filtered, init_id):
+                with buf_lock:
+                    if not fallback_evt.is_set():
+                        initialized_evt.set()
+                        buffered.clear()
+        if fallback_evt.is_set():
+            break
         try:
             out_buf.write(filtered)
             out_buf.flush()
         except (BrokenPipeError, OSError):
             break
 
-    if not initialized_evt.is_set():
-        with buf_lock:
-            fallback_evt.set()
-            replay = list(buffered)
-            buffered.clear()
-        rc = _wait_proc(proc)
-        t_wr.join(timeout=0.5)
-        t_err.join(timeout=0.5)
-        tail = "\n".join(stderr_lines).strip()[-400:]
-        fallback_fn(f"FAP MCP exited prematurely before initialize (rc={rc}). {tail}".strip(), replay, line_queue)
+    pre_init = not initialized_evt.is_set()
+    with buf_lock:
+        fallback_evt.set()
+        overflow = bool(init_state["overflow"])
+        replay = list(buffered) if pre_init else []
+        buffered.clear()
+    rc = _wait_proc(proc, force_terminate=pre_init)
+    t_wr.join(timeout=0.5)
+    _safe_close_stdin(proc)
+    t_err.join(timeout=0.5)
+    tail = "\n".join(stderr_lines).strip()[-400:]
+    if pre_init:
+        reason = "FAP MCP pre-init buffer exceeded 32 messages." if overflow else f"FAP MCP exited prematurely before initialize (rc={rc}). {tail}".strip()
+        fallback_fn(reason, replay, line_queue)
         return 0
-    return _wait_proc(proc)
+    if rc != 0 and tail:
+        sys.stderr.write(tail + "\n")
+        sys.stderr.flush()
+    return rc
 
 
 def main() -> None:
@@ -228,6 +262,10 @@ def main() -> None:
     if not bun or not root:
         missing = [name for name, ok in (("bun", bun), ("fap-drivers", root)) if not ok]
         serve_fallback(f"FAP MCP unavailable (missing: {', '.join(missing)}). Install Bun (https://bun.sh) and run: agy-omo fap install")
+        return
+    bun_ver = fap_installer._read_bun_version(bun)
+    if not omo_paths.bun_meets_min(bun_ver, fap_installer.BUN_MIN_VERSION):
+        serve_fallback(fap_installer.bun_unsupported_reason(bun_ver))
         return
     sys.exit(run_proxy_or_fallback([bun, os.path.join(root, "scripts", "cli.ts"), "mcp"], "omo-native_fap", serve_fallback))
 

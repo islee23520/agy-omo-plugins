@@ -19,7 +19,6 @@ if SCRIPT_DIR not in sys.path:
 
 import hook_state  # noqa: E402
 from engine_installer import (  # noqa: E402, F401
-    DEFAULT_VERSION,
     IS_WIN,
     EngineInstallError,
     InstallResult,
