@@ -29,11 +29,7 @@ def _safe_name(value: object) -> str:  # noqa: OBJECT_OK
 
 
 def _atomic_write_text(path: str, text: str) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    orch.atomic_write_text(path, text)
 
 
 def _atomic_write_json(path: str, data: JsonMap) -> None:

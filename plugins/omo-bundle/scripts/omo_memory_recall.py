@@ -8,7 +8,7 @@ import json
 import os
 import re
 import sys
-from typing import Dict, Final, List, Set, Tuple, Union
+from typing import Dict, Final, List, Optional, Set, Tuple, Union
 
 import omo_memory_core as core
 
@@ -110,13 +110,8 @@ def _pending_path(identity: IdentityMap, session_id: str) -> str:
 
 
 def _surfaced_set(identity: IdentityMap, session_id: str) -> Tuple[Dict[str, Dict[str, str]], Set[str]]:
-    raw = _read_json(_ledger_path(identity, session_id))
-    surf = raw.get("surfaced")
-    clean: Dict[str, Dict[str, str]] = {}
-    if isinstance(surf, dict):
-        for k, v in surf.items():
-            if isinstance(k, str) and isinstance(v, dict):
-                clean[k] = {"hash": str(v.get("hash") or ""), "at": str(v.get("at") or "")}
+    surf = _read_json(_ledger_path(identity, session_id)).get("surfaced")
+    clean = {k: {"hash": str(v.get("hash") or ""), "at": str(v.get("at") or "")} for k, v in surf.items() if isinstance(k, str) and isinstance(v, dict)} if isinstance(surf, dict) else {}
     return clean, set(clean.keys())
 
 
@@ -225,24 +220,38 @@ def _drain_pending(ppath: str, surfaced: Set[str]) -> Tuple[List[Tuple[str, str]
     return chosen, chosen_paths
 
 
-def collect_recalled_memories(identity: IdentityMap, session_id: str, prompt_text: str, max_items: int = 2) -> List[str]:
+def _load_external_blobs(identity: IdentityMap, repo: str, sha: str) -> Dict[str, str]:
+    cpath = os.path.join(str(identity["runtime"]), "recall", "head-cache.json")
+    cached = _read_json(cpath)
+    files = cached.get("files") if cached.get("sha") == sha else None
+    if isinstance(files, dict):
+        return {k: v for k, v in files.items() if isinstance(k, str) and isinstance(v, str)}
+    all_files = core._git_files_at_head(repo, sha)
+    ext_rels = [rel for rel in all_files if not rel.startswith("system/")]
+    blobs = core._git_show_many(repo, sha, ext_rels) if ext_rels else {}
+    if all_files and len(blobs) == len(ext_rels) and all(r in blobs for r in ext_rels):
+        try:
+            _atomic_json(cpath, {"version": 1, "sha": sha, "files": blobs})
+        except OSError as exc:
+            sys.stderr.write(f"omo-memory recall cache write skipped: {exc}\n")
+    return blobs
+
+
+def collect_recalled_memories(identity: IdentityMap, session_id: str, prompt_text: str, max_items: int = 2, sha: Optional[str] = None) -> List[str]:
     """Drain queued Kibitzer nudges and recall relevant external notes once per session."""
     if not identity.get("exists") or max_items <= 0:
         return []
     _, surfaced = _surfaced_set(identity, session_id)
     chosen, chosen_paths = _drain_pending(_pending_path(identity, session_id), surfaced)
     repo = str(identity["repo"])
-    sha = core.head_sha(repo)
-    if len(chosen) < max_items and sha and prompt_text.strip() and not re.match(r"^\s*/[A-Za-z0-9_:-]+\s*$", prompt_text):
-        terms, ko = _extract_terms(prompt_text), bool(HANGUL_RE.search(prompt_text))
-        cand_rels = [
-            rel for rel in (core._git_files_at_head(repo, sha) if terms else [])
-            if not rel.startswith("system/") and rel not in surfaced and rel not in chosen_paths
-            and not (rel == "skills/memory-discipline/SKILL.md" and "memory-discipline" not in prompt_text.lower() and "memfs" not in prompt_text.lower())
-        ]
-        blobs = core._git_show_many(repo, sha, cand_rels) if cand_rels else {}
+    head = (core.head_sha(repo) or "") if sha is None else sha
+    if len(chosen) < max_items and head and prompt_text.strip() and not re.match(r"^\s*/[A-Za-z0-9_:-]+\s*$", prompt_text):
+        terms, ko, low_prompt = _extract_terms(prompt_text), bool(HANGUL_RE.search(prompt_text)), prompt_text.lower()
+        blobs = _load_external_blobs(identity, repo, head) if terms else {}
         ranked: List[Tuple[int, str, str]] = []
-        for rel in cand_rels:
+        for rel in sorted(blobs):
+            if rel in surfaced or rel in chosen_paths or (rel == "skills/memory-discipline/SKILL.md" and "memory-discipline" not in low_prompt and "memfs" not in low_prompt):
+                continue
             raw = blobs.get(rel)
             if not raw:
                 continue
@@ -256,20 +265,19 @@ def collect_recalled_memories(identity: IdentityMap, session_id: str, prompt_tex
             meta_hits = [t for t in hits if (len(t) >= 4 or HANGUL_RE.search(t)) and (t in stem or t in desc)]
             if len(hits) >= 2 or len(meta_hits) >= 1:
                 ranked.append((len(meta_hits) * 4 + len(hits) * 2 + (1 if len(hits) >= 3 else 0), rel, _build_hint(meta, body, hits, ko)))
-        for _, rel, hint in sorted(ranked, key=lambda r: (-r[0], r[1]))[: max_items - len(chosen)]:
-            chosen.append((rel, hint))
+        chosen.extend((rel, hint) for _, rel, hint in sorted(ranked, key=lambda r: (-r[0], r[1]))[: max_items - len(chosen)])
     chosen = chosen[:max_items]
     _mark_surfaced(identity, session_id, chosen)
     return [format_recalled_block(p, h) for p, h in chosen]
 
 
-def find_needs_human_agreements(identity: IdentityMap, threshold: int = 3) -> List[str]:
+def find_needs_human_agreements(identity: IdentityMap, threshold: int = 3, sha: Optional[str] = None) -> List[str]:
     """Return `NEEDS-HUMAN` escalation alerts for broken agreements in `system/agreements.md`."""
     if not identity.get("exists"):
         return []
     repo = str(identity["repo"])
-    sha = core.head_sha(repo)
-    raw = core._git_show(repo, sha, "system/agreements.md") if sha else None
+    head = (core.head_sha(repo) or "") if sha is None else sha
+    raw = core._git_show(repo, head, "system/agreements.md") if head else None
     if raw is None:
         return []
     alerts: List[str] = []

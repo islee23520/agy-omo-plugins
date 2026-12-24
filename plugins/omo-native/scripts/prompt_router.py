@@ -4,46 +4,24 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import sys
 import time
 from typing import List, Optional
 
-import agy_omo_config
 import hook_state
-import native_substrate
 import omo_config
 import omo_state_resume
+import prompt_router_data as prd
 from prompt_router_data import (  # noqa: F401
     BL,
     BR,
-    BROWSER_RE,
-    CROSS_AGENT_RE,
     HIGHLIGHT_SLASH,
-    HYPERPLAN_RE,
     IS_WIN,
     KEYWORD_TTL_SECONDS,
-    MASS_ULW_RE,
-    MEMORY_PALACE_RE,
     NATIVE_AGY_ENHANCEMENT_ROUTES,
-    NATURAL_PLAN_INTENT_RE,
-    OMO_RELAY_RE,
-    REVIEW_WORK_RE,
     ROUTED_SLASH_NAMES,
-    SLASH_CMD_RE,
     SLASH_COMMAND_ROUTES,
-    TEAMMODE_RE,
-    ULW_CHEAT_RE,
-    ULW_EXEC_RE,
-    ULW_LOOP_RE,
-    ULW_PLAN_RE,
-    ULW_RE,
-    ULW_RESEARCH_RE,
-    ULTIMATE_BROWSER_RE,
-    VISUAL_QA_RE,
-    VISUALIZE_RE,
-    WEB_READER_RE,
     extract_routed_slash_commands,
     py_cmd as _py_cmd,
     sanitize_prompt_for_triggers,
@@ -51,12 +29,36 @@ from prompt_router_data import (  # noqa: F401
 )
 
 
+def __getattr__(name: str) -> object:  # noqa: OBJECT_OK
+    return getattr(prd, name)
+
+
+def _has_any(text: str, needles: tuple[str, ...]) -> bool:
+    return any(n in text for n in needles)
+
+
 def _builtin_refs(skill_name: str) -> str:
+    import native_substrate  # noqa: PLC0415
+
     sub = native_substrate.get_substrate(skill_name)
     if not sub or not sub.builtin_skills:
         return ""
     found = [f"`{b}` (`{p}`)" for b in sub.builtin_skills for p in (native_substrate.resolve_builtin_skill_path(b),) if p]
     return f" [attach native skill: {', '.join(found)}]" if found else ""
+
+
+def _build_hc_hint(cwd: Optional[str]) -> str:
+    import agy_omo_config  # noqa: PLC0415
+
+    strat = agy_omo_config.get_routing_strategy(cwd=cwd)
+    hc_on = bool(shutil.which("hc")) and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1"
+    if hc_on and strat == "omo-hybrid":
+        return " Follow `[omo-native dispatch]`: use interactive `hc` Codex lanes (`omo-native_agents` `run`/`hc_launch`) for GPT-frontier & independent cross-model reviews, and exact `Model`-pinned native `agy` subagents for AGY roles."
+    if hc_on and strat != "agy-native-first":
+        return " Default workers/reviewers via interactive `hc` child lanes (`omo-native_agents` `run`/`hc_launch`)."
+    if hc_on and strat == "agy-native-first":
+        return " Prefer native `agy` subagents (`invoke_subagent` / `run_workflow`; `swarm` when active or requested); use `hc` selectively per `[omo-native dispatch]`."
+    return ""
 
 
 def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Optional[str]:
@@ -71,20 +73,23 @@ def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Op
             matched.append(f"- `/{cmd_name}`: {route}")
 
     cleaned = sanitize_prompt_for_triggers(last_input)
-    bare_ulw_text = strip_compound_ulw(cleaned)
+    low = prd.fold_for_prefilter(cleaned)
+    has_ulw_family = _has_any(low, ("ulw", "ultrawork", "mulw", "meth"))
+    bare_ulw_text = strip_compound_ulw(cleaned) if (has_ulw_family or "마법" in cleaned) else cleaned
+    hc_cache: List[str] = []
+
+    def _hc() -> str:
+        if not hc_cache:
+            hc_cache.append(_build_hc_hint(cwd))
+        return hc_cache[0]
+
     loop_cmd = _py_cmd("ulw_loop.py")
-    strat = agy_omo_config.get_routing_strategy(cwd=cwd)
-    hc_on = bool(shutil.which("hc")) and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1"
-    hc_default = hc_on and strat != "agy-native-first"
-    if hc_on and strat == "omo-hybrid":
-        hc_hint = " Follow `[omo-native dispatch]`: use interactive `hc` Codex lanes (`omo-native_agents` `run`/`hc_launch`) for GPT-frontier & independent cross-model reviews, and exact `Model`-pinned native `agy` subagents for AGY roles."
-    elif hc_default:
-        hc_hint = " Default workers/reviewers via interactive `hc` child lanes (`omo-native_agents` `run`/`hc_launch`)."
-    elif hc_on and strat == "agy-native-first":
-        hc_hint = " Prefer native `agy` subagents (`invoke_subagent` / `run_workflow`; `swarm` when active or requested); use `hc` selectively per `[omo-native dispatch]`."
-    else:
-        hc_hint = ""
-    if ULW_RE.search(bare_ulw_text) and not omo_config.is_keyword_disabled("ultrawork", cwd=cwd) and not omo_config.is_hook_disabled("ultrawork", cwd=cwd):
+    if (
+        has_ulw_family
+        and prd.get_pattern("ULW_RE").search(bare_ulw_text)
+        and not omo_config.is_keyword_disabled("ultrawork", cwd=cwd)
+        and not omo_config.is_hook_disabled("ultrawork", cwd=cwd)
+    ):
         was_armed = bool((hook_state.read_turn_state(conv_id, "ultrawork_armed") or {}).get("armed"))
         hook_state.write_turn_state(conv_id, "ultrawork_armed", {"armed": True})
         if was_armed:
@@ -92,32 +97,33 @@ def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Op
         else:
             matched.append(
                 "- `ultrawork` + `agy-goal-loop`: Attach to native `/goal` + `teamwork`/`swarm`/`run_workflow` first"
-                f"{_builtin_refs('ultrawork')}, then layer `ultrawork` + `agy-goal-loop`.{hc_hint} "
+                f"{_builtin_refs('ultrawork')}, then layer `ultrawork` + `agy-goal-loop`.{_hc()} "
                 f'Register durable Goal via `{loop_cmd} create-goals --session "{conv_id}" --brief "<task>" --when-to-stop "<observable condition>"`.'
             )
     if omo_config.is_hook_disabled("skill-pointers", cwd=cwd):
         return (f"[omo-native router] Active session `{conv_id}`:\n" + "\n".join(matched)) if matched else None
-    if ULW_CHEAT_RE.search(cleaned):
+    if ("ulw" in low or "마법" in cleaned) and prd.get_pattern("ULW_CHEAT_RE").search(cleaned):
         matched.append("- `ulw-cheat` (`ulwcheat` / 마법프롬트): Load `ulw-cheat/SKILL.md` (`~/.gemini/config/plugins/omo-native/skills/ulw-cheat/SKILL.md`) and selectively mount its modular `references/` (`core-philosophy.md`, `reference-ingestion.md`, `execution-and-parallelism.md`, `qa-and-pr-evidence.md`, `ui-hig-visual-qa.md`, `plan-and-evidence.md`) matched to the user's provided references.")
-    if ULW_LOOP_RE.search(cleaned):
+    if has_ulw_family and "loop" in low and prd.get_pattern("ULW_LOOP_RE").search(cleaned):
         hook_state.write_turn_state(conv_id, "ultrawork_armed", {"armed": True})
         matched.append(
             f'- `agy-goal-loop`: Attach to native `/goal`{_builtin_refs("agy-goal-loop")} and layer durable `.omo/ulw-loop/` checkpoints via `{loop_cmd} ... --session "{conv_id}"`.'
         )
-    if ULW_PLAN_RE.search(cleaned):
+    has_hyper = "hyper" in low and "plan" in low and bool(prd.get_pattern("HYPERPLAN_RE").search(cleaned))
+    if has_ulw_family and "plan" in low and prd.get_pattern("ULW_PLAN_RE").search(cleaned):
         matched.append("- `ulw-plan`: Attach to native `/plan` & `/grill-me` (`ask_question` + reviewable Plan artifact) first, then layer `plan-consultant`/`plan-reviewer` (`Model=\"pro\"`) and `.omo/plans/` Boulder state.")
-    elif "plan" not in slashed and not HYPERPLAN_RE.search(cleaned) and NATURAL_PLAN_INTENT_RE.search(cleaned):
+    elif "plan" not in slashed and not has_hyper and ("plan" in low or "계획" in cleaned) and prd.get_pattern("NATURAL_PLAN_INTENT_RE").search(cleaned):
         matched.append("- `plan` / `ulw-plan` pointer: User asked to plan before coding — use native `/plan` & `/grill-me` with `ulw-plan` (`plan-consultant`/`plan-reviewer`) if planning a multi-step implementation.")
-    if ULW_EXEC_RE.search(cleaned):
-        matched.append(f'- `ulw-execute`: Attach to native `swarm` / `run_workflow` + `Workspace="branch"|"share"`{_builtin_refs("ulw-execute")}, then layer `omo_ledger.py` Boulder tracking and `update_steps`.{hc_hint}')
-    if ULW_RESEARCH_RE.search(cleaned):
+    if has_ulw_family and "exec" in low and prd.get_pattern("ULW_EXEC_RE").search(cleaned):
+        matched.append(f'- `ulw-execute`: Attach to native `swarm` / `run_workflow` + `Workspace="branch"|"share"`{_builtin_refs("ulw-execute")}, then layer `omo_ledger.py` Boulder tracking and `update_steps`.{_hc()}')
+    if has_ulw_family and "research" in low and prd.get_pattern("ULW_RESEARCH_RE").search(cleaned):
         matched.append(
-            f'- `ulw-research`: Attach to built-in `research` + native `swarm` fan-out{_builtin_refs("ulw-research")}, then layer OmO `explore`/`librarian` + `web-reader` claim-graph verification.{hc_hint}\n'
+            f'- `ulw-research`: Attach to built-in `research` + native `swarm` fan-out{_builtin_refs("ulw-research")}, then layer OmO `explore`/`librarian` + `web-reader` claim-graph verification.{_hc()}\n'
             '  - Companion web skills: load `browser` (`~/.gemini/config/plugins/omo-bundle/skills/browser/SKILL.md`, `omo-bundle_bsk` `focused: false` + `bsk_assist`) and `web-reader` (`~/.gemini/config/plugins/omo-native/skills/web-reader/SKILL.md`) for web/signed-in lanes.'
         )
-    if HYPERPLAN_RE.search(cleaned):
-        matched.append(f'- `hyperplan`: Attach cross-critique to native `swarm` board{_builtin_refs("hyperplan")} (or parallel `invoke_subagent`) + native Plan artifact, then hand off to `plan-consultant` (`Model="pro"`).{hc_hint}')
-    if TEAMMODE_RE.search(cleaned):
+    if has_hyper:
+        matched.append(f'- `hyperplan`: Attach cross-critique to native `swarm` board{_builtin_refs("hyperplan")} (or parallel `invoke_subagent`) + native Plan artifact, then hand off to `plan-consultant` (`Model="pro"`).{_hc()}')
+    if ("team" in low or "팀" in cleaned) and prd.get_pattern("TEAMMODE_RE").search(cleaned):
         matched.append(
             "- `teammode` (Attach Native `agy` Teamwork / Swarm + OmO): Run ON TOP OF Antigravity's native team harness"
             f"{_builtin_refs('teammode')} — "
@@ -125,42 +131,44 @@ def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Op
             "native **`swarm`** tool (`swarm` + shared board + `@verifier`) when `/swarm` is invoked or active, "
             'or parallel `invoke_subagent(..., Workspace="branch"|"share")` + selective interactive `hc` Codex/Claude child lanes (per routing_strategy) + ONE `gate-reviewer` for category/cross-model work.'
         )
-    if REVIEW_WORK_RE.search(cleaned):
-        matched.append(f"- `review-work`: Run manual surface QA on native `/diff` & `/browser` (or `omo-bundle_bsk`) first, then spawn ONE `gate-reviewer` (`Model=\"pro\"`).{hc_hint}")
-    if VISUAL_QA_RE.search(cleaned):
+    if "review" in low and "work" in low and prd.get_pattern("REVIEW_WORK_RE").search(cleaned):
+        matched.append(f"- `review-work`: Run manual surface QA on native `/diff` & `/browser` (or `omo-bundle_bsk`) first, then spawn ONE `gate-reviewer` (`Model=\"pro\"`).{_hc()}")
+    if "visual" in low and "qa" in low and prd.get_pattern("VISUAL_QA_RE").search(cleaned):
         matched.append("- `visual-qa`: Attach to native `/browser` (DevTools traces/screenshots) and pair with `omo-bundle_bsk` (`focused: false`, `bsk_assist`), `omowright_run.mjs` (`connectPipe`), and `multimodal-looker`.")
-    if WEB_READER_RE.search(cleaned):
+    if "web" in low and "reader" in low and prd.get_pattern("WEB_READER_RE").search(cleaned):
         matched.append("- `web-reader`: Use layered ToS-safe fetching (`search_web` -> public APIs/`yt-dlp`/Jina -> native `/browser` or `browser` + `bsk_assist`).")
-    if MEMORY_PALACE_RE.search(cleaned):
+    if ("palace" in low or "팰리스" in cleaned) and prd.get_pattern("MEMORY_PALACE_RE").search(cleaned):
         matched.append(f"- `memory-palace`: Render self-contained HTML Memory Palace via `{_py_cmd('palace_diff_render.py', '--mode palace --open')}`.")
-    if ULTIMATE_BROWSER_RE.search(cleaned):
+    if "ultimate" in low and "brows" in low and prd.get_pattern("ULTIMATE_BROWSER_RE").search(cleaned):
         matched.append("- `ultimate-browser` / `ultimate-browsing`: Use `browser` + `bsk_assist` or `web-reader` for permitted access. Original upstream execution is disabled in AGY and hc workers; stop at access denials, anti-bot gates, or CAPTCHA.")
-    if BROWSER_RE.search(cleaned):
-        matched.append("- `browser`: Attach to native `/browser` and pair with `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff) or `omowright_run.mjs` (`connectBrowserSkill`/`connectPipe`) for signed-in Chrome tabs & scripted QA.")
-    if MASS_ULW_RE.search(cleaned):
+    if _has_any(low, ("omowright", "browser", "bsk")) or "오모라이트" in cleaned or "브라우저" in cleaned:
+        if prd.get_pattern("BROWSER_RE").search(cleaned):
+            matched.append("- `browser`: Attach to native `/browser` and pair with `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff) or `omowright_run.mjs` (`connectBrowserSkill`/`connectPipe`) for signed-in Chrome tabs & scripted QA.")
+    if has_ulw_family and prd.get_pattern("MASS_ULW_RE").search(cleaned):
         matched.append(
-            f'- `agy-dag` (`mass-ulw`): Attach to native `run_workflow`{_builtin_refs("agy-dag")} and layer `dag_store.py` `DagCache` + OmO category routing on top.{hc_hint}'
+            f'- `agy-dag` (`mass-ulw`): Attach to native `run_workflow`{_builtin_refs("agy-dag")} and layer `dag_store.py` `DagCache` + OmO category routing on top.{_hc()}'
         )
-    if OMO_RELAY_RE.search(cleaned):
+    if _has_any(low, ("relay", "bunshin", "mesh", "fleet", "other")) and prd.get_pattern("OMO_RELAY_RE").search(cleaned):
         matched.append(
             "- `omo-relay-native`: Use `omo-native_relay` MCP (`relay_list_machines`, `relay_shell`, `relay_fanout`, `relay_thread_*`) over `hc`."
         )
-    if VISUALIZE_RE.search(cleaned):
+    if _has_any(low, ("visualize", "show_html_page", "desktop_html_preview")) and prd.get_pattern("VISUALIZE_RE").search(cleaned):
         matched.append(
             f'- `omo-native_visualize`: Attach to native `generative_ui`{_builtin_refs("visualize")} (Antigravity App inline/side-panel widgets) and pair with `omo-native_visualize` MCP (`visualize_lint`, `visualize_render`, `visualize_open`) for self-contained offline CLI/HTML previews.'
         )
-    if CROSS_AGENT_RE.search(cleaned):
-        if shutil.which("hc"):
-            matched.append(
-                "- `cross-agent` (**HC-NATIVE LANE MODE**): `hc` is installed — honor active `routing_strategy` (keep `agy-native-first` for native tasks), and when Codex/Claude is requested run strictly as interactive "
-                "`hc` child lanes (`hc_launch`/`hc_wait`/`hc_send`/`hc_kill` or `omo-native_agents run`, honoring `hc templates --json` "
-                "models), NEVER `claude -p` or `codex exec`. Or delegate via `invoke_subagent(TypeName=\"codex-worker\" | \"codex-reviewer\" | \"claude-worker\")`."
-            )
-        else:
-            matched.append(
-                "- `cross-agent`: Delegate Codex/Claude lanes via `omo-native_agents` (`discover`, `run`) "
-                'or `invoke_subagent(TypeName="codex-worker" | "codex-reviewer" | "claude-worker")`.'
-            )
+    if _has_any(low, ("cross", "hc", "herdr", "doriterm", "codex", "claude")) or "코덱스" in cleaned or "클로드" in cleaned:
+        if prd.get_pattern("CROSS_AGENT_RE").search(cleaned):
+            if shutil.which("hc"):
+                matched.append(
+                    "- `cross-agent` (**HC-NATIVE LANE MODE**): `hc` is installed — honor active `routing_strategy` (keep `agy-native-first` for native tasks), and when Codex/Claude is requested run strictly as interactive "
+                    "`hc` child lanes (`hc_launch`/`hc_wait`/`hc_send`/`hc_kill` or `omo-native_agents run`, honoring `hc templates --json` "
+                    "models), NEVER `claude -p` or `codex exec`. Or delegate via `invoke_subagent(TypeName=\"codex-worker\" | \"codex-reviewer\" | \"claude-worker\")`."
+                )
+            else:
+                matched.append(
+                    "- `cross-agent`: Delegate Codex/Claude lanes via `omo-native_agents` (`discover`, `run`) "
+                    'or `invoke_subagent(TypeName="codex-worker" | "codex-reviewer" | "claude-worker")`.'
+                )
 
     if not matched:
         return None
@@ -172,22 +180,34 @@ def extract_active_keywords(last_input: str, cwd: Optional[str] = None) -> List[
     if not last_input or not last_input.strip():
         return []
     cleaned = sanitize_prompt_for_triggers(last_input)
-    bare_ulw_text = strip_compound_ulw(cleaned)
+    low = prd.fold_for_prefilter(cleaned)
+    has_ulw_family = _has_any(low, ("ulw", "ultrawork", "mulw", "meth"))
+    bare_ulw_text = strip_compound_ulw(cleaned) if (has_ulw_family or "마법" in cleaned) else cleaned
     found: List[str] = []
     if (
-        ULW_RE.search(bare_ulw_text)
+        has_ulw_family
+        and prd.get_pattern("ULW_RE").search(bare_ulw_text)
         and not omo_config.is_keyword_disabled("ultrawork", cwd=cwd)
         and not omo_config.is_hook_disabled("ultrawork", cwd=cwd)
     ):
-        found.append("ULTRAWORK" if re.search(rf"{BL}ultrawork{BR}", bare_ulw_text, re.IGNORECASE) else "ULW")
-    for pat, label in (
-        (MASS_ULW_RE, "MASS-ULW"), (ULW_LOOP_RE, "ULW-LOOP"), (ULW_PLAN_RE, "ULW-PLAN"),
-        (ULW_EXEC_RE, "ULW-EXECUTE"), (ULW_RESEARCH_RE, "ULW-RESEARCH"), (HYPERPLAN_RE, "HYPERPLAN"),
-        (REVIEW_WORK_RE, "REVIEW-WORK"), (VISUAL_QA_RE, "VISUAL-QA"), (WEB_READER_RE, "WEB-READER"),
-        (MEMORY_PALACE_RE, "PALACE"), (BROWSER_RE, "OMOWRIGHT"), (OMO_RELAY_RE, "OMO-RELAY"),
-        (VISUALIZE_RE, "VISUALIZE"), (TEAMMODE_RE, "TEAMMODE"),
+        found.append("ULTRAWORK" if ("ultrawork" in low and prd.get_pattern("ULTRAWORK_WORD_RE").search(bare_ulw_text)) else "ULW")
+    for needles, pat_name, label in (
+        (("ulw", "mulw", "meth"), "MASS_ULW_RE", "MASS-ULW"),
+        (("loop",), "ULW_LOOP_RE", "ULW-LOOP"),
+        (("plan",), "ULW_PLAN_RE", "ULW-PLAN"),
+        (("exec",), "ULW_EXEC_RE", "ULW-EXECUTE"),
+        (("research",), "ULW_RESEARCH_RE", "ULW-RESEARCH"),
+        (("hyper",), "HYPERPLAN_RE", "HYPERPLAN"),
+        (("review",), "REVIEW_WORK_RE", "REVIEW-WORK"),
+        (("visual",), "VISUAL_QA_RE", "VISUAL-QA"),
+        (("reader",), "WEB_READER_RE", "WEB-READER"),
+        (("palace", "팰리스"), "MEMORY_PALACE_RE", "PALACE"),
+        (("omowright", "browser", "bsk", "오모라이트", "브라우저"), "BROWSER_RE", "OMOWRIGHT"),
+        (("relay", "bunshin", "mesh", "fleet", "other"), "OMO_RELAY_RE", "OMO-RELAY"),
+        (("visualize", "show_html_page", "desktop_html_preview"), "VISUALIZE_RE", "VISUALIZE"),
+        (("team", "팀"), "TEAMMODE_RE", "TEAMMODE"),
     ):
-        if pat.search(cleaned) and label not in found:
+        if _has_any(low, needles) and prd.get_pattern(pat_name).search(cleaned) and label not in found:
             found.append(label)
     for cmd_name in extract_routed_slash_commands(last_input):
         if cmd_name in HIGHLIGHT_SLASH and cmd_name.upper() not in found:

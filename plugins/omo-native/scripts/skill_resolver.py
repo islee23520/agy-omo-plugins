@@ -10,7 +10,7 @@ from typing import Dict, Final, List, NamedTuple, Optional, Tuple
 import native_substrate
 import omo_config
 import omo_config_audit
-from prompt_router import ROUTED_SLASH_NAMES, sanitize_prompt_for_triggers
+from prompt_router_data import ROUTED_SLASH_NAMES, sanitize_prompt_for_triggers
 
 HOME: Final[str] = os.path.expanduser("~")
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))

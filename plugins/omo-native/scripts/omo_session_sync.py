@@ -115,9 +115,9 @@ def upsert_jsonc_key(raw: str, key: str, value_json: str) -> str:
 
 
 def _atomic_write_text(path: str, text: str) -> None:
-    with open(f"{path}.tmp", "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(f"{path}.tmp", path)
+    import hook_state  # noqa: PLC0415
+
+    hook_state.atomic_write_text(path, text)
 
 
 def save_pair_and_policy(

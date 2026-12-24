@@ -108,16 +108,25 @@ def atomic_replace(tmp: str, dst: str) -> None:
             raise
 
 
+def atomic_write_text(path: str, text: str) -> None:
+    """Atomically write UTF-8 text (`0o600`) via an exclusive unique sibling temp file."""
+    raw, parent = text.encode("utf-8"), os.path.dirname(os.path.abspath(path))
+    _safe_makedirs(parent)
+    fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=parent)
+    replaced = False
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(raw)
+        atomic_replace(tmp, path)
+        replaced = True
+    finally:
+        if not replaced and os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def atomic_write_json(path: str, payload: Union[AdvisoryRecord, ReceiptRecord, Dict[str, JsonScalar]]) -> None:
     """Atomically write JSON with `0o600` permissions via sibling temp file."""
-    _safe_makedirs(os.path.dirname(path))
-    tmp = f"{path}.{os.getpid()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
-    finally:
-        os.close(fd)
-    atomic_replace(tmp, path)
+    atomic_write_text(path, json.dumps(payload, ensure_ascii=False))
 
 
 def _unique_event_name(tag: str) -> str:
@@ -154,9 +163,7 @@ def clear_advisories_for_tag(conv_id: str, tag: str) -> int:
 
 def drain_advisories(conv_id: str) -> List[str]:
     """Consume and return deduplicated pending advisories for `conv_id`."""
-    adv_dir = os.path.join(conv_dir(conv_id), "advisories")
-    texts: List[str] = []
-    seen = set()
+    adv_dir, texts, seen = os.path.join(conv_dir(conv_id), "advisories"), [], set()
     for name in sorted(os.listdir(adv_dir)):
         if not name.endswith(".json"):
             continue
@@ -176,25 +183,19 @@ def drain_advisories(conv_id: str) -> List[str]:
 
 def record_receipt(conv_id: str, kind: str, detail: ReceiptRecord) -> str:
     """Persist an atomic check or edit receipt under `receipts/`."""
-    rec_dir = os.path.join(conv_dir(conv_id), "receipts")
-    payload: ReceiptRecord = dict(detail)
-    payload["kind"] = kind
-    payload["ts"] = time.time()
-    target = os.path.join(rec_dir, _unique_event_name(kind))
-    atomic_write_json(target, payload)
+    target = os.path.join(conv_dir(conv_id), "receipts", _unique_event_name(kind))
+    atomic_write_json(target, {**detail, "kind": kind, "ts": time.time()})
     return target
 
 
 def load_receipts(conv_id: str) -> List[ReceiptRecord]:
     """Load chronological check/edit receipts for `conv_id`."""
-    rec_dir = os.path.join(conv_dir(conv_id), "receipts")
-    out: List[ReceiptRecord] = []
+    rec_dir, out = os.path.join(conv_dir(conv_id), "receipts"), []
     for name in sorted(os.listdir(rec_dir)):
         if not name.endswith(".json"):
             continue
-        fpath = os.path.join(rec_dir, name)
         try:
-            with open(fpath, "r", encoding="utf-8", errors="replace") as f:
+            with open(os.path.join(rec_dir, name), "r", encoding="utf-8", errors="replace") as f:
                 loaded = json.load(f)
             if isinstance(loaded, dict):
                 out.append(loaded)
@@ -275,11 +276,7 @@ def update_hc_lane_state(
             "started_at": float(prev.get("started_at") or now), "ts": now, "completed_at": now if status.lower() in term_st else 0.0,
         }
     try:
-        _safe_makedirs(base)
-        tmp = f"{path}.{os.getpid()}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"lanes": lanes}, f, ensure_ascii=False)
-        atomic_replace(tmp, path)
+        atomic_write_json(path, {"lanes": lanes})
     except OSError as exc:
         sys.stderr.write(f"warning: hc lane state update skipped: {exc}\n")
 

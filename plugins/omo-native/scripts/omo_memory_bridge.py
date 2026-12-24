@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import subprocess
 import sys
 import tempfile
 from typing import Dict, Final, List, Optional, Tuple, Union
@@ -62,8 +63,32 @@ def _resolve_active_identity(mem_core: object, cwd: str, auto_create: bool = Fal
     return identity if identity.get("exists") else None
 
 
+def _project_with_identity(mem_core: object, identity: Dict[str, Union[str, bool]], sha: Optional[str], state: dict, compacted: bool) -> Optional[str]:  # noqa: OBJECT_OK
+    nonce = ""
+    rc_path = os.path.join(str(identity["runtime"]), "recompile.json")
+    if os.path.isfile(rc_path):
+        try:
+            with open(rc_path, "r", encoding="utf-8", errors="replace") as rf:
+                rc_data = json.load(rf)
+            if isinstance(rc_data, dict):
+                nonce = str(rc_data.get("nonce") or "")
+        except (OSError, json.JSONDecodeError):
+            nonce = ""
+    mem_key = f"{identity['agent_id']}:{sha}:{nonce}" if sha else None
+    if compacted:
+        state.pop("omoMemoryKey", None)
+    if mem_key and state.get("omoMemoryKey") != mem_key:
+        rendered = mem_core.render_projection(identity, sha=sha) or None
+        if rendered:
+            state["omoMemoryKey"] = mem_key
+        return rendered
+    return None
+
+
 def project_memfs(cwd: str, state: dict, compacted: bool) -> Optional[str]:
     """Project git-backed `omo-memory` XML blocks into `PreInvocation` when initialized or compacted."""
+    if compacted:
+        state.pop("omoMemoryKey", None)
     libs = _load_mem_libs()
     if libs is None:
         return None
@@ -72,22 +97,8 @@ def project_memfs(cwd: str, state: dict, compacted: bool) -> Optional[str]:
         identity = _resolve_active_identity(mem_core, cwd, auto_create=True)
         if not identity:
             return None
-        sha = mem_core.head_sha(identity["repo"])
-        nonce = ""
-        rc_path = os.path.join(str(identity["runtime"]), "recompile.json")
-        if os.path.isfile(rc_path):
-            try:
-                with open(rc_path, "r", encoding="utf-8", errors="replace") as rf:
-                    rc_data = json.load(rf)
-                if isinstance(rc_data, dict):
-                    nonce = str(rc_data.get("nonce") or "")
-            except (OSError, json.JSONDecodeError):
-                nonce = ""
-        mem_key = f"{identity['agent_id']}:{sha}:{nonce}" if sha else None
-        if mem_key and (compacted or state.get("omoMemoryKey") != mem_key):
-            state["omoMemoryKey"] = mem_key
-            return mem_core.render_projection(identity) or None
-    except (ImportError, OSError, KeyError) as exc:
+        return _project_with_identity(mem_core, identity, mem_core.head_sha(identity["repo"]), state, compacted)
+    except (ImportError, OSError, KeyError, subprocess.SubprocessError) as exc:
         sys.stderr.write(f"omo-native memfs projection skipped: {exc}\n")
     return None
 
@@ -131,70 +142,121 @@ def _dream_overdue(dream_state: dict, min_hours: float) -> bool:
         return True
 
 
-def collect_memory_turn_signals(cwd: str, conv_id: str, prompt_text: str, state: dict, compacted: bool) -> List[str]:
-    """Emit Kibitzer recall, agreement alerts, save nudges, and sleeptime advisories for a turn."""
-    libs = _load_mem_libs()
-    if libs is None:
-        return []
-    mem_core, mem_recall = libs
+def _signals_with_identity(
+    mem_core: object, mem_recall: object, identity: Dict[str, Union[str, bool]], sha: str,  # noqa: OBJECT_OK
+    cwd: str, conv_id: str, prompt_text: str, state: dict, compacted: bool,
+) -> List[str]:
     cfg, _ = omo_config.load_omo_config(cwd=cwd)
     mcfg = cfg.get("memory") if isinstance(cfg.get("memory"), dict) else {}
     if mcfg.get("enabled") is False:
         return []
-    try:
-        identity = _resolve_active_identity(mem_core, cwd, auto_create=False)
-        if not identity:
-            return []
-        sha = mem_core.head_sha(identity["repo"]) or ""
-        mem_key = f"{identity['agent_id']}:{sha}"
-        out: List[str] = []
+    mem_key = f"{identity['agent_id']}:{sha}"
+    out: List[str] = []
+    if compacted:
+        state.pop("agreementsAlertKey", None)
 
-        rcfg = mcfg.get("recall") if isinstance(mcfg.get("recall"), dict) else {}
-        if rcfg.get("enabled", True) is not False and not omo_config.is_hook_disabled("kibitzer-recall", cwd=cwd):
-            out.extend(mem_recall.collect_recalled_memories(identity, conv_id, prompt_text, max_items=2))
+    rcfg = mcfg.get("recall") if isinstance(mcfg.get("recall"), dict) else {}
+    if rcfg.get("enabled", True) is not False and not omo_config.is_hook_disabled("kibitzer-recall", cwd=cwd):
+        try:
+            out.extend(mem_recall.collect_recalled_memories(identity, conv_id, prompt_text, max_items=2, sha=sha))
+        except (ImportError, OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as exc:
+            sys.stderr.write(f"omo-native memfs recall skipped: {exc}\n")
 
-        if state.get("agreementsAlertKey") != mem_key or compacted:
+    if state.get("agreementsAlertKey") != mem_key:
+        try:
+            out.extend(mem_recall.find_needs_human_agreements(identity, sha=sha))
             state["agreementsAlertKey"] = mem_key
-            out.extend(mem_recall.find_needs_human_agreements(identity))
+        except (ImportError, OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as exc:
+            sys.stderr.write(f"omo-native memfs agreements skipped: {exc}\n")
 
-        ncfg = mcfg.get("nudge") if isinstance(mcfg.get("nudge"), dict) else {}
-        every = max(1, int(ncfg.get("every_user_turns") or 10))
-        if sha and state.get("memLastHead") != sha:
-            state["memLastHead"], state["memTurnsSinceSave"] = sha, 0
-        if prompt_text.strip():
-            turns = int(state.get("memTurnsSinceSave") or 0) + 1
-            state["memTurnsSinceSave"] = turns
-            if ncfg.get("enabled", True) is not False and turns % every == 0:
-                out.append(f"- {turns} user turns since your last memory save. Save durable facts now, or decide nothing qualifies.")
+    ncfg = mcfg.get("nudge") if isinstance(mcfg.get("nudge"), dict) else {}
+    every = max(1, int(ncfg.get("every_user_turns") or 10))
+    if sha and state.get("memLastHead") != sha:
+        state["memLastHead"], state["memTurnsSinceSave"] = sha, 0
+    if prompt_text.strip():
+        turns = int(state.get("memTurnsSinceSave") or 0) + 1
+        state["memTurnsSinceSave"] = turns
+        if ncfg.get("enabled", True) is not False and turns % every == 0:
+            out.append(f"- {turns} user turns since your last memory save. Save durable facts now, or decide nothing qualifies.")
 
-        rfcfg = mcfg.get("reflection") if isinstance(mcfg.get("reflection"), dict) else {}
-        if rfcfg.get("enabled", True) is not False:
-            tcfg = rfcfg.get("trigger") if isinstance(rfcfg.get("trigger"), dict) else {}
-            sc = int(tcfg["step_count"]) if isinstance(tcfg.get("step_count"), int) else 25
-            on_c = tcfg.get("on_compaction", True) is not False
-            steps = int(state.get("memStepsSinceReflection") or 0) + 1
-            if (compacted and on_c) or (sc > 0 and steps >= sc):
-                state["memStepsSinceReflection"] = 0
-                out.append("[omo-native memory-lifecycle] Reflection trigger due: call `omo_memory_prepare_run(persona='reflection')` then `invoke_subagent(TypeName='reflection')` in the background.")
-            else:
-                state["memStepsSinceReflection"] = steps
+    rfcfg = mcfg.get("reflection") if isinstance(mcfg.get("reflection"), dict) else {}
+    if rfcfg.get("enabled", True) is not False:
+        tcfg = rfcfg.get("trigger") if isinstance(rfcfg.get("trigger"), dict) else {}
+        sc = int(tcfg["step_count"]) if isinstance(tcfg.get("step_count"), int) else 25
+        on_c = tcfg.get("on_compaction", True) is not False
+        steps = int(state.get("memStepsSinceReflection") or 0) + 1
+        if (compacted and on_c) or (sc > 0 and steps >= sc):
+            state["memStepsSinceReflection"] = 0
+            out.append("[omo-native memory-lifecycle] Reflection trigger due: call `omo_memory_prepare_run(persona='reflection')` then `invoke_subagent(TypeName='reflection')` in the background.")
+        else:
+            state["memStepsSinceReflection"] = steps
 
-        dcfg = mcfg.get("dream") if isinstance(mcfg.get("dream"), dict) else {}
-        if dcfg.get("enabled", True) is not False and not state.get("dreamAdvised"):
+    dcfg = mcfg.get("dream") if isinstance(mcfg.get("dream"), dict) else {}
+    if dcfg.get("enabled", True) is not False and not state.get("dreamAdvised") and sha:
+        try:
             ledgers = mem_recall.load_runtime_ledgers(identity)
             if _dream_overdue(ledgers.get("dream_state") or {}, float(dcfg.get("min_hours_between") or 24)):
                 if hasattr(mem_core, "quick_memory_counts"):
-                    total_notes, sys_tok = mem_core.quick_memory_counts(identity, sha or None)
+                    total_notes, sys_tok = mem_core.quick_memory_counts(identity, sha)
                 else:
                     st = mem_core.memory_status(identity, include_log=False)
                     total_notes, sys_tok = int(st.get("total_notes") or 0), int(st.get("system_tokens_est") or 0)
                 if total_notes >= 8 or sys_tok >= 4000:
                     state["dreamAdvised"] = True
                     out.append("[omo-native memory-lifecycle] Dream consolidation overdue: run `omo_memory_prepare_run(persona='dream')` -> `invoke_subagent(TypeName='dream')` to consolidate & audit memfs.")
-        return out
-    except (ImportError, OSError, KeyError, ValueError, TypeError) as exc:
+        except (ImportError, OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as exc:
+            sys.stderr.write(f"omo-native memfs dream check skipped: {exc}\n")
+    return out
+
+
+def collect_memory_turn_signals(cwd: str, conv_id: str, prompt_text: str, state: dict, compacted: bool) -> List[str]:
+    """Emit Kibitzer recall, agreement alerts, save nudges, and sleeptime advisories for a turn."""
+    if compacted:
+        state.pop("agreementsAlertKey", None)
+    libs = _load_mem_libs()
+    if libs is None:
+        return []
+    mem_core, mem_recall = libs
+    try:
+        identity = _resolve_active_identity(mem_core, cwd, auto_create=False)
+        if not identity:
+            return []
+        sha = mem_core.head_sha(identity["repo"]) or ""
+        return _signals_with_identity(mem_core, mem_recall, identity, sha, cwd, conv_id, prompt_text, state, compacted)
+    except (ImportError, OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         sys.stderr.write(f"omo-native memfs signals skipped: {exc}\n")
         return []
+
+
+def collect_turn_memory(cwd: str, conv_id: str, prompt_text: str, state: dict, compacted: bool) -> List[str]:
+    """Resolve memfs identity + HEAD once and return combined projection and turn signals."""
+    if compacted:
+        state.pop("omoMemoryKey", None)
+        state.pop("agreementsAlertKey", None)
+    libs = _load_mem_libs()
+    if libs is None:
+        return []
+    mem_core, mem_recall = libs
+    out: List[str] = []
+    try:
+        identity = _resolve_active_identity(mem_core, cwd, auto_create=True)
+        if not identity:
+            return []
+        sha = mem_core.head_sha(identity["repo"])
+    except (ImportError, OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as exc:
+        sys.stderr.write(f"omo-native memfs resolve skipped: {exc}\n")
+        return []
+    try:
+        proj = _project_with_identity(mem_core, identity, sha, state, compacted)
+        if proj:
+            out.append(proj)
+    except (ImportError, OSError, KeyError, subprocess.SubprocessError) as exc:
+        sys.stderr.write(f"omo-native memfs projection skipped: {exc}\n")
+    try:
+        out.extend(_signals_with_identity(mem_core, mem_recall, identity, sha or "", cwd, conv_id, prompt_text, state, compacted))
+    except (ImportError, OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as exc:
+        sys.stderr.write(f"omo-native memfs signals skipped: {exc}\n")
+    return out
 
 
 def check_ai_slop_comments(

@@ -28,11 +28,9 @@ def safe_name(value: str) -> str:
 
 
 def atomic_write_text(path: str, text: str) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    import hook_state  # noqa: PLC0415
+
+    hook_state.atomic_write_text(path, text)
 
 
 def atomic_write_json(path: str, data: dict) -> None:  # noqa: DICT_OK
