@@ -60,7 +60,7 @@ def payload_to_tool_input(payload: PayloadMap) -> HookToolInput:
     tool_name = str(tc.get("name") or "") if isinstance(tc, dict) else ""
     raw_args = tc.get("args") if isinstance(tc, dict) and isinstance(tc.get("args"), dict) else {}
     flat_args: ToolArgsMap = dict(raw_args)
-    for lk, dk in (("steps", "steps_json"), ("questions", "questions_json")):
+    for lk, dk in (("steps", "steps_json"), ("questions", "questions_json"), ("tasks", "tasks_json"), ("channels", "channels_json")):
         if isinstance(raw_args.get(lk), list):
             flat_args[dk] = json.dumps(raw_args[lk], ensure_ascii=False)
     if isinstance(raw_args.get("paths"), list) and raw_args["paths"]:

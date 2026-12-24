@@ -1,29 +1,39 @@
 ---
 name: agy-dag
-description: "Drives dependency-ordered child work through Antigravity's native `run_workflow` tool: parallel/staged/diamond DAGs with `DagCache` fingerprint resume/retry, category-routed subagents, a saved workflow library, and `schedule` integration. Use when the user asks for mass-ulw, agy-dag, a DAG of tasks, staged fan-out where downstream tasks depend on upstream results, saving/re-running a DAG, or scheduling a recurring graph."
+description: "Swarm x Dynamic Workflow superset for Antigravity: drives dependency-ordered waves (`run_workflow`), hybrid nodes (`agent`, `hc_lane`, `swarm_group`), live peer board/fork/verifier journaling (`orchestration.json`), `DagCache` SHA-256 fingerprint resume/retry, budget caps, saved workflow library, and `schedule` integration."
 ---
 
-# agy-dag (Native Antigravity `run_workflow` DAG)
+# agy-dag (Swarm × Dynamic Workflow Superset)
 
-> **Attached Native Substrate (Always Run On Top Of)**: Antigravity's native **`run_workflow`** (`~/.gemini/antigravity-cli/builtin/skills/run-workflow/SKILL.md`) + **`schedule` / `/automation`** (`~/.gemini/antigravity-cli/builtin/skills/automation/SKILL.md`).
+> **Attached Native Substrate (Always Run On Top Of)**: Antigravity's native **`run_workflow`** (`~/.gemini/antigravity-cli/builtin/skills/run-workflow/SKILL.md`) + native **`swarm`** (`~/.gemini/antigravity-cli/builtin/skills/native_swarm_coordination/SKILL.md`) + **`schedule` / `/automation`**.
 
-Use this skill when the user asks for `mass-ulw`, `agy-dag`, a task DAG, staged fan-out, or any multi-agent job with real dependencies (task C needs A and B finished first). It enhances Antigravity's native `/run-workflow` (`run_workflow` tool) with `DagCache` SHA-256 fingerprint resume and OmO category routing. For broad independent parallel slices with peer handoffs, prefer native `swarm` (`teammode`); for multi-milestone repo-scale projects, use native `teamwork` (`invoke_subagent(TypeName="teamwork")`).
+`agy-dag` unifies **Antigravity `swarm`** (dynamic peer board, `#channel`/`@mention`, `@verifier`, runtime `add`/`fork`/`kill`) and **OmO `run_workflow` DAGs** (`dependsOn` topological waves, `DagCache` SHA-256 fingerprint resume/retry, `budget` token/wall-clock caps, `.omo/dags/library`, and `hc` Codex/Claude cross-harness routing) into a single backward-compatible superset runtime and schema (`schemaVersion: 1`, mirrored atomically to `$TMPDIR/omo-native-surface/<sha256(convId)[:24]>/orchestration.json`).
 
-Read the built-in `run-workflow` skill (`~/.gemini/antigravity-cli/builtin/skills/run-workflow/SKILL.md`) before writing your first workflow script if its primitives are not in context.
+Read the built-in `run-workflow` skill before writing custom workflow scripts if its primitives are not in context.
 
-## 1. Automatic execution (default)
+## 1. Automatic Execution & Hybrid Modes (Default)
 
-For a dependency graph, write a JSON file with a unique `key` and `nodes`, then run `agy-omo dag run --file graph.json` once. If already executing the coordinator's provided `ScriptPath`, use `run_workflow` directly, **never start another coordinator**. The CLI uses `hc exec` when `hc` is on PATH, otherwise local `agy` with native workflow agents. Do not require `hc`, Codex or Claude as prerequisites. An installed but failing `hc` is an error: inspect the journal, never repeat side effects automatically.
+Write a JSON graph spec with a unique `key`, optional `kind` (`"dag" | "swarm" | "hybrid"`), optional `budget` (`{"max_tokens": ..., "max_seconds": ...}`), and `nodes`, then run `agy-omo dag run --file graph.json` once. Each node supports `mode`:
+- `"agent"` *(default)*: native `run_workflow` subagent with `workspace: "inherit" | "branch" | "share"`.
+- `"hc_lane"`: interactive `hc` Codex/Claude cross-harness worker/reviewer via `omo-native_agents.run`.
+- `"swarm_group"`: coordinated swarm slice with `#channel`, optional `members` (`1..16`), and optional `verifier: true` (`@verifier` peer gate).
+
+If already executing the coordinator's provided `ScriptPath`, call `run_workflow` directly — **never start another coordinator**.
 
 ```json
-{"key":"audit","nodes":[
-  {"id":"api","category":"explore","prompt":"Read only. Identify API changes."},
-  {"id":"ui","category":"explore","prompt":"Read only. Identify affected consumers."},
-  {"id":"review","category":"architect","dependsOn":["api","ui"],"prompt":"Review the upstream results for incompatibilities. Do not edit."}
-]}
+{
+  "key": "hybrid-audit",
+  "kind": "hybrid",
+  "budget": {"max_seconds": 480},
+  "nodes": [
+    {"id": "api", "category": "explore", "mode": "agent", "prompt": "Read only. Identify API changes."},
+    {"id": "ui", "category": "visual-engineering", "mode": "swarm_group", "channel": "#ui", "members": 2, "verifier": true, "prompt": "Audit UI consumers."},
+    {"id": "gate", "category": "gate-reviewer", "mode": "hc_lane", "dependsOn": ["api", "ui"], "prompt": "Independent cross-model compatibility audit."}
+  ]
+}
 ```
 
-The runner validates the whole graph, executes independent nodes with native `parallel`, feeds actual results into downstream prompts, and returns the journal and conversation IDs. Inspect with `agy-omo dag status --key audit`. Use `workspace: "branch"` for concurrent writers and return patches; `inherit` is for read-only or disjoint work. The CLI loads the configured orchestrator and category tiers; effective routes supersede the illustrative model table below.
+Inspect live state anytime with `agy-omo dag status --key hybrid-audit`, post board events with `agy-omo dag board --key hybrid-audit --sender coordinator --channel #ui --text "..."`, or dynamically fork a node with `agy-omo dag fork --key hybrid-audit --source ui --id ui-mobile`.
 
 ### Category reference for hand-written workflows
 
@@ -41,72 +51,49 @@ Keep the configured native orchestrator. Use the session's effective dispatch fo
 | `qa` / `multimodal-looker` | `"omo-native-qa-executor"` / `"qa-executor"` (`flash` / `hydrogen-high`), `"multimodal-looker"` (`flash` / `neon-medium`) | — | Real-surface manual QA & isolated media analysis (`workspace="inherit"`) |
 | `gate-reviewer` / `plan-reviewer` | `"omo-native-gate-reviewer"` / `"plan-reviewer"` (`pro` / **`carbon-high`**) | `"codex-reviewer"` / `"claude-reviewer"` | Independent frontier audit (`APPROVE` / `REJECT`, `workspace="inherit"`) |
 
-## 2. Caching, Retry & Amend via `DagCache`
+## 2. Caching, Dynamic Forking, Board Events & Library (`DagCache`)
 
-Import `DagCache` from `~/.gemini/config/plugins/omo-native/scripts/dag_store.py` inside your `run_workflow` Python script so completed nodes are cached under `<cwd>/.omo/dags/runs/<key>.json` by SHA-256 fingerprint:
-
-- **Idempotent resume / `amend`**: Changing one node's prompt or its upstream dependency output automatically changes its `DagCache.fingerprint(...)` (and transitive dependents), while unchanged completed nodes return cached results immediately without re-running an agent.
-- **`retry` failed nodes**: Run `agy-omo dag invalidate --key <key> --failed-only` (or `--nodes id1,id2`), then re-run `run_workflow`.
-- **Save & re-run named DAGs**: Save scripts to `<cwd>/.omo/dags/library/` with `agy-omo dag save`, list with `list`, load with `show`, and schedule recurring runs with `agy`'s native `schedule` tool (`/schedule` for in-conversation cron) or `/automation` (persistent background cron sidecar).
+Import `DagCache` from `~/.gemini/config/plugins/omo-native/scripts/dag_store.py`:
+- **SHA-256 fingerprint resume (`cached: true`)**: Changing one node's prompt/mode/deps invalidates only that node and its transitive dependents; unchanged completed nodes return cached results immediately and record `cached: true`.
+- **Dynamic runtime mutations**: Call `cache.add_dynamic_node(...)`, `cache.fork_node(source_id, new_id)`, `cache.append_board_event(...)`, `cache.set_phase(...)`, or `cache.update_budget(...)` mid-run — all mirrored atomically to `orchestration.json` alongside live native `swarm` / `post_message` events.
+- **Retry & saved library**:
 
 ```sh
 agy-omo dag save --name nightly-audit --script .omo/dags/nightly.py --description "Audit and verify repo"
 agy-omo dag list
 agy-omo dag invalidate --key docs-refresh --failed-only
+agy-omo dag board --key hybrid-audit --sender verifier --channel #verify --kind verifier --text "API contract verified"
+agy-omo dag fork --key hybrid-audit --source ui --id ui-mobile --channel #mobile
 ```
 
-## 3. Diamond DAG Pattern in `run_workflow`
+## 3. Diamond & Hybrid Pattern in `run_workflow`
 
 ```python
 import asyncio, os, sys
 sys.path.insert(0, os.path.expanduser("~/.gemini/config/plugins/omo-native/scripts"))
 from dag_store import DagCache
 
-cache = DagCache(key="feature-x-phase1", cwd=WORKSPACES[0] if WORKSPACES else os.getcwd(), name="Feature X")
+cache = DagCache(key="feature-x", cwd=WORKSPACES[0] if WORKSPACES else os.getcwd(), name="Feature X", kind="hybrid", budget={"max_seconds": 480})
 
-async def cached_node(node_id, prompt, type_name, model="inherit", deps=None, workspace="inherit", schema=None, wave=None):
-    fp = DagCache.fingerprint(prompt, type_name=type_name, model=model, deps=deps)
+async def cached_node(node_id, prompt, type_name, model="inherit", deps=None, workspace="inherit", mode="agent", channel="", wave=None):
+    fp = DagCache.fingerprint(prompt, type_name=type_name, model=model, deps=[deps or [], mode, channel])
     hit, cached = cache.get(node_id, fp)
     if hit:
-        log(f"[cache hit] {node_id}")
+        cache.mark_cached(node_id)
         return cached
-    cache.mark_running(node_id, route=type_name, model=model, wave=wave)
+    cache.mark_running(node_id, route=type_name, model=model, wave=wave, deps=deps, mode=mode, channel=channel)
     try:
-        res = await agent(
-            prompt,
-            schema=schema or {"type": "string"},
-            role=node_id,
-            type_name=type_name,
-            model=model,
-            workspace=workspace,
-        )
-        cache.set(node_id, fp, res, status="completed", route=type_name, model=model, wave=wave)
+        res = await agent(prompt, schema={"type": "string"}, role=node_id, type_name=type_name, model=model, workspace=workspace)
+        cache.set(node_id, fp, res, status="completed", route=type_name, model=model, wave=wave, mode=mode, cached=False, channel=channel)
         return res
     except Exception as exc:
-        cache.set(node_id, fp, None, status="failed", error=str(exc), route=type_name, model=model, wave=wave)
+        cache.set(node_id, fp, None, status="failed", error=str(exc), route=type_name, model=model, wave=wave, mode=mode, channel=channel)
         raise
-
-phase("Discover (parallel)")
-api_map, ui_map = await asyncio.gather(
-    cached_node("api-map", "Map API routes in src/api/. Read-only.", "explore", model="flash_lite"),
-    cached_node("ui-map", "Map UI callers in src/ui/. Read-only.", "explore", model="flash_lite"),
-)
-
-phase("Design & Implement")
-plan = await cached_node("design", f"Propose minimal interface.\nAPI: {api_map}\nUI: {ui_map}", "architect", model="pro", deps=[api_map, ui_map])
-impl = await cached_node("implement", f"Implement plan in src/:\n{plan}", "deep-worker", model="inherit", deps=[plan], workspace="branch")
-
-phase("Verify")
-qa = await cached_node("qa", f"Run real-surface QA for:\n{impl}", "qa-executor", model="inherit", deps=[impl])
-print(qa)
 ```
-
-> **Windows note**: `os.path.expanduser("~")` works on macOS, Linux, and Windows alike.
-> **Cross-harness DAGs**: Replace `type_name` with `"codex-worker"`, `"codex-reviewer"`, or `"claude-worker"` (or call `call_tool("omo-native_agents_run", ...)` directly) to mix Codex, Claude Code, and Antigravity nodes inside one `DagCache`-backed `run_workflow` graph.
 
 ## 4. Done Means Checked
 
-- **Size the graph to the request**: Scout inline first; small is the default. One `run_workflow` run covers one phase or checkpoint.
-- **Parallel writers must isolate**: Whenever two concurrent nodes can edit files, pass `workspace="branch"` (or `"share"`) and integrate their verified work explicitly.
-- **Verify on the real surface**: Confirm the final deliverable yourself (tests, build, CLI/HTTP/browser check) before reporting done.
-- **Ask owner decisions upfront**: Use `ask_question` before starting a run that requires irreversible, destructive, or spend approval — never inside a `run_workflow` script.
+- **Size the graph to the request**: Scout inline first; small is the default.
+- **Parallel writers must isolate**: Pass `workspace="branch"` (or `"share"`) for concurrent writers and integrate verified work explicitly.
+- **Verify on the real surface**: Confirm modified files, tests, and live behavior before claiming done.
+- **Ask owner decisions upfront**: Use `ask_question` before irreversible/spend actions — never inside a `run_workflow` script.
