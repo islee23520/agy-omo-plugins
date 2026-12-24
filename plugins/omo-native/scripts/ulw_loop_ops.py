@@ -116,6 +116,16 @@ def cmd_criteria(args):
     return store.envelope(True, "criteria", result={"goalId": goal["id"], "successCriteria": store.goal_criteria(goal)}), 0
 
 
+def _refresh_dori_receipt(cwd: str, session: str, doc: dict) -> str | None:  # noqa: DICT_OK
+    try:
+        import dori_handshake  # noqa: PLC0415
+
+        path, _ = dori_handshake.write_dori_receipt(cwd, session, doc)
+        return dori_handshake.anonymize_receipt_path(cwd, path)
+    except (ImportError, OSError, ValueError, TypeError):
+        return None
+
+
 def cmd_record_evidence(args):
     cwd, gp, lp, rev_dir, doc, goal, err = _load_goal(args, "record-evidence")
     if err is not None or doc is None or goal is None:
@@ -139,11 +149,15 @@ def cmd_record_evidence(args):
         "after": {"goalId": args.goal_id, "criterionId": args.criterion_id, "status": args.status, "evidence": args.evidence, "capturedAt": now, "prevStatus": prev_status},
     }
     store.commit_mutation(doc, gp, lp, rev_dir, [ev])
-    return store.envelope(True, "record-evidence", result={"revision": doc["revision"], "goalId": args.goal_id, "criterion": crit}), 0
+    res = {"revision": doc["revision"], "goalId": args.goal_id, "criterion": crit}
+    rpath = _refresh_dori_receipt(cwd, args.session, doc)
+    if rpath:
+        res["doriReceiptPath"] = rpath
+    return store.envelope(True, "record-evidence", result=res), 0
 
 
 def cmd_checkpoint(args):
-    _, gp, lp, rev_dir, doc, goal, err = _load_goal(args, "checkpoint")
+    cwd, gp, lp, rev_dir, doc, goal, err = _load_goal(args, "checkpoint")
     if err is not None or doc is None or goal is None:
         return err, 1
     if args.status == "complete":
@@ -168,7 +182,11 @@ def cmd_checkpoint(args):
         else:
             next_actions = ["Run complete-next --retry-failed or stop if blocked."]
     store.commit_mutation(doc, gp, lp, rev_dir, events)
-    return store.envelope(True, "checkpoint", result={"revision": doc["revision"], "driverStatus": store.infer_driver_status(doc), "activeGoalId": store.active_goal_id(doc), "goal": goal}, next_actions=next_actions), 0
+    res = {"revision": doc["revision"], "driverStatus": store.infer_driver_status(doc), "activeGoalId": store.active_goal_id(doc), "goal": goal}
+    rpath = _refresh_dori_receipt(cwd, args.session, doc)
+    if rpath:
+        res["doriReceiptPath"] = rpath
+    return store.envelope(True, "checkpoint", result=res, next_actions=next_actions), 0
 
 
 def cmd_complete_next(args):
@@ -239,3 +257,14 @@ def cmd_sessions(args):
 
 def cmd_ledger_tail(args):
     return store.query_ledger_tail(os.path.abspath(args.cwd or os.getcwd()), args.session, args.limit)
+
+
+def cmd_dori_receipt(args):
+    cwd, _, _, _, doc, err = _load_doc(args, "dori-receipt")
+    if err is not None or doc is None:
+        return err, 1
+    import dori_handshake  # noqa: PLC0415
+
+    path, receipt = dori_handshake.write_dori_receipt(cwd, args.session, doc)
+    safe_path = dori_handshake.anonymize_receipt_path(cwd, path)
+    return store.envelope(True, "dori-receipt", result={"path": safe_path, "receipt": receipt}), 0

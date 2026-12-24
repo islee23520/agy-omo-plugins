@@ -64,16 +64,10 @@ def memory_repository(identity: Dict[str, object], action: str, url: Optional[st
 
 
 def bust_projection_cache(identity: Dict[str, object]) -> Dict[str, object]:  # noqa: OBJECT_OK
-    """Write a fresh recompile nonce so `project_memfs` recompiles from HEAD on the next turn."""
     rt = str(identity["runtime"])
-    os.makedirs(rt, mode=0o700, exist_ok=True)
     nonce = uuid.uuid4().hex[:12]
     path = os.path.join(rt, "recompile.json")
-    payload = {"nonce": nonce, "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat()}
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(payload, f)
-    os.replace(tmp, path)
+    core.atomic_write_json(path, {"nonce": nonce, "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat()})
     return {"ok": True, "agent_id": identity["agent_id"], "nonce": nonce, "head": (core.head_sha(str(identity["repo"])) or "")[:8]}
 
 

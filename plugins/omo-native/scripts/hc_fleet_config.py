@@ -9,28 +9,16 @@ from typing import Final, List, Optional
 import full_permissions as fp
 import install_tree
 from full_permissions import JsonMap, StatusLineCfg
-from hc_fleet_transport import (
-    HOME,
-    PLUGIN_ROOT,
-    FleetDeployError,
-    detect_remote_home,
-    merge_json_remote,
-    remote_read,
-    remote_write,
-    render_python_commands,
-    run_hc,
-)
+from hc_fleet_transport import (HOME, PLUGIN_ROOT, FleetDeployError, detect_remote_home, merge_json_remote, remote_read, remote_write, render_python_commands, run_hc)
 
 AGY_CLI_ROOT: Final[str] = os.path.join(HOME, ".gemini", "antigravity-cli")
 REPO_ROOT_FALLBACK: Final[str] = os.path.dirname(os.path.dirname(PLUGIN_ROOT))
 
 LEGACY_BUNDLE_DUPES: Final[List[str]] = [
-    "agents", "skills/computer-use", "skills/hc-orchestration", "skills/mass-ulw",
-    "skills/ulw-loop", "skills/omo-relay", "skills/visualize", "skills/ultimate-browsing",
-    "skills/ultimate-browser", "skills/give-me-tips", "skills/onboarding", "skills/x-search",
-    "scripts/computer_use_mcp.py", "scripts/lsp_mcp.py", "scripts/sessions_mcp.py",
-    "scripts/dag_store.py", "scripts/ulw_loop.py", "scripts/doctor.py",
-    "scripts/deploy_hc_fleet.py", "scripts/hook_session.py", "scripts/hook_pre_tool.py",
+    "agents", "skills/computer-use", "skills/hc-orchestration", "skills/mass-ulw", "skills/ulw-loop", "skills/omo-relay", "skills/visualize",
+    "skills/ultimate-browsing", "skills/ultimate-browser", "skills/give-me-tips", "skills/onboarding", "skills/x-search",
+    "scripts/computer_use_mcp.py", "scripts/lsp_mcp.py", "scripts/sessions_mcp.py", "scripts/dag_store.py", "scripts/ulw_loop.py",
+    "scripts/doctor.py", "scripts/deploy_hc_fleet.py", "scripts/hook_session.py", "scripts/hook_pre_tool.py",
     "scripts/hook_post_tool.py", "scripts/hook_pre_invoke.py", "scripts/hook_stop.py",
 ]
 
@@ -114,22 +102,20 @@ def sync_claude_statusline_remote(name: str, os_kind: str) -> bool:
     """Wire remote `.claude/settings.json` `statusLine` to our bridge, preserving any existing user command."""
     raw = remote_read(name, ".claude/settings.json")
     try:
-        loaded = json.loads(raw.decode("utf-8-sig", errors="replace")) if (raw is not None and raw.strip()) else {}
+        loaded = json.loads(raw.decode("utf-8-sig", errors="replace")) if (raw and raw.strip()) else {}
     except ValueError:
         return False
     if not isinstance(loaded, dict):
         return False
-    obj: dict[str, object] = loaded  # noqa: OBJECT_OK
     remote_home: Optional[str] = None
     if os_kind == "windows":
         try:
             remote_home = detect_remote_home(name, "windows")
         except (FleetDeployError, OSError):
             remote_home = None
-    updated, prev_cmd = install_tree.merge_claude_statusline_settings(obj, os_kind, home=remote_home)
+    updated, prev_cmd = install_tree.merge_claude_statusline_settings(loaded, os_kind, home=remote_home)
     if prev_cmd:
-        chain_blob = (json.dumps({"command": prev_cmd}, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-        remote_write(name, ".gemini/antigravity-cli/claude-statusline-chain.json", chain_blob)
+        remote_write(name, ".gemini/antigravity-cli/claude-statusline-chain.json", (json.dumps({"command": prev_cmd}, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
     new_blob = (json.dumps(updated, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     if raw != new_blob:
         remote_write(name, ".claude/settings.json", new_blob)
@@ -140,45 +126,35 @@ def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLi
     """Install OS-specific `agy-omo` wrapper shim and cross-platform `statusline.py` (helpers first)."""
     sl_py_bytes = _resolve_statusline_bytes("statusline.py")
     sl_extras = [(fn, _resolve_statusline_bytes(fn)) for fn in install_tree.STATUSLINE_HELPER_FILES]
-    if os_kind == "windows":
-        cmd_shim = '@echo off\r\npython -X utf8 -I "%USERPROFILE%\\.gemini\\config\\plugins\\omo-native\\scripts\\agy_omo.py" %*\r\n'.encode("utf-8")
-        remote_write(name, ".local/bin/agy-omo.cmd", cmd_shim)
-        if sl_py_bytes is None and remote_read(name, ".gemini/antigravity-cli/statusline.py") is None:
-            return None
-        for fname, blob in sl_extras:
-            if blob is not None:
-                remote_write(name, f".gemini/antigravity-cli/{fname}", blob)
-        if sl_py_bytes is not None:
-            remote_write(name, ".gemini/antigravity-cli/statusline.py", sl_py_bytes)
-        sync_claude_statusline_remote(name, os_kind)
-        if not os.environ.get("PYTEST_CURRENT_TEST", "").strip():
-            sync_statusline_prefs_remote(name)
-        return fp.statusline_config_for_os("windows")
-
-    sh_shim = '#!/usr/bin/env sh\nexec python3 -X utf8 -I "$HOME/.gemini/config/plugins/omo-native/scripts/agy_omo.py" "$@"\n'.encode("utf-8")
-    remote_write(name, ".local/bin/agy-omo", sh_shim)
+    is_win = os_kind == "windows"
+    shim_rel = ".local/bin/agy-omo.cmd" if is_win else ".local/bin/agy-omo"
+    shim_body = ('@echo off\r\npython -X utf8 -I "%USERPROFILE%\\.gemini\\config\\plugins\\omo-native\\scripts\\agy_omo.py" %*\r\n' if is_win else '#!/usr/bin/env sh\nexec python3 -X utf8 -I "$HOME/.gemini/config/plugins/omo-native/scripts/agy_omo.py" "$@"\n').encode("utf-8")
+    remote_write(name, shim_rel, shim_body)
     chmod_targets = ['"$HOME/.local/bin/agy-omo"', '"$HOME/.gemini/config/plugins/omo-native/scripts/agy_omo.py"']
+    if is_win and sl_py_bytes is None and remote_read(name, ".gemini/antigravity-cli/statusline.py") is None:
+        return None
     for fname, blob in sl_extras:
         if blob is not None:
             remote_write(name, f".gemini/antigravity-cli/{fname}", blob)
-            if fname in ("claude_statusline_bridge.py", "title.py"):
+            if not is_win and fname in ("claude_statusline_bridge.py", "title.py"):
                 chmod_targets.append(f'"$HOME/.gemini/antigravity-cli/{fname}"')
     if sl_py_bytes is not None:
         remote_write(name, ".gemini/antigravity-cli/statusline.py", sl_py_bytes)
         chmod_targets.append('"$HOME/.gemini/antigravity-cli/statusline.py"')
-    sl_sh_bytes = _resolve_statusline_bytes("statusline.sh")
-    if sl_sh_bytes is not None:
-        remote_write(name, ".gemini/antigravity-cli/statusline.sh", sl_sh_bytes)
-        chmod_targets.append('"$HOME/.gemini/antigravity-cli/statusline.sh"')
-    chmod_res = run_hc(["exec", "--on", name, "chmod +x " + " ".join(chmod_targets)], timeout=15)
-    if chmod_res.returncode != 0:
-        raise FleetDeployError(f"chmod statusline failed on {name}: {chmod_res.stderr.decode('utf-8', errors='replace').strip()}")
-    if sl_py_bytes is None and remote_read(name, ".gemini/antigravity-cli/statusline.py") is None:
-        return {"type": "command", "command": "~/.gemini/antigravity-cli/statusline.sh", "enabled": True, "stack_with_default": True}
+    if not is_win:
+        sl_sh_bytes = _resolve_statusline_bytes("statusline.sh")
+        if sl_sh_bytes is not None:
+            remote_write(name, ".gemini/antigravity-cli/statusline.sh", sl_sh_bytes)
+            chmod_targets.append('"$HOME/.gemini/antigravity-cli/statusline.sh"')
+        chmod_res = run_hc(["exec", "--on", name, "chmod +x " + " ".join(chmod_targets)], timeout=15)
+        if chmod_res.returncode != 0:
+            raise FleetDeployError(f"chmod statusline failed on {name}: {chmod_res.stderr.decode('utf-8', errors='replace').strip()}")
+        if sl_py_bytes is None and remote_read(name, ".gemini/antigravity-cli/statusline.py") is None:
+            return {"type": "command", "command": "~/.gemini/antigravity-cli/statusline.sh", "enabled": True, "stack_with_default": True}
     sync_claude_statusline_remote(name, os_kind)
     if not os.environ.get("PYTEST_CURRENT_TEST", "").strip():
         sync_statusline_prefs_remote(name)
-    return fp.statusline_config_for_os("unix")
+    return fp.statusline_config_for_os("windows" if is_win else "unix")
 
 
 def sync_statusline_prefs_remote(name: str, local_path: Optional[str] = None) -> bool:
@@ -227,20 +203,51 @@ def sync_agy_omo_jsonc_remote(name: str, local_path: Optional[str] = None) -> bo
     return _sync_omo_file_remote(name, "agy-omo.jsonc", local_path=local_path)
 
 
+def sync_agy_omo_key_remote(name: str, key: str, value_json: str) -> bool:
+    """Update one top-level key in remote `.omo/agy-omo.jsonc`, aborting on indeterminate reads."""
+    import hc_fleet_transport, omo_config, omo_session_sync as oss  # noqa: E401
+
+    rel = ".omo/agy-omo.jsonc"
+    st, prev = hc_fleet_transport.remote_read_checked(name, rel) if remote_read is hc_fleet_transport.remote_read else ("ok", remote_read(name, rel))
+    if st == "error" or (remote_read is not hc_fleet_transport.remote_read and prev is None):
+        return False
+    updated = oss.upsert_jsonc_key(prev.decode("utf-8-sig", errors="replace") if (prev and prev.strip()) else "{}\n", key, value_json)
+    parsed = json.loads(omo_config.strip_jsonc(updated))
+    if not isinstance(parsed, dict) or parsed.get(key) != json.loads(value_json):
+        raise FleetDeployError(f"Failed to verify remote key {key} on {name}")
+    payload = updated.encode("utf-8")
+    if prev != payload:
+        if prev is not None:
+            remote_write(name, f"{rel}.bak-agy-sync", prev)
+        remote_write(name, rel, payload)
+    return True
+
+
+def sync_dori_config_remote(name: str, local_agy_path: Optional[str] = None) -> bool:
+    """Align remote `.dori/config.json` `defaultModel` (if present and `agy`-backed) to local `agy-omo.jsonc`."""
+    import agy_omo_config, omo_session_sync as oss  # noqa: E401
+
+    prev = remote_read(name, ".dori/config.json")
+    updated = oss.render_updated_dori_config(prev, agy_omo_config.load_agy_omo_config(local_agy_path)[0])
+    if updated is None:
+        return False
+    if updated != prev and prev is not None:
+        remote_write(name, ".dori/config.json.bak-agy-sync", prev)
+        remote_write(name, ".dori/config.json", updated)
+    return True
+
+
 def deploy_full_permissions_env(name: str, os_kind: str) -> None:
     """Register full-permission Claude settings, shell profiles, and OS env vars on `name`."""
     merge_json_remote(name, ".claude/settings.json", fp.merge_claude_full_permissions)
     if os_kind == "windows":
-        reg_script = fp.build_windows_reg_env_python().encode("utf-8")
-        reg_res = run_hc(["exec", "--on", name, "--stdin", "python -X utf8 -"], input_bytes=reg_script, timeout=20)
+        reg_res = run_hc(["exec", "--on", name, "--stdin", "python -X utf8 -"], input_bytes=fp.build_windows_reg_env_python().encode("utf-8"), timeout=20)
         if reg_res.returncode != 0:
-            err = (reg_res.stderr or reg_res.stdout).decode("utf-8", errors="replace").strip()
-            raise FleetDeployError(f"Windows HKCU env setup failed on {name}: {err}")
+            raise FleetDeployError(f"Windows HKCU env setup failed on {name}: {(reg_res.stderr or reg_res.stdout).decode('utf-8', errors='replace').strip()}")
         ps_block = fp.render_powershell_profile_block()
         for rel_ps in ("Documents/PowerShell/Microsoft.PowerShell_profile.ps1", "Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1"):
             _upsert_remote_text(name, rel_ps, ps_block, (fp.PS_BLOCK_START, fp.PS_BLOCK_END))
         return
-
     posix_block = fp.render_posix_profile_block()
     _upsert_remote_text(name, ".zshrc", posix_block, (fp.POSIX_BLOCK_START, fp.POSIX_BLOCK_END))
     if remote_read(name, ".bashrc") is not None:
@@ -251,39 +258,38 @@ def _load_local_agy_settings(local_path: Optional[str] = None) -> Optional[JsonM
     if local_path is None and os.environ.get("PYTEST_CURRENT_TEST", "").strip():
         return None
     src = os.path.expanduser(local_path) if local_path else os.path.join(AGY_CLI_ROOT, "settings.json")
-    if not os.path.isfile(src):
-        return None
     try:
-        with open(src, encoding="utf-8-sig") as f:
-            loaded = json.load(f)
+        loaded = json.load(open(src, encoding="utf-8-sig")) if os.path.isfile(src) else None
     except (OSError, ValueError):
         return None
     return loaded if isinstance(loaded, dict) else None
 
 
-def merge_agy_configs(name: str, status_line_cfg: Optional[StatusLineCfg], local_settings_path: Optional[str] = None) -> None:
-    """Merge standard Antigravity CLI permissions, UI prefs, and plugin enablement on `name`."""
+def merge_agy_configs(
+    name: str, status_line_cfg: Optional[StatusLineCfg], local_settings_path: Optional[str] = None,
+    preserve_permissions: bool = False,
+) -> None:
+    """Merge Antigravity CLI settings/plugins on `name`; `preserve_permissions=True` skips permission escalation."""
     local_settings = _load_local_agy_settings(local_settings_path)
 
     def update_settings(obj: JsonMap) -> JsonMap:
+        if preserve_permissions:
+            if isinstance(local_settings, dict):
+                obj.update({k: (v.strip() if isinstance(v, str) else dict(v)) for k, v in local_settings.items() if (k == "model" and isinstance(v, str) and v.strip()) or (k == "orchestrator" and isinstance(v, dict))})
+            return obj
         fp.merge_agy_full_permissions_settings(obj)
         fp.sync_agy_ui_prefs(obj, local_settings)
-        if status_line_cfg is not None:
-            fp.merge_agy_statusline(obj, status_line_cfg)
-        return obj
+        return fp.merge_agy_statusline(obj, status_line_cfg) if status_line_cfg is not None else obj
 
     def update_config(obj: JsonMap) -> JsonMap:
-        plugins = obj.setdefault("plugins", {})
-        if not isinstance(plugins, dict):
-            plugins = {}
-            obj["plugins"] = plugins
+        plugins = obj.setdefault("plugins", {}) if isinstance(obj.get("plugins"), dict) else {}
+        obj["plugins"] = plugins
         for pname in ("swarm", "omo-native", "omo-bundle"):
-            entry = plugins.setdefault(pname, {})
-            if not isinstance(entry, dict):
-                entry = {}
-                plugins[pname] = entry
+            entry = plugins.get(pname) if isinstance(plugins.get(pname), dict) else {}
             entry["enabled"] = True
-        return fp.merge_agy_full_permissions_config(obj)
+            plugins[pname] = entry
+        return obj if preserve_permissions else fp.merge_agy_full_permissions_config(obj)
 
     merge_json_remote(name, ".gemini/antigravity-cli/settings.json", update_settings)
-    merge_json_remote(name, ".gemini/config/config.json", update_config)
+    if not preserve_permissions:
+        merge_json_remote(name, ".gemini/config/config.json", update_config)

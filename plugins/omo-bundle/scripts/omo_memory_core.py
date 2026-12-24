@@ -41,6 +41,7 @@ from omo_memory_notes import (  # noqa: E402, F401
     ID_LINE_RE,
     REL_RE,
     atomic_replace,
+    atomic_write_json,
     memory_status,
     people_info,
     quick_memory_counts,

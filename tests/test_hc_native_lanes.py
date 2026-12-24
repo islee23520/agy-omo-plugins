@@ -37,7 +37,7 @@ elif sub == "run":
 elif sub == "wait":
     print(json.dumps({"ok": True, "reason": "stopped"}))
 elif sub == "get":
-    print(json.dumps({"terminal": {"id": args[-1], "status": "idle"}}))
+    print(json.dumps({"terminal": {"id": args[-1], "status": "idle", "agent": "codex", "template": "codex-sol"}}))
 elif sub == "read":
     print("hc lane output done")
 elif sub == "send":
@@ -125,13 +125,13 @@ def test_hc_lane_blocked_first_message_and_remote_machine_routing(
     assert blocked["laneAddress"] == "t7"
 
     monkeypatch.delenv("HC_BLOCK_FIRST", raising=False)
-    remote = ea.run_agent(category="deep-low", prompt="remote work", machine="omarchy", cwd="/srv/repo")
+    remote = ea.run_agent(category="deep-low", prompt="remote work", machine="linux-peer", cwd="/srv/repo")
     assert remote["ok"] is True
     assert remote["executionMode"] == "hc-lane"
-    assert remote["laneAddress"] == "omarchy/t9"
+    assert remote["laneAddress"] == "linux-peer/t9"
 
     calls = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
-    assert any(c[0] == "run" and "--on" in c and "omarchy" in c for c in calls)
+    assert any(c[0] == "run" and "--on" in c and "linux-peer" in c for c in calls)
 
 
 def test_external_agents_mcp_exposes_hc_lifecycle_roundtrip(
@@ -195,9 +195,9 @@ def test_hc_orchestration_default_status_and_hc_launch_guardrails(
 
     # Restore fake hc and verify hc_launch surfaces first_message.sent=False as blocked + prefixes remote machine
     _setup_fake_bins(tmp_path, monkeypatch, block_first=True)
-    blocked = ea.hc_launch(template="codex-sol", prompt="fix", cwd=str(tmp_path), machine="omarchy")
+    blocked = ea.hc_launch(template="codex-sol", prompt="fix", cwd=str(tmp_path), machine="linux-peer")
     assert blocked["ok"] is False and blocked["blocked"] is True
-    assert blocked["laneAddress"] == "omarchy/t9"
+    assert blocked["laneAddress"] == "linux-peer/t9"
 
 
 def test_strategy_aware_non_override_routing_for_agy_native_first_and_hc_cross_harness(
@@ -255,7 +255,7 @@ def test_hc_status_direct_and_mcp_do_not_raise_name_error(
 
     detailed = ea.hc_status(address="t7", lines=20)
     assert detailed["ok"] is True
-    assert detailed["detail"] == {"terminal": {"id": "t7", "status": "idle"}}
+    assert detailed["detail"] == {"terminal": {"id": "t7", "status": "idle", "agent": "codex", "template": "codex-sol"}}
     assert "hc lane output done" in str(detailed["tail"])
 
     iso_env = dict(os.environ, HOME=str(tmp_path), PATH=f"{bin_dir}:{os.path.dirname(sys.executable)}", HC_CALL_LOG=str(tmp_path / "mcp_hc_status.jsonl"))
@@ -278,5 +278,5 @@ def test_hc_status_direct_and_mcp_do_not_raise_name_error(
     payload = json.loads(res["content"][0]["text"])
     assert payload["ok"] is True
     assert isinstance(payload["terminals"], list) and isinstance(payload["machines"], list)
-    assert payload["detail"] == {"terminal": {"id": "t7", "status": "idle"}}
+    assert payload["detail"] == {"terminal": {"id": "t7", "status": "idle", "agent": "codex", "template": "codex-sol"}}
     assert "hc lane output done" in payload["tail"]

@@ -124,6 +124,9 @@ AGENT_ALIASES: Final[Dict[str, str]] = {
     "omo-senpi-code-reviewer": "omo-native-code-reviewer",
     "omo-senpi-gate-reviewer": "omo-native-gate-reviewer",
     "omo-senpi-qa-executor": "omo-native-qa-executor",
+    "qa-executor": "omo-native-qa-executor",
+    "deep-worker": "deep-low",
+    "quick-worker": "quick",
 }
 
 POLICY_OVERRIDES: Final[Tuple[PolicyOverride, ...]] = (

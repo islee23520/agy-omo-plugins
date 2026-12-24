@@ -58,12 +58,7 @@ def _read_json(path: str) -> Dict[str, JsonVal]:
 
 
 def _atomic_json(path: str, payload: Dict[str, JsonVal]) -> None:
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    tmp = f"{path}.tmp-{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-    core.atomic_replace(tmp, path)
+    core.atomic_write_json(path, payload)
 
 
 def _usage_paths(identity: IdentityMap) -> Tuple[str, str, str]:

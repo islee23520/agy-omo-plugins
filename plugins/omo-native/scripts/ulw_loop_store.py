@@ -85,11 +85,12 @@ def infer_driver_status(doc: dict) -> str:  # noqa: DICT_OK
 
 
 def goal_criteria(goal: dict) -> list:  # noqa: DICT_OK
-    crit = goal.get("successCriteria")
-    if isinstance(crit, list):
-        return crit
-    crit = goal.get("criteria")
-    return crit if isinstance(crit, list) else []
+    out = []
+    for k in ("successCriteria", "criteria"):
+        val = goal.get(k)
+        if isinstance(val, list):
+            out.extend(val)
+    return out
 
 
 def find_goal(doc: dict, goal_id: str) -> dict | None:  # noqa: DICT_OK

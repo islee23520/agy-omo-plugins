@@ -123,7 +123,7 @@ def test_omo_fast_suffix_translates_to_base_model_and_service_tier(tmp_path: Pat
     ]
     assert hc_lane_runner._pick_template(catalog, "codex", False, "codex-quick-fast", "gpt-6-luna", "low", None, False, service_tier="default") == "codex-quick"
     assert hc_lane_runner._pick_template(catalog, "codex", False, "codex-astra", "gpt-6.3-astra", "xhigh", None, False, service_tier="fast") is None
-    assert hc_lane_runner._pick_template(catalog, "codex", False, "codex-astra", "gpt-6.3-astra", "xhigh", "omarchy", False, service_tier="fast") is None
+    assert hc_lane_runner._pick_template(catalog, "codex", False, "codex-astra", "gpt-6.3-astra", "xhigh", "linux-peer", False, service_tier="fast") is None
 
     mdl_lbl = statusline_hc_lanes._extract_model(
         {"address": "t1", "template": "codex-quick-fast", "argv": ["codex", "-m", "gpt-6-luna", "-c", 'model_reasoning_effort="low"', "-c", 'service_tier="fast"']},

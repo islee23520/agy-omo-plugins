@@ -324,11 +324,11 @@ def test_claude_statusline_bridge_install_and_fleet_preserves_existing_command(
     remote_files = {".claude/settings.json": json.dumps({"statusLine": {"type": "command", "command": "custom-sl"}}).encode("utf-8")}
     monkeypatch.setattr(hc_fleet_config, "remote_read", lambda _m, rel: remote_files.get(rel))
     monkeypatch.setattr(hc_fleet_config, "remote_write", lambda _m, rel, data: writes.__setitem__(rel, data))
-    monkeypatch.setattr(hc_fleet_config, "detect_remote_home", lambda _m, _os: r"C:\Users\oliver")
+    monkeypatch.setattr(hc_fleet_config, "detect_remote_home", lambda _m, _os: r"C:\Users\tester")
     assert hc_fleet_config.sync_claude_statusline_remote("win-box", "windows") is True
     assert json.loads(writes[".gemini/antigravity-cli/claude-statusline-chain.json"]) == {"command": "custom-sl"}
     rem_cfg = json.loads(writes[".claude/settings.json"])
-    assert rem_cfg["statusLine"]["command"] == "python -X utf8 -I C:/Users/oliver/.gemini/antigravity-cli/claude_statusline_bridge.py"
+    assert rem_cfg["statusLine"]["command"] == "python -X utf8 -I C:/Users/tester/.gemini/antigravity-cli/claude_statusline_bridge.py"
 
     writes.clear()
     monkeypatch.setattr(hc_fleet_config, "detect_remote_home", lambda _m, _os: (_ for _ in ()).throw(hc_fleet_config.FleetDeployError("offline")))
@@ -549,7 +549,7 @@ def test_remote_write_retries_transient_windows_access_denied(monkeypatch: pytes
     import hc_fleet_transport
 
     attempts: list[int] = []
-    monkeypatch.setattr(hc_fleet_transport, "_resolve_remote_path", lambda _m, rel: rf"C:\Users\oliver\{rel}")
+    monkeypatch.setattr(hc_fleet_transport, "_resolve_remote_path", lambda _m, rel: rf"C:\Users\tester\{rel}")
     monkeypatch.setattr(hc_fleet_transport.time, "sleep", lambda _s: None)
 
     def _fake_run_hc(args: list[str], input_bytes: bytes | None = None, timeout: int = 30) -> subprocess.CompletedProcess[bytes]:

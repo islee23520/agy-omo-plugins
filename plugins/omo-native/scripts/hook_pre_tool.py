@@ -12,8 +12,6 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import hook_state  # noqa: E402
-import omo_config  # noqa: E402
-import subagent_model_guard  # noqa: E402
 import surface_guards  # noqa: E402
 
 
@@ -31,16 +29,22 @@ def evaluate_pre_tool(raw_stdin: str) -> surface_guards.GuardDecision:
     elif inp.tool_name == "call_mcp_tool" and (inp.args.get("ServerName") or "").strip() == "omo-native_relay" and (inp.args.get("ToolName") or "").strip() in ("relay_shell", "relay_fanout"):
         verdict = surface_guards.check_shell_command_policy(inp.args.get("mcp_command") or "", cwd=inp.cwd)
     elif inp.tool_name in ("write_file", "write_to_file"):
+        import omo_config  # noqa: PLC0415
+
         if not omo_config.is_hook_disabled("write-existing-file-guard", cwd=inp.cwd):
             verdict = surface_guards.check_write_existing_file(inp)
     if verdict:
         return verdict
     if inp.tool_name == "run_workflow":
         surface_guards.track_workflow_start(inp)
-    if inp.tool_name == "invoke_subagent" and not omo_config.is_hook_disabled("subagent-model-guard", cwd=inp.cwd):
-        sub_verdict = subagent_model_guard.check_subagent_model_policy(inp)
-        if sub_verdict:
-            return sub_verdict
+    if inp.tool_name == "invoke_subagent":
+        import omo_config  # noqa: PLC0415
+        import subagent_model_guard  # noqa: PLC0415
+
+        if not omo_config.is_hook_disabled("subagent-model-guard", cwd=inp.cwd):
+            sub_verdict = subagent_model_guard.check_subagent_model_policy(inp)
+            if sub_verdict:
+                return sub_verdict
     return {"decision": "allow"}
 
 

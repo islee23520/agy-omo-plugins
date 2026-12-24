@@ -296,7 +296,13 @@ def test_default_strategy_and_hc_orchestration_status_match_agy_native_first(
     monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(cfg))
     monkeypatch.delenv("OMO_DISABLE_HC_LANES", raising=False)
     monkeypatch.setattr(hc_lanes.hc_lane_runner, "hc_templates_catalog", lambda _b=None: [{"name": "codex-sol"}])
-    assert agy_omo_config.get_routing_strategy() == "agy-native-first"
+    assert agy_omo_config.get_raw_routing_strategy() == "auto"
+    assert agy_omo_config.get_routing_strategy(hc_available=True) == "omo-hybrid"
+    assert agy_omo_config.get_routing_strategy(hc_available=False) == "agy-native-first"
+    auto_st = hc_lanes.hc_orchestration_status("/usr/bin/hc")
+    assert auto_st["enabled"] is True and auto_st["mode"] == "omo-hybrid"
+
+    cfg.write_text('{"routing_strategy": "agy-native-first", "quota_balance": false}', encoding="utf-8")
     native_st = hc_lanes.hc_orchestration_status("/usr/bin/hc")
     assert native_st["enabled"] is False and native_st["mode"] == "agy-native-first"
     assert native_st["defaultExecutionMode"] == "hc" and native_st["hcAvailable"] is True

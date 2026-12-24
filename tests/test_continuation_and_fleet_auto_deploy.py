@@ -184,7 +184,7 @@ def test_hc_fleet_transport_resolves_windows_userprofile_instead_of_system32(
         if args[:3] == ["exec", "--on", "win-box"] and "%OS%" in args[3]:
             return subprocess.CompletedProcess(args, 0, b"Windows_NT\r\n", b"")
         if args[:3] == ["exec", "--on", "win-box"] and "%USERPROFILE%" in args[3]:
-            return subprocess.CompletedProcess(args, 0, b"C:\\Users\\oliver\r\n", b"")
+            return subprocess.CompletedProcess(args, 0, b"C:\\Users\\tester\r\n", b"")
         if args[:4] == ["file", "read", "--on", "win-box"]:
             return subprocess.CompletedProcess(args, 0, b'{"ok":true}', b"")
         if args[:4] == ["file", "write", "--on", "win-box"]:
@@ -199,8 +199,8 @@ def test_hc_fleet_transport_resolves_windows_userprofile_instead_of_system32(
 
     file_targets = [c[4] for c in calls if c[0] == "file"]
     assert file_targets == [
-        r"C:\Users\oliver\.gemini\config\config.json",
-        r"C:\Users\oliver\.gemini\config\plugins\omo-native\agents\architect.md",
+        r"C:\Users\tester\.gemini\config\config.json",
+        r"C:\Users\tester\.gemini\config\plugins\omo-native\agents\architect.md",
     ]
 
 

@@ -76,7 +76,9 @@ def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Op
     strat = agy_omo_config.get_routing_strategy(cwd=cwd)
     hc_on = bool(shutil.which("hc")) and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1"
     hc_default = hc_on and strat != "agy-native-first"
-    if hc_default:
+    if hc_on and strat == "omo-hybrid":
+        hc_hint = " Follow `[omo-native dispatch]`: use interactive `hc` Codex lanes (`omo-native_agents` `run`/`hc_launch`) for GPT-frontier & independent cross-model reviews, and exact `Model`-pinned native `agy` subagents for AGY roles."
+    elif hc_default:
         hc_hint = " Default workers/reviewers via interactive `hc` child lanes (`omo-native_agents` `run`/`hc_launch`)."
     elif hc_on and strat == "agy-native-first":
         hc_hint = " Prefer native `agy` subagents (`invoke_subagent` / `run_workflow`; `swarm` when active or requested); use `hc` selectively per `[omo-native dispatch]`."

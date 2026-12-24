@@ -144,13 +144,13 @@ def test_statusline_modes_toggles_cli_and_live_reload(
     import hc_fleet_transport  # noqa: PLC0415
 
     synced_hosts: list[str] = []
-    monkeypatch.setattr(hc_fleet_transport, "list_machines", lambda: [{"name": "pangyo", "state": "connected"}, {"name": "offline", "state": "disconnected"}])
+    monkeypatch.setattr(hc_fleet_transport, "list_machines", lambda: [{"name": "posix-peer", "state": "connected"}, {"name": "offline", "state": "disconnected"}])
     monkeypatch.setattr(hc_fleet_config, "sync_statusline_prefs_remote", lambda name, local_path=None: synced_hosts.append(name) or True)
     capsys.readouterr()
     assert statusline_ctl.run_cli(["sync", "--fleet", "--json"]) == 0
     sync_out = json.loads(capsys.readouterr().out)
-    assert synced_hosts == ["pangyo"]
-    assert sync_out["fleet_sync"] == [{"machine": "pangyo", "synced": True}]
+    assert synced_hosts == ["posix-peer"]
+    assert sync_out["fleet_sync"] == [{"machine": "posix-peer", "synced": True}]
 
     assert statusline_ctl.run_cli(["reset"]) == 0
     out_reset = statusline.render(p)

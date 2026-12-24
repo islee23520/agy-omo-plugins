@@ -176,9 +176,9 @@ def test_fleet_omo_jsonc_sync_backs_up_remote_file(tmp_path: Path, monkeypatch: 
     written: dict[str, bytes] = {}
     monkeypatch.setattr(hc_fleet_config, "remote_read", lambda m, rel: b'{"old": true}\n')
     monkeypatch.setattr(hc_fleet_config, "remote_write", lambda m, rel, data: written.__setitem__(f"{m}:{rel}", data))
-    assert hc_fleet_config.sync_omo_jsonc_remote("pangyo", local_path=str(cfg_file)) is True
-    assert written["pangyo:.omo/omo.jsonc.bak-agy-sync"] == b'{"old": true}\n'
-    assert written["pangyo:.omo/omo.jsonc"] == cfg_file.read_bytes()
+    assert hc_fleet_config.sync_omo_jsonc_remote("posix-peer", local_path=str(cfg_file)) is True
+    assert written["posix-peer:.omo/omo.jsonc.bak-agy-sync"] == b'{"old": true}\n'
+    assert written["posix-peer:.omo/omo.jsonc"] == cfg_file.read_bytes()
 
 
 def test_astra_concurrency_cap_counts_only_active_lanes_and_blocks_excess(

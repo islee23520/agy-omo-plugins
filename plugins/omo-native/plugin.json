@@ -1,8 +1,8 @@
 {
   "name": "omo-native",
   "displayName": "OmO Native",
-  "description": "OmO 5.1.164 enhancement suite for Antigravity's native harness (agy): enhances 2-phase Orchestrator (Gemini Neon High Planner + Gemini Helium High Executor default `neon-guide`, plus `neon-heavy` / `omo-guide`, configurable via native `/orchestrator` / `/orch` skills & `agy-omo orch`), native teamwork/swarm/boost/goal/plan/run-workflow/browser/generative_ui with 31 specialized subagents, 38 native skills (incl. orchestrator, orch, ulw-cheat, fap, report-issue), 9 MCP servers (incl. FAP `fap-drivers`), ~/.omo/agy-omo.jsonc (`agy-native-first` default) + ~/.omo/omo.jsonc Model Matching Guide config with `task.model_concurrency` Astra lane cap, `task.allowedProviders`, `.omo/evidence/` retention, SubagentModelTierGuard, claim-receipt Stop gate, durable Goal Loop, DagCache, automated fleet issue channel, and live /reload.",
-  "version": "2.30.0",
+  "description": "OmO 5.1.164 Thin Native Fabric v3 for Antigravity (agy): auto-enables `hc` cross-harness (`omo-hybrid`) when `hc` is installed, recommends Direct Frontier (`omo-max` / `carbon-direct`) via interactive SessionStart advisor, ships `omo-skills` CLI, unified `child_fabric.py` policy/FAP/`hc` seam, anonymized Dori receipt handshake, `agy acp` stdio hygiene, 31 specialized subagents, 38 native skills, 9 MCP servers, SubagentModelTierGuard, claim-receipt Stop gate, durable Goal Loop, DagCache, automated fleet issue channel, and live config/bundle /reload.",
+  "version": "3.0.0",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "/ulw-plan then /ulw-execute: plan and implement a verified multi-file feature",

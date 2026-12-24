@@ -21,63 +21,19 @@ PLUGIN_ROOT: Final[str] = os.path.dirname(os.path.dirname(os.path.abspath(__file
 OMO_BUNDLE_ROOT: Final[str] = os.path.join(HOME, ".gemini", "config", "plugins", "omo-bundle")
 
 REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
-    "dag_store",
-    "ulw_loop",
-    "omo_ledger",
-    "omo_state_resume",
-    "agent_cache",
-    "harness_probe",
-    "agent_routing",
-    "agy_omo_config_defaults", "agy_omo_config", "orchestrator_ctl",
-    "omo_model_policy",
-    "hc_lanes",
-    "external_agents",
-    "external_agents_mcp",
-    "agy_omo",
-    "agy_omo_shortcuts",
-    "omo_sync_audit", "omo_paths",
-    "omo_sync",
-    "plugin_self_update",
-    "engine_installer",
-    "mcp_stdio_proxy", "mcp_jsonrpc_server",
-    "computer_use_mcp",
-    "omo_catalog_data",
-    "omo_harness_catalog",
-    "omo_js_extract",
-    "agent_frontmatter",
-    "omo_agent_specs",
-    "omo_agents_sync",
-    "relay_core",
-    "relay_mcp",
-    "fap_installer",
-    "fap_mcp",
-    "visualize_mcp",
-    "palace_diff_render",
-    "hook_state",
-    "omo_workspace_scan",
-    "transcript_scan",
-    "shell_parse",
-    "shell_safety",
-    "surface_guards",
-    "subagent_model_guard",
-    "claim_cmd_classify",
-    "claim_receipt",
-    "init_deep_advisor",
-    "init_deep_drift",
-    "omo_comment_checker",
-    "omo_config_audit",
-    "native_substrate",
-    "prompt_router",
-    "skill_resolver",
-    "hook_session_start",
-    "hook_pre_tool",
-    "hook_post_tool",
-    "hook_pre_invoke",
-    "hook_stop",
-    "todo_resume", "proc_liveness",
-    "hot_reload_lanes",
-    "hc_fleet_transport",
-    "hc_fleet_config", "deploy_hc_fleet",
+    "dag_store", "ulw_loop", "omo_ledger", "omo_state_resume", "agent_cache", "harness_probe", "agent_routing",
+    "agy_omo_config_defaults", "agy_omo_config", "omo_hybrid_policy", "omo_session_sync", "orchestrator_ctl",
+    "omo_model_policy", "child_fabric", "dori_handshake", "fabric_subsystems", "omo_skills_installer",
+    "hc_lanes", "external_agents", "external_agents_mcp", "agy_omo", "agy_omo_shortcuts",
+    "omo_sync_audit", "omo_paths", "omo_sync", "plugin_self_update", "engine_installer",
+    "mcp_stdio_proxy", "mcp_jsonrpc_server", "computer_use_mcp", "omo_catalog_data", "omo_harness_catalog",
+    "omo_js_extract", "agent_frontmatter", "omo_agent_specs", "omo_agents_sync", "relay_core", "relay_mcp",
+    "fap_installer", "fap_mcp", "visualize_mcp", "palace_diff_render", "hook_state", "omo_workspace_scan",
+    "transcript_scan", "shell_parse", "shell_safety", "surface_guards", "subagent_model_guard",
+    "claim_cmd_classify", "claim_receipt", "init_deep_advisor", "init_deep_drift", "omo_comment_checker",
+    "omo_config_audit", "native_substrate", "prompt_router", "skill_resolver",
+    "hook_session_start", "hook_pre_tool", "hook_post_tool", "hook_pre_invoke", "hook_stop",
+    "todo_resume", "proc_liveness", "hot_reload_lanes", "hc_fleet_transport", "hc_fleet_config", "deploy_hc_fleet",
     "issue_report_fmt", "issue_reporter", "maintainer_dispatch",
 )
 
@@ -271,6 +227,14 @@ def main() -> int:
         report["fap_drivers"] = fap_installer.status()
     except (ImportError, OSError):
         report["fap_drivers"] = {"installed": False}
+    try:
+        import fabric_subsystems
+        import omo_skills_installer
+
+        report["omo_skills"] = omo_skills_installer.status()
+        report["fabric_subsystems"] = fabric_subsystems.audit_subsystems()
+    except (ImportError, OSError):
+        report["omo_skills"] = {"installed": False}
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0 if not report["missing_scripts"] and not probed["agents_invalid_tools"] else 1
 

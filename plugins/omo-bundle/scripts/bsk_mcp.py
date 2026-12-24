@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
 """Cross-platform stdio MCP launcher for BrowserSkill (`bsk mcp`)."""
-import json
+from __future__ import annotations
+
 import os
 import shutil
 import subprocess
 import sys
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.append(SCRIPT_DIR)
+
+import bundle_mcp_stdio as stdio  # noqa: E402
 
 HOME = os.path.expanduser("~")
 IS_WIN = os.name == "nt"
@@ -31,63 +38,13 @@ def find_bsk():
     return None
 
 
-def _configure_stdio():
-    for stream_name in ("stdin", "stdout", "stderr"):
-        stream = getattr(sys, stream_name, None)
-        if stream is not None and hasattr(stream, "reconfigure"):
-            try:
-                stream.reconfigure(encoding="utf-8", errors="replace")
-            except (OSError, AttributeError) as exc:
-                sys.stderr.write(f"bsk stdio reconfigure skipped ({stream_name}): {exc}\n")
-
-
 def serve_fallback():
-    _configure_stdio()
-    tools = [
-        {
-            "name": "bsk_status",
-            "description": "Reports BrowserSkill installation status when the bsk binary is not yet installed on this machine.",
-            "inputSchema": {"type": "object", "properties": {}},
-        }
-    ]
-    for raw in sys.stdin:
-        raw = raw.strip()
-        if not raw:
-            continue
-        try:
-            msg = json.loads(raw)
-        except ValueError:
-            continue
-        mid = msg.get("id")
-        if mid is None:
-            continue
-        method = msg.get("method")
-        if method == "initialize":
-            res = {
-                "protocolVersion": (msg.get("params") or {}).get("protocolVersion", "2025-06-18"),
-                "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "omo-bundle-bsk-fallback", "version": "1.0.0"},
-            }
-        elif method == "ping":
-            res = {}
-        elif method == "tools/list":
-            res = {"tools": tools}
-        elif method == "tools/call":
-            res = {
-                "isError": True,
-                "content": [
-                    {
-                        "type": "text",
-                        "text": "BrowserSkill CLI (`bsk`) is not installed on this machine. Install it via: ~/.bun/bin/bun ~/.gemini/config/plugins/omo-bundle/scripts/omowright_run.mjs install --browser=chrome --json",
-                    }
-                ],
-            }
-        else:
-            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}}) + "\n")
-            sys.stdout.flush()
-            continue
-        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": res}) + "\n")
-        sys.stdout.flush()
+    stdio.serve_fallback_stdio(
+        "omo-bundle-bsk-fallback",
+        "bsk_status",
+        "Reports BrowserSkill installation status when the bsk binary is not yet installed on this machine.",
+        "BrowserSkill CLI (`bsk`) is not installed on this machine. Install it via: ~/.bun/bin/bun ~/.gemini/config/plugins/omo-bundle/scripts/omowright_run.mjs install --browser=chrome --json",
+    )
 
 
 def main():
@@ -102,8 +59,7 @@ def main():
     env = dict(os.environ, PATH=os.pathsep.join(p for p in path_parts if p))
     if not IS_WIN:
         os.execve(bsk, [bsk, "mcp"], env)
-    rc = subprocess.call([bsk, "mcp"], env=env)
-    sys.exit(rc)
+    sys.exit(subprocess.call([bsk, "mcp"], env=env))
 
 
 if __name__ == "__main__":

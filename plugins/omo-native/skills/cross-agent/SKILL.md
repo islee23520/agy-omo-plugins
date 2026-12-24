@@ -3,9 +3,9 @@ name: cross-agent
 description: "Auxiliary Codex, Claude Code, and remote/local `hc` orchestration inside `omo-native` (`ulw`, `agy-dag`, `ulw-execute`, `review-work`). Keeps `Orchestrator (Neon)` + selective `Carbon` frontier and native `agy` subagents primary, while routing auxiliary cross-model/remote tasks via OmO 5.1.99 category matching."
 ---
 
-# cross-agent — Selective `hc` Multi-Harness Orchestration (`codex` / `claude` / `hc`)
+# cross-agent — `omo-hybrid` & Multi-Harness `hc` Orchestration (`codex` / `claude` / `hc`)
 
-`omo-native` keeps **Antigravity (`agy` — `Orchestrator (Neon)` planner + `Helium` executor default, selective `Carbon` frontier escalation)** as the **primary native Orchestrator** (`agy-native-first`), using persistent interactive `hc` child lanes (`codex` / `claude` via `omo-native_agents` and `omo-native_relay`) for **configured cross-model, remote, or `hc-cross-harness` tasks**. (Pass `harness="agy"` to `omo-native_agents run` to allocate `gemini-4-carbon-high` on frontier categories directly on `agy`.)
+`omo-native` supports three routing strategies in `~/.omo/agy-omo.jsonc` — **`omo-hybrid`** (OmO-philosophy hybrid: active interactive `hc` Codex lanes for GPT-frontier reasoning, implementation, and independent cross-model reviews + exact `Model`-pinned AGY Carbon/Neon native subagents with zero Helium downgrade), **`agy-native-first`**, and **`hc-cross-harness`** — alongside both Direct Single-Model (`carbon-direct` / `neon-direct`) and 2-phase Orchestrator (`carbon-neon` / `neon-guide`) session modes.
 
 ## 1. AGY-Native-First Default & `hc` Interactive Child-Lane Transport
 

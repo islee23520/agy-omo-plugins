@@ -169,6 +169,11 @@ def format_attachment_note(
             "- Active routing strategy (`agy-native-first`): prefer native `agy` delegation "
             "(`invoke_subagent` / `run_workflow`; `swarm` when active or requested) and use `hc` selectively per `[omo-native dispatch]`."
         )
+    elif strat == "omo-hybrid":
+        lines.append(
+            "- Active routing strategy (`omo-hybrid`): follow `[omo-native dispatch]` — dispatch GPT-frontier & cross-model review roles "
+            "via interactive `hc` Codex lanes (`omo-native_agents.run`) and AGY roles via exact `Model`-pinned `invoke_subagent`."
+        )
     elif strat == "hc-cross-harness":
         lines.append(
             "- Active routing strategy (`hc-cross-harness`): default delegated external lanes to interactive `hc` child lanes (`omo-native_agents`)."

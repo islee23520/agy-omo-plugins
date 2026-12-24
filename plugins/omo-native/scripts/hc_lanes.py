@@ -22,9 +22,10 @@ def hc_orchestration_status(hc_bin: Optional[str] = None) -> dict[str, object]: 
     """Return active `hc` orchestration default status for the current host."""
     resolved_hc = hc_bin if hc_bin is not None else find_binary("hc")
     disabled = os.environ.get("OMO_DISABLE_HC_LANES", "").strip() == "1"
-    native_first = bool(resolved_hc) and not disabled and agy_omo_config.get_routing_strategy() == "agy-native-first"
+    strat = agy_omo_config.get_routing_strategy(hc_available=bool(resolved_hc))
+    native_first = bool(resolved_hc) and not disabled and strat == "agy-native-first"
     enabled = bool(resolved_hc) and not disabled and not native_first
-    mode = "agy-native-first" if native_first else ("hc-default" if enabled else ("disabled-by-env" if resolved_hc else "direct-fallback"))
+    mode = "agy-native-first" if native_first else ("omo-hybrid" if (enabled and strat == "omo-hybrid") else ("hc-default" if enabled else ("disabled-by-env" if resolved_hc else "direct-fallback")))
     tmpl_count = len(hc_lane_runner.hc_templates_catalog(resolved_hc)) if resolved_hc else 0
     return {"enabled": enabled, "mode": mode, "defaultExecutionMode": "hc" if (resolved_hc and not disabled) else "direct", "hcAvailable": bool(resolved_hc), "templatesCount": tmpl_count}
 
@@ -174,44 +175,25 @@ def hc_launch(
     conv_id: str | None = None,
 ) -> dict[str, object]:  # noqa: OBJECT_OK
     """Launch a persistent `hc run --bg` worker/reviewer lane with subordinate-agy & Astra guardrails."""
-    disabled = agy_omo_config.get_disabled_harnesses(cwd=cwd)
-    if (template == "claude" or template.startswith("claude-")) and "claude" in disabled:
-        return {
-            "ok": False,
-            "blocked": True,
-            "policy": "harness-disabled-in-agy-omo-config",
-            "error": (
-                f"Template '{template}' requires direct `claude` CLI, which is disabled in `agy-omo.jsonc` (`cross_harness.disabled_harnesses`). "
-                "Use active `codex-*` templates (`codex-astra`, `codex-reviewer`, `codex-sol`, `codex-quick`) or native `agy` 3P Claude (`claude-opus-5-5-high` / `claude-sonnet-5-5-high`) instead."
-            ),
-        }
-    if template.startswith("codex") and "codex" in disabled:
-        return {
-            "ok": False,
-            "blocked": True,
-            "policy": "harness-disabled-in-agy-omo-config",
-            "error": f"Template '{template}' requires `codex` CLI, which is disabled in `agy-omo.jsonc` (`cross_harness.disabled_harnesses`).",
-        }
-    if template in AGY_ORCHESTRATOR_TEMPLATES:
-        if not (allow_agy_orchestrator and str(orchestrator_reason or "").strip()):
-            return {
-                "ok": False,
-                "blocked": True,
-                "policy": "no-subordinate-agy-under-hc",
-                "error": (
-                    f"Template '{template}' spawns an Antigravity (`agy`) lane under `hc`, which is reserved "
-                    "ONLY for independent multi-lane Orchestrators. Use Codex/Claude worker templates instead "
-                    "(codex-sol, codex-sol-fast, codex-astra, codex-reviewer, codex-quick, codex-quick-fast, "
-                    "claude-worker, claude-opus, claude-fable, claude-architect, claude-reviewer, claude-quick), or pass "
-                    "allow_agy_orchestrator=True with a non-empty orchestrator_reason if this lane truly needs its own Orchestrator."
-                ),
-            }
+    import child_fabric as cf
+
+    pre_pol = cf.check_child_policy(
+        selected="", template=template, cwd=cwd,
+        allow_agy_orchestrator=allow_agy_orchestrator, orchestrator_reason=orchestrator_reason,
+        hc_bin=None, auto_overflow_astra=False,
+    )
+    if pre_pol.get("blocked"):
+        return pre_pol
     hc_bin = find_binary("hc")
     if not hc_bin:
         return {"ok": False, "error": "hc binary not found."}
-    cap_blk = mp.astra_concurrency_block(hc_bin, template=template, cwd=cwd)
-    if cap_blk is not None:
-        return cap_blk
+    cap_pol = cf.check_child_policy(
+        selected="", template=template, cwd=cwd,
+        allow_agy_orchestrator=allow_agy_orchestrator, orchestrator_reason=orchestrator_reason,
+        hc_bin=hc_bin, auto_overflow_astra=False,
+    )
+    if cap_pol.get("blocked"):
+        return cap_pol
     cmd = [hc_bin, "run", "--bg", "--json"]
     if name:
         cmd.extend(["--name", name])
