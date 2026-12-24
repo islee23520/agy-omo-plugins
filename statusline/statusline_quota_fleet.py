@@ -5,10 +5,11 @@ from __future__ import annotations
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import time
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
@@ -19,6 +20,10 @@ import statusline_quota_cache as qc  # noqa: E402
 from statusline_quota_cache import JsonMap, JsonVal  # noqa: E402
 
 LIVE_AGY_PERSIST_INTERVAL_SEC = 60.0
+AGY_ACCOUNT_TTL_SEC = 120.0
+AGY_ACCOUNT_COOLDOWN_SEC = 60.0
+AGY_ACCOUNT_MAX_AGE_SEC = 3600.0
+_AGY_ACCOUNT_RE = re.compile(r"(?i)signed\s+in\s+as\s+([^\s()]+)(?:\s*\(([^)]+)\))?")
 
 
 def extra_bin_dirs(is_win: bool, home: str) -> List[str]:
@@ -154,4 +159,49 @@ def resolve_agy_quota_dict(q: JsonVal, qmode: str, now: float) -> JsonMap:
     if qmode == "off":
         return {}
     return qc.load_cached_agy_quota(now, trigger_refresh=True) or {}
+
+
+def agy_account_cache_path() -> Optional[str]:
+    """Return path to cached official `agy login --status` account JSON."""
+    return qc._cache_path("OMO_AGY_ACCOUNT_CACHE_PATH", "agy-account.json")
+
+
+def parse_agy_account_output(stdout: str, stderr: str = "") -> Optional[Tuple[str, str]]:
+    """Parse `Signed in as <email> (<method>).` from unmodified `agy login --status` output."""
+    for raw in (stdout or "", stderr or ""):
+        m = _AGY_ACCOUNT_RE.search(raw)
+        if m:
+            acct = m.group(1).strip().rstrip(".,;:")
+            method = (m.group(2) or "").strip()
+            if acct:
+                return acct, method
+    return None
+
+
+def load_cached_agy_account(now: float, trigger_refresh: bool = False) -> Optional[str]:
+    """Load cached active `agy` account email, optionally spawning a detached background refresh."""
+    cpath = agy_account_cache_path()
+    if trigger_refresh and cpath:
+        qc._maybe_spawn_refresh(cpath, "--agy-account", now, AGY_ACCOUNT_TTL_SEC, AGY_ACCOUNT_COOLDOWN_SEC)
+    obj = qc.read_json(cpath)
+    ts_raw = obj.get("ts") if obj else None
+    ts = float(ts_raw) if qc._is_finite_num(ts_raw) else 0.0
+    if not obj or ts <= 0.0 or (now - ts) > AGY_ACCOUNT_MAX_AGE_SEC:
+        return None
+    if obj.get("signed_in") is False:
+        return None
+    acct = obj.get("account")
+    return acct.strip() if isinstance(acct, str) and acct.strip() else None
+
+
+def format_agy_account_chip(avail: int, now: float, show_account: bool = True) -> Optional[str]:
+    """Format a compact ANSI chip for the active signed-in `agy` account."""
+    if not show_account:
+        return None
+    acct = load_cached_agy_account(now, trigger_refresh=True)
+    if not acct:
+        return None
+    max_len = 36 if avail >= 76 else 20
+    lbl = acct if len(acct) <= max_len else (acct[: max_len - 1] + "…")
+    return f"{statusline_prefs.DIM}agy{statusline_prefs.RESET} {statusline_prefs.CYAN}{lbl}{statusline_prefs.RESET}"
 

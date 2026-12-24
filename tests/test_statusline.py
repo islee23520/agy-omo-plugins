@@ -1022,3 +1022,61 @@ def test_statusline_dedupes_native_subagents_by_default_and_allows_opt_in(
     opted_in_out = statusline.render(payload)
     assert "Native subagent task" in opted_in_out
     assert "Verify pelvis" in opted_in_out
+
+
+def test_statusline_displays_agy_account_and_supports_toggle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import statusline_ctl  # noqa: PLC0415
+    import statusline_quota_fleet as qf  # noqa: PLC0415
+    import statusline_quota_probes as qp  # noqa: PLC0415
+
+    acct_cache = tmp_path / "agy-account.json"
+    monkeypatch.setenv("OMO_STATUSLINE_PREFS_PATH", str(tmp_path / "prefs.json"))
+    monkeypatch.setenv("OMO_AGENT_READINESS_PATH", str(tmp_path / "no-readiness.json"))
+    monkeypatch.setenv("OMO_AGY_ACCOUNT_CACHE_PATH", str(acct_cache))
+    monkeypatch.setenv("NO_COLOR", "1")
+
+    assert qf.parse_agy_account_output("Signed in as tester@example.com (Google OAuth).\n") == ("tester@example.com", "Google OAuth")
+    assert qf.parse_agy_account_output("Not signed in.\n") is None
+
+    monkeypatch.setattr(qp, "_find_bin", lambda name: "/usr/bin/agy" if name == "agy" else None)
+    monkeypatch.setattr(
+        qp.subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess(["agy", "login", "--status"], 0, "Signed in as tester@example.com (Google OAuth).\n", ""),
+    )
+    probed = qp.probe_agy_account(write_cache=True)
+    assert probed is not None and probed["signed_in"] is True and probed["account"] == "tester@example.com"
+    assert acct_cache.is_file()
+
+    payload = {
+        "terminal_width": 120,
+        "agent_state": "idle",
+        "quota": {"gemini-weekly": {"remaining_fraction": 0.85, "reset_in_seconds": 86400}},
+    }
+    out = statusline.render(payload)
+    assert "agy tester@example.com" in out and "G7d 85%" in out
+
+    # Narrow terminal truncates long emails cleanly without crashing
+    acct_cache.write_text(json.dumps({"ts": time.time(), "signed_in": True, "account": "very.long.account.name@example.org"}), encoding="utf-8")
+    narrow_out = statusline.render({**payload, "terminal_width": 60})
+    assert "agy very.long.account.n…" in narrow_out
+
+    # Toggle off via CLI shorthand & back on
+    assert statusline_ctl.run_cli(["account", "--no-fleet"]) == 0
+    assert statusline_prefs.load_prefs()["show_account"] is False
+    assert "agy very.long" not in statusline.render(payload)
+    assert statusline_ctl.run_cli(["account", "on", "--no-fleet"]) == 0
+    assert statusline_prefs.load_prefs()["show_account"] is True
+
+    # Signed-out probe clears cached account display
+    monkeypatch.setattr(
+        qp.subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess(["agy", "login", "--status"], 1, "Not signed in.\n", ""),
+    )
+    logged_out = qp.probe_agy_account(write_cache=True)
+    assert logged_out is not None and logged_out["signed_in"] is False
+    assert "agy " not in statusline.render(payload)
+

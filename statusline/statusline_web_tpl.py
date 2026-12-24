@@ -93,7 +93,7 @@ function draw(){
   pillGrp(ctrl,'Quota',['bars','compact','detail','off'],p.quota_mode,v=>act({action:'set_pref',key:'quota_mode',value:v},'agy-omo sl mode '+v));
   pillGrp(ctrl,'Window',['weekly','all','5h'],p.quota_window,v=>act({action:'set_pref',key:'quota_window',value:v},'agy-omo sl window '+v));
   const tr=document.createElement('div');tr.className='row';tr.innerHTML='<span class="lbl">Layers</span>';
-  ['state','vcs','topology','ctx','tok','omo','mem'].forEach(k=>{
+  ['account','state','vcs','topology','ctx','tok','omo','mem'].forEach(k=>{
     const f='show_'+k,b=document.createElement('button');b.className='pill'+(p[f]?' on':'');b.textContent=k;
     b.onclick=()=>act({action:'set_pref',key:f,value:!p[f]},'agy-omo sl toggle '+k);tr.appendChild(b);
   });

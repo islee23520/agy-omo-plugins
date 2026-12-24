@@ -194,6 +194,28 @@ def probe_agy_usage(timeout: float = 15.0, write_cache: bool = True) -> Optional
         return None
 
 
+def probe_agy_account(timeout: float = 5.0, write_cache: bool = True) -> Optional[JsonMap]:
+    """Run unmodified official `agy login --status` and cache the active signed-in account."""
+    abin = _find_bin("agy")
+    if not abin:
+        return None
+    try:
+        res = subprocess.run(_cmd_for(abin, "login", "--status"), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, **_win_flags())
+        parsed = qf.parse_agy_account_output(res.stdout, res.stderr)
+        if parsed is not None:
+            payload: JsonMap = {"ts": time.time(), "source": "agy-login-status", "signed_in": True, "account": parsed[0], "auth_method": parsed[1]}
+        elif res.returncode != 0 or "not signed in" in f"{res.stdout} {res.stderr}".lower():
+            payload = {"ts": time.time(), "source": "agy-login-status", "signed_in": False, "account": "", "auth_method": ""}
+        else:
+            return None
+        cpath = qf.agy_account_cache_path() if write_cache else None
+        if cpath:
+            statusline_prefs._atomic_write_json(cpath, payload)
+        return payload
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 def preview_payload() -> JsonMap:
     """Build a statusline preview payload from freshest snapshot, cached `agy usage`, or sample defaults."""
     cols = shutil.get_terminal_size((120, 24)).columns
@@ -221,8 +243,9 @@ def refresh_all(timeout: float = 15.0) -> JsonMap:
     if cdx is None:
         cdx = qf.pull_codex_rate_limits_from_fleet(write_cache=True)
     agy = probe_agy_usage(timeout=timeout, write_cache=True)
+    acct = probe_agy_account(timeout=min(timeout, 5.0), write_cache=True)
     cld = qf.pull_claude_rate_limits_from_fleet(write_cache=True)
-    return {"codex": bool(cdx), "agy": bool(agy), "claude_fleet": bool(cld), "codex_rate_limits": cdx, "agy_quota_buckets": sorted(agy.keys()) if agy else []}
+    return {"codex": bool(cdx), "agy": bool(agy), "agy_account": bool(acct and acct.get("signed_in")), "claude_fleet": bool(cld), "codex_rate_limits": cdx, "agy_quota_buckets": sorted(agy.keys()) if agy else []}
 
 
 def main(argv: List[str]) -> int:
@@ -233,13 +256,16 @@ def main(argv: List[str]) -> int:
     elif "--agy" in argv:
         res = probe_agy_usage()
         out = {"ok": bool(res), "quota": res}
+    elif "--agy-account" in argv:
+        res = probe_agy_account()
+        out = {"ok": bool(res), "account": res}
     elif "--claude-fleet" in argv:
         res = pull_claude_rate_limits_from_fleet()
         out = {"ok": bool(res), "rate_limits": res}
     else:
         out = refresh_all()
     if "--json" in argv:
-        ind = None if any(f in argv for f in ("--codex", "--agy", "--claude-fleet")) else 2
+        ind = None if any(f in argv for f in ("--codex", "--agy", "--agy-account", "--claude-fleet")) else 2
         print(json.dumps(out, indent=ind, ensure_ascii=False))
     return 0
 

@@ -24,7 +24,7 @@ from statusline_prefs import CYAN, DIM, RESET, YELLOW
 
 JsonMap = Dict[str, Union[None, bool, int, float, str, list, dict]]
 SPINNERS: Tuple[str, ...] = statusline_omo.SPINNERS
-FLAG_KEYS: Tuple[str, ...] = ("gemini", "3p", "codex", "claude", "other", "agents", "omo", "mem", "ctx", "tok", "cost", "reset", "state", "vcs", "topology")
+FLAG_KEYS: Tuple[str, ...] = ("account", "gemini", "3p", "codex", "claude", "other", "agents", "omo", "mem", "ctx", "tok", "cost", "reset", "state", "vcs", "topology")
 SNAP_KEYS: Tuple[str, ...] = ("agent_state", "cycle_mode", "vcs", "sandbox", "artifact_count", "task_count", "pending_input_count", "tool_confirmation_pending", "exceeds_200k_tokens", "subagents", "cwd", "conversation_id", "model")
 
 
