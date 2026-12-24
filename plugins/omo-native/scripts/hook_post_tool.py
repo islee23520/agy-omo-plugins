@@ -23,6 +23,10 @@ def handle_post_tool(raw_stdin: str) -> Dict[str, str]:
     if isinstance(payload, dict):
         inp = surface_guards.payload_to_tool_input(payload)
         surface_guards.process_post_tool(inp)
+        if inp.tool_name in ("swarm", "post_message", "run_workflow") and not inp.error:
+            import dag_swarm_observer  # noqa: PLC0415
+
+            dag_swarm_observer.observe_tool_event(inp)
     return {}
 
 

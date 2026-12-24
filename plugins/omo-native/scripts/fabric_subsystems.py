@@ -8,7 +8,7 @@ from typing import Dict, Final, List, Tuple
 
 SUBSYSTEM_OWNERS: Final[Dict[str, Tuple[str, ...]]] = {
     "hooks": (
-        "claim_cmd_classify.py", "claim_receipt.py", "dori_handshake.py", "hook_post_tool.py",
+        "claim_cmd_classify.py", "claim_receipt.py", "dag_swarm_observer.py", "dori_handshake.py", "hook_post_tool.py",
         "hook_pre_invoke.py", "hook_pre_tool.py", "hook_session_start.py", "hook_state.py",
         "hook_stop.py", "init_deep_advisor.py", "init_deep_drift.py", "native_substrate.py",
         "omo_comment_checker.py", "omo_config.py", "omo_config_audit.py", "omo_resume_render.py",
@@ -28,7 +28,7 @@ SUBSYSTEM_OWNERS: Final[Dict[str, Tuple[str, ...]]] = {
     "fabric": (
         "agent_cache.py", "agent_routing.py", "agent_routing_data.py", "agy_omo_config.py",
         "agy_omo_config_defaults.py", "ast_grep_mcp.py", "bsk_mcp.py", "bundle_mcp_stdio.py",
-        "child_fabric.py", "computer_use_mcp.py", "dag_run.py", "dag_store.py",
+        "child_fabric.py", "computer_use_mcp.py", "dag_orchestration.py", "dag_run.py", "dag_store.py",
         "external_agents.py", "external_agents_mcp.py", "external_agents_mcp_tools.py",
         "fap_installer.py", "fap_mcp.py", "harness_probe.py", "hc_lane_runner.py",
         "hc_lanes.py", "lsp_mcp.py", "mcp_jsonrpc_server.py", "mcp_stdio_proxy.py",

@@ -161,8 +161,11 @@ def _fmt_node_line(
     star = f"{CYAN}★{RESET}" if focused else ""
     n_head = f"{prefix}{_node_glyph(st, spin, phase, anim_style, use_spin=use_spin)}{RESET} {star}{_short(nid, min(16, max(8, avail - 8)))}"
     dep_txt = f"←{','.join(_short(d, 8) for d in deps[:2])}" if deps else ""
+    mode_raw = str(v.get("mode") or "")
+    mode_tag = "swarm" if mode_raw == "swarm_group" else ("hc" if mode_raw == "hc_lane" else "")
+    cache_tag = "⚡cache" if v.get("cached") is True else ""
     err_txt = _short(str(v.get("error") or ""), 28) if (focused and v.get("error")) else ""
-    n_parts = [p for p in (_short(rt, 24) if rt else "", _short(mdl, 30) if mdl else "", dep_txt, att, st_tag, tail, err_txt) if p]
+    n_parts = [p for p in (_short(rt, 24) if rt else "", _short(mdl, 30) if mdl else "", mode_tag, cache_tag, dep_txt, att, st_tag, tail, err_txt) if p]
     return statusline_hc_format.pack_row_parts(n_head, n_parts, avail, cont_indent=cont_indent)
 
 

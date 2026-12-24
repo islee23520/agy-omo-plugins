@@ -68,7 +68,7 @@ function drawGraph(){
     ws.forEach(([w,arr])=>arr.forEach(([nid,v])=>{
       const p=pos[nid],st=v.status||'pending',isF=foc.dag===d.key&&foc.node===nid;
       const col=st==='failed'?'var(--err)':(st==='completed'?'var(--ok)':(st==='running'?'var(--run)':'var(--bd)'));
-      html+=`<g class="node ${st==='running'?'ring-run':''}" onclick="pick('${esc(d.key)}','${esc(nid)}','${esc(d.path)}')"><rect x="${p.x}" y="${p.y}" width="156" height="52" rx="8" fill="var(--bg)" stroke="${isF?'var(--acc)':col}" stroke-width="${isF?2.5:1.5}"/><text x="${p.x+10}" y="${p.y+20}" fill="var(--fg)" font-size="12" font-weight="600">${isF?'★ ':''}${esc(nid)}</text><text x="${p.x+10}" y="${p.y+38}" fill="var(--mut)" font-size="11">W${w} · ${esc(v.route||st)}</text></g>`;
+      html+=`<g class="node ${st==='running'?'ring-run':''}" onclick="pick('${esc(d.key)}','${esc(nid)}','${esc(d.path)}')"><rect x="${p.x}" y="${p.y}" width="156" height="52" rx="8" fill="var(--bg)" stroke="${isF?'var(--acc)':col}" stroke-width="${isF?2.5:1.5}"/><text x="${p.x+10}" y="${p.y+20}" fill="var(--fg)" font-size="12" font-weight="600">${isF?'★ ':''}${esc(nid)}${v.cached?' ⚡':''}</text><text x="${p.x+10}" y="${p.y+38}" fill="var(--mut)" font-size="11">W${w} · ${esc(v.mode&&v.mode!=='agent'?v.mode:(v.route||st))}</text></g>`;
     })));
     yOff=gy+maxR*rowH+18;
   });

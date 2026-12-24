@@ -125,3 +125,237 @@ def test_real_wave_handoff_cache_and_failure(tmp_path: Path) -> None:
         run()
     assert len(seen) == 4
     assert cache.summary()["nodes"]["join"]["status"] == "skipped"
+
+
+def test_superset_hybrid_modes_mirror_cache_board_fork_and_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    from dag_run import Node, execute, waves
+    from dag_store import DagCache, DagStoreError
+
+    surf = tmp_path / "surface"
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    cid = "conv-superset-1"
+    tasks: list[Node] = [
+        {"id": "api", "category": "explore", "mode": "agent", "tier": "flash", "agent": "explore", "prompt": "map api"},
+        {"id": "ui", "category": "visual-engineering", "mode": "swarm", "channel": "#ui", "members": 2, "verifier": True, "tier": "pro", "agent": "visual-engineering", "prompt": "audit ui"},
+        {"id": "gate", "category": "gate-reviewer", "mode": "hc_lane", "deps": ["api", "ui"], "tier": "pro", "agent": "codex-reviewer", "prompt": "verify all", "verifier_for": ["api", "ui"]},
+    ]
+    graph = waves(tasks)
+    assert len(graph) == 2
+    assert graph[0][1]["mode"] == "swarm_group"
+
+    cache = DagCache("superset-job", cwd=str(tmp_path), conv_id=cid, budget={"max_tokens": 5000, "max_seconds": 120})
+    calls: list[str] = []
+
+    async def child(prompt: str, **kwargs: str) -> str:
+        role = str(kwargs.get("role") or "")
+        calls.append(role)
+        await asyncio.sleep(0)
+        return f"ok:{role}"
+
+    async def parallel(nodes, fn):
+        return list(await asyncio.gather(*(fn(node) for node in nodes)))
+
+    asyncio.run(execute(graph, cache, child, parallel))
+    summary = cache.summary()
+    assert summary["schemaVersion"] == 1
+    assert summary["kind"] == "hybrid"
+    assert summary["status"] == "completed"
+    assert summary["phase"] == "Completed"
+    assert summary["nodes"]["ui"]["mode"] == "swarm_group"
+    assert summary["nodes"]["ui"]["channel"] == "#ui"
+    assert summary["nodes"]["gate"]["mode"] == "hc_lane"
+    assert summary["nodes"]["gate"]["cached"] is False
+    assert any(ev["sender"] == "ui" and ev["channel"] == "#ui" for ev in summary["board_tail"])
+
+    mirror = surf / hashlib.sha256(cid.encode("utf-8")).hexdigest()[:24] / "orchestration.json"
+    assert mirror.is_file()
+    mirrored = json.loads(mirror.read_text(encoding="utf-8"))
+    assert mirrored["key"] == "superset-job" and mirrored["kind"] == "hybrid" and mirrored["counts"]["completed"] == 3
+
+    # Second run hits DagCache and marks cached=True on nodes
+    asyncio.run(execute(graph, cache, child, parallel))
+    assert len(calls) == 3
+    assert cache.summary()["nodes"]["api"]["cached"] is True
+
+    # Dynamic fork & board via CLI + cap at 30 board_tail entries
+    forked = cli(tmp_path, "fork", "--key", "superset-job", "--source", "ui", "--id", "ui-mobile", "--channel", "#mobile")
+    assert forked.returncode == 0, forked.stderr
+    fork_doc = json.loads(forked.stdout)
+    assert fork_doc["entry"]["fork_of"] == "ui" and fork_doc["entry"]["dynamic"] is True and fork_doc["entry"]["channel"] == "#mobile"
+
+    board_res = cli(tmp_path, "board", "--key", "superset-job", "--sender", "verifier", "--channel", "#verify", "--kind", "verifier", "--text", "all checks green")
+    assert board_res.returncode == 0, board_res.stderr
+    for idx in range(35):
+        cache.append_board_event("worker", f"msg-{idx} " + ("x" * 320))
+    tail = cache.summary()["board_tail"]
+    assert len(tail) == 30 and len(tail[-1]["text"]) <= 280
+
+    # Budget gate blocks wave execution cleanly
+    budget_cache = DagCache("budget-job", cwd=str(tmp_path), conv_id=cid, budget={"max_tokens": 100})
+    budget_cache.update_budget(tokens_delta=250)
+    with pytest.raises(DagStoreError, match="budget exceeded"):
+        asyncio.run(execute(waves([{"id": "step1", "category": "quick", "tier": "flash", "agent": "quick", "prompt": "work"}]), budget_cache, child, parallel))
+    assert budget_cache.summary()["nodes"]["step1"]["status"] == "skipped"
+
+
+def test_hook_post_tool_projects_native_swarm_into_orchestration_mirror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import hook_post_tool
+    import hook_state
+
+    surf = tmp_path / "surface"
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setattr(hook_state, "SURFACE_BASE", str(surf))
+    cid = "conv-live-swarm-1"
+
+    def _post(tool_name: str, args: dict[str, object]) -> None:
+        raw = json.dumps({"conversationId": cid, "cwd": str(tmp_path), "toolCall": {"name": tool_name, "args": args}})
+        assert hook_post_tool.handle_post_tool(raw) == {}
+
+    _post("swarm", {"action": "title", "title": "Feature Swarm"})
+    _post("swarm", {"action": "add", "name": "worker", "n": 2, "model": "Gemini Neon (High)"})
+    _post("swarm", {"action": "add", "name": "verifier", "fork": "worker-1", "model": "Gemini Carbon (High)"})
+    _post("post_message", {"channel": "#review", "message": "@verifier please check worker-1 diff"})
+    _post("swarm", {"action": "kill", "name": "worker-1"})
+
+    mirror = surf / hashlib.sha256(cid.encode("utf-8")).hexdigest()[:24] / "orchestration.json"
+    assert mirror.is_file()
+    doc = json.loads(mirror.read_text(encoding="utf-8"))
+    assert doc["schemaVersion"] == 1 and doc["kind"] == "swarm" and doc["name"] == "Feature Swarm"
+    assert doc["nodes"]["worker-1"]["status"] == "completed"
+    assert doc["nodes"]["worker-2"]["status"] == "running"
+    assert doc["nodes"]["verifier"]["fork_of"] == "worker-1"
+    assert "worker-1" in doc["nodes"]["verifier"]["verifier_for"]
+    assert any(e["kind"] == "mention" and e["channel"] == "#review" for e in doc["board_tail"])
+
+
+def test_superset_gate_regressions_hooks_legacy_fp_budget_merge_and_abi(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import dag_orchestration as orch
+    import hook_post_tool
+    import hook_state
+    from dag_run import Node, execute, waves
+    from dag_store import DagCache, DagStoreError
+
+    # 1. hooks.json registers swarm & post_message in PostToolUse
+    hooks_cfg = json.loads((ROOT / "plugins" / "omo-native" / "hooks.json").read_text(encoding="utf-8"))
+    post_matcher = hooks_cfg["omo-native-post-tool"]["PostToolUse"][0]["matcher"]
+    assert "swarm" in post_matcher and "post_message" in post_matcher
+
+    # 2. Parent -> child ownership & budget persist across reload and mirror to child conv_id
+    surf = tmp_path / "surface"
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setattr(hook_state, "SURFACE_BASE", str(surf))
+    parent = DagCache("shared-key", cwd=str(tmp_path))
+    assert parent.summary()["counts"]["other"] == 0
+    child_cid = "conv-child-owned"
+    child_cache = DagCache("shared-key", cwd=str(tmp_path), conv_id=child_cid, budget={"max_tokens": 500})
+    child_cache.set_phase("Wave 1/1")
+    mirror = surf / hashlib.sha256(child_cid.encode("utf-8")).hexdigest()[:24] / "orchestration.json"
+    assert mirror.is_file()
+    mdoc = json.loads(mirror.read_text(encoding="utf-8"))
+    assert mdoc["conv_id"] == child_cid and mdoc["budget"]["max_tokens"] == 500
+
+    # 3. Legacy default node fingerprint is preserved (no replay of legacy completed entry)
+    leg_node: Node = {"id": "n1", "category": "quick", "tier": "flash", "agent": "quick", "prompt": "legacy-task"}
+    leg_fp = DagCache.fingerprint("legacy-task", "quick", "flash", [[], "inherit", None, "quick"])
+    leg_cache = DagCache("legacy-fp", cwd=str(tmp_path), conv_id=child_cid)
+    leg_cache.set("n1", leg_fp, "cached-val")
+    ran: list[str] = []
+
+    async def _agent(prompt: str, **kw: str) -> str:
+        ran.append(prompt)
+        return "fresh"
+
+    async def _par(nodes, fn):
+        return list(await asyncio.gather(*(fn(n) for n in nodes)))
+
+    asyncio.run(execute(waves([leg_node]), leg_cache, _agent, _par))
+    assert ran == [] and leg_cache.summary()["nodes"]["n1"]["cached"] is True
+
+    # 4. Concurrent live swarm events survive DagCache._save(); standalone run_workflow stays dag/completed
+    def _post(cid: str, tool_name: str, args: dict[str, object]) -> None:
+        raw = json.dumps({"conversationId": cid, "cwd": str(tmp_path), "toolCall": {"name": tool_name, "args": args}})
+        assert hook_post_tool.handle_post_tool(raw) == {}
+
+    _post(child_cid, "post_message", {"text": "native text field message", "channel": "#ops"})
+    _post(child_cid, "swarm", {"action": "add", "name": "shard", "tasks": ["t1", "t2", "t3"]})
+    leg_cache.set_phase("Still Running")
+    merged = json.loads(mirror.read_text(encoding="utf-8"))
+    assert "shard-3" in merged["nodes"] and any(e["text"] == "native text field message" for e in merged["board_tail"])
+    _post(child_cid, "swarm", {"action": "kill", "name": "shard"})
+    killed = json.loads(mirror.read_text(encoding="utf-8"))
+    assert killed["nodes"]["shard-1"]["status"] == "completed" and killed["nodes"]["shard-3"]["status"] == "completed"
+
+    wf_cid = "conv-standalone-wf"
+    _post(wf_cid, "run_workflow", {"Description": "Pure Audit"})
+    wf_doc = json.loads((surf / hashlib.sha256(wf_cid.encode("utf-8")).hexdigest()[:24] / "orchestration.json").read_text(encoding="utf-8"))
+    assert wf_doc["kind"] == "dag" and wf_doc["status"] == "completed"
+
+    # 5. Self-fork / duplicate fork rejected; budget-aborted graph status is failed (not completed)
+    with pytest.raises(orch.OrchestrationError):
+        leg_cache.fork_node("n1", "n1")
+    leg_cache.fork_node("n1", "n1-fork")
+    with pytest.raises(orch.OrchestrationError):
+        leg_cache.fork_node("n1", "n1-fork")
+
+    class _TokChild:
+        tokens_used = 999
+
+        def __await__(self):
+            async def _coro() -> str:
+                return "done"
+            return _coro().__await__()
+
+    b_cache = DagCache("post-budget", cwd=str(tmp_path), conv_id=child_cid, budget={"max_tokens": 100})
+    with pytest.raises(DagStoreError, match="budget exceeded"):
+        asyncio.run(execute(waves([{"id": "w1", "category": "quick", "tier": "flash", "agent": "quick", "prompt": "p"}]), b_cache, lambda *_a, **_kw: _TokChild(), _par, tokens_fn=lambda _c: {"total_tokens": 999}))
+    assert b_cache.summary()["status"] == "failed" and b_cache.summary()["budget"]["tokens_used"] == 999
+
+    # 6. Retrying after raising budget clears budget_exceeded -> status="completed"; read-only status does not steal conv_id
+    b_cache.update_budget(max_tokens=2000)
+    asyncio.run(execute(waves([{"id": "w1", "category": "quick", "tier": "flash", "agent": "quick", "prompt": "p"}]), b_cache, _agent, _par))
+    assert b_cache.summary()["status"] == "completed" and b_cache.summary()["phase"] == "Completed"
+    ro = DagCache("post-budget", cwd=str(tmp_path), conv_id="conv-other-reader", read_only=True)
+    assert json.loads(Path(b_cache.path).read_text(encoding="utf-8"))["conv_id"] == child_cid and ro.summary()["status"] == "completed"
+
+    # 7. Legacy auto-routed hc_lane fingerprint preserved; swarm add/model all cannot clobber DAG nodes; invalidated dynamic nodes stay removed
+    hc_fp = DagCache.fingerprint("hc-task", "codex-worker", "pro", [[], "inherit", "codex/gpt-6.2-sol", "deep-low"])
+    hc_cache = DagCache("hc-legacy", cwd=str(tmp_path), conv_id=child_cid)
+    hc_cache.set("h1", hc_fp, "hc-cached", mode="agent")
+    hc_ran: list[str] = []
+
+    async def _hc_agent(prompt: str, **kw: str) -> str:
+        hc_ran.append(prompt)
+        return "fresh"
+
+    asyncio.run(execute(waves([{"id": "h1", "category": "deep-low", "mode": "hc_lane", "tier": "pro", "agent": "codex-worker", "backend": "codex/gpt-6.2-sol", "prompt": "hc-task"}]), hc_cache, _hc_agent, _par))
+    assert hc_ran == [] and hc_cache.summary()["nodes"]["h1"]["cached"] is True and hc_cache.summary()["nodes"]["h1"]["mode"] == "hc_lane"
+
+    # 8. DAG-owned dynamic swarm_group fork is protected from swarm add/model; channels:["review"] honored; budget retry preserves completed nodes
+    hc_cache.fork_node("h1", "h1-swarm", mode="swarm_group", channel="#dag")
+    _post(child_cid, "swarm", {"action": "add", "name": "h1-swarm", "model": "bad-overwrite"})
+    _post(child_cid, "swarm", {"action": "model", "name": "all", "model": "new-swarm-model"})
+    _post(child_cid, "swarm", {"action": "add", "name": "rev", "channels": ["review"]})
+    m2 = json.loads(mirror.read_text(encoding="utf-8"))
+    assert m2["nodes"]["h1"]["mode"] == "hc_lane" and m2["nodes"]["h1-swarm"]["fork_of"] == "h1" and m2["nodes"]["h1-swarm"]["model"] != "new-swarm-model"
+    assert m2["nodes"]["rev"]["channel"] == "#review" and m2["nodes"]["rev"]["source"] == "swarm"
+    hc_cache.add_dynamic_node("dyn1", route="quick", mode="agent")
+    hc_cache.invalidate(["dyn1"])
+    assert "dyn1" not in json.loads(mirror.read_text(encoding="utf-8"))["nodes"]
+
+    b_cache.update_budget(max_tokens=100)
+    with pytest.raises(DagStoreError, match="budget exceeded"):
+        asyncio.run(execute(waves([{"id": "w1", "category": "quick", "tier": "flash", "agent": "quick", "prompt": "p"}]), b_cache, _agent, _par))
+    assert b_cache.summary()["nodes"]["w1"]["status"] == "completed" and b_cache.summary()["status"] == "failed"
+
+
+
+

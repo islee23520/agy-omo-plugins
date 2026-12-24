@@ -26,8 +26,8 @@ Run `teammode` / `팀모드` / `team_create` directly on **Antigravity's native 
    - Use Antigravity's native **`swarm`** tool (`swarm{action:"title"|"add"|"status"|"model"|"kill"}`, `post_message`, `read_board`, `swarm_wait`, `/swarm board` TUI) directly whenever parallel workers + a `@verifier` benefit from a shared message board — **available on every `teammode` or `team_create` run without requiring `/swarm`**.
    - Follow `~/.gemini/antigravity-cli/builtin/skills/native_swarm_coordination/SKILL.md`: lean sizing (`2–5` vertical slices), strict file ownership (`workspace:"share"` or `"branch"` for overlapping builds/edits), warm-worker reuse, and `@verifier` on `3+` workers.
 
-3. **Dependency-ordered staged/diamond DAGs (Native `run_workflow` + `DagCache`)**:
-   - When downstream tasks depend on upstream outputs, use native `run_workflow` + `dag_store.py` (`agy-dag` skill).
+3. **Swarm × Dynamic Workflow Superset (Dependency Waves + Hybrid `swarm_group` / `hc_lane` + `DagCache`)**:
+   - When tasks combine upstream/downstream dependencies, fingerprint resume (`DagCache`), budget caps, `hc` cross-harness lanes, and live swarm board/fork/verifier events, use the unified `agy-dag` superset (`agy-omo dag run --file graph.json` with `mode: "agent" | "hc_lane" | "swarm_group"`, `agy-omo dag board`, `agy-omo dag fork`). Both native `swarm` calls and `DagCache` runs project live into `$TMPDIR/omo-native-surface/<sha256(convId)[:24]>/orchestration.json`.
 
 4. **Scoped OmO category-specialized or cross-harness (`codex`/`claude`/`hc`) teams**:
    - Complement native `teamwork`/`swarm` with parallel `invoke_subagent(TypeName="<category-or-specialist>", Workspace="branch"|"share")` — and selective interactive `hc` Codex/Claude child lanes (per `routing_strategy`) via `omo-native_agents` (`run` / `hc_launch`) — followed by ONE independent `gate-reviewer` (or `codex-reviewer` / `claude-reviewer` `hc` lane).
