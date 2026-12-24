@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""OmO-philosophy hybrid routing (`omo-hybrid`), Antigravity model catalog, cognitive ranks, and exact subagent pinning."""
+from __future__ import annotations
+
+import os
+from typing import Dict, Final, Mapping, Optional, Tuple
+
+VALID_ROUTING_STRATEGIES: Final[Tuple[str, ...]] = ("auto", "omo-hybrid", "hc-cross-harness", "agy-native-first")
+VALID_SESSION_MODES: Final[Tuple[str, ...]] = ("orchestrator", "direct")
+VALID_REASONING_FLOORS: Final[Tuple[str, ...]] = ("standard", "neon", "carbon")
+
+AGY_DISPLAY_SLUG_PAIRS: Final[Tuple[Tuple[str, str, Tuple[str, ...]], ...]] = (
+    ("Gemini Carbon (High)", "gemini-4-carbon-high", ("carbon", "carbon-high")),
+    ("Gemini Carbon (Medium)", "gemini-4-carbon-medium", ("carbon-medium", "carbon-med")),
+    ("Gemini Carbon (Low)", "gemini-4-carbon-low", ("carbon-low",)),
+    ("Gemini Neon (XHigh)", "gemini-4-neon-xhigh", ("neon-xhigh", "neon-extra")),
+    ("Gemini Neon (High)", "gemini-4-neon-high", ("neon", "neon-high")),
+    ("Gemini Neon (Medium)", "gemini-4-neon-medium", ("neon-medium", "neon-med")),
+    ("Gemini Neon (Low)", "gemini-4-neon-low", ("neon-low",)),
+    ("Gemini Helium (XHigh)", "gemini-helium-xhigh", ("helium-xhigh",)),
+    ("Gemini Helium (High)", "gemini-helium-high", ("helium", "helium-high")),
+    ("Gemini Helium (Medium)", "gemini-helium-medium", ("helium-medium", "helium-med")),
+    ("Gemini Helium (Low)", "gemini-helium-low", ("helium-low",)),
+    ("Gemini Hydrogen (XHigh)", "gemini-4-hydrogen-xhigh", ("hydrogen-xhigh",)),
+    ("Gemini Hydrogen (High)", "gemini-4-hydrogen-high", ("hydrogen", "hydrogen-high")),
+    ("Gemini Hydrogen (Medium)", "gemini-4-hydrogen-medium", ("hydrogen-medium", "hydrogen-med")),
+    ("Gemini Hydrogen (Low)", "gemini-4-hydrogen-low", ("hydrogen-low",)),
+    ("Orchestrator (Carbon)", "gemini-pro-orchestrator", ("orchestrator-carbon", "orch-carbon")),
+    ("Orchestrator (Neon)", "gemini-pro-orchestrator-neon", ("orchestrator-neon", "orch-neon")),
+    ("Claude Opus 5.5 (High)", "claude-opus-5-5-high", ("opus", "opus-high", "claude-opus")),
+    ("Claude Opus 5.5 (Medium)", "claude-opus-5-5-medium", ("opus-medium", "opus-med")),
+    ("Claude Opus 5.5 (Low)", "claude-opus-5-5-low", ("opus-low",)),
+    ("Claude Sonnet 5.5 (High)", "claude-sonnet-5-5-high", ("sonnet", "sonnet-high", "claude-sonnet")),
+    ("Claude Sonnet 5.5 (Medium)", "claude-sonnet-5-5-medium", ("sonnet-medium", "sonnet-med")),
+    ("Claude Sonnet 5.5 (Low)", "claude-sonnet-5-5-low", ("sonnet-low",)),
+)
+
+AGY_DISPLAY_TO_SLUG: Final[Dict[str, str]] = {lbl: slug for lbl, slug, _ in AGY_DISPLAY_SLUG_PAIRS}
+AGY_SLUG_TO_DISPLAY: Final[Dict[str, str]] = {slug: lbl for lbl, slug, _ in AGY_DISPLAY_SLUG_PAIRS}
+_DIRECT_ALIAS_MAP: Final[Dict[str, str]] = {
+    k: lbl for lbl, slug, als in AGY_DISPLAY_SLUG_PAIRS for k in (lbl.lower(), slug.lower(), *(a.lower() for a in als))
+}
+
+INVOKE_SUBAGENT_ENUM_MODELS: Final[frozenset[str]] = frozenset({
+    "inherit", "flash_lite", "flash", "pro",
+    *(lbl for lbl, slug, _ in AGY_DISPLAY_SLUG_PAIRS if not slug.startswith("claude-")),
+})
+
+# category -> (codex_tier_slug, default_effort, role, template)
+OMO_HYBRID_CODEX_MAP: Final[Dict[str, Tuple[str, str, str, str]]] = {
+    "ultrabrain": ("gpt-6.3-astra", "xhigh", "implementer", "codex-astra"),
+    "deep": ("gpt-6.3-astra", "high", "implementer", "codex-astra"),
+    "deep-high": ("gpt-6.3-astra", "high", "implementer", "codex-astra"),
+    "deep-low": ("gpt-6.2-sol", "high", "implementer", "codex-sol"),
+    "deep-worker": ("gpt-6.2-sol", "high", "implementer", "codex-sol"),
+    "plan-reviewer": ("gpt-6.3-astra", "xhigh", "reviewer", "codex-reviewer"),
+    "gate-reviewer": ("gpt-6.3-astra", "high", "reviewer", "codex-reviewer"),
+    "omo-native-gate-reviewer": ("gpt-6.3-astra", "high", "reviewer", "codex-reviewer"),
+    "omo-native-code-reviewer": ("gpt-6.3-astra", "high", "reviewer", "codex-reviewer"),
+}
+
+CODING_AND_QA_FLOOR_TARGETS: Final[frozenset[str]] = frozenset({
+    "ultrabrain", "deep", "deep-high", "deep-low", "deep-worker", "architect", "artistry",
+    "visual-engineering", "unspecified-high", "unspecified-low", "plan-consultant", "plan-reviewer",
+    "gate-reviewer", "omo-native-gate-reviewer", "omo-native-code-reviewer", "omo-native-qa-executor",
+    "qa-executor", "quick", "quick-worker", "writing", "dream",
+})
+
+# preset_name -> (session_mode, direct_model, planner, executor, strategy_opt, floor_opt)
+SESSION_BUNDLE_PRESETS: Final[Dict[str, Tuple[str, str, Optional[str], Optional[str], Optional[str], Optional[str]]]] = {
+    "carbon-direct": ("direct", "Gemini Carbon (High)", None, None, None, None),
+    "carbon-med-direct": ("direct", "Gemini Carbon (Medium)", None, None, None, None),
+    "neon-direct": ("direct", "Gemini Neon (XHigh)", None, None, None, None),
+    "neon-xhigh-direct": ("direct", "Gemini Neon (XHigh)", None, None, None, None),
+    "neon-high-direct": ("direct", "Gemini Neon (High)", None, None, None, None),
+    "carbon-neon": ("orchestrator", "", "Gemini Carbon (High)", "Gemini Neon (High)", None, None),
+    "carbon-neon-xhigh": ("orchestrator", "", "Gemini Carbon (High)", "Gemini Neon (XHigh)", None, None),
+    "omo-max": ("direct", "Gemini Carbon (High)", "Gemini Carbon (High)", "Gemini Neon (High)", "omo-hybrid", "neon"),
+    "omo-philosophy": ("direct", "Gemini Carbon (High)", "Gemini Carbon (High)", "Gemini Neon (High)", "omo-hybrid", "neon"),
+    "omo-orch": ("orchestrator", "Gemini Carbon (High)", "Gemini Carbon (High)", "Gemini Neon (High)", "omo-hybrid", "neon"),
+}
+
+
+def resolve_direct_model_label(raw: str) -> Optional[str]:
+    """Resolve display label, CLI slug, or shorthand alias to canonical Antigravity model display label."""
+    return _DIRECT_ALIAS_MAP.get((raw or "").strip().lower())
+
+
+def display_to_slug(label: Optional[str]) -> Optional[str]:
+    """Map an Antigravity display label (or valid slug) to its CLI `--model` slug."""
+    if not label or not label.strip():
+        return None
+    clean = label.strip()
+    if clean in AGY_DISPLAY_TO_SLUG:
+        return AGY_DISPLAY_TO_SLUG[clean]
+    hit = resolve_direct_model_label(clean)
+    return AGY_DISPLAY_TO_SLUG.get(hit) if hit else None
+
+
+def model_cognitive_rank(raw_model: Optional[str]) -> Optional[int]:
+    """Map any `invoke_subagent` `Model` enum value, display name, or CLI slug to cognitive rank `0..3`."""
+    low = (raw_model or "").strip().lower()
+    if not low:
+        return None
+    if low == "pro" or any(k in low for k in ("carbon", "opus", "fable", "astra", "argon")):
+        return 3
+    if low == "inherit" or any(k in low for k in ("neon", "sonnet", "orchestrator", "-sol")):
+        return 2
+    if low == "flash" or any(k in low for k in ("helium", "haiku", "luna")):
+        return 1
+    if low == "flash_lite" or "hydrogen" in low:
+        return 0
+    return None
+
+
+def resolve_effective_strategy(raw_strategy: Optional[str], hc_available: Optional[bool] = None) -> str:
+    """Resolve `routing_strategy`: `"auto"` enables `omo-hybrid` whenever `hc` is installed."""
+    raw = (raw_strategy or "auto").strip().lower()
+    if raw in ("omo-hybrid", "hc-cross-harness", "agy-native-first"):
+        return raw
+    if os.environ.get("OMO_DISABLE_HC_LANES", "").strip() == "1":
+        return "agy-native-first"
+    if hc_available is None:
+        import harness_probe
+
+        hc_available = bool(harness_probe.find_binary("hc"))
+    return "omo-hybrid" if hc_available else "agy-native-first"
+
+
+def extract_session_policy(cfg: Mapping[str, object]) -> Dict[str, str]:  # noqa: OBJECT_OK
+    """Extract `{session_mode, direct_model, reasoning_floor}` from `agy-omo.jsonc`."""
+    mode_raw = str(cfg.get("session_mode") or "orchestrator").strip().lower()
+    mode = mode_raw if mode_raw in VALID_SESSION_MODES else "orchestrator"
+    dm = resolve_direct_model_label(str(cfg.get("direct_model") or "").strip()) or "Gemini Carbon (High)"
+    fl_raw = str(cfg.get("reasoning_floor") or "").strip().lower()
+    default_fl = "neon" if resolve_effective_strategy(str(cfg.get("routing_strategy") or "auto")) == "omo-hybrid" else "standard"
+    return {"session_mode": mode, "direct_model": dm, "reasoning_floor": fl_raw if fl_raw in VALID_REASONING_FLOORS else default_fl}
+
+
+def apply_reasoning_floor(slug: str, target: Optional[str], floor: str) -> str:
+    """Upgrade weak Helium/Hydrogen model slugs when `reasoning_floor` (`neon` | `carbon`) is active."""
+    key, low = (target or "").strip().lower(), (slug or "").strip().lower()
+    if floor == "standard" or key not in CODING_AND_QA_FLOOR_TARGETS:
+        return slug
+    if floor == "carbon" and not any(k in low for k in ("carbon", "opus")):
+        return "gemini-4-carbon-medium" if key in ("quick", "quick-worker", "writing") else "gemini-4-carbon-high"
+    if floor in ("neon", "carbon") and ("helium" in low or "hydrogen" in low):
+        return "gemini-4-neon-medium" if key in ("quick", "quick-worker") else "gemini-4-neon-high"
+    return slug
+
+
+def use_exact_subagent_models(cfg: Mapping[str, object]) -> bool:  # noqa: OBJECT_OK
+    """Return True when `[omo-native dispatch]` should pin exact `invoke_subagent` `Model` display labels."""
+    task = cfg.get("task")
+    if isinstance(task, Mapping) and isinstance(task.get("exact_subagent_models"), bool):
+        return bool(task["exact_subagent_models"])
+    return resolve_effective_strategy(str(cfg.get("routing_strategy") or "auto")) == "omo-hybrid" or extract_session_policy(cfg)["reasoning_floor"] != "standard"
+
+
+def subagent_dispatch_model(slug: Optional[str], nat_tier: Optional[str], exact: bool) -> Optional[str]:
+    """Return exact valid `invoke_subagent` enum `Model` label when `exact=True`, else `nat_tier`."""
+    if exact and slug:
+        import agy_omo_config_defaults as defs
+
+        req = defs.TIER_RANK.get(nat_tier or "", 0)
+        cand = slug.strip().lower()
+        if (model_cognitive_rank(cand) or 0) < req:
+            cand = "gemini-4-carbon-high" if req >= 3 else "gemini-4-neon-high"
+        disp = AGY_SLUG_TO_DISPLAY.get(cand)
+        if disp in INVOKE_SUBAGENT_ENUM_MODELS:
+            return disp
+    return nat_tier
+
+
+def resolve_omo_hybrid_target(
+    harness: str, lookup: str, eff_role: str, effort: Optional[str], codex_usable: bool, cfg: Mapping[str, object]  # noqa: OBJECT_OK
+) -> Optional[Tuple[str, str, Optional[str], str, str]]:
+    """Resolve `(harness, model, effort, template, source)` under `routing_strategy == 'omo-hybrid'`."""
+    import agy_omo_config_defaults as defs
+    import omo_config
+    import omo_model_policy as mp
+
+    keys = omo_config._AGENT_KEY_ALIASES.get(lookup, (lookup,))
+    raw_entry: Optional[Mapping[str, object]] = None  # noqa: OBJECT_OK
+    for sec in ("agents", "categories"):
+        blk = cfg.get(sec)
+        if not isinstance(blk, Mapping):
+            continue
+        for cand_k in keys:
+            cand_entry = blk.get(cand_k)
+            if isinstance(cand_entry, Mapping):
+                raw_entry = cand_entry
+                break
+        if raw_entry is not None:
+            break
+    pin_agy = bool(raw_entry and raw_entry.get("pin_agy") is True)
+    models = [e["model"] for e in omo_config.extract_entry_models(raw_entry)] if raw_entry else []
+    tier_raw = str(raw_entry.get("subagent_tier") or "").strip().lower() if raw_entry else ""
+    tier = tier_raw if tier_raw in defs.VALID_TIERS else None
+
+    if harness in ("auto", "codex") and codex_usable and not pin_agy:
+        if models and defs.is_codex_model(models[0]):
+            hit = defs.resolve_codex_first_override("auto", eff_role, effort, models, tier)
+            if hit and hit[0] == "codex":
+                return (*hit[:4], "omo-hybrid")
+        if lookup in OMO_HYBRID_CODEX_MAP or harness == "codex":
+            cand = mp.resolve_jsonc_candidate(lookup, eff_role)
+            if cand and cand["harness"] == "codex" and cand["source"] == "omo.jsonc":
+                return "codex", cand["model"], effort or cand["effort"], cand["template"], "omo-hybrid"
+            c_slug, c_eff, _, c_tmpl = OMO_HYBRID_CODEX_MAP.get(lookup, ("gpt-6.2-sol", "high", eff_role, "codex-sol"))
+            is_ro = eff_role in ("reviewer", "architect", "researcher")
+            return "codex", c_slug, effort or c_eff, (("codex-reviewer" if "astra" in c_slug else "codex-sol") if is_ro else c_tmpl), "omo-hybrid"
+
+    if harness == "codex":
+        return None
+    d_tup = next((defs.DEFAULT_AGENTS[k] for k in keys if k in defs.DEFAULT_AGENTS), None) or defs.DEFAULT_CATEGORIES.get(lookup)
+    base_agy = defs.pick_native_agy_model(models, d_tup[0][0] if d_tup else "gemini-4-neon-high") or "gemini-4-neon-high"
+    picked = apply_reasoning_floor(base_agy, lookup, extract_session_policy(cfg)["reasoning_floor"])
+    min_raw = str(raw_entry.get("min_tier") or "").strip().lower() if raw_entry else ""
+    eff_min = (min_raw if min_raw in defs.VALID_TIERS else None) or (d_tup[2] if d_tup else None)
+    if eff_min and (model_cognitive_rank(picked) or 0) < defs.TIER_RANK[eff_min]:
+        picked = "gemini-4-carbon-high" if defs.TIER_RANK[eff_min] >= 3 else "gemini-4-neon-high"
+    eff_tier = tier or (d_tup[1] if d_tup else "inherit")
+    return "agy", picked, effort, ("agy-carbon" if ("carbon" in picked or eff_tier == "pro") else "agy-orch"), "omo-hybrid"
+
+
+def resolve_settings_model_label(cfg: Mapping[str, object], existing_model: Optional[str] = None) -> str:  # noqa: OBJECT_OK
+    """Resolve `settings.json['model']` label honoring `session_mode: 'direct'` vs `'orchestrator'`."""
+    pol = extract_session_policy(cfg)
+    if pol["session_mode"] == "direct":
+        return pol["direct_model"]
+    return existing_model.strip() if (existing_model and existing_model.strip().startswith("Orchestrator")) else "Orchestrator (Carbon)"
+
+
+def resolve_launch_model_id(cfg: Mapping[str, object], fallback_orch_id: Optional[str]) -> str:  # noqa: OBJECT_OK
+    """Resolve CLI `--model` slug for `agy-omo` startup and remote `.dori/config.json` `defaultModel`."""
+    pol = extract_session_policy(cfg)
+    if pol["session_mode"] == "direct":
+        slug = display_to_slug(pol["direct_model"])
+        if slug:
+            return slug
+    return fallback_orch_id or "gemini-pro-orchestrator"

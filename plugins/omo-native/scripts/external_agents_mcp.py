@@ -184,6 +184,7 @@ def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple
             keep_lane=True if keep is None else bool(keep),
             conv_id=conv_id or None,
             service_tier=args.get("serviceTier") if isinstance(args.get("serviceTier"), str) else None,
+            writes=[str(w) for w in args["writes"] if isinstance(w, str) and w.strip()] if isinstance(args.get("writes"), list) else None,
         )
         if res.get("executionMode") == "hc-lane" and bool(res.get("keepLane")) and _is_still_running_timeout(res):
             lane_addr = str(res.get("laneAddress") or "")

@@ -463,12 +463,12 @@ def test_statusline_isolates_stale_and_unrelated_session_artifacts(
             "other-cwd": {"lane_id": "t1", "template": "codex-sol", "machine": "local", "status": "running", "cwd": str(other_repo), "conv_id": "conv-other", "started_at": time.time(), "ts": time.time()},
             "other-conv": {"lane_id": "t2", "template": "claude-worker", "machine": "local", "status": "running", "cwd": str(repo), "conv_id": "conv-b", "started_at": time.time(), "ts": time.time()},
             "own-lane": {"lane_id": "t3", "template": "codex-quick", "machine": "local", "status": "running", "cwd": str(repo), "conv_id": "conv-a", "started_at": time.time(), "ts": time.time()},
-            "own-remote": {"lane_id": "pangyo/t4", "template": "claude-opus", "machine": "pangyo", "status": "running", "cwd": "D:/remote/proj", "conv_id": "conv-a", "started_at": time.time(), "ts": time.time()},
+            "own-remote": {"lane_id": "posix-peer/t4", "template": "claude-opus", "machine": "posix-peer", "status": "running", "cwd": "D:/remote/proj", "conv_id": "conv-a", "started_at": time.time(), "ts": time.time()},
         }}),
         encoding="utf-8",
     )
     r_lanes = statusline.render({"terminal_width": 140, "cwd": str(repo), "conversation_id": "conv-a"})
-    assert "hc 2" in r_lanes and "codex-quick" in r_lanes and "claude-opus@pangyo" in r_lanes
+    assert "hc 2" in r_lanes and "codex-quick" in r_lanes and "claude-opus@posix-peer" in r_lanes
     for leak in ("codex-astra", "agy-orch", "codex-sol", "claude-worker"):
         assert leak not in r_lanes
 
@@ -506,7 +506,7 @@ def test_mcp_meta_conv_id_tags_and_clears_hc_lanes(tmp_path: Path, monkeypatch: 
     assert lanes_doc["lanes"]["t77"]["conv_id"] == "conv-root-99"
 
     monkeypatch.setattr(relay_threads, "find_binary", lambda name: "/usr/bin/hc")
-    monkeypatch.setattr(relay_threads, "_run_thread_json", lambda *_a, **_kw: {"ok": True, "address": "t77"})
+    monkeypatch.setattr(relay_threads.hc_lane_runner, "_run_hc_json", lambda *_a, **_kw: (0, {"ok": True, "address": "t77"}, ""))
     monkeypatch.setattr(relay_threads.hc_lanes, "hc_launch", lambda **kw: _fake_launch(**kw))
     is_err2, _ = relay_mcp._handle_call("relay_thread_create", {"template": "claude-worker", "prompt": "hi", "cwd": str(tmp_path)}, conv_id="conv-relay-1")
     assert not is_err2
@@ -546,7 +546,7 @@ def test_statusline_shows_allocated_model_task_and_status_and_guards_untagged(
 
     now = time.time()
     hook_state.update_hc_lane_state("t-run", template="claude-worker", machine="local", status="running", cwd=str(tmp_path), conv_id="conv-view", model="claude/sonnet", task="Refactor quota router")
-    hook_state.update_hc_lane_state("t-done", template="codex-sol", machine="pangyo", status="done", cwd=str(tmp_path), conv_id="conv-view", model="codex/sol", task="Audit session isolation")
+    hook_state.update_hc_lane_state("t-done", template="codex-sol", machine="posix-peer", status="done", cwd=str(tmp_path), conv_id="conv-view", model="codex/sol", task="Audit session isolation")
     hook_state.update_hc_lane_state("t-fail", template="claude-opus", machine="local", status="failed", cwd=str(tmp_path), conv_id="conv-view", model="claude/opus", task="Verify cache")
     lanes_doc = json.loads((surf / "_hc_lanes.json").read_text(encoding="utf-8"))
     lanes_doc["lanes"]["t-expired"] = {
@@ -558,7 +558,7 @@ def test_statusline_shows_allocated_model_task_and_status_and_guards_untagged(
 
     out_hc = statusline.render({"terminal_width": 160, "cwd": str(tmp_path), "conversation_id": "conv-view"})
     assert "Refactor quota router · claude/sonnet · running · t-run" in out_hc
-    assert "✓ Audit session isolation · codex/sol@pangyo · done · t-done" in out_hc
+    assert "✓ Audit session isolation · codex/sol@posix-peer · done · t-done" in out_hc
     assert "✗ Verify cache · claude/opus · failed · t-fail" in out_hc
     assert "Old expired job" not in out_hc
     assert "Refactor quota router" not in statusline.render({"terminal_width": 160, "cwd": str(tmp_path), "conversation_id": "conv-other"})
@@ -599,22 +599,22 @@ def test_probe_live_hc_children_and_strict_isolation(tmp_path: Path, monkeypatch
     now_ms = int(time.time() * 1000)
     ls_payload = {
         "terminals": [
-            {"address": "t1w8", "agent": "antigravity", "state": "live", "status": "working", "parent": None},
-            {"address": "t28f", "agent": "claude-code", "name": "gate2-w1a-1516", "template": "claude-reviewer", "state": "live", "status": "working", "parent": "t1w8"},
-            {"address": "t283", "agent": "claude-code", "name": "w1a-rework-1516", "template": "claude-opus", "state": "live", "status": "done", "parent": "t1w8"},
-            {"address": "t1zc", "agent": "codex", "name": "hvg-r10-hair", "template": "codex-sol", "state": "live", "status": "working", "parent": "windows/t1w8"},
-            {"address": "t1w7", "agent": "node", "name": "charakuru-v2-server", "state": "live", "parent": "t1w8"},
-            {"address": "pangyo/t26z", "agent": "claude-code", "name": "remote-check", "template": "claude-worker", "state": "live", "status": "working", "parent": "t1w8"},
-            {"address": "t290", "agent": "codex", "name": "sub-flake", "template": "codex-quick", "state": "live", "status": "working", "parent": "t28f"},
-            {"address": "t999", "agent": "codex", "name": "other-session-lane", "template": "codex-astra", "state": "live", "status": "working", "parent": "other-parent"},
+            {"address": "pane0", "agent": "antigravity", "state": "live", "status": "working", "parent": None},
+            {"address": "lane1", "agent": "claude-code", "name": "gate2-w1a-1516", "template": "claude-reviewer", "state": "live", "status": "working", "parent": "pane0"},
+            {"address": "lane2", "agent": "claude-code", "name": "w1a-rework-1516", "template": "claude-opus", "state": "live", "status": "done", "parent": "pane0"},
+            {"address": "lane3", "agent": "codex", "name": "hvg-r10-hair", "template": "codex-sol", "state": "live", "status": "working", "parent": "windows/pane0"},
+            {"address": "node1", "agent": "node", "name": "charakuru-v2-server", "state": "live", "parent": "pane0"},
+            {"address": "posix-peer/lane4", "agent": "claude-code", "name": "remote-check", "template": "claude-worker", "state": "live", "status": "working", "parent": "pane0"},
+            {"address": "lane5", "agent": "codex", "name": "sub-flake", "template": "codex-quick", "state": "live", "status": "working", "parent": "lane1"},
+            {"address": "lane-other", "agent": "codex", "name": "other-session-lane", "template": "codex-astra", "state": "live", "status": "working", "parent": "other-parent"},
         ]
     }
     details = {
-        "t28f": {"address": "t28f", "name": "gate2-w1a-1516", "template": "claude-reviewer", "agent": "claude-code", "status": {"state": "working", "msg": "Inspecting base merged PRs"}, "records": {"r1": {"state": "working", "title": "Run R3 gates"}}, "created_ms": now_ms - 120000, "status_ms": now_ms - 15000},
-        "t283": {"address": "t283", "name": "w1a-rework-1516", "template": "claude-opus", "agent": "claude-code", "status": {"state": "done"}, "title": "PR #1516 background rework", "created_ms": now_ms - 600000, "status_ms": now_ms - 60000},
-        "t1zc": {"address": "t1zc", "name": "hvg-r10-hair", "template": "codex-sol", "agent": "codex", "status": {"state": "working"}, "title": "⠹ Execute | seoul-dengoku-charakuru", "created_ms": now_ms - 300000, "status_ms": now_ms - 45000},
-        "pangyo/t26z": {"address": "pangyo/t26z", "name": "remote-check", "template": "claude-worker", "agent": "claude-code", "status": {"state": "working"}, "where": "proj / Remote audit", "created_ms": now_ms - 90000, "status_ms": now_ms - 10000},
-        "t290": {"address": "t290", "name": "sub-flake", "template": "codex-quick", "agent": "codex", "status": {"state": "working"}, "title": "Run 10x flake loop", "created_ms": now_ms - 30000, "status_ms": now_ms - 5000},
+        "lane1": {"address": "lane1", "name": "gate2-w1a-1516", "template": "claude-reviewer", "agent": "claude-code", "status": {"state": "working", "msg": "Inspecting base merged PRs"}, "records": {"r1": {"state": "working", "title": "Run R3 gates"}}, "created_ms": now_ms - 120000, "status_ms": now_ms - 15000},
+        "lane2": {"address": "lane2", "name": "w1a-rework-1516", "template": "claude-opus", "agent": "claude-code", "status": {"state": "done"}, "title": "PR #1516 background rework", "created_ms": now_ms - 600000, "status_ms": now_ms - 60000},
+        "lane3": {"address": "lane3", "name": "hvg-r10-hair", "template": "codex-sol", "agent": "codex", "status": {"state": "working"}, "title": "⠹ Execute | seoul-dengoku-charakuru", "created_ms": now_ms - 300000, "status_ms": now_ms - 45000},
+        "posix-peer/lane4": {"address": "posix-peer/lane4", "name": "remote-check", "template": "claude-worker", "agent": "claude-code", "status": {"state": "working"}, "where": "proj / Remote audit", "created_ms": now_ms - 90000, "status_ms": now_ms - 10000},
+        "lane5": {"address": "lane5", "name": "sub-flake", "template": "codex-quick", "agent": "codex", "status": {"state": "working"}, "title": "Run 10x flake loop", "created_ms": now_ms - 30000, "status_ms": now_ms - 5000},
     }
 
     def _fake_run(cmd, **_kw):  # type: ignore[no-untyped-def]
@@ -623,21 +623,21 @@ def test_probe_live_hc_children_and_strict_isolation(tmp_path: Path, monkeypatch
         if cmd[1] == "get":
             return subprocess.CompletedProcess(cmd, 0, json.dumps(details[cmd[2]]), "")
         if cmd[1] == "read":
-            scr = "  boards are rendering now.\n◦ Checking standalone neck metric (12m 33s • esc to interrupt)\n" if cmd[-1] == "t1zc" else ""
+            scr = "  boards are rendering now.\n◦ Checking standalone neck metric (12m 33s • esc to interrupt)\n" if cmd[-1] == "lane3" else ""
             return subprocess.CompletedProcess(cmd, 0, scr, "")
         return subprocess.CompletedProcess(cmd, 1, "", "")
 
     monkeypatch.setattr(statusline_hc_lanes.subprocess, "run", _fake_run)
-    cpath = surf / "_hc_live_t1w8.json"
-    probed = statusline_hc_lanes.probe_live_hc_children("t1w8", cache_path=str(cpath))
+    cpath = surf / "_hc_live_pane0.json"
+    probed = statusline_hc_lanes.probe_live_hc_children("pane0", cache_path=str(cpath))
     ids = [ln["lane_id"] for ln in probed]
-    assert "t28f" in ids and "t1zc" in ids and "pangyo/t26z" in ids and "t290" in ids and "t283" in ids
-    assert "t1w7" not in ids and "t999" not in ids
+    assert "lane1" in ids and "lane3" in ids and "posix-peer/lane4" in ids and "lane5" in ids and "lane2" in ids
+    assert "node1" not in ids and "lane-other" not in ids
 
     monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
     assert statusline_hc_lanes.load_live_hc_lanes(str(surf), trigger_refresh=False) == []
 
-    monkeypatch.setenv("HC_TERMINAL_ID", "t1w8")
+    monkeypatch.setenv("HC_TERMINAL_ID", "pane0")
     out_nosid = statusline.render({"terminal_width": 160, "cwd": str(tmp_path)})
     assert "Inspecting base merged PRs" not in out_nosid and "Checking standalone neck metric" not in out_nosid
 
@@ -645,7 +645,7 @@ def test_probe_live_hc_children_and_strict_isolation(tmp_path: Path, monkeypatch
     assert "hc 4" in out
     assert "gate2-w1a-1516: Inspecting base merged PRs" in out
     assert "hvg-r10-hair: Checking standalone neck metric" in out
-    assert "remote-check: Remote audit · unspecified-low · claude-worker@pangyo" in out
+    assert "remote-check: Remote audit · unspecified-low · claude-worker@posix-peer" in out
     assert "  " in out and "sub-flake: Run 10x flake loop" in out
     assert "other-session-lane" not in out and "charakuru-v2-server" not in out
 
@@ -655,8 +655,8 @@ def test_merge_hc_lanes_and_mcp_send_wait_updates(tmp_path: Path, monkeypatch: p
 
     now = time.time()
     merged = statusline_hc_lanes.merge_hc_lanes(
-        [{"lane_id": "t28f", "template": "claude-reviewer", "machine": "local", "status": "running", "task": "Launch gate", "conv_id": "c1", "started_at": now - 400, "ts": now - 400}],
-        [{"lane_id": "t28f", "name": "gate2", "template": "claude-reviewer", "model": "claude/opus", "machine": "local", "status": "done", "activity": "All suites green", "started_at": now - 400, "status_at": now - 10, "ts": now, "depth": 1, "live": True}],
+        [{"lane_id": "lane1", "template": "claude-reviewer", "machine": "local", "status": "running", "task": "Launch gate", "conv_id": "c1", "started_at": now - 400, "ts": now - 400}],
+        [{"lane_id": "lane1", "name": "gate2", "template": "claude-reviewer", "model": "claude/opus", "machine": "local", "status": "done", "activity": "All suites green", "started_at": now - 400, "status_at": now - 10, "ts": now, "depth": 1, "live": True}],
         now,
     )
     assert len(merged) == 1
@@ -707,33 +707,33 @@ def test_exact_model_category_extraction_subagents_and_hc_launch(
     monkeypatch.setenv("NO_COLOR", "1")
 
     # 1. Claude statusline bridge persists per-terminal and family-alias exact model IDs (incl. fable)
-    monkeypatch.setenv("HC_TERMINAL_ID", "t28f")
+    monkeypatch.setenv("HC_TERMINAL_ID", "lane1")
     assert claude_statusline_bridge.save_model_info({"model": {"id": "claude-opus-5-5", "display_name": "Opus 5.5"}}) is True
-    monkeypatch.setenv("HC_TERMINAL_ID", "t29f")
+    monkeypatch.setenv("HC_TERMINAL_ID", "lane-f1")
     assert claude_statusline_bridge.save_model_info({"model": {"id": "claude-fable-5-2", "display_name": "Fable 5.2"}}) is True
     fable_resolved = statusline_hc_lanes._extract_model(
-        {"address": "t29x", "template": "claude-fable"},
-        {"address": "t29x", "argv": ["sh", "-c", "claude --model fable"]},
+        {"address": "lane-f2", "template": "claude-fable"},
+        {"address": "lane-f2", "argv": ["sh", "-c", "claude --model fable"]},
         "",
         json.loads(mpath.read_text(encoding="utf-8")),
         time.time(),
     )
     assert fable_resolved == "claude-fable-5-2"
-    monkeypatch.setenv("HC_TERMINAL_ID", "t1w8")
+    monkeypatch.setenv("HC_TERMINAL_ID", "pane0")
     monkeypatch.setattr(statusline_hc_lanes, "_find_hc_bin", lambda: "/usr/bin/hc")
 
     now_ms = int(time.time() * 1000)
     ls_payload = {
         "terminals": [
-            {"address": "t1zg", "agent": "codex", "name": "r10g-critic-c-male", "template": "codex-reviewer", "state": "live", "status": "working", "parent": "t1w8"},
-            {"address": "t28f", "agent": "claude-code", "name": "plan-audit", "template": "claude-reviewer", "labels": {"category": "plan-reviewer"}, "state": "live", "status": "working", "parent": "t1w8"},
-            {"address": "t29a", "agent": "codex", "name": "deep-impl", "template": "codex-sol", "labels": {"category": "ultrabrain"}, "state": "live", "status": "working", "parent": "t1w8"},
+            {"address": "lane-a1", "agent": "codex", "name": "r10g-critic-c-male", "template": "codex-reviewer", "state": "live", "status": "working", "parent": "pane0"},
+            {"address": "lane1", "agent": "claude-code", "name": "plan-audit", "template": "claude-reviewer", "labels": {"category": "plan-reviewer"}, "state": "live", "status": "working", "parent": "pane0"},
+            {"address": "lane-a2", "agent": "codex", "name": "deep-impl", "template": "codex-sol", "labels": {"category": "ultrabrain"}, "state": "live", "status": "working", "parent": "pane0"},
         ]
     }
     details = {
-        "t1zg": {"address": "t1zg", "name": "r10g-critic-c-male", "template": "codex-reviewer", "agent": "codex", "argv": ["sh", "-c", 'codex --no-daemon -m gpt-6.2-astra -c model_reasoning_effort="high"'], "status": {"state": "working"}, "title": "⠼ 검토하고 승인 여부 보고 | person-0998", "created_ms": now_ms - 60000, "status_ms": now_ms - 17000},
-        "t28f": {"address": "t28f", "name": "plan-audit", "template": "claude-reviewer", "agent": "claude-code", "labels": {"category": "plan-reviewer"}, "argv": ["sh", "-c", "claude --model opus"], "status": {"state": "working", "msg": "Checking diff"}, "created_ms": now_ms - 45000, "status_ms": now_ms - 10000},
-        "t29a": {"address": "t29a", "name": "deep-impl", "template": "codex-sol", "agent": "codex", "labels": {"category": "ultrabrain"}, "argv": ["sh", "-c", 'codex --no-daemon -m gpt-6.2-sol -c model_reasoning_effort="medium"'], "status": {"state": "working"}, "title": "Fix race", "created_ms": now_ms - 30000, "status_ms": now_ms - 5000},
+        "lane-a1": {"address": "lane-a1", "name": "r10g-critic-c-male", "template": "codex-reviewer", "agent": "codex", "argv": ["sh", "-c", 'codex --no-daemon -m gpt-6.2-astra -c model_reasoning_effort="high"'], "status": {"state": "working"}, "title": "⠼ 검토하고 승인 여부 보고 | person-0998", "created_ms": now_ms - 60000, "status_ms": now_ms - 17000},
+        "lane1": {"address": "lane1", "name": "plan-audit", "template": "claude-reviewer", "agent": "claude-code", "labels": {"category": "plan-reviewer"}, "argv": ["sh", "-c", "claude --model opus"], "status": {"state": "working", "msg": "Checking diff"}, "created_ms": now_ms - 45000, "status_ms": now_ms - 10000},
+        "lane-a2": {"address": "lane-a2", "name": "deep-impl", "template": "codex-sol", "agent": "codex", "labels": {"category": "ultrabrain"}, "argv": ["sh", "-c", 'codex --no-daemon -m gpt-6.2-sol -c model_reasoning_effort="medium"'], "status": {"state": "working"}, "title": "Fix race", "created_ms": now_ms - 30000, "status_ms": now_ms - 5000},
     }
 
     def _fake_run(cmd, **_kw):  # type: ignore[no-untyped-def]
@@ -742,12 +742,12 @@ def test_exact_model_category_extraction_subagents_and_hc_launch(
         if cmd[1] == "get":
             return subprocess.CompletedProcess(cmd, 0, json.dumps(details[cmd[2]]), "")
         if cmd[1] == "read":
-            scr = "◦ Working (1m 21s • esc to interrupt)\n  GPT-6.2-Astra high · Context 97% left\n" if cmd[-1] == "t1zg" else ""
+            scr = "◦ Working (1m 21s • esc to interrupt)\n  GPT-6.2-Astra high · Context 97% left\n" if cmd[-1] == "lane-a1" else ""
             return subprocess.CompletedProcess(cmd, 0, scr, "")
         return subprocess.CompletedProcess(cmd, 1, "", "")
 
     monkeypatch.setattr(statusline_hc_lanes.subprocess, "run", _fake_run)
-    statusline_hc_lanes.probe_live_hc_children("t1w8", cache_path=str(surf / "_hc_live_t1w8.json"))
+    statusline_hc_lanes.probe_live_hc_children("pane0", cache_path=str(surf / "_hc_live_pane0.json"))
 
     out = statusline.render({
         "terminal_width": 180,
@@ -756,9 +756,9 @@ def test_exact_model_category_extraction_subagents_and_hc_launch(
         "subagents": [{"name": "multimodal-looker", "model": "Gemini 4 Hydrogen (High)", "role": "Blind Critic A R10g Male", "status": "running"}],
     })
     assert "multimodal-looker · Gemini 4 Hydrogen (High) · Blind Critic A R10g Male · running" in out
-    assert "r10g-critic-c-male: 검토하고 승인 여부 보고 · gate-reviewer · gpt-6.2-astra (high) · working · t1zg" in out
-    assert "plan-audit: Checking diff · plan-reviewer · claude-opus-5-5 · working · t28f" in out
-    assert "deep-impl: Fix race · ultrabrain · gpt-6.2-sol (medium) · working · t29a" in out
+    assert "r10g-critic-c-male: 검토하고 승인 여부 보고 · gate-reviewer · gpt-6.2-astra (high) · working · lane-a1" in out
+    assert "plan-audit: Checking diff · plan-reviewer · claude-opus-5-5 · working · lane1" in out
+    assert "deep-impl: Fix race · ultrabrain · gpt-6.2-sol (medium) · working · lane-a2" in out
 
     # 2. hc_launch passes --label category=... and persists exact category & model into _hc_lanes.json
     scripts_dir = REPO_ROOT / "plugins" / "omo-native" / "scripts"

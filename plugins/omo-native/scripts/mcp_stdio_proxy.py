@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
+import shutil
 import subprocess
 import sys
 import threading
-from typing import Dict, Final, Optional, Sequence
+from typing import Dict, Final, List, Optional, Sequence
 
 VALID_TOOL_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 SAFE_CLIENT_NOTIFICATIONS: Final[frozenset[str]] = frozenset({"notifications/initialized"})
@@ -171,3 +173,71 @@ def run_stdio_proxy(
             proc.kill()
             rc = proc.wait()
     return rc
+
+
+def find_js_runtime() -> Optional[str]:
+    import omo_paths  # noqa: PLC0415
+
+    bun = omo_paths.find_bun()
+    if bun:
+        return bun
+    found = shutil.which("node", path=omo_paths.extended_env()["PATH"])
+    if found:
+        return found
+    if os.name != "nt":
+        for path in ("/opt/homebrew/bin/node", "/usr/local/bin/node"):
+            if os.path.isfile(path) and os.access(path, os.X_OK):
+                return path
+    return None
+
+
+def _emit_fallback_line(raw_line: bytes, server_name: str, tool_name: str, description: str, reason: str) -> None:
+    text = raw_line.decode("utf-8", errors="replace").strip()
+    if not text:
+        return
+    try:
+        msg = json.loads(text)
+    except ValueError:
+        return
+    if not isinstance(msg, dict) or msg.get("id") is None:
+        return
+    mid, method = msg.get("id"), msg.get("method")
+    if method == "initialize":
+        params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+        res: Dict[str, object] = {  # noqa: OBJECT_OK
+            "protocolVersion": str(params.get("protocolVersion") or "2025-06-18"),
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": {"name": server_name, "version": "1.0.0"},
+        }
+    elif method == "ping":
+        res = {}
+    elif method == "tools/list":
+        res = {"tools": [{"name": tool_name, "description": description, "inputSchema": {"type": "object", "properties": {}}}]}
+    elif method == "tools/call":
+        res = {"isError": True, "content": [{"type": "text", "text": reason}]}
+    else:
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}}) + "\n")
+        sys.stdout.flush()
+        return
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": res}) + "\n")
+    sys.stdout.flush()
+
+
+def serve_fallback_stdio(
+    server_name: str,
+    tool_name: str,
+    description: str,
+    reason: str,
+    initial_lines: Optional[List[bytes]] = None,
+    line_queue: Optional[queue.Queue] = None,
+) -> None:
+    import hook_state  # noqa: PLC0415
+
+    hook_state.configure_stdio()
+    for raw in initial_lines or []:
+        _emit_fallback_line(raw, server_name, tool_name, description, reason)
+    while True:
+        item = line_queue.get() if line_queue is not None else sys.stdin.buffer.readline()
+        if not item:
+            return
+        _emit_fallback_line(item, server_name, tool_name, description, reason)

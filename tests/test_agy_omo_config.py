@@ -44,7 +44,9 @@ def test_default_agy_omo_jsonc_uses_live_agy_catalog_and_tiers(tmp_path: Path, m
 
     cfg, warn = agy_omo_config.load_agy_omo_config()
     assert warn is None
-    assert agy_omo_config.get_routing_strategy() == "agy-native-first"
+    assert agy_omo_config.get_raw_routing_strategy() == "auto"
+    assert agy_omo_config.get_routing_strategy(hc_available=False) == "agy-native-first"
+    assert agy_omo_config.get_routing_strategy(hc_available=True) == "omo-hybrid"
     task_cfg = cfg.get("task") or {}
     mc = task_cfg.get("model_concurrency") or {}  # type: ignore[union-attr]
     assert mc.get("gpt-6.3-astra") == 1
@@ -82,7 +84,8 @@ def test_agy_native_first_routing_and_cross_harness_override(
     _patch_bins(monkeypatch)
     probe = _all_usable_probe()
 
-    # Default agy-native-first prioritizes agy's own available models (incl. deep)
+    # Explicitly select agy-native-first to verify AGY-native primary routing
+    assert agy_omo_config.run_cli(["strategy", "agy-native-first", "--no-fleet"]) == 0
     assert agy_omo_config.get_routing_strategy() == "agy-native-first"
     expected_primary = {
         "plan-consultant": ("gemini-4-carbon-high", "pro", "agy-carbon"),
@@ -185,9 +188,9 @@ def test_project_overlay_and_dynamic_tier_guard_and_fleet_sync(
     written: dict[str, bytes] = {}
     monkeypatch.setattr(hc_fleet_config, "remote_read", lambda m, rel: b'{"old": true}\n')
     monkeypatch.setattr(hc_fleet_config, "remote_write", lambda m, rel, data: written.__setitem__(f"{m}:{rel}", data))
-    assert hc_fleet_config.sync_agy_omo_jsonc_remote("pangyo", local_path=str(global_cfg)) is True
-    assert written["pangyo:.omo/agy-omo.jsonc.bak-agy-sync"] == b'{"old": true}\n'
-    assert written["pangyo:.omo/agy-omo.jsonc"] == global_cfg.read_bytes()
+    assert hc_fleet_config.sync_agy_omo_jsonc_remote("posix-peer", local_path=str(global_cfg)) is True
+    assert written["posix-peer:.omo/agy-omo.jsonc.bak-agy-sync"] == b'{"old": true}\n'
+    assert written["posix-peer:.omo/agy-omo.jsonc"] == global_cfg.read_bytes()
 
 
 def test_disabled_harnesses_blocks_claude_probe_routing_hc_and_statusline(
@@ -255,6 +258,7 @@ def test_session_start_emits_agy_first_and_astra_cap_when_agy_native_first(
     monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(agy_cfg))
     monkeypatch.setenv("OMO_CONFIG_PATH", str(tmp_path / "missing-omo.jsonc"))
     agy_omo_config.ensure_default_agy_omo_config()
+    assert agy_omo_config.run_cli(["strategy", "agy-native-first", "--no-fleet"]) == 0
     monkeypatch.delenv("OMO_DISABLE_HC_LANES", raising=False)
     monkeypatch.setattr(external_agents, "probe_harnesses", lambda live_check=False: {
         "codex": {"usable": True, "models": {"astra": "gpt-6.3-astra", "sol": "gpt-6.2-sol", "luna": "gpt-6-luna-fast"}},

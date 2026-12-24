@@ -72,15 +72,15 @@ Install `fap-drivers` on remote POSIX peers with `agy-omo fap install` (or `fap.
 
 ## Optional External POSIX Handover (`omo-skills`)
 
-`omo-skills` is an **optional external POSIX handover** for non-OmO `fap-drivers` child threads. Configure `~/.config/fap-drivers/defaults.json` on the target POSIX host:
+`omo-skills` is an **optional external POSIX handover** for non-OmO `fap-drivers` child threads. Manage it via `agy-omo omo-skills <status|install|update|sync|uninstall>` (clones `sisyphuslabs/omo-skills`, runs upstream `install.sh`, and safely wires `~/.config/fap-drivers/defaults.json` strictly within its 4-key schema; fails closed on Windows):
 
-```json
-{
-  "skills": ["omo-skills"],
-  "preamble": "Load the project's memory before starting."
-}
+```sh
+agy-omo omo-skills status
+agy-omo omo-skills install
+agy-omo omo-skills sync
 ```
-(`omo` and `omo-compatible` threads are skipped automatically.)
+
+For project-scoped memory repos (`<slug>-<8hex>/repo`), `child_fabric.run_fap_child` passes `OMO_MEMORY_DIR` automatically when invoking FAP threads (`omo` and `omo-compatible` threads are skipped automatically by `fap-drivers`).
 
 **NEVER** bridge raw `FAP_DRIVERS_SKILL_ROOTS` or `FAP_DRIVERS_MEMORY_ROOT` into `agy` — doing so bypasses `agy-omo`'s ToS sanitization and `RepoWriteLock` protections.
 

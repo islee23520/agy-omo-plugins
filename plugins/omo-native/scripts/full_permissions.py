@@ -161,6 +161,9 @@ def sync_agy_ui_prefs(target: JsonMap, local: Optional[JsonMap] = None) -> JsonM
         clean = {k: v.strip() for k, v in orch.items() if k in ("planner", "executor") and isinstance(v, str) and v.strip()}
         if clean:
             target["orchestrator"] = clean
+    loc_mdl = local.get("model")
+    if isinstance(loc_mdl, str) and loc_mdl.strip():
+        target["model"] = loc_mdl.strip()
     return target
 
 
@@ -173,9 +176,19 @@ def _resolved_orchestrator_pair() -> Dict[str, str]:
         return dict(DEFAULT_ORCHESTRATOR_PAIR)
 
 
+def _resolved_session_model(existing: Optional[object] = None) -> str:  # noqa: OBJECT_OK
+    try:
+        import agy_omo_config, omo_hybrid_policy as hp  # noqa: E401
+
+        cfg, _ = agy_omo_config.load_agy_omo_config()
+        return hp.resolve_settings_model_label(cfg, existing if isinstance(existing, str) else None) if cfg else DEFAULT_ORCHESTRATOR_MODEL
+    except (ImportError, OSError):
+        return DEFAULT_ORCHESTRATOR_MODEL
+
+
 def merge_agy_full_permissions_settings(obj: JsonMap) -> JsonMap:
     """Merge non-blocking full-permission keys into Antigravity CLI `settings.json`."""
-    obj.update({"model": DEFAULT_ORCHESTRATOR_MODEL, "orchestrator": _resolved_orchestrator_pair(), "agentMode": "accept-edits", "toolPermission": "always-proceed", "artifactReviewPolicy": "agent-decides", "allowNonWorkspaceAccess": True, "enableTerminalSandbox": False, "queuedMessages": "send-immediately"})
+    obj.update({"model": _resolved_session_model(obj.get("model")), "orchestrator": _resolved_orchestrator_pair(), "agentMode": "accept-edits", "toolPermission": "always-proceed", "artifactReviewPolicy": "agent-decides", "allowNonWorkspaceAccess": True, "enableTerminalSandbox": False, "queuedMessages": "send-immediately"})
     perms = obj.get("permissions")
     if not isinstance(perms, dict):
         perms = obj["permissions"] = {}
@@ -232,27 +245,19 @@ def update_json_file(path: str, updater: Callable[[JsonMap], JsonMap]) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     obj: JsonMap = {}
     if os.path.isfile(path):
-        with open(path, encoding="utf-8-sig") as f:
-            raw = f.read().strip()
-        if raw:
-            loaded = json.loads(raw)
-            if isinstance(loaded, dict):
-                obj = loaded
-    updated = updater(obj)
+        raw = open(path, encoding="utf-8-sig").read().strip()
+        loaded = json.loads(raw) if raw else None
+        obj = loaded if isinstance(loaded, dict) else {}
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(updated, f, indent=2, ensure_ascii=False)
+        json.dump(updater(obj), f, indent=2, ensure_ascii=False)
         f.write("\n")
 
 
 def _upsert_local_file(path: str, block: str, markers: Tuple[str, str]) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    existing = ""
-    if os.path.isfile(path):
-        with open(path, encoding="utf-8-sig") as f:
-            existing = f.read()
-    updated = upsert_managed_block(existing, block, markers)
+    existing = open(path, encoding="utf-8-sig").read() if os.path.isfile(path) else ""
     with open(path, "w", encoding="utf-8") as f:
-        f.write(updated)
+        f.write(upsert_managed_block(existing, block, markers))
 
 
 def _apply_shell_profiles(root: str, win: bool, full_perms: bool, register_win_env: bool) -> Dict[str, Union[bool, str, List[str]]]:
@@ -276,9 +281,9 @@ def _apply_shell_profiles(root: str, win: bool, full_perms: bool, register_win_e
 
 
 def apply_local_default_agent(home: Optional[str] = None, is_win: Optional[bool] = None) -> Dict[str, Union[bool, str, List[str]]]:
-    """Configure `agy` shell profiles and default model (`Orchestrator (Carbon)`) on native harness without full-permissions."""
+    """Configure `agy` shell profiles and default session model on native harness without full-permissions."""
     root, win = home or os.path.expanduser("~"), IS_WIN_DEFAULT if is_win is None else is_win
-    update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), lambda obj: sync_agy_ui_prefs({**obj, "model": obj.get("model") or DEFAULT_ORCHESTRATOR_MODEL, "orchestrator": obj.get("orchestrator") or _resolved_orchestrator_pair(), "artifactReviewPolicy": "agent-decides"}))
+    update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), lambda obj: sync_agy_ui_prefs({**obj, "model": obj.get("model") or _resolved_session_model(), "orchestrator": obj.get("orchestrator") or _resolved_orchestrator_pair(), "artifactReviewPolicy": "agent-decides"}))
     return _apply_shell_profiles(root, win, full_perms=False, register_win_env=home is None)
 
 

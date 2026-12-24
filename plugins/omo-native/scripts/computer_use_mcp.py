@@ -59,48 +59,14 @@ class McpResult(TypedDict, total=False):
 
 def serve_fallback(reason: str) -> None:
     """Serve a minimal MCP fallback when `senpi-desktop-engine` is missing."""
-    hook_state.configure_stdio()
-    for raw in sys.stdin:
-        raw = raw.strip()
-        if not raw:
-            continue
-        try:
-            msg = json.loads(raw)
-        except ValueError:
-            continue
-        mid = msg.get("id")
-        if mid is None:
-            continue
-        method = msg.get("method")
-        if method == "initialize":
-            params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
-            res: McpResult = {
-                "protocolVersion": str(params.get("protocolVersion") or "2025-06-18"),
-                "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "omo-bundle-computer-fallback", "version": "1.0.0"},
-            }
-        elif method == "ping":
-            res = {}
-        elif method == "tools/list":
-            res = {
-                "tools": [
-                    {
-                        "name": "computer_status",
-                        "description": "Reports why OmO senpi-desktop-engine is unavailable and how to install it.",
-                        "inputSchema": {"type": "object", "properties": {}},
-                    }
-                ]
-            }
-        elif method == "tools/call":
-            res = {"isError": True, "content": [{"type": "text", "text": reason}]}
-        else:
-            sys.stdout.write(
-                json.dumps({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}}) + "\n"
-            )
-            sys.stdout.flush()
-            continue
-        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": res}) + "\n")
-        sys.stdout.flush()
+    import mcp_stdio_proxy
+
+    mcp_stdio_proxy.serve_fallback_stdio(
+        "omo-bundle-computer-fallback",
+        "computer_status",
+        "Reports why OmO senpi-desktop-engine is unavailable and how to install it.",
+        reason,
+    )
 
 
 def main() -> None:

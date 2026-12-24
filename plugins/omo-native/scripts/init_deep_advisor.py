@@ -149,15 +149,9 @@ def reset_repo_state(root: str) -> None:
 
 
 def is_interactive_session(payload: Optional[Dict[str, object]] = None) -> bool:  # noqa: OBJECT_OK
-    """Return False when running headless, in CI, or inside a subordinate subagent."""
-    for var in ("AGY_NON_INTERACTIVE", "AGY_HEADLESS", "OMO_SUBAGENT"):
-        if os.environ.get(var, "").strip() == "1":
-            return False
-    if os.environ.get("CI", "").strip().lower() in ("1", "true"):
-        return False
-    if isinstance(payload, dict) and (payload.get("isSubagent") is True or payload.get("nonInteractive") is True):
-        return False
-    return True
+    import dori_handshake  # noqa: PLC0415
+
+    return dori_handshake.is_interactive_session(payload=payload)
 
 
 def mark_proposed(root: str, confirmed: bool = True, now_ms: Optional[float] = None) -> Optional[str]:

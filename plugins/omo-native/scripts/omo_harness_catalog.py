@@ -184,9 +184,15 @@ def build_catalog(omo_root: Optional[str] = None) -> CatalogReport:
             }
 
     expected_agents = all_expected_native_agents()
+    import fabric_subsystems
+
+    sub_audit = fabric_subsystems.audit_subsystems()
+    mcp_audit = fabric_subsystems.audit_mcp_configs()
     return {
-        "ok": not unclassified_extensions and not unclassified_runtimes and not unclassified_cond,
+        "ok": not unclassified_extensions and not unclassified_runtimes and not unclassified_cond and bool(sub_audit.get("ok")) and bool(mcp_audit.get("ok")),
         "omo_root": root,
+        "fabric_subsystems": sub_audit,
+        "mcp_audit": mcp_audit,
         "agents": {
             "orchestrator": list(ORCHESTRATOR_AGENT_NAMES),
             "curated": list(CURATED_AGENT_NAMES),

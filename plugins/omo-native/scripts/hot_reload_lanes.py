@@ -24,13 +24,26 @@ def _plugin_version() -> str:
         return "2.12.2"
 
 
-DEFAULT_MESSAGE: Final[str] = (
-    f"[omo-native hot-reload] `omo-native` v{_plugin_version()} was updated at ~/.gemini/config/plugins/omo-native "
-    "(native `agy` harness + 31 subagents, 34 skills, smooth statusline/pipeline graphs, instant `/sl`, omo.jsonc Astra policy & guide-first routing, "
-    "surface guards, claim-receipt Stop gate, init-deep-advisor, /skill mount, and OmO slash-command routing). "
-    "Keep your current task uninterrupted — on your next turn, read ~/.gemini/config/plugins/omo-native/rules/AGENTS.md "
-    "(or run `/reload` anytime; run `/mcp` only if you need new MCP tools immediately without restarting)."
-)
+def _build_default_message() -> str:
+    try:
+        import agy_omo_config
+
+        strat = agy_omo_config.get_routing_strategy() or "agy-native-first"
+        pol = agy_omo_config.get_session_policy()
+        pair = agy_omo_config.get_orchestrator_pair()
+        mode_desc = f"direct `{pol['direct_model']}`" if pol["session_mode"] == "direct" else f"orchestrator `{pair['planner']}` + `{pair['executor']}`"
+        pol_summary = f"active policy: {mode_desc}, strategy=`{strat}`, floor=`{pol['reasoning_floor']}`"
+    except (ImportError, OSError):
+        pol_summary = "active policy updated on disk"
+    return (
+        f"[참고 반영만, 기존 승인 대기/진행 작업 착수 승인 아님] [omo-native hot-reload] `omo-native` v{_plugin_version()} "
+        f"and `~/.omo/agy-omo.jsonc` updated ({pol_summary}). "
+        "Keep your current task or approval wait uninterrupted — your `PreInvocation` hook automatically injects the refreshed "
+        "`[omo-native dispatch]` & `rules/AGENTS.md` on this/next turn (run `/model` only if you want to switch this interactive TUI's own model)."
+    )
+
+
+DEFAULT_MESSAGE: Final[str] = _build_default_message()
 
 
 class HotReloadEntry(TypedDict, total=False):
@@ -113,7 +126,7 @@ def hot_reload_lanes(
     env_self_id = os.environ.get("HC_TERMINAL_ID", "").strip()
     anc_pids = _ancestor_pids()
     only_set = set(only) if only else None
-    msg = message or DEFAULT_MESSAGE
+    msg = message or _build_default_message()
 
     self_excluded: List[str] = []
     sent: List[HotReloadEntry] = []

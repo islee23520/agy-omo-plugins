@@ -50,6 +50,17 @@ def memory_root() -> str:
     return os.path.abspath(os.path.expanduser(override)) if override else os.path.join(omo_paths.omo_home(), "memory")
 
 
+def _resolve_memory_dir_env(agents_root: str) -> dict | None:  # noqa: DICT_OK
+    raw = os.environ.get("OMO_MEMORY_DIR", "").strip()
+    repo = os.path.abspath(os.path.expanduser(raw)) if raw else ""
+    if not repo or not os.path.isdir(repo):
+        return None
+    if os.path.basename(repo) == "repo":
+        parent = os.path.dirname(repo)
+        return _identity_dict(os.path.basename(parent), os.path.dirname(parent))
+    return _identity_dict(os.path.basename(repo) or "agent", agents_root)
+
+
 def _strip_accents_lower(text: str) -> str:
     nfkd = unicodedata.normalize("NFKD", text)
     return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower()
@@ -58,13 +69,10 @@ def _strip_accents_lower(text: str) -> str:
 def _unicode_slug(base: str) -> str:
     parts, in_dash = [], False
     for ch in _strip_accents_lower(base):
-        cat = unicodedata.category(ch)
-        if cat and cat[0] in ("L", "M", "N"):
-            parts.append(ch)
-            in_dash = False
-        elif not in_dash:
-            parts.append("-")
-            in_dash = True
+        is_word = bool(unicodedata.category(ch) and unicodedata.category(ch)[0] in ("L", "M", "N"))
+        if is_word or not in_dash:
+            parts.append(ch if is_word else "-")
+            in_dash = not is_word
     return unicodedata.normalize("NFC", "".join(parts)).strip("-")[:40].rstrip("-") or "agent"
 
 
@@ -84,18 +92,16 @@ def _identity_dict(agent_id: str, agents_root: str) -> dict:  # noqa: DICT_OK
 
 
 def find_git_root(path: str | None) -> str | None:
-    """Walk upward from `path` to locate the enclosing git root (`.git` dir or worktree file)."""
     if not path or not str(path).strip():
         return None
     cur = os.path.abspath(os.path.expanduser(str(path)))
     cur = os.path.dirname(cur) if os.path.isfile(cur) else cur
-    while True:
-        if os.path.exists(os.path.join(cur, ".git")):
-            return cur
+    while not os.path.exists(os.path.join(cur, ".git")):
         parent = os.path.dirname(cur)
         if parent == cur:
             return None
         cur = parent
+    return cur
 
 
 def _worktree_main_root(git_root: str) -> str | None:
@@ -126,11 +132,8 @@ def _existing_identity(target: str, agents_root: str) -> tuple[dict, bool]:  # n
     if ident["exists"]:
         return ident, True
     real = os.path.realpath(target)
-    if real != target:
-        real_ident = _identity_for_path(real, agents_root)
-        if real_ident["exists"]:
-            return real_ident, True
-    return ident, False
+    real_ident = _identity_for_path(real, agents_root) if real != target else ident
+    return (real_ident, True) if real_ident["exists"] else (ident, False)
 
 
 def resolve_identity(cwd: str | None = None, agent_id: str | None = None) -> dict:  # noqa: DICT_OK
@@ -142,6 +145,9 @@ def resolve_identity(cwd: str | None = None, agent_id: str | None = None) -> dic
         if os.path.isdir(os.path.join(agents_root, raw, "repo")) or re.match(r"^.+-[0-9a-f]{8}$", raw):
             return _identity_dict(raw, agents_root)
         return _identity_for_path(raw, agents_root, raw)
+    mem_env = _resolve_memory_dir_env(agents_root)
+    if mem_env is not None and not cwd:
+        return mem_env
     target = os.path.abspath(os.path.expanduser(cwd)) if cwd else os.path.abspath(HOME)
     direct, found = _existing_identity(target, agents_root)
     if found:
@@ -221,8 +227,7 @@ def safe_rel_path(repo: str, raw_path: str | None) -> tuple[str, str]:
     if "\x00" in raw:
         raise MemoryError("file_path must not contain NUL bytes")
     norm = raw.replace("\\", "/")
-    if norm.startswith("$MEMORY_DIR/"):
-        norm = norm[len("$MEMORY_DIR/"):]
+    norm = norm[len("$MEMORY_DIR/"):] if norm.startswith("$MEMORY_DIR/") else norm
     repo_real = os.path.realpath(repo)
     if os.path.isabs(raw) or re.match(r"^[A-Za-z]:[/\\]", raw):
         target_real = os.path.realpath(raw)
@@ -246,7 +251,7 @@ def check_no_secrets(*texts: str | None) -> None:
     for t in (x for x in texts if x):
         for kind, pat in SECRET_PATTERNS:
             if pat.search(t):
-                raise MemoryError(f"Refusing to write secret-like content ({kind}) into plaintext OmO git memory. Use a dedicated secret manager for secrets instead.")
+                raise MemoryError(f"Refusing to write secret-like content ({kind}) into plaintext OmO git memory.")
 
 
 class RepoWriteLock:
@@ -258,8 +263,7 @@ class RepoWriteLock:
 
     def __enter__(self) -> RepoWriteLock:
         os.makedirs(self.locks_dir, mode=0o700, exist_ok=True)
-        deadline = time.monotonic() + self.timeout_s
-        host = os.uname().nodename if hasattr(os, "uname") else os.environ.get("COMPUTERNAME", "unknown")
+        deadline, host = time.monotonic() + self.timeout_s, (os.uname().nodename if hasattr(os, "uname") else os.environ.get("COMPUTERNAME", "unknown"))
         payload = json.dumps({"pid": os.getpid(), "process_start": "agy-python", "hostname": host, "nonce": self.nonce, "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(), "purpose": self.purpose}).encode("utf-8")
         while True:
             try:
@@ -273,9 +277,7 @@ class RepoWriteLock:
             except FileExistsError:
                 reclaimed = False
                 try:
-                    st = os.stat(self.lock_path)
-                    with open(self.lock_path, "r", encoding="utf-8", errors="replace") as f:
-                        info = json.load(f)
+                    st, info = os.stat(self.lock_path), json.load(open(self.lock_path, "r", encoding="utf-8", errors="replace"))
                     if (info.get("hostname") == host and not _pid_alive(info.get("pid"))) or (time.time() - st.st_mtime > 120):
                         os.remove(self.lock_path)
                         reclaimed = True
@@ -283,11 +285,10 @@ class RepoWriteLock:
                     reclaimed = True
                 except (OSError, json.JSONDecodeError) as exc:
                     sys.stderr.write(f"memory lock probe deferred: {exc}\n")
-                if reclaimed:
-                    continue
-                if time.monotonic() >= deadline:
+                if not reclaimed and time.monotonic() >= deadline:
                     raise MemoryError(f"Memory write lock busy ({self.lock_path}); another writer is active.")
-                time.sleep(0.05)
+                if not reclaimed:
+                    time.sleep(0.05)
 
     def __exit__(self, exc_type, exc, tb) -> None:
         if not self.acquired:

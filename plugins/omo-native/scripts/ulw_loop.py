@@ -17,6 +17,7 @@ from ulw_loop_ops import (  # noqa: E402, F401
     cmd_complete_next,
     cmd_create_goals,
     cmd_criteria,
+    cmd_dori_receipt,
     cmd_ledger_tail,
     cmd_record_evidence,
     cmd_sessions,
@@ -94,6 +95,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_lt.add_argument("--session", required=True)
     p_lt.add_argument("--limit", type=int, default=20)
     p_lt.add_argument("--cwd", default=None)
+    p_dr = sub.add_parser("dori-receipt")
+    p_dr.add_argument("--session", required=True)
+    p_dr.add_argument("--cwd", default=None)
     return parser
 
 
@@ -111,6 +115,7 @@ def main() -> int:
         "stop": cmd_stop,
         "sessions": cmd_sessions,
         "ledger-tail": cmd_ledger_tail,
+        "dori-receipt": cmd_dori_receipt,
     }
     try:
         out, code = handlers[args.command](args)

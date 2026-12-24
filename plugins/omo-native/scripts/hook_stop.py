@@ -12,10 +12,8 @@ SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-import claim_receipt  # noqa: E402
 import hook_state  # noqa: E402
 import omo_config  # noqa: E402
-import omo_resume_render as rr  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
 import todo_resume  # noqa: E402
 
@@ -221,8 +219,14 @@ def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[
         return {}
     if term not in ("NO_TOOL_CALL", None, "") or payload.get("fullyIdle") is False or payload.get("willRetry") is True:
         return {}
-    if payload.get("hasPendingQuestion") is True or rr.has_unanswered_question_or_abort(str(payload.get("transcriptPath") or "")):
+    tpath = str(payload.get("transcriptPath") or "")
+    if payload.get("hasPendingQuestion") is True:
         return {}
+    if tpath:
+        import omo_resume_render as rr  # noqa: PLC0415
+
+        if rr.has_unanswered_question_or_abort(tpath):
+            return {}
     try:
         if int(payload.get("executionNum") or 0) >= 15:
             return {}
@@ -231,18 +235,21 @@ def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[
 
     roots = resume.candidate_roots(payload)
     first_root = roots[0] if roots else None
+    dis_hooks = {omo_config._norm_hook_id(h) for h in omo_config.get_disabled_hooks(cwd=first_root)}
     res: Optional[Dict[str, str]] = None
     driver_yielded = False
     if roots:
-        if not omo_config.is_hook_disabled("boulder-driver", cwd=first_root) and not omo_config.is_hook_disabled("ulw-execute-continuation", cwd=first_root):
+        if "boulder-driver" not in dis_hooks and "ulw-execute-continuation" not in dis_hooks:
             active_b, res = _check_boulder(roots, conv_id)
             driver_yielded = active_b and res is None
-        if res is None and not driver_yielded and not omo_config.is_hook_disabled("goal-driver", cwd=first_root) and not omo_config.is_hook_disabled("ulw-loop", cwd=first_root):
+        if res is None and not driver_yielded and "goal-driver" not in dis_hooks and "ulw-loop" not in dis_hooks:
             active_g, res = _check_goal_loop(roots, conv_id)
             driver_yielded = active_g and res is None
-    if res is None and not driver_yielded and not omo_config.is_hook_disabled("todo-continuation", cwd=first_root):
-        res = _check_todo_continuation(conv_id, str(payload.get("transcriptPath") or ""))
-    if res is None and not omo_config.is_hook_disabled("claim-receipt", cwd=first_root):
+    if res is None and not driver_yielded and "todo-continuation" not in dis_hooks:
+        res = _check_todo_continuation(conv_id, tpath)
+    if res is None and "claim-receipt" not in dis_hooks and (tpath or bool(str(payload.get("finalModelOutput") or "").strip()) or hook_state.load_receipts(conv_id)):
+        import claim_receipt  # noqa: PLC0415
+
         cr = claim_receipt.check_stop_claim(payload)
         if cr is not None:
             return dict(cr)

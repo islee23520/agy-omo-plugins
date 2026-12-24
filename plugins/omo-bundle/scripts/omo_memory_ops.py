@@ -166,10 +166,7 @@ def audit_memfs(identity: Dict[str, object]) -> Dict[str, object]:  # noqa: OBJE
 
 
 def _write_json(path: str, payload: Union[Dict[str, object], List[object]]) -> str:  # noqa: OBJECT_OK
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2, ensure_ascii=False)
-    return path
+    return core.atomic_write_json(path, payload)
 
 
 def prepare_persona_run(

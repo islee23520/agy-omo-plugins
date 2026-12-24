@@ -7,9 +7,10 @@ import os
 import re
 from typing import Dict, Final, List, Mapping, Optional, Tuple
 
+from omo_hybrid_policy import VALID_ROUTING_STRATEGIES
+
 VALID_TIERS: Final[frozenset[str]] = frozenset({"flash_lite", "flash", "inherit", "pro"})
 TIER_RANK: Final[Dict[str, int]] = {"flash_lite": 0, "flash": 1, "inherit": 2, "pro": 3}
-VALID_ROUTING_STRATEGIES: Final[Tuple[str, ...]] = ("agy-native-first", "hc-cross-harness")
 
 DEFAULT_ORCHESTRATOR_PAIR: Final[Dict[str, str]] = {
     "planner": "Gemini Neon (High)",
@@ -23,6 +24,8 @@ ORCHESTRATOR_PRESETS: Final[Dict[str, Dict[str, str]]] = {
     "daily-heavy": {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"},
     "claude-pure": {"planner": "Claude Opus 5.5 (High)", "executor": "Claude Sonnet 5.5 (High)"},
     "carbon-heavy": {"planner": "Gemini Carbon (High)", "executor": "Gemini Helium (High)"},
+    "carbon-neon": {"planner": "Gemini Carbon (High)", "executor": "Gemini Neon (High)"},
+    "carbon-neon-xhigh": {"planner": "Gemini Carbon (High)", "executor": "Gemini Neon (XHigh)"},
     "daily-normal": {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (High)"},
     "neon-pure": {"planner": "Gemini Neon (XHigh)", "executor": "Gemini Neon (Medium)"},
 }
@@ -122,10 +125,10 @@ def render_default_agy_omo_jsonc() -> str:
     conc_lines = ",\n".join(f"      {json.dumps(k)}: {v}" for k, v in DEFAULT_MODEL_CONCURRENCY.items())
     return (
         "{\n"
-        "  // agy-native knobs read by omo-native: AGY model-first routing (`agy-native-first`) aligned to\n"
-        "  // the OmO Model Matching Guide, agy orchestrator profiles, subagent_tier guard, and concurrency caps\n"
-        "  // (Astra `hc` lanes capped at 1). Switchable to `hc-cross-harness` anytime.\n"
-        '  "routing_strategy": "agy-native-first",\n'
+        "  // agy-native knobs read by omo-native: \"auto\" enables `omo-hybrid` (`hc` cross-harness + exact\n"
+        "  // AGY Carbon/Neon subagents) automatically whenever `hc` is installed, else `agy-native-first`.\n"
+        "  // Astra `hc` lanes are capped at 1. Switchable to `hc-cross-harness` or `agy-native-first` anytime.\n"
+        '  "routing_strategy": "auto",\n'
         "  // Plugin-only: `false` keeps every category on its guide model (no quota-driven detours).\n"
         '  "quota_balance": false,\n'
         '  "model_profile": "daily-heavy",\n'
@@ -207,11 +210,10 @@ def extract_orchestrator_pair(cfg: Mapping[str, object]) -> Dict[str, str]:  # n
 
 
 def _upsert_jsonc_orchestrator(raw: str, pair: Dict[str, str]) -> str:
-    block = f'"orchestrator": {{\n    "planner": {json.dumps(pair["planner"])},\n    "executor": {json.dumps(pair["executor"])}\n  }}'
-    pat = re.compile(r'"orchestrator"\s*:\s*\{[^{}]*\}')
-    if pat.search(raw):
-        return pat.sub(block, raw, count=1)
-    return re.sub(r"^\{", f"{{\n  {block},", raw, count=1)
+    import omo_session_sync as oss
+
+    val_json = f'{{\n    "planner": {json.dumps(pair["planner"])},\n    "executor": {json.dumps(pair["executor"])}\n  }}'
+    return oss.upsert_jsonc_key(raw, "orchestrator", val_json)
 
 
 def apply_orchestrator_cli(

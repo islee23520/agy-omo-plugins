@@ -11,6 +11,7 @@ else:  # pragma: no cover
     from typing_extensions import TypedDict
 
 import agy_omo_config
+import omo_hybrid_policy as hp
 import omo_model_policy as mp
 import quota_allocator as qa
 from agent_routing_data import (  # noqa: F401
@@ -47,27 +48,11 @@ def readiness(snapshot: Mapping[str, Mapping[str, _ProbeValue]]) -> Dict[str, Pr
 
 
 class RouteResult(TypedDict, total=False):
-    ok: bool
-    error: str
-    category: Optional[str]
-    role: str
-    requestedHarness: str
-    harness: Optional[str]
-    binPath: Optional[str]
-    resolvedModel: Optional[str]
-    resolvedEffort: Optional[str]
-    resolvedServiceTier: Optional[str]
-    agyClaudeFallbackModel: Optional[str]
-    recommendedTemplate: Optional[str]
-    nativeAgyTier: Optional[str]
-    nativeAgyModel: Optional[str]
-    dispatch: Optional[str]
-    fallbackUsed: bool
-    fallbackReason: Optional[str]
-    fallbackPolicy: str
-    modelSource: str
-    quotaRebalanced: bool
-    quotaReason: Optional[str]
+    ok: bool; error: str; category: Optional[str]; role: str; requestedHarness: str; harness: Optional[str]
+    binPath: Optional[str]; resolvedModel: Optional[str]; resolvedEffort: Optional[str]; resolvedServiceTier: Optional[str]
+    agyClaudeFallbackModel: Optional[str]; recommendedTemplate: Optional[str]; nativeAgyTier: Optional[str]
+    nativeAgyModel: Optional[str]; dispatch: Optional[str]; fallbackUsed: bool; fallbackReason: Optional[str]
+    fallbackPolicy: str; modelSource: str; quotaRebalanced: bool; quotaReason: Optional[str]
 
 
 def resolve_agy_claude_model(claude_model: Optional[str], effort: Optional[str] = None) -> Optional[str]:
@@ -153,11 +138,13 @@ def _select_fallback(
 
 
 def _apply_jsonc_override(
-    harness: str, norm_category: Optional[str], eff_role: str, model: Optional[str], effort: Optional[str]
+    harness: str, norm_category: Optional[str], eff_role: str, model: Optional[str], effort: Optional[str], codex_usable: bool = True
 ) -> Tuple[str, Optional[str], Optional[str], Optional[str], str, Optional[str]]:
     if model:
         return harness, model, effort, None, "explicit", split_codex_fast_slug(model)[1]
-    agy_hit = agy_omo_config.resolve_agy_first_override(harness, norm_category, eff_role, model, effort)
+    agy_hit = agy_omo_config.resolve_agy_first_override(
+        harness, norm_category, eff_role, model, effort, codex_usable=codex_usable, hc_available=bool(find_binary("hc"))
+    )
     if agy_hit is not None:
         return (*agy_hit, split_codex_fast_slug(agy_hit[1])[1])
     cand = mp.resolve_jsonc_candidate(norm_category, eff_role)
@@ -194,9 +181,15 @@ def resolve_route(
     if fallback not in VALID_FALLBACKS:
         return {"ok": False, "error": f"Unsupported fallback '{fallback}'. Choose one of: {sorted(VALID_FALLBACKS)}"}
 
+    if probe is None:
+        probe = readiness(probe_harnesses(live_check=False))
+
     base = CATEGORY_ROUTING[norm_category] if norm_category else ROLE_DEFAULT_ROUTING[role]
     eff_role = base[6] if norm_category else role
-    eff_req_harness, eff_req_model, eff_req_effort, jsonc_tmpl, src, cand_tier = _apply_jsonc_override(harness, norm_category, eff_role, model, effort)
+    codex_ok = _is_harness_usable("codex", probe)
+    eff_req_harness, eff_req_model, eff_req_effort, jsonc_tmpl, src, cand_tier = _apply_jsonc_override(
+        harness, norm_category, eff_role, model, effort, codex_usable=codex_ok
+    )
     p_h, p_m, p_e, p_t, f_h, f_m, f_e, f_t = _resolve_requested_pair(eff_req_harness, base, eff_req_model, eff_req_effort)
 
     if p_h == "claude":
@@ -207,9 +200,6 @@ def resolve_route(
         agy_claude_model = resolve_agy_claude_model(eff_req_model, eff_req_effort)
     else:
         agy_claude_model = resolve_agy_claude_model("sonnet", eff_req_effort or "medium")
-
-    if probe is None:
-        probe = readiness(probe_harnesses(live_check=False))
 
     selected: Optional[str] = p_h
     sel_model: Optional[str] = eff_req_model or p_m
@@ -254,7 +244,7 @@ def resolve_route(
             f"task.allowedProviders in omo.jsonc (allowing {', '.join(allowed_providers)}); the task was refused."
         )
         return {
-            "ok": False, "error": err_msg, "category": norm_category, "role": eff_role, "requestedHarness": harness,
+            "ok": False, "policyRefused": True, "error": err_msg, "category": norm_category, "role": eff_role, "requestedHarness": harness,
             "harness": selected, "binPath": None, "resolvedModel": sel_model, "resolvedEffort": sel_effort, "resolvedServiceTier": sel_service_tier,
             "agyClaudeFallbackModel": agy_claude_model, "recommendedTemplate": sel_tmpl,
             "nativeAgyTier": nat_tier, "nativeAgyModel": nat_model,
@@ -265,17 +255,23 @@ def resolve_route(
     dispatch = None
     if bin_path and norm_category and harness == "auto" and not model and not effort:
         if selected == "agy" and nat_tier:
-            dispatch = f'invoke_subagent(TypeName="{native_agent_name(norm_category)}", Model="{nat_tier}")'
+            agy_cfg = agy_omo_config.load_agy_omo_config()[0]
+            pol = hp.extract_session_policy(agy_cfg) if agy_cfg else {"session_mode": "orchestrator", "direct_model": "Gemini Carbon (High)", "reasoning_floor": "standard"}
+            floor, exact_on = pol["reasoning_floor"], hp.use_exact_subagent_models(agy_cfg)
+            eff_tier = "pro" if (floor == "carbon" and norm_category in hp.CODING_AND_QA_FLOOR_TARGETS) else nat_tier
+            p_lbl = pol["direct_model"] if pol["session_mode"] == "direct" else agy_omo_config.defs.extract_orchestrator_pair(agy_cfg)["executor"]
+            if not exact_on and ((eff_tier == "inherit" and (hp.model_cognitive_rank(p_lbl) or 0) < 2) or (floor in ("neon", "carbon") and norm_category in hp.CODING_AND_QA_FLOOR_TARGETS and eff_tier in ("flash", "flash_lite"))):
+                exact_on = True
+            eff_disp = hp.apply_reasoning_floor(sel_model or nat_model or "", norm_category, floor) if (sel_model or nat_model) else None
+            disp_mdl = hp.subagent_dispatch_model(eff_disp, eff_tier, exact_on) or eff_tier
+            dispatch = f'invoke_subagent(TypeName="{native_agent_name(norm_category)}", Model="{disp_mdl}")'
         elif selected in ("codex", "claude"):
             dispatch = f'omo-native_agents.run(category="{norm_category}")'
     return {
-        "ok": bool(bin_path), "category": norm_category, "role": eff_role, "requestedHarness": harness,
-        "dispatch": dispatch,
+        "ok": bool(bin_path), "localBinaryMissing": not bool(bin_path), "category": norm_category, "role": eff_role, "requestedHarness": harness, "dispatch": dispatch,
         "harness": selected, "binPath": bin_path, "resolvedModel": sel_model, "resolvedEffort": sel_effort, "resolvedServiceTier": sel_service_tier,
-        "agyClaudeFallbackModel": agy_claude_model, "recommendedTemplate": sel_tmpl,
-        "nativeAgyTier": nat_tier, "nativeAgyModel": nat_model,
-        "fallbackUsed": fallback_used, "fallbackReason": fallback_reason, "fallbackPolicy": fallback,
-        "modelSource": src,
+        "agyClaudeFallbackModel": agy_claude_model, "recommendedTemplate": sel_tmpl, "nativeAgyTier": nat_tier, "nativeAgyModel": nat_model,
+        "fallbackUsed": fallback_used, "fallbackReason": fallback_reason, "fallbackPolicy": fallback, "modelSource": src,
         "quotaRebalanced": quota_rebalanced, "quotaReason": quota_reason,
     }
 

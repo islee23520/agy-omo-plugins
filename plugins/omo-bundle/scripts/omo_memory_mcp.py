@@ -165,13 +165,9 @@ def handle_message(message):
 
 
 def main():
-    for stream_name in ("stdin", "stdout", "stderr"):
-        stream = getattr(sys, stream_name, None)
-        if stream is not None and hasattr(stream, "reconfigure"):
-            try:
-                stream.reconfigure(encoding="utf-8", errors="replace")
-            except OSError as exc:
-                sys.stderr.write("omo-memory stdio reconfigure skipped: %s\n" % exc)
+    import bundle_mcp_stdio as stdio
+
+    stdio.configure_stdio()
     for line in sys.stdin:
         if not line.strip():
             continue

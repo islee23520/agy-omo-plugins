@@ -13,7 +13,7 @@ AGENTS_MD = REPO_ROOT / "AGENTS.md"
 README_MD = REPO_ROOT / "README.md"
 RULES_MD = NATIVE_ROOT / "rules" / "AGENTS.md"
 
-STALE_TOKENS: Tuple[str, ...] = ("v2.26.0", "v2.18.0", "5.1.130", "5.1.101", "11 MCP")
+STALE_TOKENS: Tuple[str, ...] = ("v2.26.0", "v2.18.0", "v2.29.2", "v2.30.0", "v2.31.0", "5.1.130", "5.1.101", "11 MCP")
 MCP_TOTAL_RE = re.compile(r"\b(\d+)\s+(?:local/remote\s+)?MCP(?:\s+servers|s)?\b")
 
 

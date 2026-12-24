@@ -59,11 +59,11 @@ def test_orchestrator_ctl_presets_aliases_strategy_and_validation(
     assert r3["orchestrator"] == {"planner": "Gemini Neon (XHigh)", "executor": "Claude Sonnet 5.5 (Medium)"}
     assert r3["strategy"] == "hc-cross-harness"
 
-    # Reset restores neon-guide default + agy-native-first
+    # Reset restores neon-guide default + auto (auto-enables omo-hybrid when hc is installed)
     r4 = orchestrator_ctl.execute_action(["reset", "--no-fleet"])
     assert r4["ok"] is True
     assert r4["orchestrator"] == {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (High)"}
-    assert r4["strategy"] == "agy-native-first"
+    assert r4["strategy"] == "auto"
     assert cfg_p.is_file()
 
     # Invalid model rejected cleanly
@@ -76,8 +76,12 @@ def test_orchestrator_ctl_interactive_menu_and_pre_invoke_slash(
 ) -> None:
     _, set_p = _setup_env(tmp_path, monkeypatch)
 
-    # Interactive TTY preset selection (choice 2 -> neon-heavy)
-    monkeypatch.setattr(builtins, "input", lambda _prompt="": "2")
+    # Interactive TTY preset selection (choice 1 -> omo-max, choice 6 -> neon-heavy)
+    monkeypatch.setattr(builtins, "input", lambda _prompt="": "1")
+    assert orchestrator_ctl.run_interactive(no_fleet=True) == 0
+    assert json.loads(set_p.read_text(encoding="utf-8"))["model"] == "Gemini Carbon (High)"
+
+    monkeypatch.setattr(builtins, "input", lambda _prompt="": "6")
     assert orchestrator_ctl.run_interactive(no_fleet=True) == 0
     assert json.loads(set_p.read_text(encoding="utf-8"))["orchestrator"] == {
         "planner": "Gemini Neon (XHigh)",

@@ -20,11 +20,13 @@ IS_WIN: Final[bool] = os.name == "nt"
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import dori_handshake  # noqa: E402
 import evidence_retention  # noqa: E402
 import hook_state  # noqa: E402
 import init_deep_advisor  # noqa: E402
 import omo_config  # noqa: E402
 import omo_config_audit  # noqa: E402
+import omo_session_sync as oss  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
 import todo_resume  # noqa: E402
 
@@ -65,11 +67,7 @@ def _build_agent_matrix_message() -> str:
 
     codex_models = codex.get("models")
     m = codex_models if isinstance(codex_models, dict) else {}
-    codex_desc = (
-        f"usable ({m.get('astra', '?')}, {m.get('sol', '?')}, {m.get('luna', '?')})"
-        if codex.get("usable")
-        else f"unavailable ({codex.get('reason') or 'missing'})"
-    )
+    codex_desc = f"usable ({m.get('astra', '?')}, {m.get('sol', '?')}, {m.get('luna', '?')})" if codex.get("usable") else f"unavailable ({codex.get('reason') or 'missing'})"
     claude_desc = "usable (opus/sonnet/haiku)" if claude.get("usable") else f"unavailable ({claude.get('reason') or 'missing'})"
     agy_desc = "usable (3P Claude quota: claude-opus-5-5-*, claude-sonnet-5-5-*)" if agy.get("usable") else f"unavailable ({agy.get('reason') or 'missing'})"
     templates = hc.get("templates")
@@ -79,13 +77,15 @@ def _build_agent_matrix_message() -> str:
         import agy_omo_config
 
         hc_disabled = os.environ.get("OMO_DISABLE_HC_LANES", "").strip() == "1"
+        strat = agy_omo_config.get_routing_strategy()
         if hc_disabled:
             hc_desc = f"available ({t_count} templates) — disabled by OMO_DISABLE_HC_LANES=1 (direct CLI mode)"
-        elif agy_omo_config.get_routing_strategy() == "agy-native-first":
+        elif strat == "agy-native-first":
             hc_desc = f"usable ({t_count} templates) — AGY-FIRST ACTIVE (`hc` available for selective cross-model / multi-machine lanes; NEVER `claude -p` / `codex exec`)"
-            hc_default_line = (
-                "\n[omo-native agy-first] Prefer native delegation; respect configured external routes."
-            )
+            hc_default_line = "\n[omo-native agy-first] Prefer native delegation; respect configured external routes."
+        elif strat == "omo-hybrid":
+            hc_desc = f"usable ({t_count} templates) — OMO-HYBRID ACTIVE (interactive `hc` Codex lanes for GPT-frontier & cross-model gates + exact AGY Carbon/Neon subagents; NEVER `claude -p` / `codex exec`)"
+            hc_default_line = "\n[omo-native omo-hybrid] Follow `[omo-native dispatch]`: dispatch GPT-frontier & independent reviews via `omo-native_agents.run` (`hc` Codex) and AGY roles via exact `Model`-pinned `invoke_subagent`."
         else:
             hc_desc = f"usable ({t_count} templates) — HC-DEFAULT ORCHESTRATION ACTIVE (NEVER `claude -p` / `codex exec`)"
             hc_default_line = "\n[omo-native hc-default] Use interactive hc lanes for external routes."
@@ -110,14 +110,9 @@ def _build_agent_matrix_message() -> str:
         policy_line = ""
 
     return (
-        "[omo-native agent-matrix] Detected external agent readiness on this machine:\n"
-        f"- omo.dev (`omo-ai`): {omo_desc}\n"
-        f"- `codex`: {codex_desc}\n"
-        f"- `claude`: {claude_desc}\n"
-        f"- `agy` 3P Claude fallback: {agy_desc}\n"
-        f"- `hc`: {hc_desc}\n"
-        + hc_default_line
-        + policy_line
+        f"[omo-native agent-matrix] Detected external agent readiness on this machine:\n- omo.dev (`omo-ai`): {omo_desc}\n"
+        f"- `codex`: {codex_desc}\n- `claude`: {claude_desc}\n- `agy` 3P Claude fallback: {agy_desc}\n- `hc`: {hc_desc}\n"
+        + hc_default_line + policy_line
     )
 
 
@@ -177,17 +172,7 @@ def _run_omo_startup_check(skip_omo_upgrade_prompt: bool = False) -> str:
         alerts.append(f"`senpi-desktop-engine` ({eng_ver}) trails `omo-ai` ({installed_ver})")
 
     drift_details: List[str] = []
-    drift_keys = (
-        "broken_adapters",
-        "new_runtimes",
-        "removed_runtimes",
-        "unlinked_skills",
-        "stale_linked_skills",
-        "missing_agents",
-        "drifted_agents",
-        "frontmatter_errors",
-        "unclassified_extensions",
-    )
+    drift_keys = ("broken_adapters", "new_runtimes", "removed_runtimes", "unlinked_skills", "stale_linked_skills", "missing_agents", "drifted_agents", "frontmatter_errors", "unclassified_extensions")
     for key in drift_keys:
         items = audit.get(key)
         if isinstance(items, list) and items:
@@ -234,7 +219,14 @@ def main() -> None:
     except OSError as exc:
         sys.stderr.write(f"[omo-native] warning: failed to save hook state: {exc}\n")
 
+    surface = dori_handshake.detect_surface(payload)
+    interactive = bool(surface["isInteractive"])
     messages: List[str] = []
+    if surface["isDoriLane"]:
+        messages.append(
+            f"[omo-native dori-lane] Managed Dori lane `{surface['doriLaneKey']}` active (`host={surface['hostId']}`): "
+            "interactive `ask_question` startup nags suppressed; `.omo/ulw-loop/<session>/dori-receipt.json` auto-emits on evidence/checkpoint."
+        )
     roots = resume.candidate_roots(payload)
     first_root = roots[0] if roots else None
     cfg_notice = omo_config_audit.format_startup_config_notice(cwd=first_root)
@@ -255,23 +247,30 @@ def main() -> None:
                     f"{prev_todos['count']} unfinished step(s) in `update_steps`:\n{items_txt}\n"
                     f"Run `agy-omo -r {prev_todos['convId']}` to resume that exact conversation, or continue those steps here if appropriate."
                 )
-        if not omo_config.is_hook_disabled("init-deep-advisor", cwd=first_root) and init_deep_advisor.is_interactive_session(payload):
+        if interactive and not omo_config.is_hook_disabled("init-deep-advisor", cwd=first_root) and init_deep_advisor.is_interactive_session(payload):
             advisor_msg = init_deep_advisor.should_advise(roots, mark_proposed=False, require_confirmed=True)
             if advisor_msg:
                 messages.append(advisor_msg)
+
+    if interactive and not omo_config.is_hook_disabled("model-mode-advisor", cwd=first_root):
+        model_adv = oss.format_session_model_advisor(cwd=first_root, is_win=IS_WIN)
+        if model_adv:
+            messages.append(model_adv)
+            state["modelAdvisorInjected"] = True
+            resume.save_hook_state(sp, state)
 
     matrix_msg = "" if omo_config.is_hook_disabled("agent-matrix", cwd=first_root) else _build_agent_matrix_message()
     if matrix_msg:
         messages.append(matrix_msg)
     covers_omo = False
-    if not omo_config.is_hook_disabled("tool-updates", cwd=first_root):
+    if interactive and not omo_config.is_hook_disabled("tool-updates", cwd=first_root):
         updates_msg, covers_omo = _run_tool_updates_check()
         if updates_msg:
             messages.append(updates_msg)
-    plugin_msg = "" if omo_config.is_hook_disabled("plugin-auto-update", cwd=first_root) else _run_plugin_self_update_check()
+    plugin_msg = "" if (not interactive or omo_config.is_hook_disabled("plugin-auto-update", cwd=first_root)) else _run_plugin_self_update_check()
     if plugin_msg:
         messages.append(plugin_msg)
-    omo_msg = "" if omo_config.is_hook_disabled("omo-update-check", cwd=first_root) else _run_omo_startup_check(skip_omo_upgrade_prompt=covers_omo)
+    omo_msg = "" if (not interactive or omo_config.is_hook_disabled("omo-update-check", cwd=first_root)) else _run_omo_startup_check(skip_omo_upgrade_prompt=covers_omo)
     if omo_msg:
         messages.append(omo_msg)
 

@@ -197,8 +197,8 @@ def test_windows_no_detached_with_create_no_window_and_snapshot_compact(
     assert len(saved["subagents"]) == 16
     assert all("huge_blob" not in s for s in saved["subagents"])
 
-    win_cmd = install_tree.claude_statusline_config_for_os("windows", home=r"C:\Users\oliver")["command"]
-    assert win_cmd == "python -X utf8 -I C:/Users/oliver/.gemini/antigravity-cli/claude_statusline_bridge.py"
+    win_cmd = install_tree.claude_statusline_config_for_os("windows", home=r"C:\Users\tester")["command"]
+    assert win_cmd == "python -X utf8 -I C:/Users/tester/.gemini/antigravity-cli/claude_statusline_bridge.py"
     assert "%USERPROFILE%" not in win_cmd and '"' not in win_cmd and "\\" not in win_cmd
 
 

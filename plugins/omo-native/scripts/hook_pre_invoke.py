@@ -20,11 +20,13 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import agy_omo_config  # noqa: E402
+import dori_handshake  # noqa: E402
 import hook_state  # noqa: E402
 import hook_stop  # noqa: E402
 import init_deep_advisor  # noqa: E402
 import omo_config  # noqa: E402
 import omo_config_audit  # noqa: E402
+import omo_session_sync as oss  # noqa: E402
 import omo_memory_bridge as mem_bridge  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
 import orchestrator_ctl  # noqa: E402
@@ -132,18 +134,23 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
     transcript_path = str(payload.get("transcriptPath") or "")
     user_step = transcript_scan.latest_user_input_step(transcript_path) if last_input.strip() else None
     handled_reload, fired_reload, reload_msg = _handle_reload(payload, state, (last_input, prompt_hash, cur_digest, user_step))
+    bundle_changed = False
     if reload_msg:
         messages.append(reload_msg)
     elif not handled_reload:
         if not prev_digest:
             state["lastBundleDigest"] = cur_digest
         elif prev_digest != cur_digest:
-            state["lastBundleDigest"] = cur_digest
+            state["lastBundleDigest"], bundle_changed = cur_digest, True
             if not omo_config.is_hook_disabled("hot-reload", cwd=mem_cwd):
                 rules_text = _read_rules()
                 messages.append(f"[omo-native hot-reload] Plugin bundle updated on disk ({prev_digest} -> {cur_digest}).")
                 if rules_text:
                     messages.append(rules_text)
+    if not omo_config.is_hook_disabled("hot-reload", cwd=mem_cwd):
+        cfg_reload = oss.maybe_config_hot_reload(state, mem_cwd, force=bool(fired_reload or bundle_changed))
+        if cfg_reload:
+            messages.append(cfg_reload)
 
     compacted = (
         (isinstance(prev_steps, int) and initial_steps is not None and initial_steps < prev_steps)
@@ -172,8 +179,7 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
         mem_prompt = last_input if ((is_new_turn and not handled_reload) or compacted) else ""
         messages.extend(mem_bridge.collect_memory_turn_signals(mem_cwd, conv_id, mem_prompt, state, compacted))
     if resume_reason and roots:
-        snapshot = resume.collect_resume_snapshot(roots, conv_id)
-        state_msg = resume.render_compaction_resume_message(snapshot, conv_id, resume_reason)
+        state_msg = resume.render_compaction_resume_message(resume.collect_resume_snapshot(roots, conv_id), conv_id, resume_reason)
         if state_msg:
             messages.append(state_msg)
     if compacted:
@@ -182,27 +188,17 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
     if resume_reason in ("compaction", "session-resume", "interrupt-resume"):
         todos = todo_resume.load_effective_todos(conv_id, transcript_path)
         if todos:
-            todo_lines = [f"- [{t['status']}] {t['title']}" for t in todos[:8]]
-            if resume_reason == "interrupt-resume":
-                messages.append(
-                    f"[omo-native todo-resume] (interrupt-resume) Previous turn was interrupted before finishing {len(todos)} step(s) from `update_steps`:\n"
-                    + "\n".join(todo_lines)
-                    + "\nResume and complete these remaining steps automatically without asking."
-                )
-            else:
-                messages.append(f"[omo-native todo-resume] Unfinished steps from `update_steps` ({len(todos)} remaining):\n" + "\n".join(todo_lines))
+            t_lines = "\n".join(f"- [{t['status']}] {t['title']}" for t in todos[:8])
+            hdr = f"(interrupt-resume) Previous turn was interrupted before finishing {len(todos)} step(s) from `update_steps`:\n{t_lines}\nResume and complete these remaining steps automatically without asking." if resume_reason == "interrupt-resume" else f"Unfinished steps from `update_steps` ({len(todos)} remaining):\n{t_lines}"
+            messages.append(f"[omo-native todo-resume] {hdr}")
     if resume_reason in ("compaction", "session-resume") and find_binary("hc") and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1":
         strat = agy_omo_config.get_routing_strategy(cwd=mem_cwd)
         if strat == "agy-native-first":
-            messages.append(
-                "[omo-native agy-first] Native `agy` orchestration (`invoke_subagent`, `run_workflow`, and `swarm` when active/requested) "
-                "remains primary; use interactive `hc` lanes (`omo-native_agents` / `omo-native_relay`) selectively for configured external or cross-machine routes (NEVER `-p`/`codex exec`)."
-            )
+            messages.append("[omo-native agy-first] Native `agy` orchestration (`invoke_subagent`, `run_workflow`, and `swarm` when active/requested) remains primary; use interactive `hc` lanes (`omo-native_agents` / `omo-native_relay`) selectively for configured external or cross-machine routes (NEVER `-p`/`codex exec`).")
+        elif strat == "omo-hybrid":
+            messages.append("[omo-native omo-hybrid] OmO-philosophy hybrid routing active: follow `[omo-native dispatch]` — use interactive `hc` Codex lanes (`omo-native_agents`) for GPT-frontier & cross-model reviews, and exact `Model`-pinned native `agy` subagents for AGY roles (NEVER `-p`/`codex exec` or weak Helium fallback).")
         else:
-            messages.append(
-                "[omo-native hc-default] Always-on `hc` orchestration remains active: delegate coding/debug/research/review/QA "
-                "work via `omo-native_agents` (`run`/`hc_launch`/`hc_wait`/`hc_send`/`hc_kill`) & `omo-native_relay` (NEVER `-p`/`codex exec`)."
-            )
+            messages.append("[omo-native hc-default] Always-on `hc` orchestration remains active: delegate coding/debug/research/review/QA work via `omo-native_agents` (`run`/`hc_launch`/`hc_wait`/`hc_send`/`hc_kill`) & `omo-native_relay` (NEVER `-p`/`codex exec`).")
     if initial_steps is not None and initial_steps != prev_steps:
         state["lastInitialNumSteps"] = initial_steps
 
@@ -226,6 +222,11 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
             state["initDeepAdvised"] = True
             if adv_msg:
                 messages.append(adv_msg)
+        if not state.get("modelAdvisorInjected") and not state.get("sessionStartInjected") and not orchestrator_ctl.ORCH_CMD_RE.match(last_input) and dori_handshake.is_interactive_session(payload) and not omo_config.is_hook_disabled("model-mode-advisor", cwd=mem_cwd):
+            m_adv = oss.format_session_model_advisor(cwd=mem_cwd, is_win=(os.name == "nt"))
+            state["modelAdvisorInjected"] = True
+            if m_adv:
+                messages.append(m_adv)
         if not omo_config.is_hook_disabled("skill-router", cwd=mem_cwd):
             sl_msg = sl_instant.maybe_handle_sl_command(last_input, conv_id, mem_cwd, roots) or orchestrator_ctl.maybe_handle_orch_command(last_input, conv_id, mem_cwd)
             if sl_msg:

@@ -65,16 +65,10 @@ def bun_unsupported_reason(bun_ver: Optional[str], has_bun: bool = True) -> str:
 
 
 def _inspect_defaults(defaults_path: str) -> Tuple[Optional[bool], Optional[str]]:
-    if not os.path.isfile(defaults_path):
-        return (None, None)
-    try:
-        with open(defaults_path, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError) as exc:
-        return (False, f"invalid defaults.json: {exc}")
-    if isinstance(data, dict):
-        return (True, None)
-    return (False, "invalid defaults.json: expected JSON object")
+    import omo_skills_installer
+
+    info = omo_skills_installer.inspect_fap_defaults(defaults_path)
+    return (info["valid"], info["warning"])
 
 
 def _candidate_roots() -> List[str]:
@@ -133,7 +127,10 @@ def status() -> Dict[str, object]:  # noqa: OBJECT_OK
     bun_ver = _read_bun_version(bun)
     bun_ok = bool(bun and omo_paths.bun_meets_min(bun_ver, BUN_MIN_VERSION))
     defaults_path = os.path.join(HOME, ".config", "fap-drivers", "defaults.json")
-    d_ok, d_warn = _inspect_defaults(defaults_path)
+    import omo_skills_installer
+
+    d_info = omo_skills_installer.inspect_fap_defaults(defaults_path)
+    d_ok, d_warn = d_info["valid"], d_info["warning"]
     cli_present = bool(root and cli_path and os.path.isfile(cli_path))
     supported = is_local_fap_supported()
     return {
@@ -161,6 +158,7 @@ def status() -> Dict[str, object]:  # noqa: OBJECT_OK
         "defaults_exists": os.path.isfile(defaults_path),
         "defaults_valid": d_ok,
         "defaults_warning": d_warn,
+        "omo_skills_wired": bool(d_info["omo_skills_wired"]),
         "omo_skills_bin": shutil.which("omo-skills", path=omo_paths.extended_env()["PATH"]),
         "spec_repo": DEFAULT_FAP_SPEC_REPO,
         "drivers_repo": DEFAULT_FAP_DRIVERS_REPO,

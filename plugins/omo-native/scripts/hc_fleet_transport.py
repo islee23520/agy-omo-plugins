@@ -64,11 +64,59 @@ def _resolve_remote_path(machine: str, rel_path: str) -> str:
     return rel_path
 
 
+_REMOTE_EXACT_MISSING_LINE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:(?:error|hc(?:\s+file\s+read)?)\s*:\s*)*"
+    r"(?:(?:failed to (?:read|open)|cannot (?:read|open))\s+(?P<path>(?:[A-Za-z]:)?[^\s:]+)\s*:\s*)?"
+    r"(?:no such file or directory|file not found|(?:the system )?cannot find the (?:file|path) specified|file does not exist)"
+    r"(?:\.?\s*\((?:os error|errno)\s*(?:2|3)\))?\.?$",
+    re.IGNORECASE,
+)
+
+
+def _norm_diag_path(raw: str, is_win: bool) -> str:
+    s = raw.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'`":
+        s = s[1:-1]
+    if is_win:
+        s = s.replace("\\", "/")
+    while s.startswith("./"):
+        s = s[2:]
+    return s.lower() if is_win else s
+
+
+def remote_read_checked(machine: str, rel_path: str) -> tuple[str, bytes | None]:
+    """Read a remote file distinguishing `('ok', bytes)`, confirmed `('missing', None)`, and `('error', None)`."""
+    try:
+        is_win = (_REMOTE_OS_CACHE.get(machine) or detect_os(machine)) == "windows"
+        target = _resolve_remote_path(machine, rel_path)
+        res = run_hc(["file", "read", "--on", machine, target], timeout=20)
+    except (FleetDeployError, OSError, subprocess.SubprocessError):
+        return "error", None
+    if res.returncode == 0:
+        return "ok", res.stdout
+    lines = [
+        ln.strip()
+        for raw in ((res.stderr or b"").decode("utf-8", errors="replace"), (res.stdout or b"").decode("utf-8", errors="replace"))
+        for ln in raw.splitlines()
+        if ln.strip()
+    ]
+    if not lines:
+        return "error", None
+    allowed_paths = {_norm_diag_path(target, is_win), _norm_diag_path(rel_path, is_win)}
+    for ln in lines:
+        m = _REMOTE_EXACT_MISSING_LINE_RE.fullmatch(ln)
+        if not m:
+            return "error", None
+        gp = m.group("path")
+        if gp and _norm_diag_path(gp, is_win) not in allowed_paths:
+            return "error", None
+    return "missing", None
+
+
 def remote_read(machine: str, rel_path: str) -> bytes | None:
     """Read a file from a remote `hc` machine relative to its home/profile directory."""
-    target = _resolve_remote_path(machine, rel_path)
-    res = run_hc(["file", "read", "--on", machine, target], timeout=20)
-    return res.stdout if res.returncode == 0 else None
+    status, data = remote_read_checked(machine, rel_path)
+    return data if status == "ok" else None
 
 
 _TRANSIENT_WIN_WRITE_MARKERS: Final[tuple[str, ...]] = (
