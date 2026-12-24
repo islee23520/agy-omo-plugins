@@ -2,7 +2,7 @@
   "name": "omo-native",
   "displayName": "OmO Native",
   "description": "OmO 5.1.164 Thin Native Fabric v3 for Antigravity (agy): auto-enables `hc` cross-harness (`omo-hybrid`) when `hc` is installed, recommends Direct Frontier (`omo-max` / `carbon-direct`) via interactive SessionStart advisor, ships `omo-skills` CLI, unified `child_fabric.py` policy/FAP/`hc` seam, anonymized Dori receipt handshake, `agy acp` stdio hygiene, 31 specialized subagents, 38 native skills, 9 MCP servers, SubagentModelTierGuard, claim-receipt Stop gate, durable Goal Loop, DagCache, automated fleet issue channel, and live config/bundle /reload.",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "/ulw-plan then /ulw-execute: plan and implement a verified multi-file feature",

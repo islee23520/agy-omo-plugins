@@ -32,17 +32,18 @@ CYCLE_ANIM_STYLES: Tuple[str, ...] = ("smooth", "minimal", "off")
 BOOL_PREF_KEYS: Tuple[str, ...] = (
     "show_gemini", "show_3p", "show_codex", "show_claude", "show_other_agents", "show_agents",
     "show_copilot", "show_gemini_cli", "show_cursor", "show_opencode", "show_amp",
-    "show_cost", "show_reset", "show_ctx", "show_tok", "show_omo", "show_mem",
+    "show_cost", "show_reset", "show_ctx", "show_tok", "show_omo", "show_mem", "show_account",
     "show_state", "show_vcs", "show_meta", "show_topology", "show_subagents",
 )
 TOGGLE_KEYS: Tuple[str, ...] = (
     "quota", "window", "gemini", "3p", "codex", "claude", "other", "agents",
-    "copilot", "gcli", "cursor", "opencode", "amp", "cost", "reset", "omo", "mem", "ctx", "tok",
+    "copilot", "gcli", "cursor", "opencode", "amp", "cost", "reset", "omo", "mem", "account", "ctx", "tok",
     "state", "vcs", "meta", "topology", "subagents", "pipeline", "anim",
 )
 PREF_ALIASES: Dict[str, str] = {
     "other": "show_other_agents", "other_agents": "show_other_agents", "other-agents": "show_other_agents",
     "gcli": "show_gemini_cli", "gemini-cli": "show_gemini_cli", "cursor-agent": "show_cursor",
+    "acct": "show_account", "email": "show_account", "user": "show_account",
     "graph": "pipeline_style", "topo": "show_topology",
     "sub": "show_subagents", "subs": "show_subagents",
     "telemetry": "show_meta", "details": "show_meta",
@@ -60,7 +61,7 @@ DEFAULTS: PrefsMap = {
     "show_gemini": True, "show_3p": True, "show_codex": True, "show_claude": True,
     "show_other_agents": True, "show_agents": True,
     "show_copilot": True, "show_gemini_cli": True, "show_cursor": True, "show_opencode": True, "show_amp": True,
-    "show_cost": True, "show_reset": True, "show_ctx": False, "show_tok": False, "show_omo": True, "show_mem": True,
+    "show_cost": True, "show_reset": True, "show_ctx": False, "show_tok": False, "show_omo": True, "show_mem": True, "show_account": True,
     "show_state": True, "show_vcs": False, "show_meta": False, "show_topology": True, "show_subagents": False,
 }
 

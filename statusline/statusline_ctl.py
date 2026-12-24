@@ -155,6 +155,9 @@ def apply_action(action: str, value: str = "") -> Tuple[bool, PrefsMap, str]:
         prefs[field] = not bool(prefs.get(field, True))
         saved = statusline_prefs.save_prefs(prefs)
         return True, saved, f"{field}={saved[field]}"
+    field = statusline_prefs.resolve_bool_field(act)
+    if field:
+        return apply_action("toggle", act) if not val else _apply_set_pairs(prefs, f"{act}={val}")
     return False, prefs, f"unknown action {action!r}"
 
 
@@ -245,6 +248,9 @@ def run_cli(argv: List[str]) -> int:
             act, ok, prefs, msg = "set", *apply_action("set", " ".join(args[1:]))
         elif raw_act == "focus":
             act, ok, prefs, msg = "focus", *apply_action("focus", " ".join(args[1:]))
+        elif statusline_prefs.resolve_bool_field(raw_act):
+            act = "toggle" if len(args) == 1 else "set"
+            ok, prefs, msg = apply_action(raw_act, args[1] if len(args) > 1 else "")
         else:
             act = raw_act
             ok, prefs, msg = apply_action(act, args[1] if len(args) > 1 else "")

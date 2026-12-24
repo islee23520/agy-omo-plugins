@@ -250,11 +250,10 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
     ) if prefs.get("show_omo", True) else ([], None, None)
     state_chips, anim_style, smooth_phase = statusline_dynamic.prepare_state_section(data, prefs, statusline_omo.SPINNERS, smooth_phase=pre_phase, spin_idx=pre_spin)
 
-    qmode, qwin = str(prefs.get("quota_mode") or "bars"), str(prefs.get("quota_window") or "weekly")
-    bw_ov = int(prefs.get("bar_width") or 0)
-    show_reset = bool(prefs.get("show_reset", True))
+    qmode, qwin, bw_ov, show_reset, now = str(prefs.get("quota_mode") or "bars"), str(prefs.get("quota_window") or "weekly"), int(prefs.get("bar_width") or 0), bool(prefs.get("show_reset", True)), time.time()
     bw = statusline_prefs.bar_width_for(qmode, avail, override=bw_ov)
-    q_dict = statusline_quota_fleet.resolve_agy_quota_dict(data.get("quota"), qmode, time.time())
+    acct_part = statusline_quota_fleet.format_agy_account_chip(avail, now, show_account=bool(prefs.get("show_account", True)))
+    q_dict = statusline_quota_fleet.resolve_agy_quota_dict(data.get("quota"), qmode, now)
     quota_chips = [] if qmode == "off" else _render_quota_chips(
         q_dict, bar_width=bw, window=qwin,
         show_gemini=bool(prefs.get("show_gemini", True)), show_3p=bool(prefs.get("show_3p", True)), show_reset=show_reset,
@@ -266,12 +265,12 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
 
     state_sec = [(state_chips, statusline_prefs.DOT_SEP)] if state_chips else []
     if qmode == "detail":
-        top_items = [p for p in (ctx_part, tok_part, cost_part) if p is not None]
+        top_items = [p for p in (acct_part, ctx_part, tok_part, cost_part) if p is not None]
         head_lines = statusline_prefs.pack_sections([*state_sec, (top_items, statusline_prefs.PIPE_SEP)], avail) if (state_chips or top_items) else []
         if quota_chips or agent_chips:
             head_lines.extend(statusline_prefs.pack_sections([([f"{CYAN}quota{RESET}"], statusline_prefs.PIPE_SEP), (quota_chips, statusline_prefs.DOT_SEP), (agent_chips, statusline_prefs.DOT_SEP), ([f"{DIM}/sl{RESET}"], statusline_prefs.PIPE_SEP)], avail))
     else:
-        meta = [p for p in (ctx_part, tok_part) if p is not None]
+        meta = [p for p in (acct_part, ctx_part, tok_part) if p is not None]
         head_lines = statusline_prefs.pack_sections([*state_sec, (meta, statusline_prefs.PIPE_SEP), (quota_chips, statusline_prefs.DOT_SEP), (agent_chips, statusline_prefs.DOT_SEP), ([cost_part] if cost_part else [], statusline_prefs.PIPE_SEP)], avail)
 
     all_lines = [*head_lines, *extra]
