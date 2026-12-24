@@ -46,15 +46,7 @@ def load_hook_state(path: str) -> JsonDict:
 
 def save_hook_state(path: str, data: JsonDict) -> None:
     """Atomically write hook state JSON with `0o600` permissions."""
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
-        os.write(fd, payload)
-    finally:
-        os.close(fd)
-    hook_state.atomic_replace(tmp, path)
+    hook_state.atomic_write_json(path, data)
 
 
 def compute_bundle_digest(plugin_root: str) -> str:
@@ -143,7 +135,9 @@ def _goal_criteria(goal: JsonDict) -> List[JsonDict]:
     return [c for c in raw if isinstance(c, dict)] if isinstance(raw, list) else []
 
 
-def _parse_goal_loop_doc(root: str, session_name: str, doc: JsonDict, cur_sha: Optional[str]) -> Optional[JsonDict]:
+def _parse_goal_loop_doc(
+    root: str, session_name: str, doc: JsonDict, cur_sha: Union[Optional[str], Callable[[], Optional[str]]]
+) -> Optional[JsonDict]:
     if str(doc.get("driverStatus") or "").strip().lower() in STOPPED_LOOP:
         return None
     agg = doc.get("aggregateCompletion")
@@ -159,13 +153,21 @@ def _parse_goal_loop_doc(root: str, session_name: str, doc: JsonDict, cur_sha: O
         return None
     counts: Dict[str, int] = {"pending": 0, "in_progress": 0, "complete": 0, "failed": 0, "blocked": 0}
     stale = 0
+    resolved_sha: Optional[str] = None
+    sha_loaded = not callable(cur_sha)
+    if sha_loaded and isinstance(cur_sha, str):
+        resolved_sha = cur_sha
     for g in goals:
         st = str(g.get("status") or "pending")
         counts[st] = counts.get(st, 0) + 1
         for c in _goal_criteria(g):
             c_sha = c.get("treeSha") or c.get("tree_sha")
-            if c.get("status") == "pass" and cur_sha and c_sha and c_sha != cur_sha:
-                stale += 1
+            if c.get("status") == "pass" and c_sha:
+                if not sha_loaded and callable(cur_sha):
+                    resolved_sha = cur_sha()
+                    sha_loaded = True
+                if resolved_sha and c_sha != resolved_sha:
+                    stale += 1
     active = next((g for g in unfinished if g.get("status") == "in_progress"), unfinished[0])
     crit_summary = [f"{c.get('id', '?')}:{c.get('status', 'pending')}" for c in _goal_criteria(active)[:8]]
     ledger = os.path.join(root, ".omo", "ulw-loop", session_name, "ledger.jsonl")
@@ -233,12 +235,18 @@ def collect_resume_snapshot(roots: List[str], conv_id: str) -> JsonDict:
     own_b: Optional[JsonDict] = None
     notices: List[JsonDict] = []
     for root in roots:
-        cur_sha = git_tree_sha(root)
         loop_base = os.path.join(root, ".omo", "ulw-loop")
         if os.path.isdir(loop_base):
+            sha_box: List[Optional[str]] = []
+
+            def _lazy_sha(r: str = root, box: List[Optional[str]] = sha_box) -> Optional[str]:
+                if not box:
+                    box.append(git_tree_sha(r))
+                return box[0]
+
             for name in sorted(os.listdir(loop_base)):
                 doc = _read_json(os.path.join(loop_base, name, "goals.json"))
-                parsed = _parse_goal_loop_doc(root, name, doc, cur_sha) if doc else None
+                parsed = _parse_goal_loop_doc(root, name, doc, _lazy_sha) if doc else None
                 if not parsed:
                     continue
                 if name == safe_cid and own_gl is None:

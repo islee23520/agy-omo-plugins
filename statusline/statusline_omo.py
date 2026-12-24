@@ -2,7 +2,6 @@
 """Pi/OmO-parity multi-line status, DAG/workflow tree, MemFS/Kibitzer, and `.omo/` renderer."""
 from __future__ import annotations
 
-import datetime
 import hashlib
 import json
 import os
@@ -18,6 +17,7 @@ import statusline_graph
 import statusline_hc_format
 import statusline_hc_lanes
 import statusline_prefs
+import statusline_quota_cache
 from statusline_prefs import CYAN, DIM, GREEN, MAGENTA, RED, RESET, YELLOW
 
 SPINNERS: Tuple[str, ...] = ("⠋", "⠸", "⠴", "⠇")
@@ -32,31 +32,25 @@ def _short(text: str, max_len: int) -> str:
 
 
 def _read_text(path: str) -> str:
+    if not path:
+        return ""
     try:
-        return open(path, "r", encoding="utf-8", errors="ignore").read() if path else ""
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            return f.read()
     except OSError:
         return ""
 
 
 def _read_json(path: str) -> Optional[JsonMap]:
-    try:
-        obj = json.loads(_read_text(path)) if path else None
-        return obj if isinstance(obj, dict) else None
-    except (ValueError, TypeError):
-        return None
+    return statusline_quota_cache.read_json(path)
 
 
 def _fmt_dur(sec: float, exact: bool = False) -> str:
-    s = max(0, int(sec))
-    return (f"{s}s" if s < 60 else f"{s // 60}m {s % 60}s") if exact else ((f"{s}s" if s < 60 else f"{s // 60}m") if s < 3600 else (f"{s // 3600}h" if s < 86400 else f"{s // 86400}d"))
+    return statusline_hc_format._fmt_dur(sec, exact=exact)
 
 
 def _iso_ts(raw: object) -> Optional[float]:  # noqa: OBJECT_OK
-    try:
-        dt = datetime.datetime.fromisoformat(raw.strip().replace("Z", "+00:00")) if isinstance(raw, str) and raw.strip() else None
-        return (dt.replace(tzinfo=datetime.timezone.utc) if dt.tzinfo is None else dt).timestamp() if dt else None
-    except ValueError:
-        return None
+    return statusline_graph._iso_ts(raw)
 
 
 def _conv_id(data: JsonMap) -> str:

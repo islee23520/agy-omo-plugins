@@ -19,28 +19,27 @@ PLUGIN_ROOT: Final[str] = os.path.dirname(SCRIPT_DIR)
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-import agy_omo_config  # noqa: E402
-import dori_handshake  # noqa: E402
 import hook_state  # noqa: E402
-import hook_stop  # noqa: E402
-import init_deep_advisor  # noqa: E402
 import omo_config  # noqa: E402
-import omo_config_audit  # noqa: E402
-import omo_session_sync as oss  # noqa: E402
-import omo_memory_bridge as mem_bridge  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
-import orchestrator_ctl  # noqa: E402
-import prompt_router  # noqa: E402
-import skill_resolver  # noqa: E402
-import sl_instant  # noqa: E402
-import todo_resume  # noqa: E402
 import transcript_scan  # noqa: E402
-from harness_probe import find_binary  # noqa: E402
 
 RELOAD_RE: Final[re.Pattern[str]] = re.compile(r"^\s*/reload(?:\s+(.*))?$", re.IGNORECASE)
 RawVal = Union[str, int, bool, List[str], Dict[str, str]]
 InjectStep = Dict[str, Dict[str, Union[str, Dict[str, str]]]]
 _detect_compaction = transcript_scan.detect_compaction
+_STRAT_RESUME_MSGS: Final[Dict[str, str]] = {
+    "agy-native-first": "[omo-native agy-first] Native `agy` orchestration (`invoke_subagent`, `run_workflow`, and `swarm` when active/requested) remains primary; use interactive `hc` lanes (`omo-native_agents` / `omo-native_relay`) selectively for configured external or cross-machine routes (NEVER `-p`/`codex exec`).",
+    "omo-hybrid": "[omo-native omo-hybrid] OmO-philosophy hybrid routing active: follow `[omo-native dispatch]` — use interactive `hc` Codex lanes (`omo-native_agents`) for GPT-frontier & cross-model reviews, and exact `Model`-pinned native `agy` subagents for AGY roles (NEVER `-p`/`codex exec` or weak Helium fallback).",
+}
+_DEFAULT_HC_RESUME_MSG: Final[str] = "[omo-native hc-default] Always-on `hc` orchestration remains active: delegate coding/debug/research/review/QA work via `omo-native_agents` (`run`/`hc_launch`/`hc_wait`/`hc_send`/`hc_kill`) & `omo-native_relay` (NEVER `-p`/`codex exec`)."
+
+
+def find_binary(name: str) -> Optional[str]:
+    """Lazily resolve an external CLI binary via `harness_probe` without cold-start import cost."""
+    from harness_probe import find_binary as _probe_find_binary  # noqa: PLC0415
+
+    return _probe_find_binary(name)
 
 
 def _read_rules() -> str:
@@ -51,17 +50,9 @@ def _read_rules() -> str:
         return ""
 
 
-def _read_json(path: str) -> Dict[str, RawVal]:
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-
 def _bundle_inventory() -> Tuple[str, List[str], List[str], List[str]]:
-    plugin, mcp = _read_json(os.path.join(PLUGIN_ROOT, "plugin.json")), _read_json(os.path.join(PLUGIN_ROOT, "mcp_config.json"))
+    plugin = resume._read_json(os.path.join(PLUGIN_ROOT, "plugin.json")) or {}
+    mcp = resume._read_json(os.path.join(PLUGIN_ROOT, "mcp_config.json")) or {}
     sdir, adir = os.path.join(PLUGIN_ROOT, "skills"), os.path.join(PLUGIN_ROOT, "agents")
     skills = sorted(d for d in (os.listdir(sdir) if os.path.isdir(sdir) else []) if os.path.isfile(os.path.join(sdir, d, "SKILL.md")))
     agents = sorted(os.path.splitext(f)[0] for f in (os.listdir(adir) if os.path.isdir(adir) else []) if f.endswith(".md"))
@@ -148,6 +139,8 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
                 if rules_text:
                     messages.append(rules_text)
     if not omo_config.is_hook_disabled("hot-reload", cwd=mem_cwd):
+        import omo_session_sync as oss  # noqa: PLC0415
+
         cfg_reload = oss.maybe_config_hot_reload(state, mem_cwd, force=bool(fired_reload or bundle_changed))
         if cfg_reload:
             messages.append(cfg_reload)
@@ -156,12 +149,16 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
         (isinstance(prev_steps, int) and initial_steps is not None and initial_steps < prev_steps)
         or _detect_compaction(transcript_path, state)
     )
+    import todo_resume  # noqa: PLC0415
+
     interrupt_reason = todo_resume.consume_interrupted_resume(conv_id, transcript_path, state)
     resumed = (not state.get("sessionStartInjected")) and initial_steps is not None and initial_steps > 0 and not state.get("resumedOnce")
     resume_reason = "compaction" if compacted else (interrupt_reason or ("session-resume" if resumed else ("reload" if fired_reload else "")))
     if resumed:
         state["resumedOnce"] = True
     if resume_reason == "interrupt-resume":
+        import hook_stop  # noqa: PLC0415
+
         hook_stop.reset_turn_stop_state(conv_id)
 
     inv_num = payload.get("invocationNum")
@@ -173,11 +170,10 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
         is_new_turn = (inv_num == 0 and state.get("lastTurnKey") != turn_key) if isinstance(inv_num, int) else (state.get("lastPromptHash") != prompt_hash)
 
     if not omo_config.is_hook_disabled("memfs-projection", cwd=mem_cwd):
-        mem_proj = mem_bridge.project_memfs(mem_cwd, state, compacted)
-        if mem_proj:
-            messages.append(mem_proj)
+        import omo_memory_bridge as mem_bridge  # noqa: PLC0415
+
         mem_prompt = last_input if ((is_new_turn and not handled_reload) or compacted) else ""
-        messages.extend(mem_bridge.collect_memory_turn_signals(mem_cwd, conv_id, mem_prompt, state, compacted))
+        messages.extend(mem_bridge.collect_turn_memory(mem_cwd, conv_id, mem_prompt, state, compacted))
     if resume_reason and roots:
         state_msg = resume.render_compaction_resume_message(resume.collect_resume_snapshot(roots, conv_id), conv_id, resume_reason)
         if state_msg:
@@ -186,66 +182,76 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
         for key in ("ultrawork_armed", "todo_fanout_sent", "claim_guard"):
             hook_state.write_turn_state(conv_id, key, {})
     if resume_reason in ("compaction", "session-resume", "interrupt-resume"):
+        import todo_resume  # noqa: PLC0415
+
         todos = todo_resume.load_effective_todos(conv_id, transcript_path)
         if todos:
             t_lines = "\n".join(f"- [{t['status']}] {t['title']}" for t in todos[:8])
             hdr = f"(interrupt-resume) Previous turn was interrupted before finishing {len(todos)} step(s) from `update_steps`:\n{t_lines}\nResume and complete these remaining steps automatically without asking." if resume_reason == "interrupt-resume" else f"Unfinished steps from `update_steps` ({len(todos)} remaining):\n{t_lines}"
             messages.append(f"[omo-native todo-resume] {hdr}")
-    if resume_reason in ("compaction", "session-resume") and find_binary("hc") and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1":
-        strat = agy_omo_config.get_routing_strategy(cwd=mem_cwd)
-        if strat == "agy-native-first":
-            messages.append("[omo-native agy-first] Native `agy` orchestration (`invoke_subagent`, `run_workflow`, and `swarm` when active/requested) remains primary; use interactive `hc` lanes (`omo-native_agents` / `omo-native_relay`) selectively for configured external or cross-machine routes (NEVER `-p`/`codex exec`).")
-        elif strat == "omo-hybrid":
-            messages.append("[omo-native omo-hybrid] OmO-philosophy hybrid routing active: follow `[omo-native dispatch]` — use interactive `hc` Codex lanes (`omo-native_agents`) for GPT-frontier & cross-model reviews, and exact `Model`-pinned native `agy` subagents for AGY roles (NEVER `-p`/`codex exec` or weak Helium fallback).")
-        else:
-            messages.append("[omo-native hc-default] Always-on `hc` orchestration remains active: delegate coding/debug/research/review/QA work via `omo-native_agents` (`run`/`hc_launch`/`hc_wait`/`hc_send`/`hc_kill`) & `omo-native_relay` (NEVER `-p`/`codex exec`).")
+    if resume_reason in ("compaction", "session-resume") and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1" and find_binary("hc"):
+        import agy_omo_config  # noqa: PLC0415
+
+        messages.append(_STRAT_RESUME_MSGS.get(agy_omo_config.get_routing_strategy(cwd=mem_cwd), _DEFAULT_HC_RESUME_MSG))
     if initial_steps is not None and initial_steps != prev_steps:
         state["lastInitialNumSteps"] = initial_steps
 
     if last_input.strip() and not handled_reload and is_new_turn:
-        state["lastPromptHash"] = prompt_hash
-        state["lastTurnKey"] = turn_key
+        import hook_stop  # noqa: PLC0415
+
+        state["lastPromptHash"], state["lastTurnKey"] = prompt_hash, turn_key
         hook_stop.reset_turn_stop_state(conv_id)
         for key in ("gh_reminded", "claim_flags", "comment_checked"):
             hook_state.write_turn_state(conv_id, key, {})
         if not resume_reason and roots:
+            import omo_config_audit  # noqa: PLC0415
+
             contract_msg = omo_config_audit.format_active_contract_reminder(roots, conv_id, cwd=mem_cwd)
             if contract_msg:
                 messages.append(contract_msg)
-        if (
-            roots
-            and not state.get("initDeepAdvised")
-            and init_deep_advisor.is_interactive_session(payload)
-            and not omo_config.is_hook_disabled("init-deep-advisor", cwd=mem_cwd)
-        ):
-            adv_msg = init_deep_advisor.should_advise(roots, mark_proposed=False, require_confirmed=True)
-            state["initDeepAdvised"] = True
-            if adv_msg:
-                messages.append(adv_msg)
-        if not state.get("modelAdvisorInjected") and not state.get("sessionStartInjected") and not orchestrator_ctl.ORCH_CMD_RE.match(last_input) and dori_handshake.is_interactive_session(payload) and not omo_config.is_hook_disabled("model-mode-advisor", cwd=mem_cwd):
-            m_adv = oss.format_session_model_advisor(cwd=mem_cwd, is_win=(os.name == "nt"))
-            state["modelAdvisorInjected"] = True
-            if m_adv:
-                messages.append(m_adv)
+        if roots and not state.get("initDeepAdvised") and not omo_config.is_hook_disabled("init-deep-advisor", cwd=mem_cwd):
+            import init_deep_advisor  # noqa: PLC0415
+
+            if init_deep_advisor.is_interactive_session(payload):
+                adv_msg = init_deep_advisor.should_advise(roots, mark_proposed=False, require_confirmed=True)
+                state["initDeepAdvised"] = True
+                if adv_msg:
+                    messages.append(adv_msg)
+        is_slash_lead = last_input.lstrip().startswith("/")
+        if not state.get("modelAdvisorInjected") and not state.get("sessionStartInjected") and not omo_config.is_hook_disabled("model-mode-advisor", cwd=mem_cwd):
+            import dori_handshake  # noqa: PLC0415
+
+            is_orch = bool(__import__("orchestrator_ctl").ORCH_CMD_RE.match(last_input)) if is_slash_lead else False
+            if not is_orch and dori_handshake.is_interactive_session(payload):
+                import omo_session_sync as oss  # noqa: PLC0415
+
+                m_adv = oss.format_session_model_advisor(cwd=mem_cwd, is_win=(os.name == "nt"))
+                state["modelAdvisorInjected"] = True
+                if m_adv:
+                    messages.append(m_adv)
         if not omo_config.is_hook_disabled("skill-router", cwd=mem_cwd):
-            sl_msg = sl_instant.maybe_handle_sl_command(last_input, conv_id, mem_cwd, roots) or orchestrator_ctl.maybe_handle_orch_command(last_input, conv_id, mem_cwd)
+            sl_msg = None
+            if is_slash_lead:
+                import orchestrator_ctl, sl_instant  # noqa: E401, PLC0415
+
+                sl_msg = sl_instant.maybe_handle_sl_command(last_input, conv_id, mem_cwd, roots) or orchestrator_ctl.maybe_handle_orch_command(last_input, conv_id, mem_cwd)
             if sl_msg:
                 messages.append(sl_msg)
             else:
-                routed = prompt_router.route_prompt(last_input, conv_id, cwd=mem_cwd)
-                if routed:
-                    messages.append(routed)
-                kw_banner = prompt_router.sync_active_keywords(conv_id, mem_cwd, last_input, roots)
-                if kw_banner:
-                    messages.append(kw_banner)
-                prev_mounted = state.get("mountedSkills")
-                mounted_map = dict(prev_mounted) if isinstance(prev_mounted, dict) else {}
-                mount_msg, updated_mounted = skill_resolver.resolve_skill_mounts(
-                    skill_resolver.MountRequest(last_input, roots, mounted_map, compacted)
-                )
-                state["mountedSkills"] = updated_mounted
-                if mount_msg:
-                    messages.append(mount_msg)
+                import prompt_router  # noqa: PLC0415
+
+                for m in (prompt_router.route_prompt(last_input, conv_id, cwd=mem_cwd), prompt_router.sync_active_keywords(conv_id, mem_cwd, last_input, roots)):
+                    if m:
+                        messages.append(m)
+                if "/" in last_input or "$" in last_input:
+                    import skill_resolver  # noqa: PLC0415
+
+                    mounted_map = dict(state["mountedSkills"]) if isinstance(state.get("mountedSkills"), dict) else {}
+                    mount_msg, state["mountedSkills"] = skill_resolver.resolve_skill_mounts(skill_resolver.MountRequest(last_input, roots, mounted_map, compacted))
+                    if mount_msg:
+                        messages.append(mount_msg)
+                elif compacted and isinstance(state.get("mountedSkills"), dict):
+                    state["mountedSkills"] = {}
     if compacted and isinstance(state.get("mountedSkills"), dict) and not (last_input.strip() and not handled_reload and is_new_turn):
         state["mountedSkills"] = {}
 

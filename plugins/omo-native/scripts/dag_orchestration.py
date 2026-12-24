@@ -81,12 +81,10 @@ def derive_status(nodes: Mapping[str, JsonVal], current: str = "", budget_exceed
     cur, c = str(current or "").strip().lower(), compute_counts(nodes)
     if cur == "paused":
         return "paused"
-    if budget_exceeded:
-        return "failed"
+    if budget_exceeded or c["failed"] > 0:
+        return "failed" if (budget_exceeded or c["running"] == 0) else "running"
     if c["running"] > 0:
         return "running"
-    if c["failed"] > 0:
-        return "failed"
     return ("completed" if (c["completed"] + c["skipped"]) >= c["total"] else "pending") if c["total"] > 0 else (cur if cur in ("pending", "running", "completed", "failed", "paused") else "pending")
 
 
@@ -118,22 +116,32 @@ def surface_orchestration_path(conv_id: str) -> Optional[str]:
     return os.path.join(base, hashlib.sha256(cid.encode("utf-8", errors="replace")).hexdigest()[:24], "orchestration.json")
 
 
+def atomic_write_text(path: str, text: str, mode: int = 0o600) -> None:
+    """Atomically write UTF-8 text via an exclusive unique sibling temp file with Windows lock retry."""
+    raw, parent = text.encode("utf-8"), os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, mode=(0o700 if mode == 0o600 else 0o755), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=parent)
+    replaced = False
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(raw)
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                replaced = True
+                return
+            except OSError as exc:
+                if os.name == "nt" and isinstance(exc, PermissionError) and attempt < 4:
+                    time.sleep(0.02 * (attempt + 1))
+                    continue
+                raise
+    finally:
+        if not replaced and os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def _atomic_write_0600(path: str, payload: Mapping[str, JsonVal]) -> None:
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as fh:
-        fh.write((json.dumps(dict(payload), indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
-    for attempt in range(5):
-        try:
-            os.replace(tmp, path)
-            return
-        except OSError as exc:
-            if os.name == "nt" and isinstance(exc, PermissionError) and attempt < 4:
-                time.sleep(0.02 * (attempt + 1))
-                continue
-            if os.path.exists(tmp):
-                os.remove(tmp)
-            raise
+    atomic_write_text(path, json.dumps(dict(payload), indent=2, ensure_ascii=False) + "\n", mode=0o600)
 
 
 def acquire_lock_dir(lock_path: str, timeout: float = 2.0) -> bool:
@@ -141,8 +149,7 @@ def acquire_lock_dir(lock_path: str, timeout: float = 2.0) -> bool:
         os.makedirs(os.path.dirname(lock_path), mode=0o700, exist_ok=True)
     except OSError:
         return False
-    key = os.path.abspath(lock_path)
-    deadline = time.monotonic() + max(0.05, timeout)
+    key, deadline = os.path.abspath(lock_path), time.monotonic() + max(0.05, timeout)
     while True:
         try:
             os.mkdir(lock_path, 0o700)
@@ -206,11 +213,7 @@ def mirror_orchestration(doc: JsonMap, merge_existing: bool = True, locked: bool
     enriched = enrich_run_doc(doc)
     cid = str(enriched.get("conv_id") or enriched.get("conversation_id") or "").strip()
     path = surface_orchestration_path(cid)
-    if not path:
-        return None
-    lock_path = path + ".lock"
-    got_lock = locked or acquire_lock_dir(lock_path)
-    if not got_lock:
+    if not path or not (locked or acquire_lock_dir(path + ".lock")):
         return None
     try:
         payload = _merge_concurrent_mirror(path, enriched, cid) if merge_existing else enriched
@@ -222,7 +225,7 @@ def mirror_orchestration(doc: JsonMap, merge_existing: bool = True, locked: bool
         return None
     finally:
         if not locked:
-            release_lock_dir(lock_path)
+            release_lock_dir(path + ".lock")
 
 
 def append_board_event(doc: JsonMap, sender: str, text: str, channel: str = "#default", kind: str = "post") -> JsonMap:
@@ -274,8 +277,7 @@ def fork_node(doc: JsonMap, source_id: str, new_id: str, channel: str = "", rout
 
 def update_budget(doc: JsonMap, tokens_delta: int = 0, elapsed_seconds: Optional[float] = None, max_tokens: Optional[int] = None, max_seconds: Optional[int] = None) -> JsonMap:
     b = normalize_budget(doc.get("budget") if isinstance(doc.get("budget"), Mapping) else None)
-    if tokens_delta:
-        b["tokens_used"] = max(0, int(b["tokens_used"]) + int(tokens_delta))
+    b["tokens_used"] = max(0, int(b["tokens_used"]) + int(tokens_delta)) if tokens_delta else b["tokens_used"]
     if elapsed_seconds is not None:
         b["elapsed_seconds"] = round(max(0.0, float(elapsed_seconds)), 3)
     if max_tokens is not None and int(max_tokens) > 0:
@@ -291,6 +293,4 @@ def check_budget(doc: JsonMap) -> Optional[str]:
     mtok, msec = b.get("max_tokens"), b.get("max_seconds")
     if isinstance(mtok, int) and int(b["tokens_used"]) > mtok:
         return f"budget exceeded: tokens_used ({b['tokens_used']}) > max_tokens ({mtok})"
-    if isinstance(msec, int) and float(b["elapsed_seconds"]) > float(msec):
-        return f"budget exceeded: elapsed_seconds ({b['elapsed_seconds']:.1f}s) > max_seconds ({msec}s)"
-    return None
+    return f"budget exceeded: elapsed_seconds ({b['elapsed_seconds']:.1f}s) > max_seconds ({msec}s)" if (isinstance(msec, int) and float(b["elapsed_seconds"]) > float(msec)) else None

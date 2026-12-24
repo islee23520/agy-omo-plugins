@@ -22,12 +22,8 @@ _BRANCH_WRITE_FLAGS = frozenset({"-d", "-D", "-m", "-M", "-c", "-C", "--delete",
 
 
 def _is_ro_git_args(args: list) -> bool:
-    if not args:
-        return False
-    cmd, rest = str(args[0]), [str(a) for a in args[1:]]
-    if cmd in _RO_GIT_CMDS or (cmd == "remote" and (not rest or rest[0] in ("get-url", "show", "-v"))):
-        return True
-    return cmd == "branch" and all(a.startswith("-") and a not in _BRANCH_WRITE_FLAGS for a in rest)
+    cmd, rest = (str(args[0]), [str(a) for a in args[1:]]) if args else ("", [])
+    return bool(cmd) and (cmd in _RO_GIT_CMDS or (cmd == "remote" and (not rest or rest[0] in ("get-url", "show", "-v"))) or (cmd == "branch" and all(a.startswith("-") and a not in _BRANCH_WRITE_FLAGS for a in rest)))
 DEFAULT_MAX_SYSTEM_BYTES, DEFAULT_MAX_EXT_BYTES, MAX_READ_BYTES = 20000, 4000, 40000
 
 SECRET_PATTERNS = [
@@ -55,15 +51,12 @@ def _resolve_memory_dir_env(agents_root: str) -> dict | None:  # noqa: DICT_OK
     repo = os.path.abspath(os.path.expanduser(raw)) if raw else ""
     if not repo or not os.path.isdir(repo):
         return None
-    if os.path.basename(repo) == "repo":
-        parent = os.path.dirname(repo)
-        return _identity_dict(os.path.basename(parent), os.path.dirname(parent))
-    return _identity_dict(os.path.basename(repo) or "agent", agents_root)
+    parent = os.path.dirname(repo)
+    return _identity_dict(os.path.basename(parent), os.path.dirname(parent)) if os.path.basename(repo) == "repo" else _identity_dict(os.path.basename(repo) or "agent", agents_root)
 
 
 def _strip_accents_lower(text: str) -> str:
-    nfkd = unicodedata.normalize("NFKD", text)
-    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower()
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch)).lower()
 
 
 def _unicode_slug(base: str) -> str:
@@ -97,10 +90,9 @@ def find_git_root(path: str | None) -> str | None:
     cur = os.path.abspath(os.path.expanduser(str(path)))
     cur = os.path.dirname(cur) if os.path.isfile(cur) else cur
     while not os.path.exists(os.path.join(cur, ".git")):
-        parent = os.path.dirname(cur)
-        if parent == cur:
+        if os.path.dirname(cur) == cur:
             return None
-        cur = parent
+        cur = os.path.dirname(cur)
     return cur
 
 
@@ -111,9 +103,9 @@ def _worktree_main_root(git_root: str) -> str | None:
     try:
         with open(dot_git, "r", encoding="utf-8", errors="ignore") as f:
             m = re.match(r"^gitdir:\s*(.+)$", f.readline().strip())
-        if not m:
+        gdir = os.path.abspath(os.path.join(git_root, m.group(1).strip())) if m else ""
+        if not gdir:
             return None
-        gdir = os.path.abspath(os.path.join(git_root, m.group(1).strip()))
         with open(os.path.join(gdir, "commondir"), "r", encoding="utf-8", errors="ignore") as f:
             common = os.path.abspath(os.path.join(gdir, f.readline().strip()))
         return os.path.dirname(common) if os.path.basename(common) == ".git" else None
@@ -123,8 +115,7 @@ def _worktree_main_root(git_root: str) -> str | None:
 
 def _identity_for_path(target: str, agents_root: str, slug_src: str | None = None) -> dict:  # noqa: DICT_OK
     uni_id, leg_id = compute_agent_ids(target, slug_src or os.path.basename(target) or "agent")
-    chosen = leg_id if (leg_id != uni_id and not os.path.exists(os.path.join(agents_root, uni_id)) and os.path.exists(os.path.join(agents_root, leg_id))) else uni_id
-    return _identity_dict(chosen, agents_root)
+    return _identity_dict(leg_id if (leg_id != uni_id and not os.path.exists(os.path.join(agents_root, uni_id)) and os.path.exists(os.path.join(agents_root, leg_id))) else uni_id, agents_root)
 
 
 def _existing_identity(target: str, agents_root: str) -> tuple[dict, bool]:  # noqa: DICT_OK
@@ -142,11 +133,9 @@ def resolve_identity(cwd: str | None = None, agent_id: str | None = None) -> dic
         raw = str(agent_id).strip()
         if any(x in raw for x in ("/", "\\", "..", "\x00")):
             raise MemoryError(f"Invalid agent_id: {raw!r}")
-        if os.path.isdir(os.path.join(agents_root, raw, "repo")) or re.match(r"^.+-[0-9a-f]{8}$", raw):
-            return _identity_dict(raw, agents_root)
-        return _identity_for_path(raw, agents_root, raw)
-    mem_env = _resolve_memory_dir_env(agents_root)
-    if mem_env is not None and not cwd:
+        return _identity_dict(raw, agents_root) if (os.path.isdir(os.path.join(agents_root, raw, "repo")) or re.match(r"^.+-[0-9a-f]{8}$", raw)) else _identity_for_path(raw, agents_root, raw)
+    mem_env = _resolve_memory_dir_env(agents_root) if not cwd else None
+    if mem_env is not None:
         return mem_env
     target = os.path.abspath(os.path.expanduser(cwd)) if cwd else os.path.abspath(HOME)
     direct, found = _existing_identity(target, agents_root)
@@ -159,42 +148,68 @@ def resolve_identity(cwd: str | None = None, agent_id: str | None = None) -> dic
     if found:
         return root_ident
     main_root = _worktree_main_root(git_root)
-    if main_root:
-        main_ident, mfound = _existing_identity(main_root, agents_root)
-        if mfound:
-            return main_ident
-    return _identity_for_path(os.path.realpath(main_root or git_root or target), agents_root)
+    main_ident, mfound = _existing_identity(main_root, agents_root) if main_root else (root_ident, False)
+    return main_ident if mfound else _identity_for_path(os.path.realpath(main_root or git_root or target), agents_root)
 
 
 def git_run(repo: str, args: list, timeout: int = 15, input_text: str | None = None, extra_env: dict | None = None):
-    env = os.environ.copy()
-    env["GIT_TERMINAL_PROMPT"] = "0"
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **(extra_env or {})}
     if _is_ro_git_args(args):
         env.setdefault("GIT_OPTIONAL_LOCKS", "0")
-    if extra_env:
-        env.update(extra_env)
-    kwargs = {}
-    if os.name == "nt":
-        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    kwargs = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)} if os.name == "nt" else {}
     return subprocess.run(
         ["git", "-C", repo, "-c", "core.quotepath=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0", *args],
-        input=input_text.encode("utf-8") if input_text is not None else None,
-        capture_output=True, timeout=timeout, env=env, **kwargs,
+        input=input_text.encode("utf-8") if input_text is not None else None, capture_output=True, timeout=timeout, env=env, **kwargs,
     )
+
+
+_SHA_HEX_RE = re.compile(r"^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$")
+
+
+def _first_line(path: str) -> str:
+    with open(path, "r", encoding="utf-8") as f:
+        return f.readline().rstrip("\r\n")
+
+
+def _fast_head_sha(repo: str) -> str | None:
+    gdir = os.path.join(repo, ".git")
+    try:
+        head = _first_line(os.path.join(gdir, "HEAD"))
+        if _SHA_HEX_RE.match(head):
+            return head.lower()
+        ref = head[5:].replace("\\", "/") if head.startswith("ref: ") else ""
+        if not ref or ref.startswith("/") or ".." in ref.split("/"):
+            return None
+        rpath, packed = os.path.join(gdir, *ref.split("/")), os.path.join(gdir, "packed-refs")
+        try:
+            sha = _first_line(rpath)
+            return sha.lower() if _SHA_HEX_RE.match(sha) else None
+        except FileNotFoundError:
+            ref_b = ref.encode("utf-8")
+        if os.path.isfile(packed):
+            with open(packed, "rb") as pf:
+                for line in pf:
+                    parts = line.rstrip(b"\r\n").split(b" ", 1) if line and line[0] not in (35, 94) else []
+                    if len(parts) == 2 and parts[1] == ref_b and _SHA_HEX_RE.match(parts[0].decode("ascii", "ignore")):
+                        return parts[0].decode("ascii").lower()
+    except (OSError, UnicodeError, ValueError):
+        return None
+    return None
 
 
 def head_sha(repo: str) -> str | None:
     if not os.path.isdir(os.path.join(repo, ".git")):
         return None
+    fast = _fast_head_sha(repo)
+    if fast is not None:
+        return fast
     r = git_run(repo, ["rev-parse", "--verify", "-q", "HEAD"])
     return (r.stdout.decode("utf-8", errors="replace").strip() or None) if r.returncode == 0 else None
 
 
 def git_files_at_head(repo: str, sha: str) -> list:
     r = git_run(repo, ["ls-tree", "-r", "--name-only", "-z", sha])
-    if r.returncode != 0:
-        return []
-    return sorted(p.decode("utf-8", errors="replace") for p in r.stdout.split(b"\x00") if p and p.endswith(b".md"))
+    return sorted(p.decode("utf-8", errors="replace") for p in r.stdout.split(b"\x00") if p and p.endswith(b".md")) if r.returncode == 0 else []
 
 
 def git_show(repo: str, sha: str, rel: str) -> str | None:
@@ -207,28 +222,23 @@ def git_commit_args(agent_id: str, reason: str) -> list:
 
 
 def list_durable_identities() -> list:
-    agents_root = os.path.join(memory_root(), "agents")
-    out = []
+    agents_root, out = os.path.join(memory_root(), "agents"), []
     for name in (sorted(os.listdir(agents_root)) if os.path.isdir(agents_root) else []):
         repo = os.path.join(agents_root, name, "repo")
         if name.startswith(".") or not os.path.isdir(os.path.join(repo, ".git")):
             continue
         sha = head_sha(repo)
-        ls = git_run(repo, ["ls-tree", "-r", "--name-only", "-z", sha]) if sha else None
-        files = [f for f in (ls.stdout.split(b"\x00") if ls and ls.returncode == 0 else []) if f and f.endswith(b".md")]
+        files = git_files_at_head(repo, sha) if sha else []
         out.append({"agent_id": name, "repo": repo, "head": sha[:8] if sha else None, "files": len(files)})
     return out
 
 
 def safe_rel_path(repo: str, raw_path: str | None) -> tuple[str, str]:
-    if not raw_path or not isinstance(raw_path, str):
-        raise MemoryError("file_path must be a non-empty string")
-    raw = raw_path.strip()
-    if "\x00" in raw:
-        raise MemoryError("file_path must not contain NUL bytes")
+    if not raw_path or not isinstance(raw_path, str) or "\x00" in raw_path:
+        raise MemoryError("file_path must be a non-empty string without NUL bytes")
+    raw, repo_real = raw_path.strip(), os.path.realpath(repo)
     norm = raw.replace("\\", "/")
     norm = norm[len("$MEMORY_DIR/"):] if norm.startswith("$MEMORY_DIR/") else norm
-    repo_real = os.path.realpath(repo)
     if os.path.isabs(raw) or re.match(r"^[A-Za-z]:[/\\]", raw):
         target_real = os.path.realpath(raw)
         if not (target_real == repo_real or target_real.startswith(repo_real + os.sep)):
@@ -267,17 +277,16 @@ class RepoWriteLock:
         payload = json.dumps({"pid": os.getpid(), "process_start": "agy-python", "hostname": host, "nonce": self.nonce, "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(), "purpose": self.purpose}).encode("utf-8")
         while True:
             try:
-                fd = os.open(self.lock_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                try:
-                    os.write(fd, payload)
-                finally:
-                    os.close(fd)
+                with os.fdopen(os.open(self.lock_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as lf:
+                    lf.write(payload)
                 self.acquired = True
                 return self
             except FileExistsError:
                 reclaimed = False
                 try:
-                    st, info = os.stat(self.lock_path), json.load(open(self.lock_path, "r", encoding="utf-8", errors="replace"))
+                    st = os.stat(self.lock_path)
+                    with open(self.lock_path, "r", encoding="utf-8", errors="replace") as f:
+                        info = json.load(f)
                     if (info.get("hostname") == host and not _pid_alive(info.get("pid"))) or (time.time() - st.st_mtime > 120):
                         os.remove(self.lock_path)
                         reclaimed = True
@@ -285,9 +294,9 @@ class RepoWriteLock:
                     reclaimed = True
                 except (OSError, json.JSONDecodeError) as exc:
                     sys.stderr.write(f"memory lock probe deferred: {exc}\n")
-                if not reclaimed and time.monotonic() >= deadline:
-                    raise MemoryError(f"Memory write lock busy ({self.lock_path}); another writer is active.")
                 if not reclaimed:
+                    if time.monotonic() >= deadline:
+                        raise MemoryError(f"Memory write lock busy ({self.lock_path}); another writer is active.")
                     time.sleep(0.05)
 
     def __exit__(self, exc_type, exc, tb) -> None:

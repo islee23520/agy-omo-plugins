@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import sys
 from typing import Dict, Final, List, Optional, Tuple
 
@@ -124,15 +125,50 @@ def _deep_merge(base: ConfigMap, over: ConfigMap) -> ConfigMap:
     return merged
 
 
+_SINGLE_CONFIG_CACHE: Dict[str, Tuple[int, int, int, int, int, str]] = {}
+_MAX_CONFIG_CACHE: Final[int] = 32
+
+
+def _cache_put(key: str, stamp: Tuple[int, int, int, int, int], cleaned: str) -> None:
+    if len(_SINGLE_CONFIG_CACHE) >= _MAX_CONFIG_CACHE:
+        _SINGLE_CONFIG_CACHE.clear()
+    _SINGLE_CONFIG_CACHE[key] = (*stamp, cleaned)
+
+
 def _load_single_config(target: str) -> Tuple[ConfigMap, Optional[str]]:
-    if not os.path.isfile(target):
-        return {}, None
     try:
-        with open(target, "r", encoding="utf-8-sig") as f:
-            raw = f.read()
-        if not raw.strip():
+        st = os.stat(target)
+        if not stat.S_ISREG(st.st_mode):
             return {}, None
-        parsed = json.loads(strip_jsonc(raw))
+        cache_key = os.path.normcase(os.path.realpath(target))
+    except (OSError, ValueError):
+        return {}, None
+    stamp = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+    cached = _SINGLE_CONFIG_CACHE.get(cache_key)
+    try:
+        if cached is not None and cached[:5] == stamp:
+            parsed = json.loads(cached[5]) if cached[5] else {}
+        else:
+            with open(target, "r", encoding="utf-8-sig") as f:
+                fst = os.fstat(f.fileno())
+                raw = f.read()
+            same_file = (fst.st_dev, fst.st_ino) == (st.st_dev, st.st_ino)
+            fstamp = (fst.st_dev, fst.st_ino, fst.st_mtime_ns, fst.st_ctime_ns, fst.st_size)
+            if not raw.strip():
+                if same_file:
+                    _cache_put(cache_key, fstamp, "")
+                return {}, None
+            cleaned = ""
+            if "//" not in raw and "/*" not in raw:
+                try:
+                    parsed, cleaned = json.loads(raw), raw
+                except json.JSONDecodeError:
+                    cleaned = ""
+            if not cleaned:
+                cleaned = strip_jsonc(raw)
+                parsed = json.loads(cleaned)
+            if same_file:
+                _cache_put(cache_key, fstamp, cleaned)
         return (parsed, None) if isinstance(parsed, dict) else ({}, f"Invalid JSON root in {target}")
     except (OSError, json.JSONDecodeError) as exc:
         sys.stderr.write(f"omo_config warning ({target}): {exc}\n")
@@ -164,17 +200,13 @@ def _parse_model_item(item: object) -> Optional[ModelEntry]:  # noqa: OBJECT_OK
         raw = item.strip()
         if not raw:
             return None
-        if ":" in raw:
-            head, tail = raw.rsplit(":", 1)
-            if head.strip() and tail.strip().lower() in ("off", "low", "medium", "high", "xhigh", "max"):
-                return {"model": head.strip(), "reasoning": tail.strip().lower()}
+        head, _, tail = raw.rpartition(":")
+        if head.strip() and tail.strip().lower() in ("off", "low", "medium", "high", "xhigh", "max"):
+            return {"model": head.strip(), "reasoning": tail.strip().lower()}
         return {"model": raw, "reasoning": None}
-    if isinstance(item, dict):
-        m = item.get("model")
-        if not isinstance(m, str) or not m.strip():
-            return None
+    if isinstance(item, dict) and isinstance(item.get("model"), str) and item["model"].strip():
         r = item.get("reasoning") or item.get("reasoning_effort") or item.get("variant")
-        return {"model": m.strip(), "reasoning": r.strip().lower() if isinstance(r, str) and r.strip() else None}
+        return {"model": item["model"].strip(), "reasoning": r.strip().lower() if isinstance(r, str) and r.strip() else None}
     return None
 
 
@@ -186,26 +218,24 @@ def extract_entry_models(entry: object) -> List[ModelEntry]:  # noqa: OBJECT_OK
     out = [p for item in (models if isinstance(models, list) else []) for p in (_parse_model_item(item),) if p is not None]
     if not out:
         single = _parse_model_item(entry)
-        if single is not None:
-            out.append(single)
+        return [single] if single is not None else []
     return out
 
 
 def get_target_models(target: str, path: Optional[str] = None, cwd: Optional[str] = None) -> List[ModelEntry]:
     """Return ordered `{model, reasoning}` entries for an agent or category from `omo.jsonc`."""
-    cfg, _ = load_omo_config(path, cwd=cwd)
     key = target.strip().lower()
     if not key:
         return []
+    cfg, _ = load_omo_config(path, cwd=cwd)
     keys = _AGENT_KEY_ALIASES.get(key, (key,))
     for section in ("agents", "categories"):
         block = cfg.get(section)
-        if not isinstance(block, dict):
-            continue
-        for candidate in keys:
-            found = extract_entry_models(block.get(candidate))
-            if found:
-                return found
+        if isinstance(block, dict):
+            for candidate in keys:
+                found = extract_entry_models(block.get(candidate))
+                if found:
+                    return found
     return []
 
 
@@ -217,15 +247,13 @@ def get_category_model_override(category: str, path: Optional[str] = None) -> Op
 
 def get_include_co_authored_by(path: Optional[str] = None, cwd: Optional[str] = None) -> bool:
     """Return `git_master.include_co_authored_by` boolean (default `False`)."""
-    cfg, _ = load_omo_config(path, cwd=cwd)
-    gm = cfg.get("git_master")
+    gm = load_omo_config(path, cwd=cwd)[0].get("git_master")
     return bool(gm["include_co_authored_by"]) if isinstance(gm, dict) and isinstance(gm.get("include_co_authored_by"), bool) else False
 
 
 def get_disabled_hooks(path: Optional[str] = None, cwd: Optional[str] = None) -> List[str]:
     """Return normalized list of disabled hook identifiers from `disabled_hooks`."""
-    cfg, _ = load_omo_config(path, cwd=cwd)
-    dh = cfg.get("disabled_hooks")
+    dh = load_omo_config(path, cwd=cwd)[0].get("disabled_hooks")
     return [str(x).strip() for x in dh if isinstance(x, str) and x.strip()] if isinstance(dh, list) else []
 
 
@@ -250,30 +278,18 @@ def _list_has(val: object, key: str) -> bool:  # noqa: OBJECT_OK
 def is_skill_disabled(skill_name: str, path: Optional[str] = None, cwd: Optional[str] = None) -> bool:
     """Return True when `skill_name` is hidden by `disabled_skills` or excluded by `enabled_skills`."""
     key = skill_name.strip().lower()
-    if not key:
-        return False
-    cfg, _ = load_omo_config(path, cwd=cwd)
-    if _list_has(cfg.get("disabled_skills"), key):
-        return True
-    enabled = cfg.get("enabled_skills")
-    return isinstance(enabled, list) and not _list_has(enabled, key)
+    cfg = load_omo_config(path, cwd=cwd)[0] if key else {}
+    return bool(key) and (_list_has(cfg.get("disabled_skills"), key) or (isinstance(cfg.get("enabled_skills"), list) and not _list_has(cfg.get("enabled_skills"), key)))
 
 
 def is_keyword_disabled(keyword: str, path: Optional[str] = None, cwd: Optional[str] = None) -> bool:
     """Return True when `keyword` is excluded by `omo.jsonc` `keyword_detector` settings."""
     key = keyword.strip().lower()
-    cfg, _ = load_omo_config(path, cwd=cwd)
-    kd = cfg.get("keyword_detector")
-    if not key or not isinstance(kd, dict):
-        return False
-    if _list_has(kd.get("disabled_keywords"), key):
-        return True
-    enabled = kd.get("enabled_expansions")
-    return isinstance(enabled, list) and not _list_has(enabled, key)
+    kd = load_omo_config(path, cwd=cwd)[0].get("keyword_detector") if key else None
+    return isinstance(kd, dict) and (_list_has(kd.get("disabled_keywords"), key) or (isinstance(kd.get("enabled_expansions"), list) and not _list_has(kd.get("enabled_expansions"), key)))
 
 
 def is_github_cli_reminder_enabled(path: Optional[str] = None, cwd: Optional[str] = None) -> bool:
     """Return `github_cli_reminder.enabled` from `omo.jsonc` (default `True`)."""
-    cfg, _ = load_omo_config(path, cwd=cwd)
-    gcr = cfg.get("github_cli_reminder")
+    gcr = load_omo_config(path, cwd=cwd)[0].get("github_cli_reminder")
     return bool(gcr["enabled"]) if isinstance(gcr, dict) and isinstance(gcr.get("enabled"), bool) else True

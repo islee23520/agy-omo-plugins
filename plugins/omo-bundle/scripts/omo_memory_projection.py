@@ -223,9 +223,9 @@ def git_show_many(repo: str, sha: str, rels: list) -> dict:  # noqa: DICT_OK
     return out
 
 
-def render_projection(identity: dict, max_system_bytes: int = DEFAULT_MAX_SYSTEM_BYTES, max_ext_bytes: int = DEFAULT_MAX_EXT_BYTES) -> str | None:  # noqa: DICT_OK
+def render_projection(identity: dict, max_system_bytes: int = DEFAULT_MAX_SYSTEM_BYTES, max_ext_bytes: int = DEFAULT_MAX_EXT_BYTES, sha: str | None = None) -> str | None:  # noqa: DICT_OK
     repo = identity["repo"]
-    sha = head_sha(repo)
+    sha = sha or head_sha(repo)
     paths = git_files_at_head(repo, sha) if sha else []
     if not sha or not paths:
         return None

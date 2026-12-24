@@ -2,7 +2,6 @@
 """Cross-platform PID liveness check for OmO memory locks and doctor."""
 from __future__ import annotations
 
-import ctypes
 import os
 from typing import Final
 
@@ -12,6 +11,7 @@ _ERROR_ACCESS_DENIED: Final[int] = 5
 
 
 def _win_pid_alive(pid: int) -> bool:
+    import ctypes
     from ctypes import wintypes
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
