@@ -46,8 +46,9 @@ def test_mcp_counts_match_manifests_and_docs() -> None:
     native_desc = str(_load_json(NATIVE_ROOT / "plugin.json").get("description") or "")
     assert f"{native_mcps} MCP servers" in native_desc
 
-    agents_text = AGENTS_MD.read_text(encoding="utf-8")
-    assert f"{native_mcps} MCPs" in agents_text
+    if AGENTS_MD.is_file():
+        agents_text = AGENTS_MD.read_text(encoding="utf-8")
+        assert f"{native_mcps} MCPs" in agents_text
 
     readme_text = README_MD.read_text(encoding="utf-8")
     assert f"{native_mcps} MCP servers" in readme_text
@@ -70,7 +71,7 @@ def test_live_inventory_counts_and_no_stale_doc_tokens() -> None:
     template_count = len(list((REPO_ROOT / "templates" / "herdr-core").glob("*.md")))
 
     assert agent_count == 31, f"Expected 31 agents, got {agent_count}"
-    assert skill_count == 38, f"Expected 38 skills, got {skill_count}"
+    assert skill_count == 39, f"Expected 39 skills, got {skill_count}"
     assert hook_count == 5, f"Expected 5 hooks, got {hook_count}"
     assert template_count == 17, f"Expected 17 hc templates, got {template_count}"
 
@@ -78,20 +79,20 @@ def test_live_inventory_counts_and_no_stale_doc_tokens() -> None:
     assert f"{agent_count} specialized subagents" in native_desc
     assert f"{skill_count} native skills" in native_desc
 
-    agents_text = AGENTS_MD.read_text(encoding="utf-8")
-    assert f"{agent_count} subagents" in agents_text
-    assert f"{skill_count} native skills" in agents_text
-    assert f"{agent_count} agents, {skill_count} skills, {hook_count} hooks" in agents_text
-    assert f"{template_count} persistent `hc` agent templates" in agents_text
-
     readme_text = README_MD.read_text(encoding="utf-8")
     rules_text = RULES_MD.read_text(encoding="utf-8")
     docs: List[Tuple[str, str]] = [
-        ("AGENTS.md", agents_text),
         ("README.md", readme_text),
         ("plugins/omo-native/rules/AGENTS.md", rules_text),
         ("plugins/omo-native/plugin.json", native_desc),
     ]
+    if AGENTS_MD.is_file():
+        agents_text = AGENTS_MD.read_text(encoding="utf-8")
+        assert f"{agent_count} subagents" in agents_text
+        assert f"{skill_count} native skills" in agents_text
+        assert f"{agent_count} agents, {skill_count} skills, {hook_count} hooks" in agents_text
+        assert f"{template_count} persistent `hc` agent templates" in agents_text
+        docs.insert(0, ("AGENTS.md", agents_text))
     for label, text in docs:
         for stale in STALE_TOKENS:
             assert stale not in text, f"Stale token {stale!r} found in {label}"

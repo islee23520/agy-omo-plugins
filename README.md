@@ -12,7 +12,7 @@ A one-line installable companion plugin suite bringing **OmO (`omo.dev` `5.1.164
 - [2. One-Line Install](#2-one-line-install)
 - [3. Usage Guide & Day-to-Day Workflows](#3-usage-guide--day-to-day-workflows)
 - [4. Prompt Keywords, Rainbow Modes & Slash Commands](#4-prompt-keywords-rainbow-modes--slash-commands)
-- [5. Skills Catalog (59 Skills)](#5-skills-catalog-59-skills)
+- [5. Skills Catalog (60 Skills)](#5-skills-catalog-60-skills)
 - [6. Agents & Cognitive Tiering (31 Native Subagents)](#6-agents--cognitive-tiering-31-native-subagents)
 - [7. MCP Servers & Core Subsystems](#7-mcp-servers--core-subsystems)
 - [8. Repository Structure](#8-repository-structure)
@@ -140,6 +140,11 @@ agy-omo orch status               # Inspect session mode, direct/orchestrator mo
 agy-omo orch strategy <m>         # Switch auto|omo-hybrid|agy-native-first|hc-cross-harness & sync fleet
 agy-omo config agy status         # Inspect ~/.omo/agy-omo.jsonc model matching & concurrency config
 agy-omo update                    # Upgrade local omo-ai & auto-deploy/hot-reload all connected hc machines (use --no-fleet / --local-only to skip fleet)
+agy-omo gui status                # Inspect Desktop App v2.43+ sidebar readiness, Remote Control, sharedServer & local Hub
+agy-omo gui connect               # Enable persistent CLI<->GUI sync (`sharedServer=auto-start` + `agy remote-control start`)
+agy-omo gui hub                   # Start/reuse managed local Antigravity Web GUI (`agy --hub`, `0600` token hygiene)
+agy-omo gui handoff               # Hand off active standalone CLI session context via `antigravity://open?prompt=...`
+agy-omo sl dedupe apply           # Delegate ctx/quota/reset to native Antigravity `settings.json` and suppress statusline duplicates
 agy-omo doctor                    # Diagnose plugins, MCP servers, hooks, templates, and scripts
 ```
 
@@ -183,7 +188,7 @@ Start a prompt with any slash command below to invoke its native route directly:
 | **Execution & Fleet** | `/dag`, `/tasks`, `/task-kill`, `/remote`, `/computer`, `/search` | Drives `agy-dag` workflows, complements native `/tasks` & `/codesearch` with `.omo/` ledgers/sessions/AST, runs cross-machine `hc` relay commands, or controls native desktop (`omo-native_computer`) |
 | **Native `agy` Harness (Enhanced)** | `/teamwork`, `/swarm`, `/goal`, `/plan`, `/grill-me`, `/boost`, `/run-workflow`, `/browser` | Run Antigravity's native built-in commands unobstructed while `PreInvocation` adds complementary OmO discipline, cognitive tiering, and evidence hints |
 | **Visualization** | `/palace`, `/side-panel-diff` | Generates and opens self-contained offline HTML Memory Palace or git diff side-panel views via `palace_diff_render.py` + `omo-native_visualize` |
-| **Operations & Reload** | `/reload`, `/reload lanes`, `/reload fleet`, `/doctor`, `/feedback`, `/bug` | Live hot-reloads rules/skills/agents (locally, across sibling `agy` lanes, or fleet-wide) and runs local adapter/log diagnostics |
+| **Operations & Reload** | `/gui`, `/sl`, `/reload`, `/reload lanes`, `/reload fleet`, `/doctor`, `/feedback`, `/bug` | Connect CLI sessions to Antigravity GUI App (`remote-control` / `agy --hub` / `antigravity://`), configure statusline & native dedupe, live hot-reload rules/skills/agents, and run local diagnostics |
 
 ### Universal Skill Mounting (`/<skill>`, `/skill:<name>` & `$<skill>`)
 
@@ -195,9 +200,9 @@ Mentioning `/<skill-name>`, `/skill:<skill-name>`, or `$<skill-name>` anywhere o
 
 ---
 
-## 5. Skills Catalog (59 Skills)
+## 5. Skills Catalog (60 Skills)
 
-### `omo-native` Native Skills (37 Tracked in Repo)
+### `omo-native` Native Skills (39 Tracked in Repo)
 
 | Skill | Purpose & When to Use | Key Tools / Scripts |
 |---|---|---|
@@ -207,6 +212,7 @@ Mentioning `/<skill-name>`, `/skill:<skill-name>`, or `$<skill-name>` anywhere o
 | `cross-agent` | Auxiliary Codex, Claude Code, and `hc` cross-harness orchestration honoring `~/.omo/omo.jsonc` model matching | `omo-native_agents`, `codex-*`/`claude-*` agents |
 | `get-unpublished-changes` | Deterministic pre-handoff audit of unpushed commits, dirty worktrees, untracked files, and stashes | `unpublished_changes.py` |
 | `github-triage` | Triage GitHub issues and failing CI workflows with deduplicated root causes and repro summaries | OmO `github` Bun SDK |
+| `gui` | Official 3-tier Antigravity CLI↔GUI bridge (`agy remote-control` + `sharedServer`, managed `agy --hub` with `0600` token hygiene, `ConversationService` + `antigravity://` handoff) | `gui_bridge.py`, `gui_handoff.py`, `gui_hub_ctl.py` |
 | `hc-orchestration` | Manage persistent interactive Codex/Claude `hc` lanes and cross-machine execution (keeps `agy` orchestrator-only) | `hc`, `omo-native_agents` (`hc_*`) |
 | `omo-ledger` | Read, inspect, bind, and append `.omo/boulder.json` (v1/v2), `.omo/ulw-execute/ledger.jsonl`, and `.omo/ulw-loop/*` | `omo_ledger.py` |
 | `omo-relay-native` | Native `omo-relay` replacement for remote shell, fan-out, file read/write/edit/grep, and persistent `hc` threads | `omo-native_relay` MCP |
@@ -281,8 +287,8 @@ All Python stdio MCP servers enforce UTF-8 stdio (`configure_stdio()` + `-X utf8
 |---|---|
 | `install.sh` / `install.ps1` | macOS/Linux & Windows one-line bootstrap installers |
 | `install.py` | Core installer: syncs `omo-ai`, compiles skills/agents, deploys templates, `statusline.py`, `agy-omo`, and permissions |
-| `plugins/omo-native/` (`v3.0.0`) | 31 pure native `agy` subagents (10 tracked + 21 compiled locally; zero custom `mainAgent`), 38 native skills, 9 MCP servers, 5 lifecycle hooks (incl. `SubagentModelTierGuard`, `SessionStart` model-mode advisor, `agy acp` / headless suppression, & live config-digest hot-reload), unified `child_fabric.py` policy/FAP/`hc` seam, `dori_handshake.py` receipt emitter, `omo_skills_installer.py`, `fabric_subsystems.py`, `~/.omo/agy-omo.jsonc` (`auto` -> `omo-hybrid` when `hc` is installed), automated fleet issue channel, and multi-host `hc` fleet deployer |
-| `plugins/omo-bundle/` (`v3.0.0`) | Hookless (`hooks.json: {}`) container: `browser` + 20 compiled `< 24 KB` OmO skills via `skill_compiler.py`, shared `bundle_mcp_stdio.py` framing, `OMO_MEMORY_DIR` support, plus `bsk` (`omowright`), `ast-grep`, and `omo-memory` MCP servers (3 MCPs) |
+| `plugins/omo-native/` (`v3.3.0`) | 31 pure native `agy` subagents (10 tracked + 21 compiled locally; zero custom `mainAgent`), 39 native skills, 9 MCP servers, 5 lifecycle hooks (incl. `/gui` + `/sl` instant hooks, `SubagentModelTierGuard`, `SessionStart` model-mode advisor, `agy acp` / headless suppression, & live config-digest hot-reload), official 3-tier CLI↔GUI bridge (`gui_bridge.py` / `gui_handoff.py` / `gui_hub_ctl.py`), unified `child_fabric.py` policy/FAP/`hc` seam, `dori_handshake.py` receipt emitter, `omo_skills_installer.py`, `fabric_subsystems.py`, `~/.omo/agy-omo.jsonc` (`auto` -> `omo-hybrid` when `hc` is installed), automated fleet issue channel, and multi-host `hc` fleet deployer |
+| `plugins/omo-bundle/` (`v3.3.0`) | Hookless (`hooks.json: {}`) container: `browser` + 20 compiled `< 24 KB` OmO skills via `skill_compiler.py`, shared `bundle_mcp_stdio.py` framing, `OMO_MEMORY_DIR` support, plus `bsk` (`omowright`), `ast-grep`, and `omo-memory` MCP servers (3 MCPs) |
 | `templates/herdr-core/` | 17 standardized `hc` interactive templates (`agy*`, `codex-*`, `codex-sol-fast`, `codex-quick-fast`, `claude*`, `claude-fable`; all Claude templates include `--dangerously-skip-permissions`) |
 | `statusline/statusline.py` | Cross-platform Antigravity CLI status line with 24-bit ANSI rainbow mode highlight (`Python 3.8.2+`, no `jq` required) |
 
