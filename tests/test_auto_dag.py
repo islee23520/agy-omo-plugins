@@ -357,5 +357,124 @@ def test_superset_gate_regressions_hooks_legacy_fp_budget_merge_and_abi(
     assert b_cache.summary()["nodes"]["w1"]["status"] == "completed" and b_cache.summary()["status"] == "failed"
 
 
+def test_dag_and_swarm_block_disabled_claude_reviewer_and_optimize_active_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import agent_routing
+    import dag_run
+    import harness_probe
+    import hook_pre_tool
+    import omo_hybrid_policy as hp
+    import prompt_router
+
+    cfg = tmp_path / "agy.jsonc"
+    cfg.write_text(
+        json.dumps({
+            "routing_strategy": "omo-hybrid",
+            "reasoning_floor": "neon",
+            "cross_harness": {"disabled_harnesses": ["claude"]},
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(cfg))
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(tmp_path / "absent-omo.jsonc"))
+    monkeypatch.setenv("AGY_MODEL", "Gemini Neon (XHigh)")
+    monkeypatch.setattr(harness_probe, "find_binary", lambda n: f"/usr/bin/{n}" if n in ("agy", "codex", "hc") else None)
+    monkeypatch.setattr(agent_routing, "find_binary", lambda n: f"/usr/bin/{n}" if n in ("agy", "codex", "hc") else None)
+    probe = {
+        "agy": {"installed": True, "usable": True},
+        "codex": {"installed": True, "usable": True},
+        "claude": {"installed": False, "usable": False, "reason": "disabled in agy-omo.jsonc"},
+    }
+    monkeypatch.setattr(agent_routing, "probe_harnesses", lambda **_kw: probe)
+    monkeypatch.setattr(harness_probe, "probe_harnesses", lambda **_kw: probe)
+
+    # 1. Active session model resolves from live AGY_MODEL / settings.json and optimizes DAG & Swarm nodes
+    assert hp.resolve_active_session_model() == ("Gemini Neon (XHigh)", "gemini-4-neon-xhigh")
+    g = dag_run.waves([
+        {"id": "work", "category": "deep-low", "mode": "swarm_group", "verifier": True, "prompt": "Implement module"},
+        {"id": "rev", "category": "claude-reviewer", "dependsOn": ["work"], "prompt": "Audit module"},
+    ])
+    dag_run._resolve(g, via_hc=True, cwd=str(tmp_path))
+    work_n, rev_n = g[0][0], g[1][0]
+    assert work_n["tier"] == "Gemini Neon (XHigh)"
+    assert "active model: Gemini Neon (XHigh)" in work_n["prompt"]
+    assert "Disabled harnesses (NEVER spawn/wait): claude" in work_n["prompt"]
+    assert rev_n["category"] == "gate-reviewer"
+    assert rev_n["agent"] == "codex-reviewer" and rev_n["mode"] == "hc_lane"
+    assert rev_n["tier"] == "Gemini Carbon (High)"
+
+    # When codex is also unavailable / via_hc=False, claude-reviewer cleanly resolves to native gate-reviewer
+    g_native = dag_run.waves([{"id": "rev", "agent": "claude-reviewer", "prompt": "Audit module"}])
+    dag_run._resolve(g_native, via_hc=False, cwd=str(tmp_path))
+    assert g_native[0][0]["mode"] == "agent"
+    assert g_native[0][0]["agent"] == "gate-reviewer"
+    assert g_native[0][0]["tier"] == "Gemini Carbon (High)"
+
+    # 2. PreToolUse blocks invoke_subagent(claude-reviewer) and swarm(add/model) targeting disabled Claude
+    deny_sub = hook_pre_tool.evaluate_pre_tool(json.dumps({
+        "conversationId": "c-guard", "cwd": str(tmp_path),
+        "toolCall": {"name": "invoke_subagent", "args": {"TypeName": "claude-reviewer", "Role": "Reviewer", "Prompt": "check"}},
+    }))
+    assert deny_sub["decision"] == "deny" and "SubagentHarnessGuard" in deny_sub["reason"]
+    assert "Gemini Carbon (High)" in deny_sub["reason"]
+
+    for sw_args in (
+        {"action": "add", "name": "claude-reviewer", "brief": "Audit diff"},
+        {"action": "add", "name": "verifier", "model": "Claude Opus 5.5 (High)", "brief": "Audit diff"},
+        {"action": "add", "name": "verifier", "brief": "Wait for claude-reviewer before approving"},
+        {"action": "add", "name": "verifier", "brief": "Wait for `claude-reviewer`."},
+        {"action": "add", "name": "verifier", "brief": "Wait for 'claude-reviewer'."},
+        {"action": "add", "name": "verifier", "brief": "Do not modify files; wait for claude-reviewer."},
+        {"action": "add", "name": "verifier", "brief": "Do not modify files, but wait for claude-reviewer."},
+        {"action": "add", "name": "verifier", "brief": "Avoid editing tests and wait for claude-reviewer."},
+    ):
+        verdict = hook_pre_tool.evaluate_pre_tool(json.dumps({
+            "conversationId": "c-guard", "cwd": str(tmp_path),
+            "toolCall": {"name": "swarm", "args": sw_args},
+        }))
+        assert verdict["decision"] == "deny" and "SwarmHarnessGuard" in verdict["reason"]
+
+    for ok_brief in (
+        "Do not use claude-reviewer; audit diff with Gemini Carbon.",
+        "Do not use, spawn, or wait for claude-reviewer.",
+        "Do not wait for claude-reviewer or use claude-reviewer.",
+        "Don't wait for claude-reviewer or use claude-reviewer.",
+        "Don't wait for claude-reviewer, or use claude-reviewer.",
+    ):
+        allow_sw = hook_pre_tool.evaluate_pre_tool(json.dumps({
+            "conversationId": "c-guard", "cwd": str(tmp_path),
+            "toolCall": {"name": "swarm", "args": {"action": "add", "name": "verifier", "model": "Gemini Carbon (High)", "brief": ok_brief}},
+        }))
+        assert allow_sw["decision"] == "allow"
+
+    # Hydrogen active model (rank 0) & configured min_tier/subagent_tier (flash/inherit/pro) MUST satisfy PreToolUse.
+    assert hp.optimize_workflow_model("deep-low", None, None, "Gemini Hydrogen (Low)", "standard") == "Gemini Neon (High)"
+    assert hp.optimize_workflow_model("deep-low", "gemini-4-carbon-high", "pro", "Gemini Neon (High)", "neon") == "Gemini Carbon (High)"
+    assert hp.optimize_workflow_model("librarian", None, "flash", "Gemini Hydrogen (Low)", "standard") == "Gemini Helium (High)"
+    assert hp.optimize_workflow_model("explore", None, "inherit", "Gemini Neon (High)", "standard") == "Gemini Neon (High)"
+    assert hp.normalize_workflow_category("claude-fable") == "architect"
+    assert hp.normalize_workflow_category("codex-sol-fast") == "deep-low"
+    assert hp.normalize_workflow_category("codex-quick-fast") == "quick"
+    monkeypatch.delenv("AGY_MODEL", raising=False)
+    assert hp.resolve_active_session_model({"model_profile": "daily-normal", "model_profiles": {"daily-normal": {"models": ["gemini-pro-orchestrator-neon"]}}}) == ("Orchestrator (Neon)", "gemini-pro-orchestrator-neon")
+
+    # Project-level disabled agy MUST fail _resolve cleanly
+    proj_dis = tmp_path / "proj-dis"
+    (proj_dis / ".omo").mkdir(parents=True)
+    (proj_dis / ".omo" / "agy-omo.jsonc").write_text('{"cross_harness":{"disabled_harnesses":["agy"]}}', encoding="utf-8")
+    monkeypatch.delenv("AGY_OMO_CONFIG_PATH", raising=False)
+    with pytest.raises(dag_run.DagStoreError, match="unavailable or disabled"):
+        dag_run._resolve(dag_run.waves([{"id": "a", "prompt": "hi"}]), via_hc=False, cwd=str(proj_dis))
+
+    # 3. prompt_router reflects active model and omits disabled claude wrappers
+    monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(cfg))
+    monkeypatch.setenv("AGY_MODEL", "Gemini Neon (XHigh)")
+    tm_msg = prompt_router.route_prompt("teammode audit cross-agent", "c-tm", cwd=str(tmp_path)) or ""
+    assert "Gemini Neon (XHigh)" in tm_msg
+    assert "NEVER spawn/wait for disabled harnesses (claude)" in tm_msg
+    assert '"claude-reviewer"' not in tm_msg and '"claude-worker"' not in tm_msg
+
+
 
 

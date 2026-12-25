@@ -32,7 +32,7 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "transcript_scan", "shell_parse", "shell_safety", "surface_guards", "subagent_model_guard",
     "claim_cmd_classify", "claim_receipt", "init_deep_advisor", "init_deep_drift", "omo_comment_checker",
     "omo_config_audit", "native_substrate", "prompt_router", "skill_resolver",
-    "hook_session_start", "hook_pre_tool", "hook_post_tool", "hook_pre_invoke", "hook_stop",
+    "hook_session_start", "hook_pre_tool", "hook_post_tool", "hook_pre_invoke", "hook_stop", "stop_drivers",
     "todo_resume", "proc_liveness", "hot_reload_lanes", "hc_fleet_transport", "hc_fleet_config", "deploy_hc_fleet",
     "issue_report_fmt", "issue_reporter", "maintainer_dispatch",
 )

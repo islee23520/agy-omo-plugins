@@ -91,11 +91,11 @@ def plan_counts(root: str, active_plan: Optional[str], worktree_path: Optional[s
     return counts
 
 
-def persist_active_todos(conv_id: str, raw_json: str, raw_fallback: str = "", cwd: str = "") -> None:
+def persist_active_todos(conv_id: str, raw_json: str, raw_fallback: str = "", cwd: str = "", step_idx: int = -1, transcript_path: str = "") -> None:
     """Persist `update_steps` incomplete checklist items for Stop continuation and resume."""
     import todo_resume
 
-    todo_resume.persist_todos(conv_id, raw_json, raw_fallback, cwd)
+    todo_resume.persist_todos(conv_id, raw_json, raw_fallback, cwd, step_idx, transcript_path)
 
 
 def load_active_todos(conv_id: str, max_age_sec: int = 21600, transcript_path: str = "") -> List[Dict[str, str]]:
@@ -217,32 +217,66 @@ def render_compaction_resume_message(
     )
 
 
+def _is_ask_answer_generic(obj: Dict[str, object]) -> bool:  # noqa: OBJECT_OK
+    if str(obj.get("status") or "").upper() not in ("DONE", "COMPLETED", "SUCCESS") or obj.get("error"):
+        return False
+    body = next((s for ln in str(obj.get("content") or "").splitlines() for s in (ln.strip(),) if s and not s.startswith(("Created At:", "Completed At:", "Duration:"))), "")
+    return body.startswith("A1:") and bool(body[3:].strip())
+
+
+def _load_turn_records(transcript_path: str) -> List[Dict[str, object]]:  # noqa: OBJECT_OK
+    offset, raw_lines = transcript_scan.read_aligned_tail_lines(transcript_path, transcript_scan.STEP_INSPECT_TAIL_BYTES)
+    def _collect(lines: List[bytes]) -> tuple[List[Dict[str, object]], bool]:  # noqa: OBJECT_OK
+        out: List[Dict[str, object]] = []  # noqa: OBJECT_OK
+        for obj in transcript_scan._iter_rev_dicts(lines):
+            if str(obj.get("type") or "").upper() == "USER_INPUT" or str(obj.get("source") or "").upper() in ("USER", "USER_EXPLICIT"):
+                return out, True
+            out.append(obj)
+        return out, False
+    turn, found_user = _collect(raw_lines)
+    if offset > 0 and not found_user:
+        with open(transcript_path, "rb") as fh:
+            turn, _ = _collect([ln for ln in fh if any(tok in ln for tok in (b"USER", b"PLANNER_RESPONSE", b"ask_question", b"GENERIC", b"TOOL"))])
+    turn.reverse()
+    return turn
+
+
 def has_unanswered_question_or_abort(transcript_path: str) -> bool:
     """Return True if the latest turn ended with an aborted reply or unanswered `ask_question`."""
     if not transcript_path or not os.path.isfile(transcript_path):
         return False
     try:
-        _, raw_lines = transcript_scan.read_aligned_tail_lines(transcript_path, transcript_scan.COMPACT_TAIL_BYTES)
+        turn_objs = _load_turn_records(transcript_path)
     except OSError:
         return False
-    answered_ids, answered_ask, checked_latest = set(), False, False
-    for obj in transcript_scan._iter_rev_dicts(raw_lines):
-        typ = str(obj.get("type") or "").upper()
-        if typ == "USER_INPUT" or str(obj.get("source") or "").upper() == "USER":
-            return False
-        if not checked_latest and typ == "PLANNER_RESPONSE":
-            checked_latest = True
-            if obj.get("aborted") is True or str(obj.get("stopReason") or "").lower() == "aborted" or str(obj.get("status") or "").upper() in ("CANCELED", "CANCELLED"):
-                return True
-        if "TOOL" in typ:
-            tcid = obj.get("tool_call_id") or obj.get("toolCallId")
-            if isinstance(tcid, str) and tcid:
-                answered_ids.add(tcid)
-            if str(obj.get("name") or obj.get("toolName") or "") == "ask_question":
-                answered_ask = True
-        for tc in (obj.get("tool_calls") if typ == "PLANNER_RESPONSE" and isinstance(obj.get("tool_calls"), list) else ()):
-            if isinstance(tc, dict) and tc.get("name") == "ask_question":
-                tcid = tc.get("id")
-                if (isinstance(tcid, str) and tcid not in answered_ids) or (not tcid and not answered_ask):
-                    return True
-    return False
+    pending: List[tuple[str, Optional[int], Optional[int], int]] = []
+    other_slots: set[int] = set()
+    aborted = False
+    for obj in turn_objs:
+        typ, sidx = str(obj.get("type") or "").upper(), (obj.get("step_index") if isinstance(obj.get("step_index"), int) else None)
+        if typ == "PLANNER_RESPONSE":
+            aborted = obj.get("aborted") is True or str(obj.get("stopReason") or "").lower() == "aborted" or str(obj.get("status") or "").upper() in ("CANCELED", "CANCELLED")
+            tcs = obj.get("tool_calls") if isinstance(obj.get("tool_calls"), list) else ()
+            for pos, tc in enumerate(tcs):
+                if isinstance(tc, dict) and tc.get("name") == "ask_question":
+                    pending.append((str(tc.get("id") or ""), (sidx + pos + 1) if sidx is not None else None, sidx, len(tcs)))
+                elif sidx is not None:
+                    other_slots.add(sidx + pos + 1)
+        elif "TOOL" in typ and pending and not (obj.get("error") or str(obj.get("status") or "").upper() in ("ERROR", "FAILED", "CANCELED", "CANCELLED", "PENDING", "RUNNING")):
+            rtid = str(obj.get("tool_call_id") or obj.get("toolCallId") or "")
+            if rtid:
+                pending = [p for p in pending if p[0] != rtid]
+            elif str(obj.get("name") or obj.get("toolName") or "") == "ask_question":
+                idx = next((i for i, p in enumerate(pending) if not p[0]), -1)
+                if idx >= 0:
+                    pending.pop(idx)
+        elif typ == "GENERIC" and pending and _is_ask_answer_generic(obj) and (sidx is None or sidx not in other_slots):
+            rtid = str(obj.get("tool_call_id") or obj.get("toolCallId") or "")
+            if rtid:
+                pending = [p for p in pending if p[0] != rtid]
+            else:
+                idx = next((i for i, p in enumerate(pending) if sidx is not None and p[1] == sidx), -1)
+                idx = idx if idx >= 0 else next((i for i, p in enumerate(pending) if p[3] <= 1 and (p[2] is None or sidx is None or sidx > p[2])), -1)
+                if idx >= 0:
+                    pending.pop(idx)
+    return aborted or bool(pending)

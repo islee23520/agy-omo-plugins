@@ -190,6 +190,8 @@ def track_workflow_start(inp: HookToolInput) -> None:
 
 def process_post_tool(inp: HookToolInput) -> None:
     """Process `PostToolUse` guardrails and receipt recording (strictly `{}` output)."""
+    if inp.conv_id:
+        hook_state.bump_tool_watermark(inp.conv_id, inp.step_idx)
     tool = inp.tool_name
     if tool == "ask_question" and not inp.error:
         qtxt = (inp.args.get("questions_json") or inp.args.get("questions") or "").lower()
@@ -216,7 +218,7 @@ def process_post_tool(inp: HookToolInput) -> None:
         hook_state.record_receipt(inp.conv_id, "check", {"command": tool, "categories": ["lookup"], "errored": False, "stepIdx": inp.step_idx})
         return
     if tool == "update_steps" and not inp.error:
-        __import__("omo_resume_render").persist_active_todos(inp.conv_id, inp.args.get("steps_json") or "", inp.args.get("steps") or "", inp.cwd)
+        __import__("omo_resume_render").persist_active_todos(inp.conv_id, inp.args.get("steps_json") or "", inp.args.get("steps") or "", inp.cwd, inp.step_idx if inp.step_idx > 0 else -1, inp.transcript_path)
         if not __import__("omo_config").is_hook_disabled("todo-fanout-reminder", cwd=inp.cwd):
             armed = (hook_state.read_turn_state(inp.conv_id, "ultrawork_armed") or {}).get("armed")
             sent = (hook_state.read_turn_state(inp.conv_id, "todo_fanout_sent") or {}).get("sent")

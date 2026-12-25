@@ -213,15 +213,18 @@ def hc_launch(
             addr = f"{machine}/{raw_id}" if (machine and machine != "local" and raw_id and "/" not in raw_id) else raw_id
             if addr:
                 parsed.setdefault("laneAddress", addr)
-                eff_conv = str(conv_id or os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()
-                hook_state.update_hc_lane_state(addr, template=template, machine=machine or "local", status="running", cwd=os.path.abspath(cwd or os.getcwd()), conv_id=eff_conv, model=_template_model_label(template, hc_bin), task=_task_summary(name, prompt), category=category or "")
             first_msg = parsed.get("first_message")
-            if isinstance(first_msg, dict) and first_msg.get("sent") is False:
+            blocked = bool(parsed.get("blocked")) or (isinstance(first_msg, dict) and first_msg.get("sent") is False)
+            if blocked:
                 parsed["ok"] = False
                 parsed["blocked"] = True
-                parsed["firstMessage"] = first_msg
+                if isinstance(first_msg, dict):
+                    parsed["firstMessage"] = first_msg
             else:
-                parsed.setdefault("ok", res.returncode == 0)
+                parsed["ok"] = (res.returncode == 0) and (parsed.get("ok") is not False) and not parsed.get("error")
+            if addr and parsed.get("ok") is True and not blocked:
+                eff_conv = str(conv_id or os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()
+                hook_state.update_hc_lane_state(addr, template=template, machine=machine or "local", status="running", cwd=os.path.abspath(cwd or os.getcwd()), conv_id=eff_conv, model=_template_model_label(template, hc_bin), task=_task_summary(name, prompt), category=category or "")
             return parsed
     except json.JSONDecodeError:
         return {"ok": res.returncode == 0, "output": raw or (res.stderr or "").strip()}

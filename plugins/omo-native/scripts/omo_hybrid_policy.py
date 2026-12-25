@@ -10,29 +10,13 @@ VALID_SESSION_MODES: Final[Tuple[str, ...]] = ("orchestrator", "direct")
 VALID_REASONING_FLOORS: Final[Tuple[str, ...]] = ("standard", "neon", "carbon")
 
 AGY_DISPLAY_SLUG_PAIRS: Final[Tuple[Tuple[str, str, Tuple[str, ...]], ...]] = (
-    ("Gemini Carbon (High)", "gemini-4-carbon-high", ("carbon", "carbon-high")),
-    ("Gemini Carbon (Medium)", "gemini-4-carbon-medium", ("carbon-medium", "carbon-med")),
-    ("Gemini Carbon (Low)", "gemini-4-carbon-low", ("carbon-low",)),
-    ("Gemini Neon (XHigh)", "gemini-4-neon-xhigh", ("neon-xhigh", "neon-extra")),
-    ("Gemini Neon (High)", "gemini-4-neon-high", ("neon", "neon-high")),
-    ("Gemini Neon (Medium)", "gemini-4-neon-medium", ("neon-medium", "neon-med")),
-    ("Gemini Neon (Low)", "gemini-4-neon-low", ("neon-low",)),
-    ("Gemini Helium (XHigh)", "gemini-helium-xhigh", ("helium-xhigh",)),
-    ("Gemini Helium (High)", "gemini-helium-high", ("helium", "helium-high")),
-    ("Gemini Helium (Medium)", "gemini-helium-medium", ("helium-medium", "helium-med")),
-    ("Gemini Helium (Low)", "gemini-helium-low", ("helium-low",)),
-    ("Gemini Hydrogen (XHigh)", "gemini-4-hydrogen-xhigh", ("hydrogen-xhigh",)),
-    ("Gemini Hydrogen (High)", "gemini-4-hydrogen-high", ("hydrogen", "hydrogen-high")),
-    ("Gemini Hydrogen (Medium)", "gemini-4-hydrogen-medium", ("hydrogen-medium", "hydrogen-med")),
-    ("Gemini Hydrogen (Low)", "gemini-4-hydrogen-low", ("hydrogen-low",)),
-    ("Orchestrator (Carbon)", "gemini-pro-orchestrator", ("orchestrator-carbon", "orch-carbon")),
-    ("Orchestrator (Neon)", "gemini-pro-orchestrator-neon", ("orchestrator-neon", "orch-neon")),
-    ("Claude Opus 5.5 (High)", "claude-opus-5-5-high", ("opus", "opus-high", "claude-opus")),
-    ("Claude Opus 5.5 (Medium)", "claude-opus-5-5-medium", ("opus-medium", "opus-med")),
-    ("Claude Opus 5.5 (Low)", "claude-opus-5-5-low", ("opus-low",)),
-    ("Claude Sonnet 5.5 (High)", "claude-sonnet-5-5-high", ("sonnet", "sonnet-high", "claude-sonnet")),
-    ("Claude Sonnet 5.5 (Medium)", "claude-sonnet-5-5-medium", ("sonnet-medium", "sonnet-med")),
-    ("Claude Sonnet 5.5 (Low)", "claude-sonnet-5-5-low", ("sonnet-low",)),
+    ("Gemini Carbon (High)", "gemini-4-carbon-high", ("carbon", "carbon-high")), ("Gemini Carbon (Medium)", "gemini-4-carbon-medium", ("carbon-medium", "carbon-med")), ("Gemini Carbon (Low)", "gemini-4-carbon-low", ("carbon-low",)),
+    ("Gemini Neon (XHigh)", "gemini-4-neon-xhigh", ("neon-xhigh", "neon-extra")), ("Gemini Neon (High)", "gemini-4-neon-high", ("neon", "neon-high")), ("Gemini Neon (Medium)", "gemini-4-neon-medium", ("neon-medium", "neon-med")), ("Gemini Neon (Low)", "gemini-4-neon-low", ("neon-low",)),
+    ("Gemini Helium (XHigh)", "gemini-helium-xhigh", ("helium-xhigh",)), ("Gemini Helium (High)", "gemini-helium-high", ("helium", "helium-high")), ("Gemini Helium (Medium)", "gemini-helium-medium", ("helium-medium", "helium-med")), ("Gemini Helium (Low)", "gemini-helium-low", ("helium-low",)),
+    ("Gemini Hydrogen (XHigh)", "gemini-4-hydrogen-xhigh", ("hydrogen-xhigh",)), ("Gemini Hydrogen (High)", "gemini-4-hydrogen-high", ("hydrogen", "hydrogen-high")), ("Gemini Hydrogen (Medium)", "gemini-4-hydrogen-medium", ("hydrogen-medium", "hydrogen-med")), ("Gemini Hydrogen (Low)", "gemini-4-hydrogen-low", ("hydrogen-low",)),
+    ("Orchestrator (Carbon)", "gemini-pro-orchestrator", ("orchestrator-carbon", "orch-carbon")), ("Orchestrator (Neon)", "gemini-pro-orchestrator-neon", ("orchestrator-neon", "orch-neon")),
+    ("Claude Opus 5.5 (High)", "claude-opus-5-5-high", ("opus", "opus-high", "claude-opus")), ("Claude Opus 5.5 (Medium)", "claude-opus-5-5-medium", ("opus-medium", "opus-med")), ("Claude Opus 5.5 (Low)", "claude-opus-5-5-low", ("opus-low",)),
+    ("Claude Sonnet 5.5 (High)", "claude-sonnet-5-5-high", ("sonnet", "sonnet-high", "claude-sonnet")), ("Claude Sonnet 5.5 (Medium)", "claude-sonnet-5-5-medium", ("sonnet-medium", "sonnet-med")), ("Claude Sonnet 5.5 (Low)", "claude-sonnet-5-5-low", ("sonnet-low",)),
 )
 
 AGY_DISPLAY_TO_SLUG: Final[Dict[str, str]] = {lbl: slug for lbl, slug, _ in AGY_DISPLAY_SLUG_PAIRS}
@@ -184,15 +168,10 @@ def resolve_omo_hybrid_target(
     raw_entry: Optional[Mapping[str, object]] = None  # noqa: OBJECT_OK
     for sec in ("agents", "categories"):
         blk = cfg.get(sec)
-        if not isinstance(blk, Mapping):
-            continue
-        for cand_k in keys:
-            cand_entry = blk.get(cand_k)
-            if isinstance(cand_entry, Mapping):
-                raw_entry = cand_entry
+        if isinstance(blk, Mapping):
+            raw_entry = next((blk[k] for k in keys if isinstance(blk.get(k), Mapping)), None)
+            if raw_entry is not None:
                 break
-        if raw_entry is not None:
-            break
     pin_agy = bool(raw_entry and raw_entry.get("pin_agy") is True)
     models = [e["model"] for e in omo_config.extract_entry_models(raw_entry)] if raw_entry else []
     tier_raw = str(raw_entry.get("subagent_tier") or "").strip().lower() if raw_entry else ""
@@ -240,3 +219,77 @@ def resolve_launch_model_id(cfg: Mapping[str, object], fallback_orch_id: Optiona
         if slug:
             return slug
     return fallback_orch_id or "gemini-pro-orchestrator"
+
+
+_HARNESS_ROLE_ALIASES: Final[Dict[str, Tuple[str, str]]] = {
+    "claude-reviewer": ("claude", "gate-reviewer"), "claude_reviewer": ("claude", "gate-reviewer"),
+    "claude-architect": ("claude", "architect"), "claude-fable": ("claude", "architect"),
+    "claude-worker": ("claude", "deep-low"), "claude-opus": ("claude", "unspecified-high"), "claude-quick": ("claude", "quick"),
+    "codex-reviewer": ("codex", "gate-reviewer"), "codex_reviewer": ("codex", "gate-reviewer"),
+    "codex-worker": ("codex", "deep-low"), "codex-sol": ("codex", "deep-low"), "codex-sol-fast": ("codex", "deep-low"),
+    "codex-astra": ("codex", "deep-high"), "codex-quick": ("codex", "quick"), "codex-quick-fast": ("codex", "quick"),
+}
+_FRONTIER_WORKFLOW_CATS: Final[frozenset[str]] = frozenset({
+    "gate-reviewer", "plan-reviewer", "omo-native-gate-reviewer", "omo-native-code-reviewer",
+    "architect", "plan-consultant", "ultrabrain", "deep", "deep-high",
+    "visual-engineering", "artistry", "unspecified-high",
+})
+_DISCOVERY_WORKFLOW_CATS: Final[frozenset[str]] = frozenset({"explore", "librarian", "facts", "kibitzer"})
+
+
+def resolve_active_session_model(
+    cfg: Optional[Mapping[str, object]] = None, settings_path: Optional[str] = None  # noqa: OBJECT_OK
+) -> Tuple[str, str]:
+    """Resolve `(display_label, cli_slug)` of the user's live active Antigravity model."""
+    import json
+
+    env_m = os.environ.get("AGY_MODEL", "").strip()
+    if env_m:
+        lbl = resolve_direct_model_label(env_m)
+        if lbl in AGY_DISPLAY_TO_SLUG:
+            return lbl, AGY_DISPLAY_TO_SLUG[lbl]
+    spath = os.path.expanduser(settings_path) if settings_path else os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "settings.json")
+    if (bool(settings_path) or not os.environ.get("PYTEST_CURRENT_TEST", "").strip()) and os.path.isfile(spath):
+        try:
+            with open(spath, "r", encoding="utf-8-sig", errors="replace") as f:
+                raw_m = str((json.load(f) or {}).get("model") or "").strip()
+        except (OSError, ValueError, AttributeError):
+            raw_m = ""
+        lbl = resolve_direct_model_label(raw_m) if raw_m else None
+        if lbl in AGY_DISPLAY_TO_SLUG:
+            return lbl, AGY_DISPLAY_TO_SLUG[lbl]
+    eff_cfg = cfg or {}
+    pol = extract_session_policy(eff_cfg)
+    if pol["session_mode"] == "direct":
+        return pol["direct_model"], AGY_DISPLAY_TO_SLUG.get(pol["direct_model"], "gemini-4-carbon-high")
+    profs, prof_key = eff_cfg.get("model_profiles"), str(eff_cfg.get("model_profile") or "daily-heavy").strip()
+    p_mods = (profs.get(prof_key) or {}).get("models") if (isinstance(profs, Mapping) and isinstance(profs.get(prof_key), Mapping)) else None
+    p_slug = str(p_mods[0]).strip().lower() if (isinstance(p_mods, list) and p_mods and isinstance(p_mods[0], str)) else ""
+    lbl = AGY_SLUG_TO_DISPLAY.get(p_slug) or "Orchestrator (Carbon)"
+    return lbl, AGY_DISPLAY_TO_SLUG.get(lbl, p_slug or "gemini-pro-orchestrator")
+
+
+def normalize_workflow_category(raw_category: str) -> str:
+    """Map explicit harness-pinned aliases (e.g. `claude-reviewer`) onto canonical role categories."""
+    hit = _HARNESS_ROLE_ALIASES.get((raw_category or "").strip().lower())
+    return hit[1] if hit else (raw_category or "").strip()
+
+
+def optimize_workflow_model(
+    category: str, route_model: Optional[str], nat_tier: Optional[str], active_label: str, floor: str = "standard"
+) -> str:
+    """Select the optimal valid `invoke_subagent`/`swarm` model anchored to the user's active model."""
+    import agy_omo_config_defaults as defs
+
+    cat, raw_r = (category or "").strip().lower(), model_cognitive_rank(active_label)
+    a_rank = 2 if raw_r is None else raw_r
+    t_min = defs.TIER_RANK.get((nat_tier or "").strip().lower(), 0)
+    f_min = (3 if floor == "carbon" else (2 if floor == "neon" else 0)) if cat in CODING_AND_QA_FLOOR_TARGETS else 0
+    req_rank = max(3 if cat in _FRONTIER_WORKFLOW_CATS else (0 if cat in _DISCOVERY_WORKFLOW_CATS else 2), t_min, f_min)
+    if req_rank == 0:
+        return "Gemini Hydrogen (Low)" if cat in ("explore", "facts", "kibitzer") else "Gemini Hydrogen (High)"
+    if active_label in INVOKE_SUBAGENT_ENUM_MODELS and not active_label.startswith("Orchestrator") and a_rank >= req_rank:
+        return active_label
+    default_slug = "gemini-4-carbon-high" if req_rank >= 3 else ("gemini-4-neon-high" if req_rank >= 2 else "gemini-helium-high")
+    cand = AGY_SLUG_TO_DISPLAY.get(apply_reasoning_floor(route_model or default_slug, cat, floor))
+    return cand if (cand in INVOKE_SUBAGENT_ENUM_MODELS and (model_cognitive_rank(cand) or 0) >= req_rank) else AGY_SLUG_TO_DISPLAY[default_slug]

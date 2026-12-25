@@ -101,19 +101,28 @@ def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple
         res = relay.thread_read(address=str(args.get("address") or ""), lines=int(str(args.get("lines") or 80)))
         return not bool(res.get("ok")), res
     if name == "relay_thread_send":
+        addr = str(args.get("address") or "")
         wait = bool(args.get("wait", False))
         eff_sec = rpc.clamp_mcp_timeout(args.get("timeout"), default_sec=rpc.MCP_DEFAULT_WAIT_SECONDS) if wait else rpc.MCP_DEFAULT_WAIT_SECONDS
         res = relay.thread_send(
-            address=str(args.get("address") or ""),
+            address=addr,
             message=str(args.get("message") or ""),
             force=bool(args.get("force", False)),
             wait=wait,
             timeout=eff_sec,
         )
         if wait and str(res.get("reason") or "").strip().lower() == "timeout":
+            if addr:
+                hook_state.update_hc_lane_state(addr, status="running", conv_id=conv_id, create=False, owned=False)
             out = dict(res)
             out.update({"ok": True, "pending": True, "stillRunning": True, "timedOut": True, "status": "running", "waitedSeconds": eff_sec})
             return False, out
+        if addr:
+            st_raw = str(res.get("status") or "").strip().lower()
+            sent_ok = res.get("sent") is not False and not res.get("rejected")
+            eff_st = ((st_raw if st_raw in ("done", "completed", "failed", "blocked", "idle") else ("done" if res.get("ok") else "")) if (sent_ok and (res.get("ok") or res.get("ended") is True)) else "") if wait else ("running" if (res.get("ok") and sent_ok) else "")
+            if eff_st:
+                hook_state.update_hc_lane_state(addr, status=eff_st, conv_id=conv_id, create=False, owned=False)
         return not bool(res.get("ok")), res
     if name == "relay_thread_close":
         res = relay.thread_close(address=str(args.get("address") or ""))

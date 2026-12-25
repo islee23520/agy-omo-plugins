@@ -13,7 +13,7 @@ SUBSYSTEM_OWNERS: Final[Dict[str, Tuple[str, ...]]] = {
         "hook_stop.py", "init_deep_advisor.py", "init_deep_drift.py", "native_substrate.py",
         "omo_comment_checker.py", "omo_config.py", "omo_config_audit.py", "omo_resume_render.py",
         "omo_state_resume.py", "omo_workspace_scan.py", "prompt_router.py", "prompt_router_data.py",
-        "shell_parse.py", "shell_safety.py", "skill_resolver.py", "subagent_model_guard.py",
+        "shell_parse.py", "shell_safety.py", "skill_resolver.py", "stop_drivers.py", "subagent_model_guard.py",
         "surface_guards.py", "todo_resume.py", "transcript_scan.py",
     ),
     "compile": (
