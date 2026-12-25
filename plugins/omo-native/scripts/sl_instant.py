@@ -76,20 +76,24 @@ def _session_targets(conv_id: str, roots: List[str]) -> Tuple[List[Tuple[str, st
 
 def _interactive_panel(conv_id: str, roots: List[str], mods: Tuple[object, ...]) -> str:  # noqa: OBJECT_OK
     _, _, dyn, prefs_m, web = mods
+    import statusline_native_dedupe as nd  # noqa: PLC0415
+
     p = prefs_m.load_prefs()
+    dp = nd.compute_dedupe_plan({}, p)
     foc = dyn.load_focus(conv_id)
     st = web.studio_status()
     nodes, lanes = _session_targets(conv_id, roots)
     foc_txt = str(foc.get("target") or "none") if isinstance(foc, dict) else "none"
     st_txt = f"running ({st.get('url')})" if st.get("running") else "off"
+    sup_txt = ",".join(dp["suppressed"]) or "none"
     tgt_list = [t for t, _, _ in nodes] + lanes
     tgt_line = f"\n- Live targets in this session: {', '.join(tgt_list[:6])}" if tgt_list else ""
     return (
         "[omo-native /sl interactive-panel] Current live statusline state:\n"
-        f"- mode={p.get('quota_mode')} | window={p.get('quota_window')} | pipeline={p.get('pipeline_style')} | anim={p.get('anim_style')} | focus={foc_txt} | studio={st_txt}"
+        f"- mode={p.get('quota_mode')} | window={p.get('quota_window')} | pipeline={p.get('pipeline_style')} | anim={p.get('anim_style')} | dedupe={'on' if dp['enabled'] else 'off'} (native=[{','.join(dp['native_indicators'])}], suppressed={sup_txt}) | focus={foc_txt} | studio={st_txt}"
         f"{tgt_line}\n"
         "- Call `ask_question` immediately (1 focused question) offering live actions tailored to this state "
-        "(e.g., toggle `pipeline graph`/`flow`, launch/stop live Web Studio `web --bg --open`, toggle `anim smooth`/`minimal`, toggle `title on/off`, or `focus <target>` / `retry <node>` if live targets exist), "
+        "(e.g., `dedupe apply` to delegate ctx/quota/reset to native Antigravity settings with zero duplication, toggle `pipeline graph`/`flow`, launch/stop live Web Studio `web --bg --open`, toggle `anim smooth`/`minimal`, toggle `title on/off`, or `focus <target>` / `retry <node>` if live targets exist), "
         "then apply the selection via `agy-omo statusline <args>` (add `--no-fleet` only if requested)."
     )
 
@@ -141,8 +145,22 @@ def _apply_instant(cmd_name: str, rest: str, conv_id: str, cwd: str, roots: List
         msg, _ = ctl._refresh_all_data()
         return f"[omo-native /sl instant-applied] {msg}. Confirm in 1 concise line without extra tools."
     if head == "sync":
-        res = ctl._sync_prefs_to_fleet()
+        if "--no-fleet" in tail or "--local-only" in tail:
+            return "[omo-native /sl instant-applied] fleet sync skipped (--no-fleet). Confirm in 1 line."
+        res = ctl._sync_prefs_to_fleet(include_native_settings=True)
         return f"[omo-native /sl instant-applied] fleet synced ({sum(1 for r in res if r.get('synced'))}/{len(res)}). Confirm in 1 line without extra tools."
+    if head in ("dedupe", "native"):
+        no_fleet = "--no-fleet" in tail or "--local-only" in tail
+        explicit_fleet = "--fleet" in tail
+        clean_tail = [t for t in tail if t not in ("--no-fleet", "--local-only", "--fleet")]
+        ok, p, msg = ctl.apply_action(head, " ".join(clean_tail))
+        if not ok:
+            return f"[omo-native /sl instant-error] {msg}. Report this error concisely to the user."
+        is_status_only = not clean_tail or clean_tail[0].lower() == "status"
+        do_sync = not is_status_only and not no_fleet and (explicit_fleet or (bool(shutil.which("hc")) and os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() != "1" and not os.environ.get("PYTEST_CURRENT_TEST", "").strip() and not os.environ.get("OMO_STATUSLINE_PREFS_PATH", "").strip()))
+        fres = ctl._sync_prefs_to_fleet(include_native_settings=True) if do_sync else []
+        ftxt = f" (fleet {sum(1 for r in fres if r.get('synced'))}/{len(fres)})" if fres else ""
+        return f"[omo-native /sl instant-applied] Applied `{msg}`{ftxt} — bottom statusline updated (~300ms). Confirm in 1 concise line without calling extra tools."
     if len(tokens) == 1:
         if head in ("graph", "flow", "tree") or (cmd_name == "pipeline" and head in ("compact", "off")):
             ok, p, msg = ctl.apply_action("pipeline", head)

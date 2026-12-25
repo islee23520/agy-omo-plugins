@@ -2,13 +2,7 @@
 """Cross-platform 1:1 port of statusline.sh for Antigravity CLI."""
 from __future__ import annotations
 
-import hashlib
-import json
-import math
-import os
-import sys
-import tempfile
-import time
+import hashlib, json, math, os, sys, tempfile, time  # noqa: E401
 from typing import Dict, List, Optional, Tuple, Union
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -16,11 +10,7 @@ if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
 try:
-    import statusline_agents  # noqa: E402
-    import statusline_dynamic  # noqa: E402
-    import statusline_omo  # noqa: E402
-    import statusline_prefs  # noqa: E402
-    import statusline_quota_fleet  # noqa: E402
+    import statusline_agents, statusline_dynamic, statusline_native_dedupe, statusline_omo, statusline_prefs, statusline_quota_fleet  # noqa: E401, E402
     from statusline_prefs import CYAN, DIM, ESC, GREEN, RED, RESET, YELLOW  # noqa: E402
 except Exception:  # noqa: BROAD_EXCEPT_OK
     if __name__ == "__main__":
@@ -84,37 +74,28 @@ def _as_num(v: Union[Scalar, List[Scalar], Dict[str, Scalar], BucketMap]) -> Opt
 
 
 def _render_ctx_and_tok(cw: BucketMap, width: Number) -> Tuple[str, Optional[str]]:
-    in_tok = _as_num(cw.get("total_input_tokens")) or 0
-    out_tok = _as_num(cw.get("total_output_tokens")) or 0
-    win = _as_num(cw.get("context_window_size")) or 0
+    in_tok, out_tok, win = _as_num(cw.get("total_input_tokens")) or 0, _as_num(cw.get("total_output_tokens")) or 0, _as_num(cw.get("context_window_size")) or 0
     used_pct = _as_num(cw.get("used_percentage"))
-    if used_pct is None and win > 0:
-        used_pct = (in_tok + out_tok) * 100 / win
-
+    used_pct = ((in_tok + out_tok) * 100 / win) if (used_pct is None and win > 0) else used_pct
     if used_pct is not None:
         pct_r = jround(used_pct * 10) / 10
         pct_r_str = str(int(pct_r)) if pct_r == int(pct_r) else str(pct_r)
         fbar = (" " + statusline_dynamic.render_fine_bar(used_pct, 6 if width < 100 else 8)) if width >= 72 else ""
-        ctx_part = f"{CYAN}Ctx{RESET} {pct_used_color(used_pct)}{pct_r_str}%{RESET}{fbar}"
-        if win > 0:
-            used_approx = win * used_pct / 100
-            ctx_part += f" {DIM}({fmt_tok(used_approx)}/{fmt_tok(win)}){RESET}"
+        ctx_part = f"{CYAN}Ctx{RESET} {pct_used_color(used_pct)}{pct_r_str}%{RESET}{fbar}" + (f" {DIM}({fmt_tok(win * used_pct / 100)}/{fmt_tok(win)}){RESET}" if win > 0 else "")
     else:
         ctx_part = f"{CYAN}Ctx{RESET} {DIM}--{RESET}"
-
     if width >= 95 and (in_tok + out_tok) > 0:
         cu = cw.get("current_usage")
         cache = (_as_num(cu.get("cache_read_input_tokens")) if isinstance(cu, dict) else None) or 0
-        tok_part: Optional[str] = f"{CYAN}Tok{RESET} {fmt_tok(in_tok)}↑/{fmt_tok(out_tok)}↓"
-        if cache > 0:
-            tok_part += f" {DIM}({fmt_tok(cache)}⚡){RESET}"
+        tok_part: Optional[str] = f"{CYAN}Tok{RESET} {fmt_tok(in_tok)}↑/{fmt_tok(out_tok)}↓" + (f" {DIM}({fmt_tok(cache)}⚡){RESET}" if cache > 0 else "")
     else:
         tok_part = None
     return ctx_part, tok_part
 
 
 def _render_quota_chips(
-    qobj: BucketMap, bar_width: int = 0, window: str = "weekly", show_gemini: bool = True, show_3p: bool = True, show_reset: bool = True
+    qobj: BucketMap, bar_width: int = 0, window: str = "weekly", show_gemini: bool = True, show_3p: bool = True,
+    show_reset: bool = True, suppress_quota_prefix: str = "", suppress_reset_prefix: str = "",
 ) -> List[str]:
     has_gemini = any(k.startswith("gemini-") for k in qobj)
     base_order = ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"]
@@ -129,17 +110,23 @@ def _render_quota_chips(
         b = qobj.get(k)
         if not isinstance(b, dict) or (b.get("disabled") is True):
             continue
-        rem_frac = _as_num(b.get("remaining_fraction"))
-        rem_amt = _as_num(b.get("remaining_amount"))
+        rem_frac, rem_amt = _as_num(b.get("remaining_fraction")), _as_num(b.get("remaining_amount"))
         if rem_frac is not None:
             reset_raw = b.get("reset_time")
             reset_time = reset_raw if isinstance(reset_raw, str) else ""
             if k.startswith("3p-") and has_gemini and rem_frac >= 0.999 and (reset_time == "" or reset_time.startswith("1970")):
                 continue
+            ris = _as_num(b.get("reset_in_seconds"))
+            sup_q = bool(suppress_quota_prefix and k.startswith(suppress_quota_prefix))
+            allow_rst = show_reset and not (suppress_reset_prefix and k.startswith(suppress_reset_prefix))
+            has_rst = bool(allow_rst and ris is not None and ris > 0 and not reset_time.startswith("1970"))
+            if sup_q:
+                if has_rst and ris is not None:
+                    quota_items.append(f"{bucket_label(k)} {DIM}↻{fmt_dur(ris)}{RESET}")
+                continue
             rem_pct = jround(rem_frac * 100)
             bar = f" {statusline_prefs.render_bar(rem_pct, bar_width)}" if bar_width > 0 else ""
-            ris = _as_num(b.get("reset_in_seconds"))
-            rst = f" {DIM}{fmt_dur(ris)}{RESET}" if (show_reset and ris is not None and ris > 0 and not reset_time.startswith("1970")) else ""
+            rst = f" {DIM}{fmt_dur(ris)}{RESET}" if (has_rst and ris is not None) else ""
             quota_items.append(f"{bucket_label(k)} {pct_rem_color(rem_pct)}{rem_pct}%{RESET}{bar}{rst}")
         elif rem_amt is not None:
             quota_items.append(f"{bucket_label(k)} {rem_amt}")
@@ -227,14 +214,14 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
 
     prefs = statusline_prefs.load_prefs()
     statusline_prefs.maybe_save_snapshot(data)
+    dedupe = statusline_native_dedupe.compute_dedupe_plan(data, prefs)
 
-    ctx_part: Optional[str] = None
-    tok_part: Optional[str] = None
-    if prefs.get("show_ctx") or prefs.get("show_tok"):
+    want_ctx, want_tok = bool(prefs.get("show_ctx")) and not dedupe["suppress_ctx"], bool(prefs.get("show_tok"))
+    ctx_part, tok_part = (None, None)
+    if want_ctx or want_tok:
         cw = data.get("context_window")
         c_val, t_val = _render_ctx_and_tok(cw if isinstance(cw, dict) else {}, eff_width)
-        ctx_part = c_val if prefs.get("show_ctx") else None
-        tok_part = t_val if prefs.get("show_tok") else None
+        ctx_part, tok_part = (c_val if want_ctx else None), (t_val if want_tok else None)
 
     cost = data.get("cost")
     total_usd = _as_num(cost.get("total_usd")) if (prefs.get("show_cost", True) and isinstance(cost, dict)) else None
@@ -246,17 +233,23 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
     extra, pre_phase, pre_spin = statusline_omo.render_omo_with_phase(
         data, eff_width, active_kws=kws, show_mem=bool(prefs.get("show_mem", True)),
         pipeline_style=pipeline_style, show_topology=show_topology, anim_style=str(prefs.get("anim_style") or "smooth"),
-        show_subagents=bool(prefs.get("show_subagents", False)),
+        show_subagents=bool(prefs.get("show_subagents", False)), suppress_native_tasks=dedupe["suppress_native_tasks"],
     ) if prefs.get("show_omo", True) else ([], None, None)
-    state_chips, anim_style, smooth_phase = statusline_dynamic.prepare_state_section(data, prefs, statusline_omo.SPINNERS, smooth_phase=pre_phase, spin_idx=pre_spin)
+    state_chips, anim_style, smooth_phase = statusline_dynamic.prepare_state_section(
+        data, prefs, statusline_omo.SPINNERS, smooth_phase=pre_phase, spin_idx=pre_spin, suppress_native_meta=dedupe["suppress_native_meta"]
+    )
 
     qmode, qwin, bw_ov, show_reset, now = str(prefs.get("quota_mode") or "bars"), str(prefs.get("quota_window") or "weekly"), int(prefs.get("bar_width") or 0), bool(prefs.get("show_reset", True)), time.time()
     bw = statusline_prefs.bar_width_for(qmode, avail, override=bw_ov)
     acct_part = statusline_quota_fleet.format_agy_account_chip(avail, now, show_account=bool(prefs.get("show_account", True)))
+    gui_part = statusline_native_dedupe.format_gui_bridge_chip(show_gui=bool(prefs.get("show_gui", True)))
     q_dict = statusline_quota_fleet.resolve_agy_quota_dict(data.get("quota"), qmode, now)
+    q_pfx = "gemini-" if dedupe["suppress_gemini_quota"] else ("3p-" if dedupe["suppress_3p_quota"] else "")
+    rst_pfx = ("3p-" if dedupe["active_family"] == "3p" else "gemini-") if dedupe["suppress_agy_active_reset"] else ""
     quota_chips = [] if qmode == "off" else _render_quota_chips(
         q_dict, bar_width=bw, window=qwin,
-        show_gemini=bool(prefs.get("show_gemini", True)), show_3p=bool(prefs.get("show_3p", True)), show_reset=show_reset,
+        show_gemini=bool(prefs.get("show_gemini", True)), show_3p=bool(prefs.get("show_3p", True)),
+        show_reset=show_reset, suppress_quota_prefix=q_pfx, suppress_reset_prefix=rst_pfx,
     )
     agent_chips = statusline_agents.render_agent_chips(
         bar_width=bw, window=qwin, show_codex=bool(prefs.get("show_codex", True)),
@@ -265,12 +258,12 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
 
     state_sec = [(state_chips, statusline_prefs.DOT_SEP)] if state_chips else []
     if qmode == "detail":
-        top_items = [p for p in (acct_part, ctx_part, tok_part, cost_part) if p is not None]
+        top_items = [p for p in (acct_part, gui_part, ctx_part, tok_part, cost_part) if p is not None]
         head_lines = statusline_prefs.pack_sections([*state_sec, (top_items, statusline_prefs.PIPE_SEP)], avail) if (state_chips or top_items) else []
         if quota_chips or agent_chips:
             head_lines.extend(statusline_prefs.pack_sections([([f"{CYAN}quota{RESET}"], statusline_prefs.PIPE_SEP), (quota_chips, statusline_prefs.DOT_SEP), (agent_chips, statusline_prefs.DOT_SEP), ([f"{DIM}/sl{RESET}"], statusline_prefs.PIPE_SEP)], avail))
     else:
-        meta = [p for p in (acct_part, ctx_part, tok_part) if p is not None]
+        meta = [p for p in (acct_part, gui_part, ctx_part, tok_part) if p is not None]
         head_lines = statusline_prefs.pack_sections([*state_sec, (meta, statusline_prefs.PIPE_SEP), (quota_chips, statusline_prefs.DOT_SEP), (agent_chips, statusline_prefs.DOT_SEP), ([cost_part] if cost_part else [], statusline_prefs.PIPE_SEP)], avail)
 
     all_lines = [*head_lines, *extra]

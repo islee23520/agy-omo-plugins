@@ -27,8 +27,7 @@ def _resolve_statusline_bytes(fname: str) -> Optional[bytes]:
     for base in (os.path.join(REPO_ROOT_FALLBACK, "statusline"), AGY_CLI_ROOT):
         cand = os.path.join(base, fname)
         if os.path.isfile(cand):
-            with open(cand, "rb") as f:
-                return f.read()
+            return open(cand, "rb").read()
     return None
 
 
@@ -74,10 +73,7 @@ def collect_bundle_files(bundle_root: str) -> List[str]:
 def render_bundle_os_file(bundle_root: str, rel_path: str, os_kind: str) -> Optional[bytes]:
     """Render bundle hooks and MCP launchers for the destination OS."""
     src = os.path.join(bundle_root, rel_path)
-    if not os.path.isfile(src):
-        return None
-    with open(src, encoding="utf-8") as f:
-        return render_python_commands(f.read(), os_kind)
+    return render_python_commands(open(src, encoding="utf-8").read(), os_kind) if os.path.isfile(src) else None
 
 
 def prune_remote_orphans(machine: str, os_kind: str, expected_native: List[str], expected_bundle: List[str]) -> None:
@@ -162,34 +158,38 @@ def sync_statusline_prefs_remote(name: str, local_path: Optional[str] = None) ->
     src = os.path.expanduser(local_path) if local_path else os.path.join(AGY_CLI_ROOT, "statusline-prefs.json")
     if not os.path.isfile(src):
         return False
-    with open(src, "rb") as f:
-        payload = f.read()
-    if remote_read(name, ".gemini/antigravity-cli/statusline-prefs.json") == payload:
-        return True
-    remote_write(name, ".gemini/antigravity-cli/statusline-prefs.json", payload)
+    payload = open(src, "rb").read()
+    if remote_read(name, ".gemini/antigravity-cli/statusline-prefs.json") != payload:
+        remote_write(name, ".gemini/antigravity-cli/statusline-prefs.json", payload)
     return True
+
+
+def _load_local_agy_settings(local_path: Optional[str] = None) -> Optional[JsonMap]:
+    if local_path is None and os.environ.get("PYTEST_CURRENT_TEST", "").strip():
+        return None
+    src = os.path.expanduser(local_path) if local_path else os.path.join(AGY_CLI_ROOT, "settings.json")
+    try:
+        loaded = json.load(open(src, encoding="utf-8-sig")) if os.path.isfile(src) else None
+        return loaded if isinstance(loaded, dict) else None
+    except (OSError, ValueError):
+        return None
 
 
 def _upsert_remote_text(name: str, rel_path: str, block: str, markers: tuple[str, str]) -> None:
     raw = remote_read(name, rel_path)
-    existing = raw.decode("utf-8-sig", errors="replace") if raw is not None else ""
-    updated = fp.upsert_managed_block(existing, block, markers)
-    remote_write(name, rel_path, updated.encode("utf-8"))
+    remote_write(name, rel_path, fp.upsert_managed_block(raw.decode("utf-8-sig", errors="replace") if raw is not None else "", block, markers).encode("utf-8"))
 
 
 def _sync_omo_file_remote(name: str, filename: str, local_path: Optional[str] = None) -> bool:
     src = os.path.expanduser(local_path) if local_path else os.path.join(HOME, ".omo", filename)
     if not os.path.isfile(src):
         return False
-    with open(src, "rb") as f:
-        payload = f.read()
-    rel = f".omo/{filename}"
+    payload, rel = open(src, "rb").read(), f".omo/{filename}"
     prev = remote_read(name, rel)
-    if prev == payload:
-        return True
-    if prev is not None:
-        remote_write(name, f"{rel}.bak-agy-sync", prev)
-    remote_write(name, rel, payload)
+    if prev != payload:
+        if prev is not None:
+            remote_write(name, f"{rel}.bak-agy-sync", prev)
+        remote_write(name, rel, payload)
     return True
 
 
@@ -252,17 +252,6 @@ def deploy_full_permissions_env(name: str, os_kind: str) -> None:
     _upsert_remote_text(name, ".zshrc", posix_block, (fp.POSIX_BLOCK_START, fp.POSIX_BLOCK_END))
     if remote_read(name, ".bashrc") is not None:
         _upsert_remote_text(name, ".bashrc", posix_block, (fp.POSIX_BLOCK_START, fp.POSIX_BLOCK_END))
-
-
-def _load_local_agy_settings(local_path: Optional[str] = None) -> Optional[JsonMap]:
-    if local_path is None and os.environ.get("PYTEST_CURRENT_TEST", "").strip():
-        return None
-    src = os.path.expanduser(local_path) if local_path else os.path.join(AGY_CLI_ROOT, "settings.json")
-    try:
-        loaded = json.load(open(src, encoding="utf-8-sig")) if os.path.isfile(src) else None
-    except (OSError, ValueError):
-        return None
-    return loaded if isinstance(loaded, dict) else None
 
 
 def merge_agy_configs(

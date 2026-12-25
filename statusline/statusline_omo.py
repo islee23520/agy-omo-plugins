@@ -210,7 +210,7 @@ def _fmt_sub_row(s: JsonMap, spin: str, avail: int = 120) -> str:
 def render_omo_with_phase(
     data: JsonMap, width: Union[int, float] = 120, active_kws: Optional[List[str]] = None, show_mem: bool = True,
     pipeline_style: str = "flow", show_topology: bool = True, anim_style: str = "smooth", smooth_phase: Optional[int] = None,
-    show_subagents: bool = False,
+    show_subagents: bool = False, suppress_native_tasks: bool = False,
 ) -> Tuple[List[str], Optional[int], Optional[int]]:
     """Render OmO footer/pipeline lines and return `(lines, state_phase, spin_idx)` with a single write."""
     now, avail = time.time(), max(24, int(width) - 2)
@@ -225,8 +225,8 @@ def render_omo_with_phase(
     live_hc = statusline_hc_lanes.load_live_hc_lanes(base, now=now) if cid else []
     hc_lanes = statusline_hc_format.merge_hc_lanes(hc_file, live_hc, now)
     wfs = [v for v in (wdoc.get("workflows") if wdoc and isinstance(wdoc.get("workflows"), dict) else {}).values() if isinstance(v, dict) and v.get("status") == "running" and (now - float(v.get("ts") or 0)) < 1800 and bool(cid) and bool(v.get("conv_id")) and _sid_matches(str(v.get("conv_id")), cid)]
-    subs = [s for s in (data.get("subagents") or []) if isinstance(s, dict) and str(s.get("status") or "").lower() in ("running", "paused")] if show_subagents and isinstance(data.get("subagents"), list) else []
-    task_n = int(data.get("task_count") or 0) if isinstance(data.get("task_count"), int) else 0
+    subs = [s for s in (data.get("subagents") or []) if isinstance(s, dict) and str(s.get("status") or "").lower() in ("running", "paused")] if (show_subagents and not suppress_native_tasks and isinstance(data.get("subagents"), list)) else []
+    task_n = (int(data.get("task_count") or 0) if isinstance(data.get("task_count"), int) else 0) if not suppress_native_tasks else 0
     mem = _memfs_chip(roots, cid, base, max_len=min(16, max(8, avail // 6))) if show_mem else None
     is_armed = bool((_read_json(os.path.join(base, hashlib.sha256(cid.encode("utf-8", errors="replace")).hexdigest()[:24], "ultrawork_armed.json")) or {}).get("armed")) if cid else False
 
@@ -279,7 +279,7 @@ def render_omo_with_phase(
 def render_omo_lines(
     data: JsonMap, width: Union[int, float] = 120, active_kws: Optional[List[str]] = None, show_mem: bool = True,
     pipeline_style: str = "flow", show_topology: bool = True, anim_style: str = "smooth", smooth_phase: Optional[int] = None,
-    show_subagents: bool = False,
+    show_subagents: bool = False, suppress_native_tasks: bool = False,
 ) -> List[str]:
     """Render native `omo.dev`-style footer strip and indented workflow/DAG progress tree."""
-    return render_omo_with_phase(data, width=width, active_kws=active_kws, show_mem=show_mem, pipeline_style=pipeline_style, show_topology=show_topology, anim_style=anim_style, smooth_phase=smooth_phase, show_subagents=show_subagents)[0]
+    return render_omo_with_phase(data, width=width, active_kws=active_kws, show_mem=show_mem, pipeline_style=pipeline_style, show_topology=show_topology, anim_style=anim_style, smooth_phase=smooth_phase, show_subagents=show_subagents, suppress_native_tasks=suppress_native_tasks)[0]
