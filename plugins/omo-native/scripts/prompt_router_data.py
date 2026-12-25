@@ -160,7 +160,7 @@ def strip_compound_ulw(cleaned: str) -> str:
 HIGHLIGHT_SLASH: Final[frozenset[str]] = frozenset({
     "dream", "reflect", "facts", "kibitzer", "palace", "memory", "remember", "memfs", "memory-repository",
     "memory-doctor", "recompile", "sleeptime", "people", "agreements", "side-panel-diff", "dag", "doctor",
-    "remote", "hc", "team", "teamwork", "swarm", "boost", "goal", "plan", "grill-me", "sl", "quota-bar", "pipeline", "orchestrator", "orch", "report-issue",
+    "remote", "hc", "team", "teamwork", "swarm", "boost", "goal", "plan", "grill-me", "sl", "quota-bar", "pipeline", "orchestrator", "orch", "gui", "report-issue",
 })
 KEYWORD_TTL_SECONDS: Final[int] = 1800
 
@@ -204,9 +204,10 @@ SLASH_COMMAND_ROUTES: Final[dict[str, str]] = {
     "feedback": "For local plugin diagnostics, run `agy-omo doctor` and inspect logs under `~/.gemini/antigravity-cli/log/` (native Antigravity `/feedback` panel remains unobstructed).",
     "bug": "Run `agy-omo doctor`, collect reproducible surface logs under `~/.gemini/antigravity-cli/log/`, and file via `agy-omo report-issue --with-doctor` so GoNow dispatches fixes to the maintainer session.",
     "report-issue": "File a sanitized, deduplicated `agy-omo-plugins` bug report to `islee23520/agy-omo-plugins` via `agy-omo report-issue --title ... --component ... --summary ... --with-doctor` (auto-relays via `hc` when local GitHub auth is absent; GoNow dispatches to the maintainer session for fix & fleet redeploy).",
-    "sl": "Configure live statusline, pipeline graph, and smooth animation (`mode` `bars`/`compact`/`detail`/`off`, `window` `weekly`/`all`/`5h`, `pipeline` `flow`/`graph`/`compact`/`tree`/`off`, `anim` `smooth`/`minimal`/`off`, `focus <dag:node|clear>`, `dash`, `web [--live] [--open]`, `title <on|off>`, `refresh`, `set <k=v>`, `toggle` `state`/`vcs`/`topology`/`pipeline`/`anim`/providers, and `sync --fleet`): if args were given, run `agy-omo statusline <args>` via `run_command`; otherwise offer an interactive `ask_question` picker and apply via `agy-omo statusline ...`.",
-    "quota-bar": "Configure live statusline quota bar & pipeline layout (`mode`, `window` `weekly`/`all`/`5h`, `pipeline` `flow`/`graph`/`compact`/`tree`/`off`, `anim` `smooth`/`minimal`/`off`, `focus`, `dash`, `web`, `title`, `refresh`, `bar_width`, `set <k=v>`, toggles, and `sync --fleet`): run `agy-omo statusline <args>` if specified, or ask via `ask_question` and update `statusline-prefs.json` live via `agy-omo statusline`.",
+    "sl": "Configure live statusline, native deduplication (`dedupe apply|on|off|status`, `native on|off|context,quota,reset`), pipeline graph, and smooth animation (`mode`, `window`, `pipeline`, `anim`, `focus`, `dash`, `web`, `title`, `refresh`, `set <k=v>`, `toggle`, `sync --fleet`): run `agy-omo statusline <args>` or offer an interactive `ask_question` picker.",
+    "quota-bar": "Configure live statusline quota bar, native deduplication, & pipeline layout: run `agy-omo statusline <args>` if specified, or ask via `ask_question` and update via `agy-omo statusline`.",
     "pipeline": "Inspect or style the statusline workflow/DAG pipeline graph (`agy-omo statusline pipeline <flow|graph|compact|tree|off>`, `agy-omo statusline focus <target|clear>`, `agy-omo statusline dash graph`, or `agy-omo statusline web --live --open`).",
+    "gui": "Share and connect Antigravity CLI sessions to Antigravity GUI App or local Web GUI (`agy-omo gui status|connect|disconnect|hub|handoff|app`): run `agy-omo gui <args>` if specified, or present an interactive `ask_question` picker.",
     "orchestrator": "Configure Antigravity 2-phase Orchestrator (Planner + Executor), OmO Model Matching presets (`omo-guide`, `claude-pure`, `carbon-heavy`, `daily-normal`, `neon-pure`), routing strategy, and hc fleet sync: run `agy-omo orch <args>` or present an interactive `ask_question` selector.",
     "orch": "Configure Antigravity 2-phase Orchestrator (Planner + Executor), OmO Model Matching presets (`omo-guide`, `claude-pure`, `carbon-heavy`, `daily-normal`, `neon-pure`), routing strategy, and hc fleet sync: run `agy-omo orch <args>` or present an interactive `ask_question` selector.",
 }

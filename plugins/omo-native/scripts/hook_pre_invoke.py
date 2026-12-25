@@ -232,9 +232,9 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
         if not omo_config.is_hook_disabled("skill-router", cwd=mem_cwd):
             sl_msg = None
             if is_slash_lead:
-                import orchestrator_ctl, sl_instant  # noqa: E401, PLC0415
+                import gui_hub_ctl, orchestrator_ctl, sl_instant  # noqa: E401, PLC0415
 
-                sl_msg = sl_instant.maybe_handle_sl_command(last_input, conv_id, mem_cwd, roots) or orchestrator_ctl.maybe_handle_orch_command(last_input, conv_id, mem_cwd)
+                sl_msg = sl_instant.maybe_handle_sl_command(last_input, conv_id, mem_cwd, roots) or orchestrator_ctl.maybe_handle_orch_command(last_input, conv_id, mem_cwd) or gui_hub_ctl.maybe_handle_gui_command(last_input, conv_id, mem_cwd)
             if sl_msg:
                 messages.append(sl_msg)
             else:

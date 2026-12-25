@@ -41,6 +41,7 @@ SHORTCUT_NAMES: Final[frozenset[str]] = frozenset({
     "omo-skills",
     "orchestrator",
     "orch",
+    "gui",
     "report-issue",
     "dispatch-issue",
 })
@@ -58,6 +59,7 @@ PY_SCRIPT_MAP: Final[Dict[str, str]] = {
     "omo-skills": "omo_skills_installer.py",
     "orchestrator": "orchestrator_ctl.py",
     "orch": "orchestrator_ctl.py",
+    "gui": "gui_hub_ctl.py",
     "report-issue": "issue_reporter.py",
     "dispatch-issue": "maintainer_dispatch.py",
 }
