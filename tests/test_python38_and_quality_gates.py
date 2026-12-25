@@ -68,6 +68,7 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/claim_cmd_classify.py",
     "plugins/omo-native/scripts/claim_receipt.py",
     "plugins/omo-native/scripts/hook_stop.py",
+    "plugins/omo-native/scripts/stop_drivers.py",
     "plugins/omo-native/scripts/todo_resume.py",
     "plugins/omo-native/scripts/init_deep_advisor.py",
     "plugins/omo-native/scripts/init_deep_drift.py",

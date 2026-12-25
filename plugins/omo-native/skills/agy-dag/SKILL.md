@@ -35,6 +35,11 @@ If already executing the coordinator's provided `ScriptPath`, call `run_workflow
 
 Inspect live state anytime with `agy-omo dag status --key hybrid-audit`, post board events with `agy-omo dag board --key hybrid-audit --sender coordinator --channel #ui --text "..."`, or dynamically fork a node with `agy-omo dag fork --key hybrid-audit --source ui --id ui-mobile`.
 
+### Active-Model Optimization & Disabled-Harness Rule (Mandatory)
+
+- **Optimize every DAG / Swarm around the user's currently active model** (`AGY_MODEL` / `~/.gemini/antigravity-cli/settings.json["model"]`) and the host's live usable harnesses (`[omo-native dispatch]`).
+- **NEVER spawn or wait for a disabled or uninstalled harness** (e.g., `claude-reviewer` / `claude-worker` / `claude-architect` when `claude` is in `cross_harness.disabled_harnesses` or absent). `dag_run.py` and `PreToolUse` (`SwarmHarnessGuard` / `SubagentHarnessGuard`) automatically reroute/block disabled targets to the optimal active reviewer (`codex-reviewer` via `omo-native_agents` when Codex is usable, or native `omo-native-gate-reviewer` / swarm `@verifier` on the optimal active Gemini model).
+
 ### Category reference for hand-written workflows
 
 Keep the configured native orchestrator. Use the session's effective dispatch for actual model selection. Cross-harness wrappers are for configured external routes with `hc`; without it, prefer the native specialist and respect provider restrictions.

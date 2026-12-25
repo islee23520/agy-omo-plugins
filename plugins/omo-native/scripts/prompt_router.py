@@ -124,12 +124,17 @@ def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Op
     if has_hyper:
         matched.append(f'- `hyperplan`: Attach cross-critique to native `swarm` board{_builtin_refs("hyperplan")} (or parallel `invoke_subagent`) + native Plan artifact, then hand off to `plan-consultant` (`Model="pro"`).{_hc()}')
     if ("team" in low or "팀" in cleaned) and prd.get_pattern("TEAMMODE_RE").search(cleaned):
+        import agy_omo_config, omo_hybrid_policy as hp  # noqa: E401, PLC0415
+
+        dis = agy_omo_config.get_disabled_harnesses(cwd=cwd)
+        act_lbl, _ = hp.resolve_active_session_model(agy_omo_config.load_agy_omo_config(cwd=cwd)[0])
+        dis_note = f" NEVER spawn/wait for disabled harnesses ({', '.join(sorted(dis))})." if dis else ""
         matched.append(
             "- `teammode` (Attach Native `agy` Teamwork / Swarm + OmO): Run ON TOP OF Antigravity's native team harness"
-            f"{_builtin_refs('teammode')} — "
-            'dispatch native **`teamwork`** via `invoke_subagent(TypeName="teamwork", Role="Teamwork Coordinator", Prompt=...)` for multi-milestone/repo-scale adversarial teams, '
+            f"{_builtin_refs('teammode')} — optimize workers/verifiers around user's active model (`{act_lbl}`).{dis_note} "
+            'Dispatch native **`teamwork`** via `invoke_subagent(TypeName="teamwork", Role="Teamwork Coordinator", Prompt=...)`, '
             "native **`swarm`** tool (`swarm` + shared board + `@verifier`) when `/swarm` is invoked or active, "
-            'or parallel `invoke_subagent(..., Workspace="branch"|"share")` + selective interactive `hc` Codex/Claude child lanes (per routing_strategy) + ONE `gate-reviewer` for category/cross-model work.'
+            'or parallel `invoke_subagent(..., Workspace="branch"|"share")` + active usable `hc` child lanes + ONE active `gate-reviewer`.'
         )
     if "review" in low and "work" in low and prd.get_pattern("REVIEW_WORK_RE").search(cleaned):
         matched.append(f"- `review-work`: Run manual surface QA on native `/diff` & `/browser` (or `omo-bundle_bsk`) first, then spawn ONE `gate-reviewer` (`Model=\"pro\"`).{_hc()}")
@@ -158,16 +163,19 @@ def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Op
         )
     if _has_any(low, ("cross", "hc", "herdr", "doriterm", "codex", "claude")) or "코덱스" in cleaned or "클로드" in cleaned:
         if prd.get_pattern("CROSS_AGENT_RE").search(cleaned):
+            import agy_omo_config  # noqa: PLC0415
+
+            dis = agy_omo_config.get_disabled_harnesses(cwd=cwd)
+            active_subs = [s for h, s in (("codex", "codex-worker"), ("codex", "codex-reviewer"), ("claude", "claude-worker"), ("claude", "claude-reviewer")) if h not in dis]
+            sub_hint = " | ".join(f'"{s}"' for s in active_subs) or '"omo-native-gate-reviewer"'
             if shutil.which("hc"):
                 matched.append(
-                    "- `cross-agent` (**HC-NATIVE LANE MODE**): `hc` is installed — honor active `routing_strategy` (keep `agy-native-first` for native tasks), and when Codex/Claude is requested run strictly as interactive "
-                    "`hc` child lanes (`hc_launch`/`hc_wait`/`hc_send`/`hc_kill` or `omo-native_agents run`, honoring `hc templates --json` "
-                    "models), NEVER `claude -p` or `codex exec`. Or delegate via `invoke_subagent(TypeName=\"codex-worker\" | \"codex-reviewer\" | \"claude-worker\")`."
+                    "- `cross-agent` (**HC-NATIVE LANE MODE**): `hc` is installed — honor active `routing_strategy` & `disabled_harnesses`, running active external harnesses strictly as interactive "
+                    f"`hc` child lanes (`hc_launch`/`hc_wait`/`hc_send`/`hc_kill` or `omo-native_agents run`), NEVER `claude -p` or `codex exec`. Active wrappers: `invoke_subagent(TypeName={sub_hint})`."
                 )
             else:
                 matched.append(
-                    "- `cross-agent`: Delegate Codex/Claude lanes via `omo-native_agents` (`discover`, `run`) "
-                    'or `invoke_subagent(TypeName="codex-worker" | "codex-reviewer" | "claude-worker")`.'
+                    f"- `cross-agent`: Delegate active external lanes via `omo-native_agents` (`discover`, `run`) or `invoke_subagent(TypeName={sub_hint})`."
                 )
 
     if not matched:

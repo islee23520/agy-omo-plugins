@@ -15,11 +15,12 @@ if SCRIPT_DIR not in sys.path:
 import hook_state  # noqa: E402
 import omo_config  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
+import stop_drivers  # noqa: E402
 import todo_resume  # noqa: E402
 
 DONE_STATUSES: Final[frozenset[str]] = frozenset({"completed", "done", "paused", "cancelled", "canceled"})
 LOOP_STOP_STATUSES: Final[frozenset[str]] = frozenset({"paused", "stopped", "completed"})
-MAX_CONSECUTIVE_CONTINUATIONS: Final[int] = 8
+MAX_CONSECUTIVE_CONTINUATIONS: Final[int] = 12
 
 
 def _stop_state_path(conv_id: str) -> str:
@@ -27,49 +28,47 @@ def _stop_state_path(conv_id: str) -> str:
 
 
 def reset_turn_stop_state(conv_id: str) -> None:
-    """Reset per-user-turn continuation counters on new user input (matching `omo.js` `input`)."""
+    """Reset per-user-turn continuation counters and tool watermark on new user input."""
     sp = _stop_state_path(conv_id)
     if os.path.isfile(sp):
         try:
             hook_state.atomic_write_json(sp, {"consecutive": 0})
         except OSError as exc:
             sys.stderr.write(f"warning: stop state reset: {exc}\n")
+    try:
+        stop_drivers.reset_tool_watermark(conv_id)
+    except OSError as exc:
+        sys.stderr.write(f"warning: tool watermark reset: {exc}\n")
 
 
 def allow_continue(conv_id: str, source: str, progress_token: str) -> bool:
-    """Anti-spin gate allowing up to 2 stagnant stops per source and 8 consecutive continuations per user turn."""
+    """Anti-spin gate allowing up to 2 stagnant stops per source and 12 consecutive continuations per user turn."""
     sp = _stop_state_path(conv_id)
-    raw = resume.load_hook_state(sp)
     state: Dict[str, hook_state.JsonScalar] = {
-        k: v for k, v in raw.items() if isinstance(v, (str, int, float, bool))
+        k: v for k, v in resume.load_hook_state(sp).items() if isinstance(v, (str, int, float, bool))
     }
     consecutive = int(state.get("consecutive") or 0)
     if consecutive >= MAX_CONSECUTIVE_CONTINUATIONS:
         return False
     tok_key, stag_key = f"tok:{source}", f"stag:{source}"
-    if state.get(tok_key) == progress_token:
-        stagnant = int(state.get(stag_key) or 0) + 1
-        if stagnant >= 2:
-            state[stag_key] = stagnant
-            try:
-                hook_state.atomic_write_json(sp, state)
-            except OSError as exc:
-                sys.stderr.write(f"warning: stop state write: {exc}\n")
-            return False
-    else:
-        stagnant = 0
+    stagnant = (int(state.get(stag_key) or 0) + 1) if state.get(tok_key) == progress_token else 0
+    if stagnant >= 2:
+        state[stag_key] = stagnant
+        _save_stop_state(sp, state)
+        return False
+    state[tok_key], state[stag_key], state["consecutive"] = progress_token, stagnant, consecutive + 1
+    _save_stop_state(sp, state)
+    return True
 
-    state[tok_key] = progress_token
-    state[stag_key] = stagnant
-    state["consecutive"] = consecutive + 1
+
+def _save_stop_state(sp: str, state: Dict[str, hook_state.JsonScalar]) -> None:
     try:
         hook_state.atomic_write_json(sp, state)
     except OSError as exc:
         sys.stderr.write(f"warning: stop state write: {exc}\n")
-    return True
 
 
-def _check_goal_loop(roots: List[str], conv_id: str) -> Tuple[bool, Optional[Dict[str, str]]]:
+def _check_goal_loop(roots: List[str], conv_id: str, work_sig: str = "") -> Tuple[bool, Optional[Dict[str, str]]]:
     safe_sid = resume.safe_name(conv_id)
     for root in roots:
         gp = os.path.join(root, ".omo", "ulw-loop", safe_sid, "goals.json")
@@ -92,7 +91,7 @@ def _check_goal_loop(roots: List[str], conv_id: str) -> Tuple[bool, Optional[Dic
         counts = parsed.get("counts") if isinstance(parsed.get("counts"), dict) else {}
         rem = int(counts.get("pending") or 0) + int(counts.get("in_progress") or 0)
         stale = int(parsed.get("staleCount") or 0)
-        token = f"rev:{rev}:rem:{rem}:stale:{stale}"
+        token = f"rev:{rev}:rem:{rem}:stale:{stale}:{work_sig}"
         if not allow_continue(conv_id, "ulw-loop", token):
             return True, None
         stale_note = f" ({stale} passed criterion/criteria have stale treeSha — re-verify)" if stale > 0 else ""
@@ -121,22 +120,14 @@ def _matched_boulder_work(
     works = boulder.get("works")
     if isinstance(works, dict) and works:
         active_id = boulder.get("active_work_id") or boulder.get("activeWorkId")
-        ordered: List[Dict[str, str]] = []
-        if active_id and isinstance(works.get(active_id), dict):
-            ordered.append(works[active_id])
-        for wid, entry in works.items():
-            if wid != active_id and isinstance(entry, dict):
-                ordered.append(entry)
-        for entry in ordered:
-            if _session_matches(entry, conv_id):
-                return entry
-        return None
-    if _session_matches(boulder, conv_id):
-        return boulder
-    return None
+        ordered = ([works[active_id]] if active_id and isinstance(works.get(active_id), dict) else []) + [
+            entry for wid, entry in works.items() if wid != active_id and isinstance(entry, dict)
+        ]
+        return next((entry for entry in ordered if _session_matches(entry, conv_id)), None)
+    return boulder if _session_matches(boulder, conv_id) else None
 
 
-def _check_boulder(roots: List[str], conv_id: str) -> Tuple[bool, Optional[Dict[str, str]]]:
+def _check_boulder(roots: List[str], conv_id: str, work_sig: str = "") -> Tuple[bool, Optional[Dict[str, str]]]:
     for root in roots:
         bp = os.path.join(root, ".omo", "boulder.json")
         if not os.path.isfile(bp):
@@ -159,7 +150,7 @@ def _check_boulder(roots: List[str], conv_id: str) -> Tuple[bool, Optional[Dict[
         plan_name = work.get("plan_name") or os.path.basename(str(counts["path"]))
         wt_note = f" Worktree: `{wt}`." if isinstance(wt, str) and wt.strip() else ""
         if rem > 0:
-            if not allow_continue(conv_id, "boulder", f"plan:{plan_name}:rem:{rem}:{next_task[:40]}"):
+            if not allow_continue(conv_id, "boulder", f"plan:{plan_name}:rem:{rem}:{next_task[:40]}:{work_sig}"):
                 return True, None
             nxt_note = f" Next: `{next_task}`." if next_task else ""
             return True, {
@@ -171,7 +162,7 @@ def _check_boulder(roots: List[str], conv_id: str) -> Tuple[bool, Optional[Dict[
                 ),
             }
         if status == "active" and total > 0:
-            if not allow_continue(conv_id, "boulder", f"plan:{plan_name}:final_gate:{checked}:{blocked}"):
+            if not allow_continue(conv_id, "boulder", f"plan:{plan_name}:final_gate:{checked}:{blocked}:{work_sig}"):
                 return True, None
             detail = (
                 f"0 unchecked tasks remain ({checked} done, {blocked} in-progress/blocked)"
@@ -188,17 +179,17 @@ def _check_boulder(roots: List[str], conv_id: str) -> Tuple[bool, Optional[Dict[
     return False, None
 
 
-def _check_todo_continuation(conv_id: str, transcript_path: str = "") -> Optional[Dict[str, str]]:
+def _check_todo_continuation(conv_id: str, transcript_path: str = "", work_sig: str = "") -> Tuple[bool, Optional[Dict[str, str]]]:
     todos = todo_resume.load_effective_todos(conv_id, transcript_path)
     if not todos:
-        return None
+        return False, None
     digest = hashlib.sha256(json.dumps(todos, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
-    if not allow_continue(conv_id, "todo-continuation", f"rem:{len(todos)}:{digest}"):
-        return None
+    if not allow_continue(conv_id, "todo-continuation", f"rem:{len(todos)}:{digest}:{work_sig}"):
+        return True, None
     preview = "; ".join(f"[{t['status']}] {t['title'][:50]}" for t in todos[:4])
     if len(todos) > 4:
         preview += f"; ... (+{len(todos) - 4} more)"
-    return {
+    return True, {
         "decision": "continue",
         "reason": (
             f"[omo-native todo-continuation] You still have {len(todos)} unfinished step(s) in `update_steps`: "
@@ -236,17 +227,27 @@ def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[
     roots = resume.candidate_roots(payload)
     first_root = roots[0] if roots else None
     dis_hooks = {omo_config._norm_hook_id(h) for h in omo_config.get_disabled_hooks(cwd=first_root)}
+    work_sig = stop_drivers.latest_tool_progress(conv_id, tpath)
     res: Optional[Dict[str, str]] = None
     driver_yielded = False
     if roots:
         if "boulder-driver" not in dis_hooks and "ulw-execute-continuation" not in dis_hooks:
-            active_b, res = _check_boulder(roots, conv_id)
+            active_b, res = _check_boulder(roots, conv_id, work_sig)
             driver_yielded = active_b and res is None
         if res is None and not driver_yielded and "goal-driver" not in dis_hooks and "ulw-loop" not in dis_hooks:
-            active_g, res = _check_goal_loop(roots, conv_id)
+            active_g, res = _check_goal_loop(roots, conv_id, work_sig)
             driver_yielded = active_g and res is None
+        if res is None and not driver_yielded and "dag-driver" not in dis_hooks:
+            active_d, res = stop_drivers.check_dag_runs(roots, conv_id, work_sig, allow_continue)
+            driver_yielded = active_d and res is None
+    if res is None and not driver_yielded and "hc-lane-driver" not in dis_hooks:
+        active_h, res = stop_drivers.check_active_hc_lanes(conv_id, work_sig, allow_continue)
+        driver_yielded = active_h and res is None
     if res is None and not driver_yielded and "todo-continuation" not in dis_hooks:
-        res = _check_todo_continuation(conv_id, tpath)
+        active_t, res = _check_todo_continuation(conv_id, tpath, work_sig)
+        driver_yielded = active_t and res is None
+    if res is None and not driver_yielded and "ultrawork-continuation" not in dis_hooks:
+        res = stop_drivers.check_ultrawork_deferral(conv_id, payload, work_sig, allow_continue)
     if res is None and "claim-receipt" not in dis_hooks and (tpath or bool(str(payload.get("finalModelOutput") or "").strip()) or hook_state.load_receipts(conv_id)):
         import claim_receipt  # noqa: PLC0415
 

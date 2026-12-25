@@ -16,24 +16,12 @@ from dag_store import DagCache, DagStoreError, _safe_name
 
 
 class Task(TypedDict):
-    id: str
-    prompt: str
+    id: str; prompt: str
 
 
 class Node(Task, total=False):
-    category: str
-    dependsOn: List[str]
-    deps: List[str]
-    workspace: str
-    agent: str
-    tier: str
-    backend: str
-    mode: str
-    channel: str
-    members: int
-    verifier: bool
-    fork_of: str
-    verifier_for: List[str]
+    category: str; dependsOn: List[str]; deps: List[str]; workspace: str; agent: str; tier: str
+    backend: str; mode: str; channel: str; members: int; verifier: bool; fork_of: str; verifier_for: List[str]
 
 
 Graph = List[List[Node]]
@@ -178,32 +166,41 @@ async def execute(graph: Graph, cache: DagCache, agent: Agent, parallel: Paralle
     return conversations
 
 
-def _resolve(graph: Graph, via_hc: bool) -> None:
-    import agent_routing
+def _resolve(graph: Graph, via_hc: bool, cwd: Optional[str] = None) -> None:
+    import agent_routing, agy_omo_config, omo_hybrid_policy as hp  # noqa: E401
     from omo_agent_specs import native_agent_name
 
     probe = agent_routing.readiness(agent_routing.probe_harnesses(live_check=False))
+    cfg, disabled = agy_omo_config.load_agy_omo_config(cwd=cwd)[0], agy_omo_config.get_disabled_harnesses(cwd=cwd)
+    for h_dis in disabled:
+        probe[h_dis] = {"installed": False, "usable": False, "reason": "disabled in agy-omo.jsonc"}
     if not probe.get("agy", {}).get("usable"):
         raise DagStoreError("agy is unavailable or disabled")
+    active_lbl, active_slug = hp.resolve_active_session_model(cfg)
+    floor = hp.extract_session_policy(cfg)["reasoning_floor"] if cfg else "standard"
+    dis_note = f" Disabled harnesses (NEVER spawn/wait): {', '.join(sorted(disabled))}." if disabled else ""
     for group in graph:
         for node in group:
-            req_mode, category = orch.normalize_mode(node.get("mode", "agent")), node.get("category", "quick").strip()
+            req_mode = orch.normalize_mode(node.get("mode", "agent"))
+            raw_cat = str(node.get("category") or node.get("agent") or "quick").strip()
+            category = hp.normalize_workflow_category(raw_cat)
             if not category:
                 raise DagStoreError("empty category")
             route = agent_routing.resolve_route(category=category, harness="auto" if (via_hc and req_mode != "swarm_group") else "agy", probe=probe)
             if not route.get("ok"):
                 raise DagStoreError(route.get("error") or f"no allowed route for {category}")
             name, harness = route.get("category") or category, route.get("harness")
-            node["category"], node["agent"], node["tier"], node["backend"] = name, native_agent_name(name), route.get("nativeAgyTier") or "inherit", route.get("resolvedModel") or ""
+            ext_ok = harness in ("codex", "claude") and harness not in disabled and bool(probe.get(harness, {}).get("usable"))
+            spec = agy_omo_config.get_target_spec(name, cwd=cwd) or {}
+            opt_tier = hp.optimize_workflow_model(name, route.get("resolvedModel"), max((str(route.get("nativeAgyTier") or ""), str(spec.get("min_tier") or ""), str(spec.get("subagent_tier") or "")), key=lambda t: agy_omo_config.defs.TIER_RANK.get(t, -1)), active_lbl, floor)
+            node["category"], node["agent"], node["tier"], node["backend"] = name, native_agent_name(name), opt_tier, (route.get("resolvedModel") if ext_ok else (hp.display_to_slug(opt_tier) or active_slug))
             if req_mode == "swarm_group":
                 ch = str(node.get("channel") or f"#{node['id']}")
                 node["mode"], node["channel"] = "swarm_group", (ch if ch.startswith("#") else f"#{ch}")
-                extra = f"Coordinate as a bounded swarm group on channel {node['channel']}" + (f" (up to {node['members']} parallel slices)" if node.get("members") else "") + (" with an independent @verifier pass" if node.get("verifier") else "")
+                extra = f"Coordinate as a bounded swarm group on channel {node['channel']} (active model: {active_lbl}, target: {opt_tier}.{dis_note})" + (f" (up to {node['members']} parallel slices)" if node.get("members") else "") + (" with an independent @verifier pass using active usable models only" if node.get("verifier") else "")
                 node["prompt"] = f"{extra}. Return a concise verified summary.\nTask:\n" + node["prompt"]
-            elif req_mode == "hc_lane" or harness in ("codex", "claude"):
-                node["mode"] = "hc_lane"
-                if harness in ("codex", "claude"):
-                    node["agent"] = f"{harness}-{'reviewer' if route.get('role') in agent_routing.READ_ONLY_ROLES else 'worker'}"
+            elif ext_ok and (req_mode == "hc_lane" or via_hc):
+                node["mode"], node["agent"] = "hc_lane", f"{harness}-{'reviewer' if route.get('role') in agent_routing.READ_ONLY_ROLES else 'worker'}"
                 node["prompt"] = f"Use omo-native_agents.run with category={name}, executionMode=hc, keepLane=false. Return only the delegated result. Task:\n" + node["prompt"]
             else:
                 node["mode"] = "agent"
@@ -231,7 +228,8 @@ async def workflow(folder: str, agent: Agent, parallel: Parallel, conversation: 
 
 
 def launch(filename: str, cwd: str, timeout: int):
-    from agy_omo_config import get_orchestrator_model
+    import agy_omo_config
+    import omo_hybrid_policy as hp
     from harness_probe import find_binary
     import omo_workspace_scan as ws_scan
 
@@ -242,12 +240,14 @@ def launch(filename: str, cwd: str, timeout: int):
     graph, agy = waves(spec.get("nodes", [])), find_binary("agy")
     if not agy:
         raise DagStoreError("agy executable not found")
-    model = get_orchestrator_model() or "gemini-pro-orchestrator"
+    cfg = agy_omo_config.load_agy_omo_config(cwd=str(work))[0]
+    _, model = hp.resolve_active_session_model(cfg)
+    model = model or agy_omo_config.get_orchestrator_model(cwd=str(work)) or "gemini-pro-orchestrator"
     command = [agy, "--no-server", "--model", model, "--print-timeout", f"{timeout}s", "--output-format", "json"]
     argv = transport(command, work, timeout)
     via_hc, key, budget = (argv != command), spec["key"], (spec.get("budget") if isinstance(spec.get("budget"), dict) else None)
     mode = "hc" if via_hc else "native"
-    _resolve(graph, via_hc)
+    _resolve(graph, via_hc, cwd=str(work))
     omo_root = Path(ws_scan.resolve_omo_root(str(work))) if not (work / ".omo").is_dir() else work
     runs_dir = (omo_root if (omo_root / ".omo").is_dir() else work) / ".omo" / "dags" / "runs"
     runs_dir.mkdir(parents=True, exist_ok=True)

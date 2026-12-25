@@ -32,13 +32,14 @@ Run `teammode` / `팀모드` / `team_create` directly on **Antigravity's native 
 4. **Scoped OmO category-specialized or cross-harness (`codex`/`claude`/`hc`) teams**:
    - Complement native `teamwork`/`swarm` with parallel `invoke_subagent(TypeName="<category-or-specialist>", Workspace="branch"|"share")` — and selective interactive `hc` Codex/Claude child lanes (per `routing_strategy`) via `omo-native_agents` (`run` / `hc_launch`) — followed by ONE independent `gate-reviewer` (or `codex-reviewer` / `claude-reviewer` `hc` lane).
 
-## 2. OmO Cognitive Tiering for Specialist Roles
-- **Default Orchestrator**: Native `agy` on **`Orchestrator (Neon)`** (`gemini-pro-orchestrator-neon`) — escalate `--carbon` only for frontier planning sessions.
+## 2. Active-Model Optimization & Disabled-Harness Rule (Mandatory)
+- **Always optimize workers and `@verifier` around the user's currently active model** (`settings.json["model"]` / `AGY_MODEL`) and active usable harnesses (`[omo-native dispatch]`).
+- **NEVER spawn or wait for a disabled or missing harness** (e.g. `claude-reviewer` when `claude` is disabled in `agy-omo.jsonc` or not installed). When `claude` is disabled, use `codex-reviewer` (`omo-native_agents.run(category="gate-reviewer")`) when Codex is usable, or native `omo-native-gate-reviewer` / swarm `@verifier` pinned to the optimal active Gemini model (`Gemini Carbon (High)` for frontier review, user's active model for balanced workers).
 - **Discovery & Research**: Built-in `research` (sandboxed survey), `explore` (`flash_lite`), `librarian` (`flash`).
 - **Selective Frontier Escalation (`pro` → Carbon High)**: `visual-engineering` (AGY guide-first), `ultrabrain`, `deep-high`, `architect`, `plan-consultant`, `plan-reviewer`, `omo-native-gate-reviewer` / `gate-reviewer`.
-- **Media Firewall & Everyday Balanced**: `multimodal-looker` (`flash`/Neon), `deep-low` / `unspecified-low` / `unspecified-high` / `artistry` / `deep-worker` (`inherit`/Neon).
-- **Agile / QA / Writing**: `writing`, `quick`, `omo-native-qa-executor` / `qa-executor` (`flash`/Hydrogen).
-- **Auxiliary Cross-Model / Remote `hc` Specialists**: Optional `codex-worker`, `claude-worker`, `codex-reviewer`, `claude-reviewer` honoring `~/.omo/omo.jsonc` Astra policy (never a reviewer panel).
+- **Media Firewall & Everyday Balanced**: `multimodal-looker` (`flash`/Neon), `deep-low` / `unspecified-low` / `unspecified-high` / `artistry` / `deep-worker` (user's active Neon/Carbon model).
+- **Agile / QA / Writing**: `writing`, `quick`, `omo-native-qa-executor` / `qa-executor` (honoring `reasoning_floor`).
+- **Auxiliary Cross-Model / Remote `hc` Specialists**: Only invoke **enabled & usable** `codex-*` / `claude-*` lanes honoring `disabled_harnesses` and `~/.omo/omo.jsonc` Astra policy (never a reviewer panel).
 
 ## 3. Verification & Safety Discipline
 - Never launch `agy`/`agy-orch`/`agy-neon` under `hc` as routine workers.

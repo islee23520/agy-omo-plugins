@@ -55,14 +55,12 @@ def _parse_template_command(cmd_text: str) -> Tuple[str, str, str, str, bool]:
         bad_val = not val or not val.strip() or val.strip().startswith("-")
         if low in _CODEX_UNSAFE:
             has_unsafe, step = True, 1
-        elif low == "--sandbox":
-            if harness != "codex" or bad_val:
-                return fail
+        elif low == "--sandbox" and harness == "codex" and not bad_val:
             has_ro, has_unsafe = (has_ro or val.lower() == "read-only"), (has_unsafe or val.lower() != "read-only")
-        elif low in ("--permission-mode", "--mode"):
-            if harness != "claude" or bad_val:
-                return fail
+        elif low in ("--permission-mode", "--mode") and harness == "claude" and not bad_val:
             has_ro, has_unsafe = (has_ro or val.lower() == "plan"), (has_unsafe or val.lower() != "plan")
+        elif low in ("--sandbox", "--permission-mode", "--mode"):
+            return fail
         elif low in ("-m", "--model", "--effort", "--service-tier"):
             if bad_val:
                 return fail
@@ -241,10 +239,13 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
     eff_conv = str(conv_id or os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()
     if resume_id:
         res_mdl = f"{model} ({effort})" if (model and effort and effort.lower() not in model.lower()) else (model or recommended_template or selected)
-        hook_state.update_hc_lane_state(resume_id, machine=target_machine or "local", status="running", cwd=work_dir or "", conv_id=eff_conv, model=res_mdl, task=" ".join(str(prompt or "").split())[:56], category=eff_cat)
         s_res = hc_send(hc_bin, resume_id, prompt, wait=True, timeout_seconds=timeout_seconds)
-        hook_state.update_hc_lane_state(resume_id, status=("done" if s_res.get("ok") else "failed"), conv_id=eff_conv)
-        return {"ok": bool(s_res.get("ok")), "executionMode": "hc-lane", "harness": selected, "role": role, "laneAddress": resume_id, "sessionId": resume_id, "machine": target_machine or "local", "cwd": work_dir, "output": _hc_read_screen(hc_bin, resume_id, lines=200), "keepLane": keep_lane, "elapsedMs": int((time.monotonic() - t0) * 1000)}
+        is_to, st_raw = str(s_res.get("reason") or "").strip().lower() == "timeout", str(s_res.get("status") or "").strip().lower()
+        sent_ok = s_res.get("sent") is not False and not s_res.get("rejected")
+        res_st = "running" if is_to else ((st_raw if st_raw in ("done", "completed", "failed", "blocked", "idle") else ("done" if s_res.get("ok") else "")) if (sent_ok and (s_res.get("ok") or s_res.get("ended") is True)) else "")
+        if res_st:
+            hook_state.update_hc_lane_state(resume_id, machine=target_machine or "local", status=res_st, cwd=work_dir or "", conv_id=eff_conv, model=res_mdl, task=" ".join(str(prompt or "").split())[:56], category=eff_cat, create=False, owned=False)
+        return {"ok": bool(s_res.get("ok")) or is_to, "executionMode": "hc-lane", "harness": selected, "role": role, "laneAddress": resume_id, "sessionId": resume_id, "machine": target_machine or "local", "cwd": work_dir, "status": res_st or "unknown", "waitReason": ("timeout" if is_to else str(s_res.get("reason") or "")), "output": _hc_read_screen(hc_bin, resume_id, lines=200), "keepLane": keep_lane, "elapsedMs": int((time.monotonic() - t0) * 1000)}
 
     model, service_tier = normalize_codex_model_and_tier(model, service_tier) if selected == "codex" else (model, service_tier)
     catalog = hc_templates_catalog(hc_bin, machine=target_machine) if target_machine else hc_templates_catalog(hc_bin)
@@ -256,12 +257,10 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
     l_rc, l_data, l_raw = _run_hc_json(hc_bin, cmd, timeout=30)
     raw_id = str(l_data.get("address") or l_data.get("id") or lane_name)
     addr = f"{target_machine}/{raw_id}" if (target_machine and "/" not in raw_id) else raw_id
-    if l_rc != 0:
-        return {"ok": False, "executionMode": "hc-lane", "harness": selected, "template": chosen_tmpl, "laneAddress": addr, "error": l_data.get("error") or l_raw or f"hc run exit {l_rc}", "elapsedMs": int((time.monotonic() - t0) * 1000)}
-
     first_msg = l_data.get("first_message")
-    if isinstance(first_msg, dict) and first_msg.get("sent") is False:
-        return {"ok": False, "blocked": True, "executionMode": "hc-lane", "harness": selected, "template": chosen_tmpl, "laneAddress": addr, "firstMessage": first_msg, "output": _hc_read_screen(hc_bin, addr, lines=60), "elapsedMs": int((time.monotonic() - t0) * 1000)}
+    blocked = bool(l_data.get("blocked")) or (isinstance(first_msg, dict) and first_msg.get("sent") is False)
+    if l_rc != 0 or blocked or l_data.get("ok") is False or l_data.get("error"):
+        return {"ok": False, **({"blocked": True} if blocked else {}), **({"firstMessage": first_msg} if isinstance(first_msg, dict) else {}), "executionMode": "hc-lane", "harness": selected, "template": chosen_tmpl, "laneAddress": addr, "error": l_data.get("error") or l_raw or f"hc run exit {l_rc}", "output": _hc_read_screen(hc_bin, addr, lines=60) if blocked else "", "elapsedMs": int((time.monotonic() - t0) * 1000)}
     cat_item = next((t for t in catalog if t.get("name") == chosen_tmpl), {}) if chosen_tmpl else {}
     eff_tier, dm, de = service_tier or str(cat_item.get("serviceTier") or "") or None, model or str(cat_item.get("model") or ""), effort or str(cat_item.get("effort") or "")
     tier_tag = f"{de}, {eff_tier}" if (de and eff_tier in ("fast", "priority")) else (de or (eff_tier if eff_tier in ("fast", "priority") else ""))

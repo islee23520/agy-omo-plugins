@@ -2,6 +2,7 @@
 """PreToolUse guard enforcing OmO Model Matching Guide cognitive tiers and reasoning floors on `invoke_subagent`."""
 from __future__ import annotations
 
+import re
 from typing import Final, Optional
 
 import agy_omo_config
@@ -43,12 +44,105 @@ def minimum_tier(sub_type: str, spec: Optional[agy_omo_config.AgyTargetSpec]) ->
     return "inherit" if sub_type in NON_FLASH_SUBAGENTS else None
 
 
+def _harness_unavailable_reason(harness: str, disabled: frozenset[str]) -> Optional[str]:
+    if harness in disabled:
+        return f"`{harness}` is disabled in `agy-omo.jsonc` (`cross_harness.disabled_harnesses`)"
+    import harness_probe
+
+    if not harness_probe.find_binary(harness):
+        return f"`{harness}` CLI is not installed on this host"
+    info = harness_probe.probe_harnesses(live_check=False).get(harness) or {}
+    if not info.get("usable"):
+        return f"`{harness}` is currently unavailable ({info.get('reason') or 'unauthenticated/cooldown'})"
+    return None
+
+
+def _optimal_replacement_hint(target_cat: str, disabled: frozenset[str], cwd: Optional[str]) -> str:
+    import harness_probe
+    from omo_agent_specs import native_agent_name
+
+    cfg = agy_omo_config.load_agy_omo_config(cwd=cwd)[0]
+    active_lbl, _ = hp.resolve_active_session_model(cfg)
+    floor = hp.extract_session_policy(cfg)["reasoning_floor"] if cfg else "standard"
+    spec = agy_omo_config.get_target_spec(target_cat, cwd=cwd)
+    eff_tier = max((minimum_tier(target_cat, spec) or "", str((spec or {}).get("subagent_tier") or "")), key=lambda t: TIER_RANK.get(t, -1))
+    opt_model = hp.optimize_workflow_model(target_cat, None, eff_tier, active_lbl, floor)
+    codex_ok = "codex" not in disabled and bool(harness_probe.find_binary("codex")) and bool((harness_probe.probe_harnesses(live_check=False).get("codex") or {}).get("usable"))
+    alt = f'`omo-native_agents.run(category="{target_cat}")` (Codex) or ' if codex_ok else ""
+    nat_name = native_agent_name(target_cat)
+    return f'{alt}native `invoke_subagent(TypeName="{nat_name}", Model="{opt_model}")` / swarm `@verifier` on `model="{opt_model}"` (optimized for active model `{active_lbl}`)'
+
+
+def _brief_targets_harness(brief: str, h_name: str) -> bool:
+    clean = re.sub(r"(?<!\w)'|'(?!\w)|[`\"*]", "", brief)
+    tgt, any_tgt = rf"@?{h_name}[-_](?:reviewer|worker|architect)", r"@?(?:claude|codex)[-_](?:reviewer|worker|architect)"
+    en_pos = re.compile(rf"\b(?:use|spawn|wait(?:\s+for|\s+on)?|call|invoke|delegate(?:\s+to)?|assign(?:\s+to)?|run|launch|ask)\s+(?:(?:the|a|an|on|for|to)\s+)*{tgt}\b")
+    en_neg = re.compile(
+        rf"(?:^|[\s,(;])(?:do\s+not|don't|never|cannot|can't|avoid|skip|without|instead\s+of|not(?:\s+to)?)"
+        rf"(?:[\s,/]+(?:ever|try\s+to|attempt\s+to|use|spawn|wait(?:\s+for|\s+on)?|call|invoke|delegate(?:\s+to)?|assign(?:\s+to)?|run|launch|ask|or|nor)"
+        rf"|\s+(?:(?:the|a|an|on|for|to)\s+)*{any_tgt}(?:\s*,)?\s+(?:or|nor))*[\s,/]*$"
+    )
+    ko_pos = re.compile(rf"{tgt}\S*\s+(?:기다|호출|실행|사용)(?!하지|말고)")
+    for cl in re.split(r"[;\n.!?]+", clean):
+        if any(not en_neg.search(cl[: m.start()]) for m in en_pos.finditer(cl)) or ko_pos.search(cl):
+            return True
+    return False
+
+
+def check_swarm_policy(inp: HookToolInput) -> Optional[GuardDecision]:
+    """Block `swarm` from spawning or waiting on disabled/missing Claude/Codex reviewers or models."""
+    if inp.tool_name != "swarm":
+        return None
+    action = (inp.args.get("action") or "").strip().lower()
+    if action not in ("add", "model"):
+        return None
+    disabled = agy_omo_config.get_disabled_harnesses(cwd=inp.cwd)
+    name = (inp.args.get("name") or "").strip().lower()
+    model = (inp.args.get("model") or "").strip()
+    brief = (inp.args.get("brief") or "").strip().lower()
+    for h_name, toks in (("claude", ("claude", "opus", "sonnet", "haiku")), ("codex", ("codex", "gpt-", "astra"))):
+        why = _harness_unavailable_reason(h_name, disabled)
+        if not why:
+            continue
+        bad_name = action == "add" and (name == h_name or name.startswith(f"{h_name}-") or name.startswith(f"{h_name}_"))
+        bad_model = bool(model) and any(t in model.lower() for t in toks)
+        bad_brief = action == "add" and _brief_targets_harness(brief, h_name)
+        if bad_name or bad_model or bad_brief:
+            cat = "gate-reviewer" if ("review" in name or "review" in brief or "verif" in name) else "deep-low"
+            hint = _optimal_replacement_hint(cat, disabled, inp.cwd)
+            return {
+                "decision": "deny",
+                "reason": (
+                    f"SwarmHarnessGuard blocked `swarm({action})` targeting `{h_name}` ({why}): "
+                    f"do NOT spawn or wait for a non-existent/disabled `{h_name}` worker or reviewer. "
+                    f"Use {hint} instead."
+                ),
+            }
+    return None
+
+
 def check_subagent_model_policy(inp: HookToolInput) -> Optional[GuardDecision]:
-    """Prevent high-intelligence subagents from downgrading to Helium/Hydrogen and allow exact Carbon/Neon labels."""
-    if inp.tool_name != "invoke_subagent" or not agy_omo_config.is_tier_guard_enabled(cwd=inp.cwd):
+    """Prevent disabled/missing harness subagents and high-intelligence downgrades on `invoke_subagent`."""
+    if inp.tool_name != "invoke_subagent":
         return None
     sub_type = (inp.args.get("TypeName") or "").strip().lower()
     if not sub_type:
+        return None
+    disabled = agy_omo_config.get_disabled_harnesses(cwd=inp.cwd)
+    for h_name in ("claude", "codex"):
+        if sub_type.startswith(f"{h_name}-"):
+            why = _harness_unavailable_reason(h_name, disabled)
+            if why:
+                cat = "gate-reviewer" if "review" in sub_type else ("architect" if "architect" in sub_type else "deep-low")
+                hint = _optimal_replacement_hint(cat, disabled, inp.cwd)
+                return {
+                    "decision": "deny",
+                    "reason": (
+                        f"SubagentHarnessGuard blocked `invoke_subagent(TypeName={sub_type!r})` because {why}. "
+                        f"Never spawn or wait for an unavailable `{sub_type}`. Use {hint} instead."
+                    ),
+                }
+    if not agy_omo_config.is_tier_guard_enabled(cwd=inp.cwd):
         return None
     raw_model = (inp.args.get("Model") or "").strip()
     if raw_model and raw_model not in hp.INVOKE_SUBAGENT_ENUM_MODELS:

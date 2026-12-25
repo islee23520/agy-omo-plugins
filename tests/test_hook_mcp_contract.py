@@ -108,11 +108,11 @@ def test_native_agy_tools_are_never_overridden_or_blocked(tmp_path: Path) -> Non
     import hook_post_tool  # noqa: PLC0415
 
     pre_re, post_re = _load_hooks_matchers()
-    for native_tool in ("swarm", "exit_plan_mode", "teamwork", "schedule"):
+    for native_tool in ("exit_plan_mode", "teamwork", "schedule"):
         assert not pre_re.match(native_tool), f"PreToolUse must not gate {native_tool}"
     for native_tool in ("exit_plan_mode", "teamwork", "schedule"):
         assert not post_re.match(native_tool), f"PostToolUse must not gate {native_tool}"
-    assert post_re.match("swarm") and post_re.match("post_message")
+    assert pre_re.match("swarm") and post_re.match("swarm") and post_re.match("post_message")
     assert hook_post_tool.handle_post_tool(json.dumps({
         "conversationId": "c-native", "cwd": str(tmp_path), "toolCall": {"name": "swarm", "args": {"action": "status"}},
     })) == {}

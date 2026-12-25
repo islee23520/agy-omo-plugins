@@ -37,12 +37,13 @@ def evaluate_pre_tool(raw_stdin: str) -> surface_guards.GuardDecision:
         return verdict
     if inp.tool_name == "run_workflow":
         surface_guards.track_workflow_start(inp)
-    if inp.tool_name == "invoke_subagent":
+    if inp.tool_name in ("invoke_subagent", "swarm"):
         import omo_config  # noqa: PLC0415
         import subagent_model_guard  # noqa: PLC0415
 
         if not omo_config.is_hook_disabled("subagent-model-guard", cwd=inp.cwd):
-            sub_verdict = subagent_model_guard.check_subagent_model_policy(inp)
+            guard_fn = subagent_model_guard.check_swarm_policy if inp.tool_name == "swarm" else subagent_model_guard.check_subagent_model_policy
+            sub_verdict = guard_fn(inp)
             if sub_verdict:
                 return sub_verdict
     return {"decision": "allow"}
