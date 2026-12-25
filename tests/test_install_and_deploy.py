@@ -224,6 +224,7 @@ def test_windows_statusline_command_has_no_double_quotes(monkeypatch: pytest.Mon
     assert wkeys.index(".gemini/antigravity-cli/statusline_hc_format.py") < wkeys.index(".gemini/antigravity-cli/statusline_hc_lanes.py") < wkeys.index(".gemini/antigravity-cli/statusline_omo.py") < wkeys.index(".gemini/antigravity-cli/statusline.py")
     assert ".gemini/antigravity-cli/statusline_agents.py" in writes
     assert ".gemini/antigravity-cli/statusline_prefs.py" in writes
+    assert ".gemini/antigravity-cli/statusline_native_dedupe.py" in writes
     assert ".gemini/antigravity-cli/statusline_ctl.py" in writes
     assert ".gemini/antigravity-cli/statusline_quota_cache.py" in writes
     assert ".gemini/antigravity-cli/statusline_quota_probes.py" in writes
@@ -252,6 +253,7 @@ def test_unix_deploy_cli_shim_copies_statusline_py_without_jq(monkeypatch: pytes
     assert wkeys.index(".gemini/antigravity-cli/statusline_hc_format.py") < wkeys.index(".gemini/antigravity-cli/statusline_hc_lanes.py") < wkeys.index(".gemini/antigravity-cli/statusline_omo.py") < wkeys.index(".gemini/antigravity-cli/statusline.py")
     assert ".gemini/antigravity-cli/statusline_agents.py" in writes
     assert ".gemini/antigravity-cli/statusline_prefs.py" in writes
+    assert ".gemini/antigravity-cli/statusline_native_dedupe.py" in writes
     assert ".gemini/antigravity-cli/statusline_ctl.py" in writes
     assert ".gemini/antigravity-cli/statusline_quota_cache.py" in writes
     assert ".gemini/antigravity-cli/statusline_quota_probes.py" in writes

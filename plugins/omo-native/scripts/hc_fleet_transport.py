@@ -113,10 +113,12 @@ def remote_read_checked(machine: str, rel_path: str) -> tuple[str, bytes | None]
     return "missing", None
 
 
-def remote_read(machine: str, rel_path: str) -> bytes | None:
-    """Read a file from a remote `hc` machine relative to its home/profile directory."""
+def _default_remote_read(machine: str, rel_path: str) -> bytes | None:
     status, data = remote_read_checked(machine, rel_path)
     return data if status == "ok" else None
+
+
+remote_read = _default_remote_read
 
 
 _TRANSIENT_WIN_WRITE_MARKERS: Final[tuple[str, ...]] = (
@@ -149,16 +151,24 @@ def merge_json_remote(
     rel_path: str,
     updater: Callable[[dict[str, object]], dict[str, object]],  # noqa: OBJECT_OK
 ) -> dict[str, object]:  # noqa: OBJECT_OK
-    """Read, transform, and atomically write a remote JSON object file."""
-    raw = remote_read(machine, rel_path)
+    """Read, transform, and atomically write a remote JSON object file, aborting on indeterminate reads."""
+    if remote_read is _default_remote_read:
+        st, raw = remote_read_checked(machine, rel_path)
+        if st == "error":
+            raise FleetDeployError(f"Failed to read remote JSON {machine}:{rel_path}; aborting overwrite")
+    else:
+        raw = remote_read(machine, rel_path)
+        st = "ok" if raw is not None else "missing"
     obj: dict[str, object] = {}  # noqa: OBJECT_OK
-    if raw is not None:
-        text = raw.decode("utf-8-sig", errors="replace").strip()
-        if text:
-            loaded = json.loads(text)
-            if not isinstance(loaded, dict):
-                raise FleetDeployError(f"Expected JSON object in {machine}:{rel_path}")
-            obj = loaded
+    if st == "ok" and raw is not None:
+        try:
+            text = raw.decode("utf-8-sig").strip()
+            loaded = json.loads(text) if text else None
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise FleetDeployError(f"Invalid UTF-8/JSON in {machine}:{rel_path}: {exc}") from exc
+        if not isinstance(loaded, dict):
+            raise FleetDeployError(f"Expected JSON object in {machine}:{rel_path}")
+        obj = loaded
     updated = updater(obj)
     payload = (json.dumps(updated, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     remote_write(machine, rel_path, payload)

@@ -13,15 +13,14 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
-import statusline_dynamic  # noqa: E402
-import statusline_prefs  # noqa: E402
+import statusline_dynamic, statusline_native_dedupe, statusline_prefs  # noqa: E401, E402
 from statusline_prefs import (  # noqa: E402
     CYCLE_ANIM_STYLES, CYCLE_PIPELINE_STYLES, CYCLE_WINDOWS, DEFAULTS, TOGGLE_KEYS,
     VALID_ANIM_STYLES, VALID_MODES, VALID_PIPELINE_STYLES, VALID_WINDOWS, JsonMap, PrefsMap,
 )
 
 BAR_CYCLE: Tuple[int, ...] = (0, 3, 5, 8)
-MUTATING_ACTS: Tuple[str, ...] = ("mode", "window", "pipeline", "anim", "toggle", "set", "reset", "sync")
+MUTATING_ACTS: Tuple[str, ...] = ("mode", "window", "pipeline", "anim", "toggle", "set", "reset", "sync", "dedupe", "native")
 
 
 def _parse_bool(raw: str) -> Optional[bool]:
@@ -136,6 +135,8 @@ def apply_action(action: str, value: str = "") -> Tuple[bool, PrefsMap, str]:
             return True, prefs, "focus cleared"
         statusline_dynamic.save_focus(value.strip())
         return True, prefs, f"focus={value.strip()}"
+    if act in ("dedupe", "native"):
+        return statusline_native_dedupe.handle_ctl_action(act, val, prefs)
     if act == "title":
         return _title_action(val, prefs)
     if act == "set":
@@ -161,26 +162,8 @@ def apply_action(action: str, value: str = "") -> Tuple[bool, PrefsMap, str]:
     return False, prefs, f"unknown action {action!r}"
 
 
-def _sync_prefs_to_fleet() -> List[Dict[str, Union[str, bool]]]:
-    for sdir in (os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "omo-native", "scripts"), os.path.join(os.path.dirname(_THIS_DIR), "plugins", "omo-native", "scripts")):
-        if os.path.isfile(os.path.join(sdir, "hc_fleet_config.py")) and sdir not in sys.path:
-            sys.path.insert(0, sdir)
-    try:
-        import hc_fleet_config  # noqa: PLC0415
-        import hc_fleet_transport  # noqa: PLC0415
-        machines = hc_fleet_transport.list_machines()
-    except (ImportError, OSError, ValueError, subprocess.SubprocessError):
-        return []
-    out: List[Dict[str, Union[str, bool]]] = []
-    for m in machines:
-        name = str(m.get("name") or "")
-        if not name or m.get("state") != "connected":
-            continue
-        try:
-            out.append({"machine": name, "synced": bool(hc_fleet_config.sync_statusline_prefs_remote(name, local_path=statusline_prefs.prefs_path()))})
-        except (OSError, ValueError, subprocess.SubprocessError, hc_fleet_transport.FleetDeployError):
-            out.append({"machine": name, "synced": False})
-    return out
+def _sync_prefs_to_fleet(include_native_settings: bool = False) -> List[Dict[str, Union[str, bool]]]:
+    return statusline_native_dedupe.sync_statusline_to_fleet(include_native_settings=include_native_settings)
 
 
 def _refresh_all_data() -> Tuple[str, JsonMap]:
@@ -248,6 +231,8 @@ def run_cli(argv: List[str]) -> int:
             act, ok, prefs, msg = "set", *apply_action("set", " ".join(args[1:]))
         elif raw_act == "focus":
             act, ok, prefs, msg = "focus", *apply_action("focus", " ".join(args[1:]))
+        elif raw_act in ("dedupe", "native"):
+            act, ok, prefs, msg = raw_act, *apply_action(raw_act, " ".join(args[1:]))
         elif statusline_prefs.resolve_bool_field(raw_act):
             act = "toggle" if len(args) == 1 else "set"
             ok, prefs, msg = apply_action(raw_act, args[1] if len(args) > 1 else "")
@@ -255,10 +240,11 @@ def run_cli(argv: List[str]) -> int:
             act = raw_act
             ok, prefs, msg = apply_action(act, args[1] if len(args) > 1 else "")
 
-    should_sync = ok and act in MUTATING_ACTS and (explicit_fleet or (not no_fleet and bool(shutil.which("hc")) and os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() != "1" and not os.environ.get("PYTEST_CURRENT_TEST", "").strip() and not os.environ.get("OMO_STATUSLINE_PREFS_PATH", "").strip()))
-    fleet_res = _sync_prefs_to_fleet() if should_sync else []
+    is_status_only = act in ("dedupe", "native") and (len(args) <= 1 or (len(args) == 2 and args[1].lower() == "status"))
+    should_sync = ok and act in MUTATING_ACTS and not is_status_only and not no_fleet and (explicit_fleet or (bool(shutil.which("hc")) and os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() != "1" and not os.environ.get("PYTEST_CURRENT_TEST", "").strip() and not os.environ.get("OMO_STATUSLINE_PREFS_PATH", "").strip()))
+    fleet_res = _sync_prefs_to_fleet(include_native_settings=act in ("dedupe", "native", "sync")) if should_sync else []
     if as_json:
-        out_obj: Dict[str, Union[bool, str, PrefsMap, JsonMap, List[Dict[str, Union[str, bool]]]]] = {"ok": ok, "message": msg, "prefs_path": statusline_prefs.prefs_path(), "prefs": prefs, "fleet_sync": fleet_res}
+        out_obj: Dict[str, Union[bool, str, PrefsMap, JsonMap, List[Dict[str, Union[str, bool]]]]] = {"ok": ok, "message": msg, "prefs_path": statusline_prefs.prefs_path(), "prefs": prefs, "native_dedupe": statusline_native_dedupe.compute_dedupe_plan({}, prefs), "fleet_sync": fleet_res}
         if ref_data is not None:
             out_obj["refresh"] = ref_data
         print(json.dumps(out_obj, indent=2, ensure_ascii=False))

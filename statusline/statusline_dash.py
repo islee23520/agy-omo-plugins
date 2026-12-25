@@ -16,15 +16,13 @@ import statusline_anim
 import statusline_dynamic
 import statusline_graph
 import statusline_hc_format
-import statusline_hc_lanes
-import statusline_omo
-import statusline_prefs
+import statusline_hc_lanes, statusline_native_dedupe, statusline_omo, statusline_prefs  # noqa: E401
 import statusline_quota_probes as qp
 from statusline_prefs import CYAN, DIM, RESET, YELLOW
 
 JsonMap = Dict[str, Union[None, bool, int, float, str, list, dict]]
 SPINNERS: Tuple[str, ...] = statusline_omo.SPINNERS
-FLAG_KEYS: Tuple[str, ...] = ("account", "gemini", "3p", "codex", "claude", "other", "agents", "omo", "mem", "ctx", "tok", "cost", "reset", "state", "vcs", "topology")
+FLAG_KEYS: Tuple[str, ...] = ("account", "gui", "dedupe", "gemini", "3p", "codex", "claude", "other", "agents", "omo", "mem", "ctx", "tok", "cost", "reset", "state", "vcs", "topology")
 SNAP_KEYS: Tuple[str, ...] = ("agent_state", "cycle_mode", "vcs", "sandbox", "artifact_count", "task_count", "pending_input_count", "tool_confirmation_pending", "exceeds_200k_tokens", "subagents", "cwd", "conversation_id", "model")
 
 
@@ -140,7 +138,9 @@ def build_dashboard_lines(
             lines.extend([sep, statusline_prefs.vis_trunc(f"Inspect: {sel_obj.get('target')} | deps={info.get('deps')} | err={info.get('error') or '-'} | res={str(info.get('result') or '-')[:48]}", cols)])
     else:
         flags = " ".join(f"{k}={'on' if prefs.get(statusline_prefs.resolve_bool_field(k)) else 'off'}" for k in FLAG_KEYS)
-        lines.extend([f"Prefs: {statusline_prefs.prefs_path()}", statusline_prefs.vis_trunc(f"Flags: {flags}", cols), f"Pipeline: {prefs.get('pipeline_style')} | Anim: {prefs.get('anim_style')} | Mode: {prefs.get('quota_mode')} | Win: {prefs.get('quota_window')} | Bar: {prefs.get('bar_width') or 'auto'}"])
+        dp = statusline_native_dedupe.compute_dedupe_plan(state.get("payload") if isinstance(state.get("payload"), dict) else {}, prefs)
+        sup_s = ", ".join(dp["suppressed"]) or "none"
+        lines.extend([f"Prefs: {statusline_prefs.prefs_path()}", statusline_prefs.vis_trunc(f"Flags: {flags}", cols), statusline_prefs.vis_trunc(f"Native Dedupe: {'on' if dp['enabled'] else 'off'} | indicators=[{','.join(dp['native_indicators'])}] | suppressed=({sup_s})", cols), f"Pipeline: {prefs.get('pipeline_style')} | Anim: {prefs.get('anim_style')} | Mode: {prefs.get('quota_mode')} | Win: {prefs.get('quota_window')} | Bar: {prefs.get('bar_width') or 'auto'}"])
     lines.extend([sep, f"{DIM}Status:{RESET} {msg}", f"{DIM}[1/2/3] tab [↑↓] select [Enter] focus [d] detail [i] retry [x] clear [g] pipeline [A] anim [o] studio [T] title [m/w/b/u/f/r/q]{RESET}"])
     return [statusline_prefs.strip_ansi(ln) for ln in lines] if statusline_prefs.no_color() else lines, selectables
 
