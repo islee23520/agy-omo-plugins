@@ -40,7 +40,8 @@ SUBSYSTEM_OWNERS: Final[Dict[str, Tuple[str, ...]]] = {
     "ops": (
         "agy_omo.py", "agy_omo_shortcuts.py", "deploy_hc_fleet.py", "doctor.py",
         "engine_installer.py", "evidence_retention.py", "fabric_subsystems.py",
-        "full_permissions.py", "hc_fleet_config.py", "hc_fleet_transport.py",
+        "full_permissions.py", "gui_bridge.py", "gui_handoff.py", "gui_hub_ctl.py", "gui_hub_proc.py",
+        "hc_fleet_config.py", "hc_fleet_transport.py",
         "hot_reload_lanes.py", "install_tree.py", "issue_report_fmt.py", "issue_reporter.py",
         "maintainer_dispatch.py", "omo_sync.py", "omo_sync_audit.py", "orchestrator_ctl.py",
         "palace_diff_render.py", "plugin_self_update.py", "proc_liveness.py", "sl_instant.py",

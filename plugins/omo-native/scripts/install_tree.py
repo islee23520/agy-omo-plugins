@@ -15,7 +15,7 @@ import agent_cache
 import hc_fleet_transport
 
 STALE_AGENT_FILES: Final[Tuple[str, ...]] = ("omo-orchestrator.md", "omo.md")
-GLOBAL_SLASH_SKILLS: Final[Tuple[str, ...]] = ("orchestrator", "orch", "sl")
+GLOBAL_SLASH_SKILLS: Final[Tuple[str, ...]] = ("orchestrator", "orch", "sl", "gui")
 
 STALE_SKILL_NAMES: Final[Tuple[str, ...]] = (
     "ultimate-browsing",
@@ -32,6 +32,7 @@ STALE_SKILL_NAMES: Final[Tuple[str, ...]] = (
 STATUSLINE_HELPER_FILES: Final[Tuple[str, ...]] = (
     "statusline_anim.py",
     "statusline_prefs.py",
+    "statusline_native_dedupe.py",
     "statusline_dynamic.py",
     "statusline_quota_cache.py",
     "statusline_quota_probes.py",

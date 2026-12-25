@@ -33,31 +33,45 @@ import tool_updates  # noqa: E402
 
 IS_WIN: Final[bool] = os.name == "nt"
 AGY_SUBCOMMANDS: Final[frozenset[str]] = frozenset({
-    "acp", "agent", "agents", "changelog", "conversations", "help", "install",
-    "mcp", "mic-serve", "models", "plugin", "plugins", "remote-control", "update", "usage",
+    "acp", "agent", "agents", "agentview", "changelog", "conversations", "help", "install",
+    "login", "logout", "mcp", "mic-serve", "models", "plugin", "plugins", "remote-control",
+    "server", "update", "usage",
 })
 META_FLAGS: Final[frozenset[str]] = frozenset({"--version", "-v", "-h", "--help"})
+AGY_VALUE_FLAGS: Final[frozenset[str]] = frozenset({
+    "--add-dir", "--agent", "--cwd", "--dir", "--hub-port", "--model", "--profile",
+    "--resume", "--session", "-m", "-p", "-r", "-C",
+})
+
+
+def _is_hub_mode(args: list[str]) -> bool:
+    return any(str(a) == "--hub" or (str(a).startswith("--hub=") and str(a).split("=", 1)[1].strip().lower() not in ("0", "false", "no")) for a in args)
+
+
+def _first_positional(args: list[str]) -> str | None:
+    skip = False
+    for s in (str(a) for a in args):
+        if skip or s in AGY_VALUE_FLAGS:
+            skip = (not skip) and (s in AGY_VALUE_FLAGS)
+            continue
+        if s == "--":
+            return None
+        if not s.startswith("-"):
+            return s
+    return None
 
 
 def _should_default_orchestrator(args: list[str]) -> bool:
-    if any(a == "--agent" or str(a).startswith("--agent=") for a in args):
+    if _is_hub_mode(args) or any(a == "--agent" or str(a).startswith("--agent=") for a in args):
         return False
-    first_pos = next((a for a in args if not str(a).startswith("-")), None)
-    return first_pos not in AGY_SUBCOMMANDS and not any(a in META_FLAGS for a in args)
+    return _first_positional(args) not in AGY_SUBCOMMANDS and not any(a in META_FLAGS for a in args)
 
 
 def _print_banner(harnesses: dict[str, dict[str, object]], update_info: dict[str, object] | None = None) -> None:  # noqa: OBJECT_OK
-    omo = harnesses.get("omo") or {}
-    codex = harnesses.get("codex") or {}
-    claude = harnesses.get("claude") or {}
-    agy = harnesses.get("agy") or {}
-    hc = harnesses.get("hc") or {}
-    codex_models = codex.get("models")
-    sol = codex_models.get("sol") if isinstance(codex_models, dict) else None
-    templates = hc.get("templates")
-    hc_count = len(templates) if isinstance(templates, list) else 0
+    omo, codex, claude, agy, hc = (harnesses.get(k) or {} for k in ("omo", "codex", "claude", "agy", "hc"))
+    sol = (codex.get("models") or {}).get("sol") if isinstance(codex.get("models"), dict) else None
+    hc_count = len(hc.get("templates")) if isinstance(hc.get("templates"), list) else 0
     hc_state = f"{hc_count}(opt-out)" if os.environ.get("OMO_DISABLE_HC_LANES", "").strip() == "1" else f"{hc_count}(default)"
-
     parts = [
         f"omo.dev={omo.get('version') if omo.get('usable') else 'MISSING'}",
         f"codex={(sol or 'ready') if codex.get('usable') else 'off'}",
@@ -68,7 +82,6 @@ def _print_banner(harnesses: dict[str, dict[str, object]], update_info: dict[str
     sys.stderr.write("[agy-omo] " + " | ".join(parts) + "\n")
     if update_info:
         import tool_updates_fleet
-
         for line in tool_updates_fleet.banner_update_lines(update_info):
             sys.stderr.write(line)
 
@@ -123,8 +136,10 @@ def cmd_start(extra_args: list[str], no_update_check: bool = False, auto_update:
             sys.stderr.write("[agy-omo] Auto-resuming interrupted session tasks via `-i`.\n")
     if _should_default_orchestrator(launch_args) and not any(a == "--model" or str(a).startswith("--model=") for a in launch_args):
         launch_args = ["--model", agy_omo_config.get_orchestrator_model() or fp.DEFAULT_ORCHESTRATOR_MODEL_ID, *launch_args]
-    if not safe and fp.is_full_permissions_enabled("agy", default=True):
-        if "--dangerously-skip-permissions" not in launch_args and "--sandbox" not in launch_args:
+    has_sandbox = any(str(a) == "--sandbox" or str(a).startswith("--sandbox=") for a in launch_args)
+    is_non_chat_sub = _first_positional(launch_args) in AGY_SUBCOMMANDS and _first_positional(launch_args) != "models"
+    if not safe and not _is_hub_mode(launch_args) and not is_non_chat_sub and fp.is_full_permissions_enabled("agy", default=True):
+        if "--dangerously-skip-permissions" not in launch_args and not has_sandbox:
             launch_args = ["--dangerously-skip-permissions", *launch_args]
 
     cmd = [agy_bin, *launch_args]

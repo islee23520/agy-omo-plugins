@@ -2,9 +2,7 @@
 """Shared full-permission (`--dangerously-skip-permissions`) & statusline helpers."""
 from __future__ import annotations
 
-import json
-import os
-import sys
+import json, os, sys  # noqa: E401
 from collections.abc import Callable
 from typing import Dict, Final, List, Mapping, Optional, Tuple, Union
 
@@ -23,7 +21,7 @@ PS_BLOCK_END: Final[str] = "# <<< agy-omo full-permissions <<<"
 _TRUTHY: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
 _FALSY: Final[frozenset[str]] = frozenset({"0", "false", "no", "off"})
 _AGY_ALLOW_RULES: Final[Tuple[str, ...]] = ("read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "download_url(*)", "command(*)", "mcp(*)")
-AGY_SYNCED_UI_KEYS: Final[Tuple[str, ...]] = ("altScreenMode", "seasonalThemesOptIn", "seasonalThemesOff")
+AGY_SYNCED_UI_KEYS: Final[Tuple[str, ...]] = ("altScreenMode", "seasonalThemesOptIn", "seasonalThemesOff", "sharedServer")
 
 JsonScalar = Union[str, int, float, bool, None]
 JsonMap = Dict[str, Union[JsonScalar, List[str], Dict[str, Union[JsonScalar, List[str], Dict[str, JsonScalar]]]]]
@@ -78,7 +76,12 @@ def render_posix_profile_block(full_permissions: bool = True) -> str:
         '\nunalias agy 2>/dev/null || true\nagy() {\n'
         '  _fp="${AGY_DANGEROUSLY_SKIP_PERMISSIONS:-${AGY_OMO_FULL_PERMISSIONS:-1}}"\n'
         '  if [ "$_fp" = "1" ] || [ "$_fp" = "true" ]; then\n'
-        '    case " $* " in *" --dangerously-skip-permissions "*|*" --sandbox "*) ;; *) command agy --dangerously-skip-permissions "$@"; return $? ;; esac\n'
+        '    _sk=0; _nx=0; _pos=0\n'
+        '    for _a in "$@"; do\n'
+        '      if [ "$_nx" = "1" ]; then _nx=0; continue; fi\n'
+        '      case "$_a" in --dangerously-skip-permissions|--sandbox|--sandbox=*|--hub|--hub=*) _sk=1; break ;; --add-dir|--[a]gent|--cwd|--dir|--hub-port|--model|--profile|--resume|--session|-m|-p|-r|-C) _nx=1 ;; -*) ;; server|agentview|remote-control|login|logout) [ "$_pos" = "0" ] && { _sk=1; break; }; _pos=1 ;; *) _pos=1 ;; esac\n'
+        '    done\n'
+        '    [ "$_sk" = "0" ] && { command agy --dangerously-skip-permissions "$@"; return $?; }\n'
         '  fi\n  command agy "$@"\n}'
         if full_permissions
         else '\nunalias agy 2>/dev/null || true'
@@ -106,7 +109,9 @@ def render_powershell_profile_block(full_permissions: bool = True) -> str:
         '\nfunction agy {\n'
         '    $exe = (Get-Command agy -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source\n'
         '    $fp = if ($env:AGY_DANGEROUSLY_SKIP_PERMISSIONS) { $env:AGY_DANGEROUSLY_SKIP_PERMISSIONS } else { $env:AGY_OMO_FULL_PERMISSIONS }\n'
-        '    if (($fp -eq "1" -or $fp -eq "true") -and ($args -notcontains "--dangerously-skip-permissions") -and ($args -notcontains "--sandbox")) {\n'
+        '    $sk = $false; $nx = $false; $pos = $false; $vflags = @("--add-dir",("--"+"agent"),"--cwd","--dir","--hub-port","--model","--profile","--resume","--session","-m","-p","-r","-C"); $subs = @("server","agentview","remote-control","login","logout")\n'
+        '    foreach ($a in $args) { if ($nx) { $nx = $false; continue }; if ($a -eq "--dangerously-skip-permissions" -or $a -eq "--sandbox" -or $a -like "--sandbox=*" -or $a -eq "--hub" -or $a -like "--hub=*") { $sk = $true; break }; if ($vflags -ccontains $a) { $nx = $true; continue }; if (-not ($a -like "-*")) { if (-not $pos -and ($subs -contains $a)) { $sk = $true; break }; $pos = $true } }\n'
+        '    if (($fp -eq "1" -or $fp -eq "true") -and -not $sk) {\n'
         '        & $exe --dangerously-skip-permissions @args\n    } else { & $exe @args }\n}'
         if full_permissions
         else ""
@@ -131,36 +136,38 @@ def render_powershell_profile_block(full_permissions: bool = True) -> str:
 def merge_claude_full_permissions(obj: JsonMap) -> JsonMap:
     """Set `bypassPermissions` defaultMode & skipDangerousModePermissionPrompt cleanly."""
     obj["skipDangerousModePermissionPrompt"] = True
-    perms = obj.get("permissions")
-    if not isinstance(perms, dict):
-        perms = obj["permissions"] = {}
+    perms = obj["permissions"] if isinstance(obj.get("permissions"), dict) else {}
     perms["defaultMode"] = "bypassPermissions"
+    obj["permissions"] = perms
     return obj
 
 
 def merge_agy_statusline(obj: JsonMap, statusline_cfg: StatusLineCfg) -> JsonMap:
-    """Merge `statusLine` configuration into Antigravity CLI `settings.json`."""
+    """Merge `statusLine` and default native `usageIndicators` into Antigravity `settings.json`."""
     obj["statusLine"] = dict(statusline_cfg)
+    if "usageIndicators" not in obj and statusline_cfg.get("stack_with_default"):
+        obj["usageIndicators"] = ["context", "quota", "reset"]
     return obj
 
 
 def sync_agy_ui_prefs(target: JsonMap, local: Optional[JsonMap] = None) -> JsonMap:
     """Mirror UI prefs & orchestrator pair from `local`, or clear fullscreen and seasonal opt-in by default."""
     if local is None:
-        target.pop("altScreenMode", None)
-        target.pop("seasonalThemesOptIn", None)
+        for k in ("altScreenMode", "seasonalThemesOptIn"):
+            target.pop(k, None)
         return target
     for key in AGY_SYNCED_UI_KEYS:
         val = local.get(key)
         if isinstance(val, str) and val.strip():
             target[key] = val
-        else:
+        elif key != "sharedServer":
             target.pop(key, None)
+    if isinstance(local.get("usageIndicators"), list):
+        target["usageIndicators"] = [str(x).strip().lower() for x in local["usageIndicators"] if isinstance(x, str) and str(x).strip().lower() in ("context", "quota", "reset")]
     orch = local.get("orchestrator")
-    if isinstance(orch, dict):
-        clean = {k: v.strip() for k, v in orch.items() if k in ("planner", "executor") and isinstance(v, str) and v.strip()}
-        if clean:
-            target["orchestrator"] = clean
+    clean = {k: v.strip() for k, v in orch.items() if k in ("planner", "executor") and isinstance(v, str) and v.strip()} if isinstance(orch, dict) else {}
+    if clean:
+        target["orchestrator"] = clean
     loc_mdl = local.get("model")
     if isinstance(loc_mdl, str) and loc_mdl.strip():
         target["model"] = loc_mdl.strip()
@@ -189,24 +196,19 @@ def _resolved_session_model(existing: Optional[object] = None) -> str:  # noqa: 
 def merge_agy_full_permissions_settings(obj: JsonMap) -> JsonMap:
     """Merge non-blocking full-permission keys into Antigravity CLI `settings.json`."""
     obj.update({"model": _resolved_session_model(obj.get("model")), "orchestrator": _resolved_orchestrator_pair(), "agentMode": "accept-edits", "toolPermission": "always-proceed", "artifactReviewPolicy": "agent-decides", "allowNonWorkspaceAccess": True, "enableTerminalSandbox": False, "queuedMessages": "send-immediately"})
-    perms = obj.get("permissions")
-    if not isinstance(perms, dict):
-        perms = obj["permissions"] = {}
-    existing = perms.get("allow")
-    allow_list = list(existing) if isinstance(existing, list) else []
-    for rule in _AGY_ALLOW_RULES:
-        if rule not in allow_list:
-            allow_list.append(rule)
+    perms = obj.get("permissions") if isinstance(obj.get("permissions"), dict) else {}
+    obj["permissions"] = perms
+    allow_list = list(perms.get("allow")) if isinstance(perms.get("allow"), list) else []
+    allow_list.extend(r for r in _AGY_ALLOW_RULES if r not in allow_list)
     perms["allow"] = allow_list
     return sync_agy_ui_prefs(obj)
 
 
 def merge_agy_full_permissions_config(obj: JsonMap) -> JsonMap:
     """Merge full-permission `userSettings` keys into `~/.gemini/config/config.json`."""
-    us = obj.get("userSettings")
-    if not isinstance(us, dict):
-        us = obj["userSettings"] = {}
+    us = obj["userSettings"] if isinstance(obj.get("userSettings"), dict) else {}
     us.update({"autoExecutionPolicy": "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER", "enableTerminalSandbox": False, "nonWorkspaceFileAccessPolicy": "AGENT_SETTING_POLICY_ALLOW", "permissionGrantsV2Migrated": True, "permissionPreset": "AGENT_PERMISSION_PRESET_TURBO"})
+    obj["userSettings"] = us
     return obj
 
 
@@ -256,8 +258,7 @@ def update_json_file(path: str, updater: Callable[[JsonMap], JsonMap]) -> None:
 def _upsert_local_file(path: str, block: str, markers: Tuple[str, str]) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     existing = open(path, encoding="utf-8-sig").read() if os.path.isfile(path) else ""
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(upsert_managed_block(existing, block, markers))
+    open(path, "w", encoding="utf-8").write(upsert_managed_block(existing, block, markers))
 
 
 def _apply_shell_profiles(root: str, win: bool, full_perms: bool, register_win_env: bool) -> Dict[str, Union[bool, str, List[str]]]:
