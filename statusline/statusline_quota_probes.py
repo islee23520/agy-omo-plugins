@@ -29,16 +29,12 @@ def _find_bin(name: str) -> Optional[str]:
     home = os.path.expanduser("~")
     extras = qf.extra_bin_dirs(is_win, home)
     exts = (".exe", ".cmd", ".bat", "") if is_win else ("",)
-    for ext in exts:
-        found = shutil.which(name + ext)
-        if found:
-            return found
     for d in extras:
         for ext in exts:
             cand = os.path.join(d, name + ext)
             if os.path.isfile(cand) and (is_win or os.access(cand, os.X_OK)):
                 return cand
-    return None
+    return next((f for ext in exts for f in (shutil.which(name + ext),) if f), None)
 
 
 def _cmd_for(binary: str, *args: str) -> List[str]:

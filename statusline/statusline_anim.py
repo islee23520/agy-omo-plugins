@@ -55,19 +55,20 @@ def _lerp_rgb(lo: RGB, hi: RGB, t: float) -> RGB:
     )
 
 
-def atomic_replace(tmp: str, dst: str) -> None:
+def atomic_replace(tmp: str, dst: str, retries: int = 6) -> None:
     """Replace `dst` with `tmp`, retrying transient Windows `WinError 5/32` locks."""
-    for attempt in range(6):
+    tries = max(1, int(retries))
+    for attempt in range(tries):
         try:
             os.replace(tmp, dst)
             return
         except OSError as exc:
-            if os.name != "nt" or not (isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32)) or attempt == 5:
+            if os.name != "nt" or not (isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32)) or attempt >= tries - 1:
                 raise
             time.sleep(0.015 * (attempt + 1))
 
 
-def _atomic_write_json(path: str, payload: JsonMap) -> None:
+def _atomic_write_json(path: str, payload: JsonMap, retries: int = 6) -> None:
     parent = os.path.dirname(os.path.abspath(path))
     os.makedirs(parent, mode=0o700, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=parent)
@@ -76,7 +77,7 @@ def _atomic_write_json(path: str, payload: JsonMap) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False)
             f.write("\n")
-        atomic_replace(tmp, path)
+        atomic_replace(tmp, path, retries=retries)
         replaced = True
     finally:
         if not replaced and os.path.exists(tmp):
@@ -132,7 +133,7 @@ def advance_all(
         if d_uw:
             updated.update({"ulw": uw, "ulw_ts": uw_ts})
         try:
-            _atomic_write_json(path, updated)
+            _atomic_write_json(path, updated, retries=1)
         except OSError:
             return ph, sp, uw
     return ph, sp, uw

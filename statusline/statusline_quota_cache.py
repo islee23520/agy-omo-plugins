@@ -203,10 +203,14 @@ def spawn_detached(cmd: List[str]) -> bool:
     return False
 
 
-def _maybe_spawn_refresh(cpath: Optional[str], flag: str, now: float, ttl: float, cooldown: float) -> bool:
-    if not cpath:
-        return False
-    if os.environ.get("PYTEST_CURRENT_TEST", "").strip() and os.environ.get("OMO_ALLOW_BG_PROBE_IN_TEST", "").strip() != "1":
+def _has_hc_bin() -> bool:
+    is_win, home = os.name == "nt", os.path.expanduser("~")
+    cands = (os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local"), "Programs", "herdr-core", "hc.exe"), os.path.join(home, ".local", "bin", "hc.exe"), os.path.join(home, ".bun", "bin", "hc.exe")) if is_win else (os.path.join(home, ".local", "bin", "hc"), os.path.join(home, ".bun", "bin", "hc"), "/opt/homebrew/bin/hc", "/usr/local/bin/hc")
+    return any(os.path.isfile(p) and (is_win or os.access(p, os.X_OK)) for p in cands) or bool(shutil.which("hc.exe" if is_win else "hc") or (is_win and shutil.which("hc")))
+
+
+def _maybe_spawn_refresh(cpath: Optional[str], flag: str, now: float, ttl: float, cooldown: float, require_hc: bool = False) -> bool:
+    if not cpath or (os.environ.get("PYTEST_CURRENT_TEST", "").strip() and os.environ.get("OMO_ALLOW_BG_PROBE_IN_TEST", "").strip() != "1"):
         return False
     obj = read_json(cpath)
     ts_raw = obj.get("ts") if obj else None
@@ -214,7 +218,7 @@ def _maybe_spawn_refresh(cpath: Optional[str], flag: str, now: float, ttl: float
         return False
     lock_path = cpath + ".lock"
     try:
-        if os.path.isfile(lock_path) and (now - os.path.getmtime(lock_path)) < cooldown:
+        if (os.path.isfile(lock_path) and (now - os.path.getmtime(lock_path)) < cooldown) or (require_hc and not _has_hc_bin()):
             return False
         os.makedirs(os.path.dirname(os.path.abspath(lock_path)), mode=0o700, exist_ok=True)
         with open(lock_path, "w", encoding="utf-8") as f:
@@ -222,14 +226,12 @@ def _maybe_spawn_refresh(cpath: Optional[str], flag: str, now: float, ttl: float
     except OSError:
         return False
     probe_script = os.path.join(_THIS_DIR, "statusline_quota_probes.py")
-    if not os.path.isfile(probe_script):
-        return False
-    return spawn_detached([sys.executable, "-X", "utf8", "-I", probe_script, flag])
+    return os.path.isfile(probe_script) and spawn_detached([sys.executable, "-X", "utf8", "-I", probe_script, flag])
 
 
 def maybe_spawn_codex_refresh(now: float, ttl: float = CODEX_TTL_SEC, cooldown: float = CODEX_COOLDOWN_SEC) -> bool: return _maybe_spawn_refresh(codex_rate_limits_path(), "--codex", now, ttl, cooldown)
 def maybe_spawn_agy_refresh(now: float, ttl: float = AGY_TTL_SEC, cooldown: float = AGY_COOLDOWN_SEC) -> bool: return _maybe_spawn_refresh(agy_usage_cache_path(), "--agy", now, ttl, cooldown)
-def maybe_spawn_claude_fleet_refresh(now: float, ttl: float = 300.0, cooldown: float = 300.0) -> bool: return bool(shutil.which("hc")) and _maybe_spawn_refresh(claude_rate_limits_path(), "--claude-fleet", now, ttl, cooldown)
+def maybe_spawn_claude_fleet_refresh(now: float, ttl: float = 300.0, cooldown: float = 300.0) -> bool: return _maybe_spawn_refresh(claude_rate_limits_path(), "--claude-fleet", now, ttl, cooldown, require_hc=True)
 def maybe_spawn_claude_usage_refresh(now: float, ttl: float = 30.0, cooldown: float = 30.0) -> bool: return _maybe_spawn_refresh(claude_usage_cache_path(), "--claude-usage", now, ttl, cooldown)
 
 

@@ -15,8 +15,7 @@ Scalar = Union[None, bool, int, float, str]
 JsonVal = Union[Scalar, list, dict]
 JsonMap = Dict[str, JsonVal]
 
-CACHE_TTL_SEC = 300.0 if os.name == "nt" else 60.0
-SCAN_BUDGET_SEC = 0.06
+CACHE_TTL_SEC, PARTIAL_BACKOFF_SEC, SCAN_BUDGET_SEC = (300.0 if os.name == "nt" else 60.0), (15.0 if os.name == "nt" else 0.0), 0.06
 WINDOWS_SEC: Dict[str, float] = {"5h": 18000.0, "weekly": 604800.0}
 AGENT_SPECS: Tuple[Tuple[str, str, str, str], ...] = (
     ("copilot", "copilot", "copilot", "show_copilot"),
@@ -55,16 +54,12 @@ def _find_bin(name: str, home: str) -> Optional[str]:
     else:
         extras = [os.path.join(home, ".local", "bin"), os.path.join(home, ".bun", "bin"), "/opt/homebrew/bin", "/usr/local/bin"]
     exts = (".exe", ".cmd", ".bat", "") if is_win else ("",)
-    for ext in exts:
-        found = shutil.which(name + ext)
-        if found:
-            return found
     for d in extras:
         for ext in exts:
             cand = os.path.join(d, name + ext)
             if os.path.isfile(cand) and (is_win or os.access(cand, os.X_OK)):
                 return cand
-    return None
+    return next((f for ext in exts for f in (shutil.which(name + ext),) if f), None)
 
 
 def _count_recent_windows(directory: str, cut_5h: float, cut_7d: float, suffix: str = "", deadline: float = 0.0) -> Tuple[int, int, bool]:
@@ -205,7 +200,8 @@ def detect_other_agents(now: Optional[float] = None) -> Dict[str, JsonMap]:
             if isinstance(cached, dict) and cached.get("home") == home and isinstance(cached.get("agents"), dict):
                 prev_agents = {k: v for k, v in cached["agents"].items() if isinstance(v, dict)}
                 start_idx = int(cached.get("next_idx") or 0) % len(AGENT_SPECS)
-                if not cached.get("partial") and isinstance(cached.get("ts"), (int, float)) and (ts_now - float(cached["ts"])) < CACHE_TTL_SEC:
+                ttl = (15.0 if os.name == "nt" else 0.0) if cached.get("partial") else (300.0 if os.name == "nt" else 60.0)
+                if ttl > 0.0 and isinstance(cached.get("ts"), (int, float)) and float(cached["ts"]) > 0.0 and (ts_now - float(cached["ts"])) < ttl:
                     return prev_agents
         except (OSError, ValueError, TypeError):
             prev_agents, start_idx = {}, 0
@@ -234,7 +230,7 @@ def detect_other_agents(now: Optional[float] = None) -> Dict[str, JsonMap]:
                 found[k] = v
     if cpath:
         try:
-            statusline_prefs._atomic_write_json(cpath, {"ts": 0.0 if any_trunc else ts_now, "partial": any_trunc, "next_idx": next_idx, "home": home, "agents": found})
+            statusline_prefs._atomic_write_json(cpath, {"ts": ts_now, "partial": any_trunc, "next_idx": next_idx, "home": home, "agents": found})
         except OSError:
             return found
     return found

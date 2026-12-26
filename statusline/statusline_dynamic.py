@@ -86,7 +86,8 @@ def _read_git_branch(cwd: str) -> str:
             head_p = os.path.join(dot_git, "HEAD")
         elif os.path.isfile(dot_git):
             try:
-                line = open(dot_git, "r", encoding="utf-8", errors="ignore").readline().strip()
+                with open(dot_git, "r", encoding="utf-8", errors="ignore") as f:
+                    line = f.readline().strip()
                 if line.startswith("gitdir:"):
                     gd = line[7:].strip()
                     head_p = os.path.join(gd if os.path.isabs(gd) else os.path.abspath(os.path.join(cur, gd)), "HEAD")
@@ -94,7 +95,8 @@ def _read_git_branch(cwd: str) -> str:
                 return ""
         if head_p and os.path.isfile(head_p):
             try:
-                raw = open(head_p, "r", encoding="utf-8", errors="ignore").read().strip()
+                with open(head_p, "r", encoding="utf-8", errors="ignore") as f:
+                    raw = f.read().strip()
                 if raw.startswith("ref: "):
                     ref = raw[5:].strip()
                     return ref[11:] if ref.startswith("refs/heads/") else ref.rsplit("/", 1)[-1]

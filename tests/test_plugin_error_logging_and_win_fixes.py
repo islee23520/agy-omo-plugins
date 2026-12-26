@@ -3850,8 +3850,10 @@ def test_pass42_mixed_quote_shell_and_escaped_option_redaction_every_stage(
         if kind == "single":
             p = subprocess.Popen([sys.executable, "-c", rn, p76_single], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             assert p.stdin is not None and p.stdout is not None and p.stderr is not None
-            p.stdin.close(); chs: List[bytes] = []
-            while (b := p.stdout.read(2048)): chs.append(b); _p71_th.Event().wait(0.03)
+            p.stdin.close(); chs: List[bytes] = []; t_p76 = time.monotonic()
+            while (b := p.stdout.read(2048)):
+                chs.append(b); rem_w = (t_p76 + len(chs) * 0.03) - time.monotonic()
+                if rem_w > 0: _p71_th.Event().wait(rem_w)
             rc, err = p.wait(timeout=6.0), p.stderr.read().decode("utf-8", errors="replace")
             p.stdout.close(); p.stderr.close()
             return (kind, mn, rc, len(json.loads(b"".join(chs).decode("utf-8"))["result"]["blob"]), err)

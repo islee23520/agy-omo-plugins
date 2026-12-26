@@ -69,7 +69,9 @@ def studio_status() -> JsonMap:
     """Inspect active background live studio daemon status, pruning stale PID files."""
     sp = studio_state_path()
     try:
-        doc = json.load(open(sp, "r", encoding="utf-8", errors="ignore")) if os.path.isfile(sp) else None
+        if os.path.isfile(sp):
+            with open(sp, "r", encoding="utf-8", errors="ignore") as f: doc = json.load(f)
+        else: doc = None
     except (OSError, ValueError, TypeError):
         doc = None
     pid, url = (doc.get("pid"), doc.get("url")) if isinstance(doc, dict) else (None, None)
@@ -245,8 +247,8 @@ def serve_live(
         srv.server_close()
         if sp and os.path.isfile(sp):
             try:
-                if json.load(open(sp, "r", encoding="utf-8")).get("pid") == os.getpid():
-                    os.remove(sp)
+                with open(sp, "r", encoding="utf-8") as f: cur_doc = json.load(f)
+                if isinstance(cur_doc, dict) and cur_doc.get("pid") == os.getpid(): os.remove(sp)
             except (OSError, ValueError, TypeError) as exc:
                 sys.stderr.write(f"studio cleanup note: {exc}\n")
     return 0

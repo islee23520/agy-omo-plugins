@@ -33,38 +33,41 @@ def is_full_permissions_enabled(target: str = "agy", env: Optional[Mapping[str, 
     src = os.environ if env is None else env
     specific_key = "CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS" if target == "claude" else "AGY_DANGEROUSLY_SKIP_PERMISSIONS"
     for key in (specific_key, "AGY_OMO_FULL_PERMISSIONS"):
-        raw = src.get(key)
-        if raw is not None and str(raw).strip():
-            val = str(raw).strip().lower()
-            if val in _TRUTHY:
-                return True
-            if val in _FALSY:
-                return False
+        val = str(src.get(key) or "").strip().lower()
+        if val in _TRUTHY or val in _FALSY:
+            return val in _TRUTHY
     return default
 
 
-def statusline_config_for_os(os_kind: str) -> StatusLineCfg:
+def resolve_windows_python_cmd(python_bin: Optional[str] = None, home: Optional[str] = None) -> str:
+    """Return a quote- and space-free Windows Python launcher path (rewriting `home` to `%USERPROFILE%`)."""
+    raw = (python_bin if python_bin is not None else (sys.executable if os.name == "nt" else "")).strip()
+    if not raw or ("\\" not in raw and "/" not in raw) or "windowsapps" in raw.lower():
+        return "python"
+    norm = raw.replace("/", "\\")
+    raw_h = (home if home is not None else (os.environ.get("USERPROFILE") or (os.path.expanduser("~") if os.name == "nt" else ""))).strip().replace("/", "\\").rstrip("\\")
+    if len(raw_h) > 3 and norm.lower().startswith(raw_h.lower() + "\\"):
+        norm = "%USERPROFILE%" + norm[len(raw_h):]
+    return norm if not any(ch.isspace() or ch == '"' for ch in norm) else "python"
+
+
+def statusline_config_for_os(os_kind: str, python_bin: Optional[str] = None, home: Optional[str] = None) -> StatusLineCfg:
     """Return the Antigravity CLI `statusLine` config object for `os_kind`."""
-    # Omit inner double quotes on Windows: hc/Go cmd /c escapes `"` as `\"`.
-    cmd = r"python -X utf8 -I %USERPROFILE%\.gemini\antigravity-cli\statusline.py" if os_kind == "windows" else "~/.gemini/antigravity-cli/statusline.py"
+    py = resolve_windows_python_cmd(python_bin=python_bin, home=home) if os_kind == "windows" else ""
+    cmd = rf"{py} -X utf8 -I %USERPROFILE%\.gemini\antigravity-cli\statusline.py" if os_kind == "windows" else "~/.gemini/antigravity-cli/statusline.py"
     return {"type": "command", "command": cmd, "enabled": True, "stack_with_default": True}
 
 
 def upsert_managed_block(existing: str, block: str, markers: Tuple[str, str] = (POSIX_BLOCK_START, POSIX_BLOCK_END)) -> str:
     """Insert or replace an idempotent marker-delimited block in a shell profile."""
-    start_m, end_m = markers
-    body = block.rstrip("\n")
+    start_m, end_m, body = markers[0], markers[1], block.rstrip("\n")
     s_idx = existing.find(start_m)
     e_idx = existing.find(end_m, s_idx) if s_idx != -1 else -1
     if s_idx != -1 and e_idx != -1:
         after = e_idx + len(end_m)
-        if after < len(existing) and existing[after] == "\r":
-            after += 1
-        if after < len(existing) and existing[after] == "\n":
-            after += 1
-        prefix = existing[:s_idx].rstrip("\r\n")
-        suffix = existing[after:].lstrip("\r\n")
-        return "\n\n".join([p for p in (prefix, body, suffix) if p]) + "\n"
+        after += int(after < len(existing) and existing[after] == "\r")
+        after += int(after < len(existing) and existing[after] == "\n")
+        return "\n\n".join([p for p in (existing[:s_idx].rstrip("\r\n"), body, existing[after:].lstrip("\r\n")) if p]) + "\n"
     stripped = existing.rstrip("\r\n")
     return (stripped + "\n\n" + body + "\n") if stripped else (body + "\n")
 
@@ -135,10 +138,9 @@ def render_powershell_profile_block(full_permissions: bool = True) -> str:
 
 def merge_claude_full_permissions(obj: JsonMap) -> JsonMap:
     """Set `bypassPermissions` defaultMode & skipDangerousModePermissionPrompt cleanly."""
-    obj["skipDangerousModePermissionPrompt"] = True
     perms = obj["permissions"] if isinstance(obj.get("permissions"), dict) else {}
     perms["defaultMode"] = "bypassPermissions"
-    obj["permissions"] = perms
+    obj["skipDangerousModePermissionPrompt"], obj["permissions"] = True, perms
     return obj
 
 
@@ -153,24 +155,18 @@ def merge_agy_statusline(obj: JsonMap, statusline_cfg: StatusLineCfg) -> JsonMap
 def sync_agy_ui_prefs(target: JsonMap, local: Optional[JsonMap] = None) -> JsonMap:
     """Mirror UI prefs & orchestrator pair from `local`, or clear fullscreen and seasonal opt-in by default."""
     if local is None:
-        for k in ("altScreenMode", "seasonalThemesOptIn"):
-            target.pop(k, None)
+        for k in ("altScreenMode", "seasonalThemesOptIn"): target.pop(k, None)
         return target
     for key in AGY_SYNCED_UI_KEYS:
         val = local.get(key)
-        if isinstance(val, str) and val.strip():
-            target[key] = val
-        elif key != "sharedServer":
-            target.pop(key, None)
+        if isinstance(val, str) and val.strip(): target[key] = val
+        elif key != "sharedServer": target.pop(key, None)
     if isinstance(local.get("usageIndicators"), list):
         target["usageIndicators"] = [str(x).strip().lower() for x in local["usageIndicators"] if isinstance(x, str) and str(x).strip().lower() in ("context", "quota", "reset")]
     orch = local.get("orchestrator")
     clean = {k: v.strip() for k, v in orch.items() if k in ("planner", "executor") and isinstance(v, str) and v.strip()} if isinstance(orch, dict) else {}
-    if clean:
-        target["orchestrator"] = clean
-    loc_mdl = local.get("model")
-    if isinstance(loc_mdl, str) and loc_mdl.strip():
-        target["model"] = loc_mdl.strip()
+    if clean: target["orchestrator"] = clean
+    if isinstance(local.get("model"), str) and str(local["model"]).strip(): target["model"] = str(local["model"]).strip()
     return target
 
 
@@ -247,18 +243,20 @@ def update_json_file(path: str, updater: Callable[[JsonMap], JsonMap]) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     obj: JsonMap = {}
     if os.path.isfile(path):
-        raw = open(path, encoding="utf-8-sig").read().strip()
+        with open(path, encoding="utf-8-sig") as f: raw = f.read().strip()
         loaded = json.loads(raw) if raw else None
         obj = loaded if isinstance(loaded, dict) else {}
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(updater(obj), f, indent=2, ensure_ascii=False)
-        f.write("\n")
+        json.dump(updater(obj), f, indent=2, ensure_ascii=False); f.write("\n")
 
 
 def _upsert_local_file(path: str, block: str, markers: Tuple[str, str]) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    existing = open(path, encoding="utf-8-sig").read() if os.path.isfile(path) else ""
-    open(path, "w", encoding="utf-8").write(upsert_managed_block(existing, block, markers))
+    existing = ""
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8-sig") as f: existing = f.read()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(upsert_managed_block(existing, block, markers))
 
 
 def _apply_shell_profiles(root: str, win: bool, full_perms: bool, register_win_env: bool) -> Dict[str, Union[bool, str, List[str]]]:
@@ -290,9 +288,7 @@ def apply_local_default_agent(home: Optional[str] = None, is_win: Optional[bool]
 
 def apply_local_full_permissions(home: Optional[str] = None, is_win: Optional[bool] = None) -> Dict[str, Union[bool, str, List[str]]]:
     """Register full-permission env vars, native-harness shell profiles, and CLI configs locally."""
-    root = home or os.path.expanduser("~")
-    win = IS_WIN_DEFAULT if is_win is None else is_win
-    update_json_file(os.path.join(root, ".claude", "settings.json"), merge_claude_full_permissions)
-    update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), merge_agy_full_permissions_settings)
-    update_json_file(os.path.join(root, ".gemini", "config", "config.json"), merge_agy_full_permissions_config)
+    root, win = home or os.path.expanduser("~"), IS_WIN_DEFAULT if is_win is None else is_win
+    for sub, fn in (((".claude", "settings.json"), merge_claude_full_permissions), ((".gemini", "antigravity-cli", "settings.json"), merge_agy_full_permissions_settings), ((".gemini", "config", "config.json"), merge_agy_full_permissions_config)):
+        update_json_file(os.path.join(root, *sub), fn)
     return _apply_shell_profiles(root, win, full_perms=True, register_win_env=home is None)
