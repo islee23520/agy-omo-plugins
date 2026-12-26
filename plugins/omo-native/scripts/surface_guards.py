@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import json
 import os
-import platform
 import re
 import tempfile
 from typing import Dict, Final, List, NamedTuple, Optional, Tuple, Union
 
 import hook_state
-from shell_safety import GuardDecision, check_destructive_command, has_git_commit_co_authored_by, is_raw_gh_cli_command  # noqa: F401
+
+GuardDecision = Dict[str, str]
+_SHELL_EXPORTS: Final[frozenset[str]] = frozenset({"check_destructive_command", "has_git_commit_co_authored_by", "is_raw_gh_cli_command"})
+
+
+def __getattr__(name: str) -> object:  # noqa: OBJECT_OK
+    if name in _SHELL_EXPORTS:
+        return getattr(__import__("shell_safety"), name)
+    raise AttributeError(name)
 
 READ_ONLY_SUBAGENTS: Final[frozenset[str]] = frozenset({"explore", "librarian", "research", "facts", "kibitzer", "multimodal-looker", "plan-consultant", "plan-reviewer"})
 READ_ONLY_ROLES: Final[frozenset[str]] = frozenset({"reviewer", "architect", "researcher"})
@@ -120,15 +127,16 @@ def check_write_existing_file(inp: HookToolInput) -> Optional[GuardDecision]:
 
 def check_git_commit_attribution(cmd: str, cwd: Optional[str] = None) -> Optional[GuardDecision]:
     """Block `Co-Authored-By:` trailers on actual `git commit` segments unless enabled in `omo.jsonc`."""
-    if not has_git_commit_co_authored_by(cmd) or __import__("omo_config").get_include_co_authored_by(cwd=cwd):
+    if not __import__("shell_safety").has_git_commit_co_authored_by(cmd) or __import__("omo_config").get_include_co_authored_by(cwd=cwd):
         return None
     return {"decision": "deny", "reason": "GitMasterAttributionGuard blocked `Co-Authored-By:` trailer in `git commit` (`include_co_authored_by: false`)."}
 
 
 def check_shell_command_policy(cmd: str, cwd: Optional[str] = None) -> Optional[GuardDecision]:
     """Enforce DestructiveCommandGuard, ToSGuard, and GitMasterAttributionGuard on a shell command."""
-    verdict = check_destructive_command(cmd)
-    if verdict or not has_git_commit_co_authored_by(cmd):
+    ss = __import__("shell_safety")
+    verdict = ss.check_destructive_command(cmd)
+    if verdict or not ss.has_git_commit_co_authored_by(cmd):
         return verdict
     return None if __import__("omo_config").is_hook_disabled("git-master-attribution", cwd=cwd) else check_git_commit_attribution(cmd, cwd=cwd)
 
@@ -148,7 +156,7 @@ def _is_mutating_agent_tool(inp: HookToolInput) -> bool:
 
 
 def _maybe_queue_gh_reminder(conv_id: str, cmd: str, cwd: Optional[str] = None) -> None:
-    if not is_raw_gh_cli_command(cmd):
+    if not __import__("shell_safety").is_raw_gh_cli_command(cmd):
         return
     oc = __import__("omo_config")
     if oc.is_hook_disabled("github-cli-reminder", cwd=cwd) or not oc.is_github_cli_reminder_enabled(cwd=cwd) or (hook_state.read_turn_state(conv_id, "gh_reminded") or {}).get("reminded"):
@@ -170,9 +178,10 @@ def _extract_mcp_mutating_edit_target(inp: HookToolInput) -> Optional[str]:
         return None
     if ("rewrite" in kind or "scan" in kind) and (inp.args.get(f"{prefix}apply") or "").strip().lower() != "true":
         return None
-    node = platform.node().lower()
-    if "relay_" in kind and (inp.args.get(f"{prefix}machine") or "local").strip().lower() not in ("", "local", "localhost", "here", node, node.split(".", 1)[0]):
-        return None
+    if "relay_" in kind:
+        node = __import__("platform").node().lower()
+        if (inp.args.get(f"{prefix}machine") or "local").strip().lower() not in ("", "local", "localhost", "here", node, node.split(".", 1)[0]):
+            return None
     base_dir = inp.args.get(f"{prefix}workdir") or inp.cwd
     paths_raw = [p for p in (inp.args.get(f"{prefix}paths_list") or "").splitlines() if p.strip()]
     if paths_raw:
@@ -232,16 +241,16 @@ def process_post_tool(inp: HookToolInput) -> None:
         hook_state.record_receipt(inp.conv_id, "check", {"command": "lsp_diagnostics", "categories": ["lsp", "typecheck"], "errored": bool(inp.error), "stepIdx": inp.step_idx})
         return
     if tool in ("run_command", "shell_exec"):
-        cr = __import__("claim_receipt")
+        cc = __import__("claim_cmd_classify")
         cmd = inp.args.get("CommandLine") or inp.args.get("command") or ""
-        kinds = cr.classify_command(cmd)
+        kinds = cc.classify_command(cmd)
         if kinds:
             step_err, bg_task_id = __import__("transcript_scan").inspect_step_state(inp.transcript_path, inp.step_idx)
             rec: hook_state.ReceiptRecord = {"command": cmd[:180], "categories": kinds, "errored": bool(inp.error) or bool(step_err), "stepIdx": inp.step_idx}
             if bg_task_id:
                 rec["bgTaskId"] = bg_task_id
             hook_state.record_receipt(inp.conv_id, "check", rec)
-        elif not inp.error and cr.is_lookup_command(cmd):
+        elif not inp.error and cc.is_lookup_command(cmd):
             hook_state.record_receipt(inp.conv_id, "check", {"command": cmd[:120], "categories": ["lookup"], "errored": False, "stepIdx": inp.step_idx})
         _maybe_queue_gh_reminder(inp.conv_id, cmd, cwd=inp.cwd)
         return

@@ -60,6 +60,13 @@ def _bundle_inventory() -> Tuple[str, List[str], List[str], List[str]]:
     return str(plugin.get("version") or "unknown"), skills, agents, (sorted(servers.keys()) if isinstance(servers, dict) else [])
 
 
+def _config_stat_sig() -> str:
+    agy_env = os.environ.get("AGY_OMO_CONFIG_PATH", "").strip()
+    agy_p = os.path.expanduser(agy_env) if agy_env else os.path.join(omo_config.omo_home(), "agy-omo.jsonc")
+    set_p = os.environ.get("OMO_AGY_SETTINGS_PATH", "").strip() or os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "settings.json")
+    return "|".join(f"{p}:{resume._stat_tok(p)}" for p in (agy_p, omo_config.config_path(), set_p))
+
+
 def _reload_mode(arg_text: Optional[str]) -> str:
     arg = (arg_text or "").strip().lower()
     return "fleet" if "fleet" in arg else ("lanes" if ("lane" in arg or "all" in arg) else "default")
@@ -103,24 +110,19 @@ def _handle_reload(
 
 def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]]:
     """Build injected system messages for PreInvocation (avoiding agy 1.5.25 metadata map panic)."""
-    conv_id = str(payload.get("conversationId") or "default")
-    last_input = str(payload.get("lastUserInput") or "")
+    conv_id, last_input = str(payload.get("conversationId") or "default"), str(payload.get("lastUserInput") or "")
     sp = resume.hook_state_path(conv_id)
-    state = resume.load_hook_state(sp)
-    messages: List[str] = []
-
-    advisories = hook_state.drain_advisories(conv_id)
-    if advisories:
-        messages.extend(advisories)
+    state, messages = resume.load_hook_state(sp), []
+    messages.extend(hook_state.drain_advisories(conv_id))
 
     roots = resume.candidate_roots(payload)
     mem_cwd = str(payload.get("cwd") or (roots[0] if roots else os.path.expanduser("~")))
-    cur_digest = resume.compute_bundle_digest(PLUGIN_ROOT)
+    is_reload = bool(last_input.strip() and RELOAD_RE.match(last_input))
+    cur_digest = resume.compute_bundle_digest(PLUGIN_ROOT, force=True) if is_reload else resume.compute_bundle_digest(PLUGIN_ROOT)
     prev_digest = state.get("lastBundleDigest")
     prompt_hash = hashlib.sha256(last_input.encode("utf-8")).hexdigest()[:16] if last_input.strip() else ""
-    raw_steps = payload.get("initialNumSteps")
+    raw_steps, prev_steps = payload.get("initialNumSteps"), state.get("lastInitialNumSteps")
     initial_steps = int(raw_steps) if isinstance(raw_steps, int) else None
-    prev_steps = state.get("lastInitialNumSteps")
 
     transcript_path = str(payload.get("transcriptPath") or "")
     user_step = transcript_scan.latest_user_input_step(transcript_path) if last_input.strip() else None
@@ -136,26 +138,23 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
             if not omo_config.is_hook_disabled("hot-reload", cwd=mem_cwd):
                 rules_text = _read_rules()
                 messages.append(f"[omo-native hot-reload] Plugin bundle updated on disk ({prev_digest} -> {cur_digest}).")
-                if rules_text:
-                    messages.append(rules_text)
+                if rules_text: messages.append(rules_text)
     if not omo_config.is_hook_disabled("hot-reload", cwd=mem_cwd):
-        import omo_session_sync as oss  # noqa: PLC0415
+        cfg_stat, force_cfg = _config_stat_sig(), bool(fired_reload or bundle_changed)
+        if force_cfg or not state.get("lastConfigDigest") or state.get("lastConfigStat") != cfg_stat:
+            import omo_session_sync as oss  # noqa: PLC0415
 
-        cfg_reload = oss.maybe_config_hot_reload(state, mem_cwd, force=bool(fired_reload or bundle_changed))
-        if cfg_reload:
-            messages.append(cfg_reload)
+            cfg_reload = oss.maybe_config_hot_reload(state, mem_cwd, force=force_cfg)
+            state["lastConfigStat"] = cfg_stat
+            if cfg_reload: messages.append(cfg_reload)
 
-    compacted = (
-        (isinstance(prev_steps, int) and initial_steps is not None and initial_steps < prev_steps)
-        or _detect_compaction(transcript_path, state)
-    )
+    compacted = (isinstance(prev_steps, int) and initial_steps is not None and initial_steps < prev_steps) or _detect_compaction(transcript_path, state)
     import todo_resume  # noqa: PLC0415
 
     interrupt_reason = todo_resume.consume_interrupted_resume(conv_id, transcript_path, state)
     resumed = (not state.get("sessionStartInjected")) and initial_steps is not None and initial_steps > 0 and not state.get("resumedOnce")
     resume_reason = "compaction" if compacted else (interrupt_reason or ("session-resume" if resumed else ("reload" if fired_reload else "")))
-    if resumed:
-        state["resumedOnce"] = True
+    if resumed: state["resumedOnce"] = True
     if resume_reason == "interrupt-resume":
         import hook_stop  # noqa: PLC0415
 
@@ -163,8 +162,7 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
 
     inv_num = payload.get("invocationNum")
     if user_step is not None:
-        turn_key = f"u:{user_step}:{prompt_hash}"
-        is_new_turn = state.get("lastTurnKey") != turn_key
+        turn_key, is_new_turn = f"u:{user_step}:{prompt_hash}", state.get("lastTurnKey") != f"u:{user_step}:{prompt_hash}"
     else:
         turn_key = f"{initial_steps if initial_steps is not None else ''}:{prompt_hash}"
         is_new_turn = (inv_num == 0 and state.get("lastTurnKey") != turn_key) if isinstance(inv_num, int) else (state.get("lastPromptHash") != prompt_hash)
@@ -176,14 +174,11 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
         messages.extend(mem_bridge.collect_turn_memory(mem_cwd, conv_id, mem_prompt, state, compacted))
     if resume_reason and roots:
         state_msg = resume.render_compaction_resume_message(resume.collect_resume_snapshot(roots, conv_id), conv_id, resume_reason)
-        if state_msg:
-            messages.append(state_msg)
+        if state_msg: messages.append(state_msg)
     if compacted:
         for key in ("ultrawork_armed", "todo_fanout_sent", "claim_guard"):
             hook_state.write_turn_state(conv_id, key, {})
     if resume_reason in ("compaction", "session-resume", "interrupt-resume"):
-        import todo_resume  # noqa: PLC0415
-
         todos = todo_resume.load_effective_todos(conv_id, transcript_path)
         if todos:
             t_lines = "\n".join(f"- [{t['status']}] {t['title']}" for t in todos[:8])

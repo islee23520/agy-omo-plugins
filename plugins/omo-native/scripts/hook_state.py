@@ -16,6 +16,8 @@ from typing import Dict, Final, List, Optional, TypedDict, Union
 SURFACE_BASE: str = os.path.join(tempfile.gettempdir(), "omo-native-surface")
 TTL_SECONDS: Final[int] = 7 * 86400
 PRUNE_INTERVAL_SECONDS: Final[int] = 3600
+ATOMIC_REPLACE_BUDGET_SEC: Final[float] = 0.20
+_READY_CONV_DIRS: Dict[str, str] = {}
 
 JsonScalar = Union[str, int, float, bool]
 
@@ -74,36 +76,45 @@ def _prune_old_dirs(base_dir: str) -> int:
         return 0
     if os.environ.get("PYTEST_CURRENT_TEST", "").strip() and os.path.abspath(base_dir) == os.path.abspath(SURFACE_BASE):
         return 0
-    try:
-        cmd = [sys.executable, "-X", "utf8", "-I", os.path.abspath(__file__), "--prune", base_dir]
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
-        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=(os.name != "nt"), creationflags=flags)
-    except OSError:
+    cmd = [sys.executable, "-X", "utf8", "-I", os.path.abspath(__file__), "--prune", base_dir]
+    kw = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
+    if os.name == "nt":
+        bf = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        for flags in (bf | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000), bf):
+            try: subprocess.Popen(cmd, creationflags=flags, **kw); return 0
+            except PermissionError: continue
+            except OSError: return 0
         return 0
+    try: subprocess.Popen(cmd, start_new_session=True, **kw)
+    except OSError: return 0
     return 0
 
 
 def conv_dir(conv_id: str) -> str:
     """Return lock-free state directory for `conv_id`, creating subdirs atomically."""
+    key = f"{SURFACE_BASE}\0{conv_id or 'default'}"
+    cached = _READY_CONV_DIRS.get(key)
+    if cached and os.path.isdir(os.path.join(cached, "wm")):
+        return cached
     _safe_makedirs(SURFACE_BASE); _prune_old_dirs(SURFACE_BASE)
     root = os.path.join(SURFACE_BASE, hashlib.sha256((conv_id or "default").encode("utf-8", errors="replace")).hexdigest()[:24])
     for sub in ("", "advisories", "receipts", "reads", "wm"):
         _safe_makedirs(os.path.join(root, sub) if sub else root)
+    _READY_CONV_DIRS[key] = root
     return root
 
 
 def atomic_replace(tmp: str, dst: str) -> None:
-    """Replace `dst` with `tmp`, retrying transient Windows `WinError 5/32` locks."""
-    for attempt in range(6):
-        try:
-            os.replace(tmp, dst); return
+    """Replace `dst` with `tmp`, retrying transient Windows `WinError 5/32` locks within a tight budget."""
+    deadline = time.monotonic() + ATOMIC_REPLACE_BUDGET_SEC
+    for attempt in range(5):
+        try: os.replace(tmp, dst); return
         except OSError as exc:
-            if os.name == "nt" and (isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32)) and attempt < 5:
-                time.sleep(0.015 * (attempt + 1)); continue
-            try:
-                os.remove(tmp)
-            except OSError as rm_exc:
-                sys.stderr.write(f"warning: cleanup failed for {tmp}: {rm_exc}\n")
+            rem = deadline - time.monotonic()
+            if os.name == "nt" and (isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32)) and attempt < 4 and rem > 0.0:
+                time.sleep(min(0.01 * (attempt + 1), rem)); continue
+            try: os.remove(tmp)
+            except OSError as rm_exc: sys.stderr.write(f"warning: cleanup failed for {tmp}: {rm_exc}\n")
             raise
 
 
@@ -152,11 +163,9 @@ def _read_json_file(path: str, unlink: bool = False) -> Optional[Dict[str, objec
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             data = json.load(f)
-        if unlink:
-            os.unlink(path)
+        if unlink: os.unlink(path)
         return data if isinstance(data, dict) else None
-    except (OSError, json.JSONDecodeError):
-        return None
+    except (OSError, json.JSONDecodeError): return None
 
 
 def drain_advisories(conv_id: str) -> List[str]:
@@ -165,8 +174,7 @@ def drain_advisories(conv_id: str) -> List[str]:
         if name.endswith(".json"):
             data = _read_json_file(os.path.join(adv_dir, name), unlink=True)
             text = str(data.get("text") or "").strip() if data else ""
-            if text and text not in seen:
-                seen.add(text); texts.append(text)
+            if text and text not in seen: seen.add(text); texts.append(text)
     return texts
 
 
@@ -206,7 +214,10 @@ def read_turn_state(conv_id: str, name: str) -> Optional[Dict[str, JsonScalar]]:
 
 
 def write_turn_state(conv_id: str, name: str, data: Dict[str, JsonScalar]) -> str:
-    path = os.path.join(conv_dir(conv_id), f"{name}.json"); atomic_write_json(path, data); return path
+    path = os.path.join(conv_dir(conv_id), f"{name}.json")
+    if data or os.path.isfile(path):
+        atomic_write_json(path, data)
+    return path
 
 
 def bump_tool_watermark(conv_id: str, step_idx: int = -1) -> None:
@@ -218,8 +229,9 @@ def bump_tool_watermark(conv_id: str, step_idx: int = -1) -> None:
         sys.stderr.write(f"warning: tool watermark bump skipped: {exc}\n")
 
 
-def _acquire_dir_lock(lock_path: str, timeout: float = 1.5) -> bool:
-    deadline, parent = time.monotonic() + timeout, os.path.dirname(lock_path)
+def _acquire_dir_lock(lock_path: str, timeout: Optional[float] = None) -> bool:
+    eff_timeout = (0.5 if os.name == "nt" else 1.5) if timeout is None else timeout
+    deadline, parent = time.monotonic() + eff_timeout, os.path.dirname(lock_path)
     while True:
         try:
             _safe_makedirs(parent); os.mkdir(lock_path, 0o700); return True
@@ -239,10 +251,8 @@ def _acquire_dir_lock(lock_path: str, timeout: float = 1.5) -> bool:
 
 def _release_dir_lock(lock_path: str, locked: bool) -> None:
     if locked:
-        try:
-            os.rmdir(lock_path)
-        except OSError as exc:
-            sys.stderr.write(f"warning: hc lane lock cleanup: {exc}\n")
+        try: os.rmdir(lock_path)
+        except OSError as exc: sys.stderr.write(f"warning: hc lane lock cleanup: {exc}\n")
 
 
 def update_hc_lane_state(
