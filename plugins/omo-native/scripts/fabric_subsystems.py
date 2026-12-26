@@ -38,13 +38,13 @@ SUBSYSTEM_OWNERS: Final[Dict[str, Tuple[str, ...]]] = {
         "ulw_loop_ops.py", "ulw_loop_store.py",
     ),
     "ops": (
-        "agy_omo.py", "agy_omo_shortcuts.py", "deploy_hc_fleet.py", "doctor.py",
-        "engine_installer.py", "evidence_retention.py", "fabric_subsystems.py",
+        "agy_omo.py", "agy_omo_shortcuts.py", "cli_log_scanner.py", "deploy_hc_fleet.py", "doctor.py",
+        "engine_installer.py", "evidence_retention.py", "fabric_subsystems.py", "fleet_log_collector.py",
         "full_permissions.py", "gui_bridge.py", "gui_handoff.py", "gui_hub_ctl.py", "gui_hub_proc.py",
         "hc_fleet_config.py", "hc_fleet_transport.py",
         "hot_reload_lanes.py", "install_tree.py", "issue_report_fmt.py", "issue_reporter.py",
-        "maintainer_dispatch.py", "omo_sync.py", "omo_sync_audit.py", "orchestrator_ctl.py",
-        "palace_diff_render.py", "plugin_self_update.py", "proc_liveness.py", "sl_instant.py",
+        "log_redactor.py", "log_redactor_core.py", "log_redactor_shell.py", "maintainer_dispatch.py", "omo_sync.py", "omo_sync_audit.py", "orchestrator_ctl.py",
+        "palace_diff_render.py", "plugin_error_log.py", "plugin_self_update.py", "proc_liveness.py", "sl_instant.py",
         "tool_updates.py", "tool_updates_fleet.py", "visualize_lint.py", "visualize_mcp.py",
     ),
 }

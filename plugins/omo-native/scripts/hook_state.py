@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -28,7 +29,6 @@ class ReceiptRecord(TypedDict, total=False):
 
 
 def configure_stdio() -> None:
-    """Ensure UTF-8 stdio handling on all hosts (including Windows CP949/CP1252)."""
     for name in ("stdin", "stdout", "stderr"):
         stream = getattr(sys, name, None)
         if hasattr(stream, "reconfigure"):
@@ -42,6 +42,27 @@ def _safe_makedirs(path: str) -> None:
     os.makedirs(path, mode=0o700, exist_ok=True)
 
 
+def _is_stale_dir(ent: os.DirEntry[str], now: float) -> bool:
+    try:
+        return not ent.name.startswith(".") and ent.is_dir() and (now - ent.stat().st_mtime) > TTL_SECONDS
+    except OSError:
+        return False
+
+
+def _prune_old_dirs_sync(base_dir: str, max_rm: int = 25) -> int:
+    now, removed = time.time(), 0
+    try:
+        with os.scandir(base_dir) as it:
+            for ent in it:
+                if removed >= max_rm:
+                    break
+                if _is_stale_dir(ent, now):
+                    shutil.rmtree(ent.path, ignore_errors=True); removed += 1
+    except OSError:
+        return removed
+    return removed
+
+
 def _prune_old_dirs(base_dir: str) -> int:
     stamp, now = os.path.join(base_dir, ".pruned"), time.time()
     try:
@@ -51,20 +72,15 @@ def _prune_old_dirs(base_dir: str) -> int:
             f.write(str(int(now)))
     except OSError:
         return 0
-    removed, deadline = 0, time.monotonic() + 0.15
+    if os.environ.get("PYTEST_CURRENT_TEST", "").strip() and os.path.abspath(base_dir) == os.path.abspath(SURFACE_BASE):
+        return 0
     try:
-        with os.scandir(base_dir) as it:
-            for ent in it:
-                if removed >= 25 or time.monotonic() >= deadline:
-                    break
-                try:
-                    if not ent.name.startswith(".") and ent.is_dir() and now - ent.stat().st_mtime > TTL_SECONDS:
-                        shutil.rmtree(ent.path, ignore_errors=True); removed += 1
-                except OSError:
-                    continue
+        cmd = [sys.executable, "-X", "utf8", "-I", os.path.abspath(__file__), "--prune", base_dir]
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=(os.name != "nt"), creationflags=flags)
     except OSError:
-        return removed
-    return removed
+        return 0
+    return 0
 
 
 def conv_dir(conv_id: str) -> str:
@@ -77,13 +93,13 @@ def conv_dir(conv_id: str) -> str:
 
 
 def atomic_replace(tmp: str, dst: str) -> None:
-    """Replace `dst` with `tmp`, retrying transient Windows `PermissionError` locks."""
-    for attempt in range(5):
+    """Replace `dst` with `tmp`, retrying transient Windows `WinError 5/32` locks."""
+    for attempt in range(6):
         try:
             os.replace(tmp, dst); return
         except OSError as exc:
-            if os.name == "nt" and isinstance(exc, PermissionError) and attempt < 4:
-                time.sleep(0.02 * (attempt + 1)); continue
+            if os.name == "nt" and (isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32)) and attempt < 5:
+                time.sleep(0.015 * (attempt + 1)); continue
             try:
                 os.remove(tmp)
             except OSError as rm_exc:
@@ -92,14 +108,12 @@ def atomic_replace(tmp: str, dst: str) -> None:
 
 
 def atomic_write_text(path: str, text: str) -> None:
-    """Atomically write UTF-8 text (`0o600`) via an exclusive unique sibling temp file."""
-    raw, parent = text.encode("utf-8"), os.path.dirname(os.path.abspath(path))
-    _safe_makedirs(parent)
+    parent = os.path.dirname(os.path.abspath(path)); _safe_makedirs(parent)
     fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=parent)
     replaced = False
     try:
         with os.fdopen(fd, "wb") as fh:
-            fh.write(raw)
+            fh.write(text.encode("utf-8"))
         atomic_replace(tmp, path); replaced = True
     finally:
         if not replaced and os.path.exists(tmp):
@@ -107,18 +121,15 @@ def atomic_write_text(path: str, text: str) -> None:
 
 
 def atomic_write_json(path: str, payload: Union[AdvisoryRecord, ReceiptRecord, Dict[str, JsonScalar]]) -> None:
-    """Atomically write JSON with `0o600` permissions via sibling temp file."""
     atomic_write_text(path, json.dumps(payload, ensure_ascii=False))
 
 
 def _unique_event_name(tag: str) -> str:
     ns = time.time_ns() if hasattr(time, "time_ns") else int(time.time() * 1e9)
-    safe_tag = "".join(ch for ch in tag if ch.isalnum() or ch in ("_", "-"))[:48] or "evt"
-    return f"{ns:020d}_{os.getpid()}_{safe_tag}.json"
+    return f"{ns:020d}_{os.getpid()}_{''.join(ch for ch in tag if ch.isalnum() or ch in ('_', '-'))[:48] or 'evt'}.json"
 
 
 def queue_advisory(conv_id: str, tag: str, text: str) -> str:
-    """Queue an advisory message for next `PreInvocation` without file locks."""
     clear_advisories_for_tag(conv_id, tag)
     target = os.path.join(conv_dir(conv_id), "advisories", _unique_event_name(tag))
     atomic_write_json(target, {"tag": tag, "text": text, "ts": time.time()})
@@ -126,7 +137,6 @@ def queue_advisory(conv_id: str, tag: str, text: str) -> str:
 
 
 def clear_advisories_for_tag(conv_id: str, tag: str) -> int:
-    """Remove pending advisories matching `_<tag>.json` (e.g., after edit recovery)."""
     adv_dir, removed = os.path.join(conv_dir(conv_id), "advisories"), 0
     suffix = f"_{''.join(ch for ch in tag if ch.isalnum() or ch in ('_', '-'))[:48] or 'evt'}.json"
     for name in sorted(os.listdir(adv_dir)):
@@ -138,85 +148,68 @@ def clear_advisories_for_tag(conv_id: str, tag: str) -> int:
     return removed
 
 
+def _read_json_file(path: str, unlink: bool = False) -> Optional[Dict[str, object]]:  # noqa: OBJECT_OK
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            data = json.load(f)
+        if unlink:
+            os.unlink(path)
+        return data if isinstance(data, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
 def drain_advisories(conv_id: str) -> List[str]:
-    """Consume and return deduplicated pending advisories for `conv_id`."""
     adv_dir, texts, seen = os.path.join(conv_dir(conv_id), "advisories"), [], set()
     for name in sorted(os.listdir(adv_dir)):
         if name.endswith(".json"):
-            fpath = os.path.join(adv_dir, name)
-            try:
-                with open(fpath, "r", encoding="utf-8", errors="replace") as f:
-                    data = json.load(f)
-                os.unlink(fpath)
-            except (OSError, json.JSONDecodeError):
-                continue
-            text = str(data.get("text") or "").strip() if isinstance(data, dict) else ""
+            data = _read_json_file(os.path.join(adv_dir, name), unlink=True)
+            text = str(data.get("text") or "").strip() if data else ""
             if text and text not in seen:
                 seen.add(text); texts.append(text)
     return texts
 
 
 def record_receipt(conv_id: str, kind: str, detail: ReceiptRecord) -> str:
-    """Persist an atomic check or edit receipt under `receipts/`."""
     target = os.path.join(conv_dir(conv_id), "receipts", _unique_event_name(kind))
-    atomic_write_json(target, {**detail, "kind": kind, "ts": time.time()})
-    return target
+    atomic_write_json(target, {**detail, "kind": kind, "ts": time.time()}); return target
 
 
 def load_receipts(conv_id: str) -> List[ReceiptRecord]:
-    """Load chronological check/edit receipts for `conv_id`."""
-    rec_dir, out = os.path.join(conv_dir(conv_id), "receipts"), []
+    rec_dir = os.path.join(conv_dir(conv_id), "receipts")
+    out: List[ReceiptRecord] = []
     for name in sorted(os.listdir(rec_dir)):
         if name.endswith(".json"):
-            try:
-                with open(os.path.join(rec_dir, name), "r", encoding="utf-8", errors="replace") as f:
-                    loaded = json.load(f)
-                if isinstance(loaded, dict):
-                    out.append(loaded)
-            except (OSError, json.JSONDecodeError):
-                continue
+            loaded = _read_json_file(os.path.join(rec_dir, name))
+            if loaded is not None:
+                out.append(loaded)
     return out
 
 
 def path_hash16(abs_path: str) -> str:
-    """Return stable 16-char hash for a normalized filesystem path."""
     return hashlib.sha256(os.path.normcase(os.path.realpath(abs_path)).encode("utf-8", errors="replace")).hexdigest()[:16]
 
 
 def has_read_flag(conv_id: str, abs_path: str) -> bool:
-    """Return True if O(1) read flag exists for `abs_path` in `conv_id`."""
     return os.path.isfile(os.path.join(conv_dir(conv_id), "reads", f"{path_hash16(abs_path)}.flag"))
 
 
 def mark_read_flag(conv_id: str, abs_path: str) -> str:
-    """Create 0-byte read marker flag atomically for `abs_path`."""
     flag = os.path.join(conv_dir(conv_id), "reads", f"{path_hash16(abs_path)}.flag")
     if not os.path.isfile(flag):
-        tmp = f"{flag}.{os.getpid()}.tmp"
-        os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
-        atomic_replace(tmp, flag)
+        atomic_write_text(flag, "")
     return flag
 
 
 def read_turn_state(conv_id: str, name: str) -> Optional[Dict[str, JsonScalar]]:
-    """Read a small per-conversation state JSON file."""
-    try:
-        with open(os.path.join(conv_dir(conv_id), f"{name}.json"), "r", encoding="utf-8", errors="replace") as f:
-            loaded = json.load(f)
-        return loaded if isinstance(loaded, dict) else None
-    except (OSError, json.JSONDecodeError):
-        return None
+    return _read_json_file(os.path.join(conv_dir(conv_id), f"{name}.json"))
 
 
 def write_turn_state(conv_id: str, name: str, data: Dict[str, JsonScalar]) -> str:
-    """Atomically write a small per-conversation state JSON file."""
-    path = os.path.join(conv_dir(conv_id), f"{name}.json")
-    atomic_write_json(path, data)
-    return path
+    path = os.path.join(conv_dir(conv_id), f"{name}.json"); atomic_write_json(path, data); return path
 
 
 def bump_tool_watermark(conv_id: str, step_idx: int = -1) -> None:
-    """Lock-free append-only per-turn `PostToolUse` watermark marker (zero read-modify-write races)."""
     tag = f"{int(step_idx):08d}" if isinstance(step_idx, int) and not isinstance(step_idx, bool) and step_idx >= 0 else "neg"
     ns = time.time_ns() if hasattr(time, "time_ns") else int(time.time() * 1e9)
     try:
@@ -245,11 +238,11 @@ def _acquire_dir_lock(lock_path: str, timeout: float = 1.5) -> bool:
 
 
 def _release_dir_lock(lock_path: str, locked: bool) -> None:
-    try:
-        if locked:
+    if locked:
+        try:
             os.rmdir(lock_path)
-    except OSError as exc:
-        sys.stderr.write(f"warning: hc lane lock cleanup: {exc}\n")
+        except OSError as exc:
+            sys.stderr.write(f"warning: hc lane lock cleanup: {exc}\n")
 
 
 def update_hc_lane_state(
@@ -301,3 +294,7 @@ def extract_mcp_conv_id(params: object) -> str:  # noqa: OBJECT_OK
     meta = params.get("_meta") if isinstance(params, dict) else None
     hit = next((v.strip() for k in ("antigravity.google/root_conversation_id", "conversation_id", "conversationId", "session_id", "sessionId") for v in (meta.get(k),) if isinstance(v, str) and v.strip()), "") if isinstance(meta, dict) else ""
     return hit or str(os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()
+
+
+if __name__ == "__main__" and len(sys.argv) >= 3 and sys.argv[1] == "--prune":
+    _prune_old_dirs_sync(sys.argv[2])

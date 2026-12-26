@@ -4,7 +4,7 @@
       {
         "type": "command",
         "command": "python3 -X utf8 -I ./scripts/hook_session_start.py",
-        "timeout": 15
+        "timeout": 30
       }
     ]
   },
@@ -16,7 +16,7 @@
           {
             "type": "command",
             "command": "python3 -X utf8 -I ./scripts/hook_pre_tool.py",
-            "timeout": 12
+            "timeout": 25
           }
         ]
       }
@@ -30,7 +30,7 @@
           {
             "type": "command",
             "command": "python3 -X utf8 -I ./scripts/hook_post_tool.py",
-            "timeout": 12
+            "timeout": 25
           }
         ]
       }
@@ -41,7 +41,7 @@
       {
         "type": "command",
         "command": "python3 -X utf8 -I ./scripts/hook_pre_invoke.py",
-        "timeout": 12
+        "timeout": 25
       }
     ]
   },
@@ -50,7 +50,7 @@
       {
         "type": "command",
         "command": "python3 -X utf8 -I ./scripts/hook_stop.py",
-        "timeout": 12
+        "timeout": 25
       }
     ]
   }

@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -141,10 +142,9 @@ def _sweep_stale_old(dest_dir: str) -> int:
 
 
 def _atomic_write_json(path: str, data: Dict[str, str]) -> None:
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False)
-    os.replace(tmp, path)
+    import hook_state  # noqa: PLC0415
+
+    hook_state.atomic_write_text(path, json.dumps(data, ensure_ascii=False))
 
 
 def _safe_unlink(path: str) -> None:
@@ -245,11 +245,15 @@ def install_engine(target_version: Optional[str] = None, if_outdated: bool = Fal
     os.makedirs(dest_dir, exist_ok=True)
     _sweep_stale_old(dest_dir)
     dest_bin = os.path.join(dest_dir, engine_filename())
-    tmp_bin = f"{dest_bin}.{os.getpid()}.tmp"
-    with open(tmp_bin, "wb") as f:
-        f.write(payload)
-    if not IS_WIN:
-        os.chmod(tmp_bin, 0o755)
+    fd, tmp_bin = tempfile.mkstemp(prefix=f"{engine_filename()}.", suffix=".tmp", dir=dest_dir)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(payload)
+        if not IS_WIN:
+            os.chmod(tmp_bin, 0o755)
+    except OSError:
+        _safe_unlink(tmp_bin)
+        raise
 
     ok, replaced_running, err = _replace_with_rename_aside(tmp_bin, dest_bin)
     if not ok:

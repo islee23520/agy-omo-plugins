@@ -50,37 +50,37 @@ def _win_flags() -> Dict[str, int]:
 
 
 def _kill_proc(proc: Optional[subprocess.Popen[str]]) -> None:
-    """Terminate or kill `proc` (and its Windows child tree) safely without touching Python IO buffers."""
-    if proc is None or proc.poll() is not None:
-        return
+    if proc is None or proc.poll() is not None: return
     try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.0, **_win_flags())
-        proc.terminate()
-        proc.wait(timeout=1.5)
+        if os.name == "nt": subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.0, **_win_flags())
+        proc.terminate(); proc.wait(timeout=1.5)
     except (OSError, subprocess.SubprocessError):
-        try:
-            proc.kill()
-        except OSError:
-            return
+        try: proc.kill()
+        except OSError: return
 
 
 def _close_proc(proc: Optional[subprocess.Popen[str]]) -> None:
-    if proc is None:
-        return
+    if proc is None: return
     _kill_proc(proc)
     for stream in (proc.stdin, proc.stdout):
         if stream is not None:
-            try:
-                stream.close()
-            except OSError:
-                continue
+            try: stream.close()
+            except OSError: continue
 
 
 def _codex_fleet_fallback(write_cache: bool) -> Optional[JsonMap]:
-    if not write_cache or os.environ.get("PYTEST_CURRENT_TEST", "").strip():
+    if not write_cache:
         return None
-    return qf.pull_codex_rate_limits_from_fleet(write_cache=True)
+    now = time.time()
+    cdx_home = os.environ.get("OMO_CODEX_HOME", "").strip() or os.path.join(os.path.expanduser("~"), ".codex")
+    cached_rl, cache_ts = qc.load_cached_codex_rate_limits(now)
+    files = qc.newest_codex_files(cdx_home, limit=8)
+    roll_rl, roll_mt = qc.read_codex_rollout_rl_with_mtime(files, min_mtime=cache_ts if cached_rl else 0.0, now=now) if files else (None, 0.0)
+    if roll_rl:
+        cpath = qc.codex_rate_limits_path()
+        if cpath: statusline_prefs._atomic_write_json(cpath, {"ts": max(roll_mt, now), "source": "codex-rollout", "rate_limits": roll_rl})
+        return roll_rl
+    return None if os.environ.get("PYTEST_CURRENT_TEST", "").strip() else qf.pull_codex_rate_limits_from_fleet(write_cache=True)
 
 
 def probe_codex_rate_limits(timeout: float = 6.0, write_cache: bool = True) -> Optional[JsonMap]:
@@ -248,25 +248,25 @@ def refresh_all(timeout: float = 15.0) -> JsonMap:
     return {"codex": bool(cdx), "agy": bool(agy), "agy_account": bool(acct and acct.get("signed_in")), "claude_fleet": bool(cld), "codex_rate_limits": cdx, "agy_quota_buckets": sorted(agy.keys()) if agy else []}
 
 
+def probe_claude_usage() -> JsonMap:
+    """Refresh local Claude project JSONL usage cache off the statusline render thread."""
+    import statusline_agents  # noqa: PLC0415
+    cld_home = os.environ.get("OMO_CLAUDE_HOME", "").strip() or os.path.join(os.path.expanduser("~"), ".claude")
+    now = time.time()
+    t5, f5 = statusline_agents._read_claude_usage(cld_home, now, statusline_agents.WINDOWS_SEC["5h"], allow_sync=True)
+    t7, f7 = statusline_agents._read_claude_usage(cld_home, now, statusline_agents.WINDOWS_SEC["weekly"], allow_sync=True)
+    return {"ok": True, "t5": t5, "f5": f5, "t7": t7, "f7": f7}
+
+
 def main(argv: List[str]) -> int:
     """CLI entrypoint for detached background refresh or explicit `agy-omo sl refresh`."""
-    if "--codex" in argv:
-        res = probe_codex_rate_limits()
-        out: JsonVal = {"ok": bool(res), "rate_limits": res}
-    elif "--agy" in argv:
-        res = probe_agy_usage()
-        out = {"ok": bool(res), "quota": res}
-    elif "--agy-account" in argv:
-        res = probe_agy_account()
-        out = {"ok": bool(res), "account": res}
-    elif "--claude-fleet" in argv:
-        res = pull_claude_rate_limits_from_fleet()
-        out = {"ok": bool(res), "rate_limits": res}
-    else:
-        out = refresh_all()
-    if "--json" in argv:
-        ind = None if any(f in argv for f in ("--codex", "--agy", "--agy-account", "--claude-fleet")) else 2
-        print(json.dumps(out, indent=ind, ensure_ascii=False))
+    if "--codex" in argv: res = probe_codex_rate_limits(); out: JsonVal = {"ok": bool(res), "rate_limits": res}
+    elif "--agy" in argv: res = probe_agy_usage(); out = {"ok": bool(res), "quota": res}
+    elif "--agy-account" in argv: res = probe_agy_account(); out = {"ok": bool(res), "account": res}
+    elif "--claude-fleet" in argv: res = pull_claude_rate_limits_from_fleet(); out = {"ok": bool(res), "rate_limits": res}
+    elif "--claude-usage" in argv: out = probe_claude_usage()
+    else: out = refresh_all()
+    if "--json" in argv: print(json.dumps(out, indent=(None if any(f in argv for f in ("--codex", "--agy", "--agy-account", "--claude-fleet", "--claude-usage")) else 2), ensure_ascii=False))
     return 0
 
 

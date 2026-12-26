@@ -176,15 +176,22 @@ def _collect_dags(roots: List[str], now: float, conv_id: str) -> Tuple[int, List
     empty_cnt = 0
     for r in roots:
         rdir = os.path.join(r, ".omo", "dags", "runs")
-        for fn in (sorted(os.listdir(rdir)) if os.path.isdir(rdir) else []):
-            fpath = os.path.join(rdir, fn)
-            doc = _read_json(fpath) if fn.endswith(".json") else None
-            nodes = doc.get("nodes") if doc else None
-            dst = str(doc.get("status") or "").lower() if doc else ""
+        try:
+            ents = sorted((e for e in os.scandir(rdir) if e.name.endswith(".json")), key=lambda e: e.name) if os.path.isdir(rdir) else []
+        except OSError:
+            continue
+        for ent in ents:
+            try:
+                mt = ent.stat().st_mtime
+            except OSError:
+                continue
+            if (now - mt) > 1800:
+                continue
+            doc = _read_json(ent.path)
+            nodes, dst = (doc.get("nodes") if doc else None), (str(doc.get("status") or "").lower() if doc else "")
             if not doc or not isinstance(nodes, dict) or dst in ("completed", "cancelled", "canceled"):
                 continue
-            owner = str(doc.get("conv_id") or doc.get("conversation_id") or doc.get("session_id") or "").strip()
-            doc_ts = _iso_ts(doc.get("updated_at")) or (os.path.getmtime(fpath) if os.path.isfile(fpath) else 0.0)
+            owner, doc_ts = str(doc.get("conv_id") or doc.get("conversation_id") or doc.get("session_id") or "").strip(), (_iso_ts(doc.get("updated_at")) or mt)
             if not owner or not _sid_matches(owner, conv_id) or (now - doc_ts) > 1800:
                 continue
             vals = [(k, v) for k, v in nodes.items() if isinstance(v, dict)]
@@ -194,7 +201,7 @@ def _collect_dags(roots: List[str], now: float, conv_id: str) -> Tuple[int, List
             run_c = sum(1 for _, v in vals if v.get("status") == "running")
             comp, fail = sum(1 for _, v in vals if v.get("status") == "completed"), sum(1 for _, v in vals if v.get("status") == "failed")
             if comp < len(vals) or fail > 0:
-                dkey = str(doc.get("key") or fn[:-5])
+                dkey = str(doc.get("key") or ent.name[:-5])
                 dags.append((str(doc.get("name") or dkey), dst, vals, comp, run_c, fail, dkey))
     return empty_cnt, dags
 

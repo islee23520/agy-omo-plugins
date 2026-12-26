@@ -42,11 +42,18 @@ def _rem_color(pct: int) -> str:
 _newest_codex_files = qc.newest_codex_files
 
 
+def _is_win_prod() -> bool:
+    return os.name == "nt" and not os.environ.get("PYTEST_CURRENT_TEST", "").strip()
+
+
 def _detect_local_codex_usable(cdx_home: str, now: float) -> bool:
     if any(os.path.isfile(os.path.join(cdx_home, fn)) for fn in ("auth.json", "models_cache.json")) or os.environ.get("OPENAI_API_KEY") or os.environ.get("CODEX_API_KEY"):
         return True
     if qc.load_cached_codex_rate_limits(now)[0]:
         return True
+    if _is_win_prod():
+        qc.maybe_spawn_codex_refresh(now)
+        return os.path.isdir(os.path.join(cdx_home, "sessions"))
     return bool(_newest_codex_files(cdx_home, limit=1))
 
 
@@ -59,6 +66,8 @@ def _detect_local_claude_usable(cld_home: str, now: float) -> bool:
     if cj and cj.get("oauthAccount"):
         return True
     proj_dir = os.path.join(cld_home, "projects")
+    if _is_win_prod():
+        return os.path.isdir(proj_dir)
     try:
         return any(os.path.isdir(os.path.join(proj_dir, sub)) and any(fn.endswith(".jsonl") for fn in os.listdir(os.path.join(proj_dir, sub))) for sub in (os.listdir(proj_dir) if os.path.isdir(proj_dir) else ()))
     except OSError:
@@ -97,19 +106,15 @@ def _format_codex_rl(rl: JsonMap, now: float, bar_width: int = 0, window: str = 
 def _read_codex_rate_limits(codex_home: str, now: float, bar_width: int = 0, window: str = "weekly", show_reset: bool = True) -> Optional[str]:
     qc.maybe_spawn_codex_refresh(now)
     cached_rl, cache_ts = qc.load_cached_codex_rate_limits(now)
+    if _is_win_prod():
+        return _format_codex_rl(cached_rl, now, bar_width=bar_width, window=window, show_reset=show_reset) if cached_rl else None
     files = qc.newest_codex_files(codex_home, limit=8)
     newer_rl, _ = qc.read_codex_rollout_rl_with_mtime(files, min_mtime=cache_ts if cached_rl else 0.0, now=now) if files else (None, 0.0)
     chosen = newer_rl or cached_rl
     return _format_codex_rl(chosen, now, bar_width=bar_width, window=window, show_reset=show_reset) if chosen else None
 
 
-def _claude_cache_path() -> Optional[str]:
-    ov = os.environ.get("OMO_CLAUDE_USAGE_CACHE_PATH", "").strip()
-    if ov:
-        return ov
-    if os.environ.get("PYTEST_CURRENT_TEST", "").strip():
-        return None
-    return os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "cache", "claude-usage-cache.json")
+_claude_cache_path = qc.claude_usage_cache_path
 
 
 def _parse_claude_file_tokens(fp: str) -> int:
@@ -132,7 +137,7 @@ def _parse_claude_file_tokens(fp: str) -> int:
     return tok
 
 
-def _read_claude_usage(claude_home: str, now: float, window_sec: float) -> Tuple[int, int]:
+def _read_claude_usage(claude_home: str, now: float, window_sec: float, allow_sync: bool = False) -> Tuple[int, int]:
     proj_dir = os.path.join(claude_home, "projects")
     if not os.path.isdir(proj_dir):
         return 0, 0
@@ -143,8 +148,12 @@ def _read_claude_usage(claude_home: str, now: float, window_sec: float) -> Tuple
     summaries = hcache.get("summaries") if isinstance(hcache.get("summaries"), dict) else {}
     wkey = str(int(window_sec))
     cent = summaries.get(wkey) if isinstance(summaries.get(wkey), dict) else None
-    if cent and (now - float(cent.get("ts") or 0.0)) < 30.0:
+    age = (now - float(cent.get("ts") or 0.0)) if cent else float("inf")
+    if cent and age < 30.0:
         return int(cent.get("tok") or 0), int(cent.get("files") or 0)
+    if _is_win_prod() and not allow_sync:
+        qc.maybe_spawn_claude_usage_refresh(now)
+        return (int(cent.get("tok") or 0), int(cent.get("files") or 0)) if (cent and age <= 1800.0) else (0, 0)
 
     cutoff, t0, partial = now - window_sec, time.monotonic(), False
     cands: List[Tuple[float, int, str, str]] = []
@@ -196,6 +205,7 @@ def _read_claude_usage(claude_home: str, now: float, window_sec: float) -> Tuple
             continue
     summaries[wkey] = {"ts": now, "tok": tok_sum, "files": len(cands), "partial": partial}
     if cpath:
+        croot["ts"] = now
         croot[hkey] = {"files": fcache, "summaries": summaries}
         try:
             statusline_prefs._atomic_write_json(cpath, croot)

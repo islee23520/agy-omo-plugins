@@ -10,6 +10,7 @@ import secrets
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Callable, Dict, Optional, Tuple, Union
 import webbrowser
@@ -28,23 +29,19 @@ JsonMap = Dict[str, Union[None, bool, int, float, str, list, dict]]
 
 
 def _clean_state(state: JsonMap) -> JsonMap:
-    out = dict(state)
-    out["preview"] = statusline_prefs.strip_ansi(str(state.get("preview") or ""))
-    return out
+    return {**state, "preview": statusline_prefs.strip_ansi(str(state.get("preview") or ""))}
 
 
 def studio_state_path() -> str:
-    """Return path to `statusline-studio.json` tracking background live studio daemon."""
-    ov = os.environ.get("OMO_STATUSLINE_STUDIO_STATE_PATH", "").strip()
-    return ov or os.path.join(os.path.dirname(statusline_prefs.prefs_path()), "cache", "statusline-studio.json")
+    return os.environ.get("OMO_STATUSLINE_STUDIO_STATE_PATH", "").strip() or os.path.join(os.path.dirname(statusline_prefs.prefs_path()), "cache", "statusline-studio.json")
 
 
 def _rm_quiet(path: str) -> None:
-    try:
-        if os.path.isfile(path):
+    if os.path.isfile(path):
+        try:
             os.remove(path)
-    except OSError:
-        return
+        except OSError:
+            return
 
 
 def _pid_alive(pid: int) -> bool:
@@ -128,25 +125,33 @@ def start_live_bg(port: int = 0, cwd: Optional[str] = None, open_browser: bool =
 def generate_html(out_path: Optional[str] = None, cwd: Optional[str] = None, open_browser: bool = False) -> str:
     """Write a self-contained offline HTML5/SVG Statusline & Pipeline Studio snapshot."""
     target = out_path or os.path.join(os.path.dirname(statusline_prefs.prefs_path()), "cache", "statusline-studio.html")
-    os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
+    parent = os.path.dirname(os.path.abspath(target)); os.makedirs(parent, exist_ok=True)
     html = statusline_web_tpl.render_studio_html(statusline_dash.collect_live_state(cwd), live_mode=False)
-    tmp = f"{target}.tmp-{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(html)
-    os.replace(tmp, target)
+    fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(target)}.", suffix=".tmp", dir=parent)
+    replaced = False
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(html)
+        import statusline_anim  # noqa: PLC0415
+
+        statusline_anim.atomic_replace(tmp, target); replaced = True
+    finally:
+        if not replaced and os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                _ = tmp
     if open_browser:
         webbrowser.open(Path(target).resolve().as_uri())
     return target
 
 
 def handle_api_action(payload: JsonMap, cwd: Optional[str] = None) -> Tuple[int, JsonMap]:
-    """Validate and apply an interactive studio control mutation."""
     import statusline_ctl  # noqa: PLC0415
 
     act = str(payload.get("action") or "").strip().lower()
     if act == "set_pref":
-        key, val = str(payload.get("key") or "").strip(), payload.get("value")
-        ok, _, msg = statusline_ctl.apply_action("set", f"{key}={str(val).lower()}")
+        ok, _, msg = statusline_ctl.apply_action("set", f"{str(payload.get('key') or '').strip()}={str(payload.get('value')).lower()}")
         if not ok:
             return 400, {"ok": False, "error": msg}
     elif act in ("pipeline", "anim"):
@@ -154,8 +159,7 @@ def handle_api_action(payload: JsonMap, cwd: Optional[str] = None) -> Tuple[int,
         if not ok:
             return 400, {"ok": False, "error": msg}
     elif act == "focus":
-        st = statusline_dash.collect_live_state(cwd)
-        statusline_dynamic.save_focus(str(payload.get("target") or ""), str((st.get("payload") or {}).get("conversation_id") or ""))
+        statusline_dynamic.save_focus(str(payload.get("target") or ""), str((statusline_dash.collect_live_state(cwd).get("payload") or {}).get("conversation_id") or ""))
     elif act == "clear_focus":
         statusline_dynamic.clear_focus()
     elif act == "invalidate_node":

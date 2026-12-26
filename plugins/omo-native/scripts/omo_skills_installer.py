@@ -101,12 +101,9 @@ def inspect_fap_defaults(defaults_path: Optional[str] = None) -> Dict[str, objec
 
 
 def _atomic_write_json(path: str, payload: Dict[str, object]) -> None:  # noqa: OBJECT_OK
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, indent=2, ensure_ascii=False)
-        fh.write("\n")
-    os.replace(tmp, path)
+    import hook_state  # noqa: PLC0415
+
+    hook_state.atomic_write_text(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
 
 
 def sync_fap_defaults(enable: bool = True, defaults_path: Optional[str] = None, preamble: Optional[str] = None) -> Dict[str, object]:  # noqa: OBJECT_OK

@@ -7,15 +7,15 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
-import uuid
 from typing import Dict, Final, List, Optional, Set, Tuple
 
 import agent_cache
 import hc_fleet_transport
 
 STALE_AGENT_FILES: Final[Tuple[str, ...]] = ("omo-orchestrator.md", "omo.md")
-GLOBAL_SLASH_SKILLS: Final[Tuple[str, ...]] = ("orchestrator", "orch", "sl", "gui")
+GLOBAL_SLASH_SKILLS: Final[Tuple[str, ...]] = ("orchestrator", "orch", "sl", "gui", "logs")
 
 STALE_SKILL_NAMES: Final[Tuple[str, ...]] = (
     "ultimate-browsing",
@@ -31,6 +31,10 @@ STALE_SKILL_NAMES: Final[Tuple[str, ...]] = (
 
 STATUSLINE_HELPER_FILES: Final[Tuple[str, ...]] = (
     "statusline_anim.py",
+    "log_redactor_core.py",
+    "log_redactor_shell.py",
+    "statusline_log_redactor.py",
+    "statusline_error_log.py",
     "statusline_prefs.py",
     "statusline_native_dedupe.py",
     "statusline_dynamic.py",
@@ -117,25 +121,42 @@ def wire_local_claude_statusline(home: str, agy_cli_dir: str, is_win: bool) -> b
     return True
 
 
-def atomic_copy2(src: str, dst: str) -> None:
-    """Copy `src` to `dst` via a sibling temp file and atomic `os.replace` (with Windows lock retry)."""
-    tmp = f"{dst}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
+def _replace_with_retry(tmp: str, dst: str) -> None:
+    for attempt in range(6):
+        try:
+            os.replace(tmp, dst); return
+        except OSError as exc:
+            is_win_lock = os.name == "nt" and (isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32))
+            if not is_win_lock or attempt == 5:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
+def atomic_write_bytes(dst: str, data: bytes) -> None:
+    """Write `data` to `dst` via exclusive sibling temp file and atomic `os.replace` with Windows lock retry."""
+    fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(dst)}.", suffix=".tmp", dir=os.path.dirname(os.path.abspath(dst)))
     try:
-        shutil.copy2(src, tmp)
-        for attempt in range(6):
-            try:
-                os.replace(tmp, dst)
-                return
-            except PermissionError:
-                if os.name != "nt" or attempt == 5:
-                    raise
-                time.sleep(0.05 * (attempt + 1))
+        with os.fdopen(fd, "wb") as f: f.write(data)
+        _replace_with_retry(tmp, dst)
     except OSError:
         if os.path.exists(tmp):
-            try:
-                os.remove(tmp)
-            except OSError as exc:
-                sys.stderr.write(f"warning: failed to remove temp copy {tmp}: {exc}\n")
+            try: os.remove(tmp)
+            except OSError as exc: sys.stderr.write(f"warning: failed to remove temp write {tmp}: {exc}\n")
+        raise
+
+
+def atomic_copy2(src: str, dst: str) -> None:
+    """Copy `src` to `dst` via an exclusive sibling temp file and atomic `os.replace` (with Windows lock retry)."""
+    fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(dst)}.", suffix=".tmp", dir=os.path.dirname(os.path.abspath(dst)))
+    try:
+        with os.fdopen(fd, "wb") as df:
+            with open(src, "rb") as sf: shutil.copyfileobj(sf, df)
+        shutil.copystat(src, tmp)
+        _replace_with_retry(tmp, dst)
+    except OSError:
+        if os.path.exists(tmp):
+            try: os.remove(tmp)
+            except OSError as exc: sys.stderr.write(f"warning: failed to remove temp copy {tmp}: {exc}\n")
         raise
 
 
@@ -186,11 +207,10 @@ def copy_plugin_tree(src_dir: str, dst_dir: str, is_win: bool = False, pname: st
             dst_file = os.path.join(target_root, fn)
             if is_win and rel_root == "." and fn in ("hooks.json", "mcp_config.json"):
                 with open(src_file, encoding="utf-8") as f:
-                    txt = hc_fleet_transport.render_python_commands(f.read(), "windows").decode("utf-8")
-                with open(dst_file, "w", encoding="utf-8") as f:
-                    f.write(txt)
+                    raw = hc_fleet_transport.render_python_commands(f.read(), "windows")
+                atomic_write_bytes(dst_file, raw)
             else:
-                shutil.copy2(src_file, dst_file)
+                atomic_copy2(src_file, dst_file)
     if pname:
         prune_orphans(src_dir, dst_dir, pname)
     if pname == "omo-native" and os.path.basename(os.path.dirname(os.path.abspath(dst_dir))) == "plugins":
@@ -213,8 +233,7 @@ def copy_hc_templates(src_dir: str, dst_dir: str) -> List[str]:
             continue
         with open(os.path.join(src_dir, fn), "rb") as f:
             rendered = hc_fleet_transport.render_template_for_host(fn, f.read(), cached)
-        with open(os.path.join(dst_dir, fn), "wb") as f:
-            f.write(rendered)
+        atomic_write_bytes(os.path.join(dst_dir, fn), rendered)
         copied.append(fn)
     return copied
 

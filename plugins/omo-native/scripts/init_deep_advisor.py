@@ -46,19 +46,9 @@ def _read_json(path: str) -> Optional[StateMap]:
 
 
 def _write_json(path: str, data: StateMap) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-        os.replace(tmp, path)
-    except OSError:
-        if os.path.exists(tmp):
-            try:
-                os.remove(tmp)
-            except OSError as exc:
-                sys.stderr.write(f"warning: failed to clean temp file {tmp}: {exc}\n")
-        raise
+    import hook_state  # noqa: PLC0415
+
+    hook_state.atomic_write_text(path, json.dumps(data, ensure_ascii=False))
 
 
 def _global_decline_path(state_dir: str) -> str:

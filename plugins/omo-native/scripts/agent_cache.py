@@ -127,14 +127,14 @@ def load_readiness_cache() -> dict[str, object]:  # noqa: OBJECT_OK
 
 
 def save_readiness_cache(data: dict[str, object]) -> None:  # noqa: OBJECT_OK
-    """Atomically persist the readiness/cooldown cache JSON."""
+    """Atomically persist the readiness/cooldown cache JSON with Windows lock retry."""
+    import hook_state  # noqa: PLC0415
+    import plugin_error_log  # noqa: PLC0415
+
     try:
-        os.makedirs(os.path.dirname(READINESS_CACHE_PATH), exist_ok=True)
-        tmp = READINESS_CACHE_PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
-        os.replace(tmp, READINESS_CACHE_PATH)
+        hook_state.atomic_write_text(READINESS_CACHE_PATH, json.dumps(data, indent=2, ensure_ascii=False))
     except OSError as exc:
+        plugin_error_log.log_event("agent_cache", "cache_write_failed", str(exc), level="warn", exc=exc)
         sys.stderr.write(f"[omo-native] warning: failed to save readiness cache: {exc}\n")
 
 
