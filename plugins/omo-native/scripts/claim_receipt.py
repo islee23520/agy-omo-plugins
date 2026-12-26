@@ -157,8 +157,6 @@ def _evaluate_claim_status(
     if not checks:
         return None if claim.reported else "no supporting check observed in session"
     latest = checks[-1]
-    if latest.get("errored"):
-        return f"latest {claim.kind} check failed (`{latest.get('command', '')}`)"
     bg_task_id = str(latest.get("bgTaskId") or "").strip()
     step_raw = latest.get("stepIdx")
     if bg_task_id:
@@ -169,6 +167,8 @@ def _evaluate_claim_status(
         outcome = inspect_step_outcome(transcript_path, step_raw)
         if outcome:
             return f"latest {claim.kind} check {outcome} (`{latest.get('command', '')}`)"
+    if latest.get("errored"):
+        return f"latest {claim.kind} check failed (`{latest.get('command', '')}`)"
     latest_ts = float(latest.get("ts") or 0.0)
     stale_edits = [r for r in receipts if r.get("kind") == "edit" and r.get("relevant") and float(r.get("ts") or 0.0) > latest_ts]
     if stale_edits:

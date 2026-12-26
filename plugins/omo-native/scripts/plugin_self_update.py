@@ -17,6 +17,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import hook_state  # noqa: E402
+import install_profile  # noqa: E402
 import tool_updates  # noqa: E402
 
 PLUGIN_ROOT: Final[str] = os.path.dirname(SCRIPT_DIR)
@@ -170,14 +171,18 @@ def run_self_update(fleet: bool = False, repo_dir: Optional[str] = None, target:
         _write_json(APPLY_STATE_PATH, out)
         return out
     installer = os.path.join(detail, "install.py")
+    installed_root = os.path.join(HOME, ".gemini", "config", "plugins", "omo-native")
+    manifest = install_profile.read_profile_manifest(installed_root)
+    active_profile = str(manifest.get("profile") or "").strip().lower() if isinstance(manifest, dict) else ""
     cmd = [sys.executable, "-X", "utf8", "-I", installer, "--with-hc-templates", "--with-statusline", "--install-cli", "--with-full-permissions"]
+    if active_profile in ("lite", "standard", "full"):
+        cmd.extend(["--profile", active_profile])
     if not fleet:
         cmd.append("--no-fleet")
     env = dict(os.environ)
     if not fleet:
         env["OMO_IN_FLEET_DEPLOY"] = "1"
     res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=240)
-    installed_root = os.path.join(HOME, ".gemini", "config", "plugins", "omo-native")
     after = get_installed_version(installed_root) or get_installed_version()
     status = "ok" if res.returncode == 0 else "error"
     out = {"ts": int(time.time()), "before": before, "after": after, "target": after or target, "status": status, "notified": False, "repo_dir": detail}

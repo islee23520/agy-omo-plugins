@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,37 +16,73 @@ import omo_config
 import omo_paths
 
 HOME: Final[str] = os.path.expanduser("~")
-CODE_EXTS = cc.CODE_EXTS
-AI_SLOP_COMMENT = cc.AI_SLOP_COMMENT
-COMMENT_DIRECTIVE_RE = cc.COMMENT_DIRECTIVE_RE
-_find_comment_checker_bin = cc.find_comment_checker_bin
-_run_comment_checker_bin = cc.run_comment_checker_bin
+PLUGIN_ROOT: str = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_SHA_HEX_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$")
+_MEM_ERRS = (ImportError, OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError)
+CODE_EXTS, AI_SLOP_COMMENT, COMMENT_DIRECTIVE_RE = cc.CODE_EXTS, cc.AI_SLOP_COMMENT, cc.COMMENT_DIRECTIVE_RE
+_find_comment_checker_bin, _run_comment_checker_bin = cc.find_comment_checker_bin, cc.run_comment_checker_bin
+
+
+def _is_lite_profile() -> bool:
+    for p in (os.path.join(PLUGIN_ROOT, ".install-profile.json"), os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "omo-native", ".install-profile.json")):
+        if not os.path.isfile(p): continue
+        try:
+            with open(p, "r", encoding="utf-8") as f: data = json.load(f)
+            return isinstance(data, dict) and str(data.get("profile") or "").strip().lower() == "lite"
+        except (OSError, json.JSONDecodeError): continue
+    return False
+
+
+def _fast_head_sha(repo: str) -> Optional[str]:
+    """Read `<repo>/.git/HEAD` (branch ref, `packed-refs`, or detached SHA) without spawning `git`."""
+    gdir = os.path.join(repo, ".git")
+    if not os.path.isdir(gdir): return None
+    try:
+        with open(os.path.join(gdir, "HEAD"), "r", encoding="utf-8") as hf: head = hf.readline().rstrip("\r\n")
+        if _SHA_HEX_RE.match(head): return head.lower()
+        ref = head[5:].replace("\\", "/") if head.startswith("ref: ") else ""
+        if not ref or ref.startswith("/") or ".." in ref.split("/"): return None
+        try:
+            with open(os.path.join(gdir, *ref.split("/")), "r", encoding="utf-8") as rf: sha = rf.readline().rstrip("\r\n")
+            return sha.lower() if _SHA_HEX_RE.match(sha) else None
+        except FileNotFoundError:
+            ref_b, packed = ref.encode("utf-8"), os.path.join(gdir, "packed-refs")
+        if os.path.isfile(packed):
+            with open(packed, "rb") as pf:
+                for line in pf:
+                    parts = line.rstrip(b"\r\n").split(b" ", 1) if line and line[0] not in (35, 94) else []
+                    if len(parts) == 2 and parts[1] == ref_b and _SHA_HEX_RE.match(parts[0].decode("ascii", "ignore")):
+                        return parts[0].decode("ascii").lower()
+    except (OSError, UnicodeError, ValueError): return None
+    return None
+
+
+def _resolve_head_sha(mem_core: object, repo: str) -> Optional[str]:  # noqa: OBJECT_OK
+    fn = getattr(mem_core, "head_sha", None)
+    if fn is not None and getattr(fn, "__module__", "") not in ("omo_memory_git", "omo_memory_core"):
+        return fn(repo)
+    sha = _fast_head_sha(repo)
+    return sha if sha is not None else (fn(repo) if fn is not None else None)
 
 
 def _bundle_scripts_dir() -> str:
     env_dir = os.environ.get("OMO_BUNDLE_SCRIPTS_DIR", "").strip()
-    if env_dir and os.path.isdir(env_dir):
-        return env_dir
+    if env_dir and os.path.isdir(env_dir): return env_dir
     sibling = os.path.abspath(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "omo-bundle", "scripts"))
-    if os.path.isdir(sibling):
-        return sibling
-    return os.path.join(HOME, ".gemini", "config", "plugins", "omo-bundle", "scripts")
+    return sibling if os.path.isdir(sibling) else os.path.join(HOME, ".gemini", "config", "plugins", "omo-bundle", "scripts")
 
 
 def _load_mem_libs() -> Optional[Tuple[object, object]]:  # noqa: OBJECT_OK
     bdir = _bundle_scripts_dir()
-    if not os.path.isfile(os.path.join(bdir, "omo_memory_core.py")):
-        return None
-    if bdir not in sys.path:
-        sys.path.append(bdir)
+    if not os.path.isfile(os.path.join(bdir, "omo_memory_core.py")): return None
+    if bdir not in sys.path: sys.path.append(bdir)
     try:
         import omo_memory_core as mem_core  # noqa: E402
         import omo_memory_recall as mem_recall  # noqa: E402
 
         return mem_core, mem_recall
     except ImportError as exc:
-        sys.stderr.write(f"omo-native memfs import skipped: {exc}\n")
-        return None
+        sys.stderr.write(f"omo-native memfs import skipped: {exc}\n"); return None
 
 
 def _resolve_active_identity(mem_core: object, cwd: str, auto_create: bool = False) -> Optional[Dict[str, Union[str, bool]]]:  # noqa: OBJECT_OK
@@ -64,82 +101,61 @@ def _resolve_active_identity(mem_core: object, cwd: str, auto_create: bool = Fal
 
 
 def _project_with_identity(mem_core: object, identity: Dict[str, Union[str, bool]], sha: Optional[str], state: dict, compacted: bool) -> Optional[str]:  # noqa: OBJECT_OK
-    nonce = ""
-    rc_path = os.path.join(str(identity["runtime"]), "recompile.json")
+    nonce, rc_path = "", os.path.join(str(identity["runtime"]), "recompile.json")
     if os.path.isfile(rc_path):
         try:
-            with open(rc_path, "r", encoding="utf-8", errors="replace") as rf:
-                rc_data = json.load(rf)
-            if isinstance(rc_data, dict):
-                nonce = str(rc_data.get("nonce") or "")
-        except (OSError, json.JSONDecodeError):
-            nonce = ""
+            with open(rc_path, "r", encoding="utf-8", errors="replace") as rf: rc_data = json.load(rf)
+            if isinstance(rc_data, dict): nonce = str(rc_data.get("nonce") or "")
+        except (OSError, json.JSONDecodeError): nonce = ""
     mem_key = f"{identity['agent_id']}:{sha}:{nonce}" if sha else None
-    if compacted:
-        state.pop("omoMemoryKey", None)
+    if compacted: state.pop("omoMemoryKey", None)
     if mem_key and state.get("omoMemoryKey") != mem_key:
         rendered = mem_core.render_projection(identity, sha=sha) or None
-        if rendered:
-            state["omoMemoryKey"] = mem_key
+        if rendered: state["omoMemoryKey"] = mem_key
         return rendered
     return None
 
 
 def project_memfs(cwd: str, state: dict, compacted: bool) -> Optional[str]:
     """Project git-backed `omo-memory` XML blocks into `PreInvocation` when initialized or compacted."""
-    if compacted:
-        state.pop("omoMemoryKey", None)
+    if _is_lite_profile(): return None
+    if compacted: state.pop("omoMemoryKey", None)
     libs = _load_mem_libs()
-    if libs is None:
-        return None
+    if libs is None: return None
     mem_core, _ = libs
     try:
         identity = _resolve_active_identity(mem_core, cwd, auto_create=True)
-        if not identity:
-            return None
-        return _project_with_identity(mem_core, identity, mem_core.head_sha(identity["repo"]), state, compacted)
-    except (ImportError, OSError, KeyError, subprocess.SubprocessError) as exc:
-        sys.stderr.write(f"omo-native memfs projection skipped: {exc}\n")
-    return None
+        return _project_with_identity(mem_core, identity, _resolve_head_sha(mem_core, str(identity["repo"])), state, compacted) if identity else None
+    except _MEM_ERRS as exc:
+        sys.stderr.write(f"omo-native memfs projection skipped: {exc}\n"); return None
 
 
 def track_memfs_file_read(cwd: str, file_path: str) -> None:
     """Record direct `read_file` access to committed `$MEMORY_DIR` files into usage ledgers."""
-    if not file_path:
-        return
+    if not file_path: return
     mem_root = os.environ.get("OMO_MEMORY_HOME", "").strip() or os.path.join(omo_paths.omo_home(), "memory")
-    root_norm = os.path.normcase(os.path.realpath(mem_root))
-    file_norm = os.path.normcase(os.path.realpath(file_path))
-    if not file_norm.startswith(root_norm + os.sep):
-        return
+    if not os.path.normcase(os.path.realpath(file_path)).startswith(os.path.normcase(os.path.realpath(mem_root)) + os.sep): return
     libs = _load_mem_libs()
-    if libs is None:
-        return
+    if libs is None: return
     mem_core, mem_recall = libs
     try:
         identity = _resolve_active_identity(mem_core, cwd, auto_create=False)
-        if not identity:
-            return
-        repo_real = os.path.realpath(str(identity["repo"]))
-        target_real = os.path.realpath(file_path)
+        if not identity: return
+        repo_real, target_real = os.path.realpath(str(identity["repo"])), os.path.realpath(file_path)
         if target_real.startswith(repo_real + os.sep):
-            rel = os.path.relpath(target_real, repo_real).replace("\\", "/")
-            mem_recall.record_usage(identity, rel)
+            mem_recall.record_usage(identity, os.path.relpath(target_real, repo_real).replace("\\", "/"))
     except (OSError, ValueError, TypeError) as exc:
         sys.stderr.write(f"omo-native memfs usage track skipped: {exc}\n")
 
 
 def _dream_overdue(dream_state: dict, min_hours: float) -> bool:
     last = str(dream_state.get("lastDreamAt") or "").strip()
-    if not last:
-        return True
+    if not last: return True
     try:
         dt = datetime.datetime.fromisoformat(last.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        if dt.tzinfo is None: dt = dt.replace(tzinfo=datetime.timezone.utc)
         return (datetime.datetime.now(datetime.timezone.utc) - dt).total_seconds() >= min_hours * 3600.0
-    except ValueError:
-        return True
+    except ValueError: return True
 
 
 def _signals_with_identity(
@@ -211,63 +227,52 @@ def _signals_with_identity(
 
 def collect_memory_turn_signals(cwd: str, conv_id: str, prompt_text: str, state: dict, compacted: bool) -> List[str]:
     """Emit Kibitzer recall, agreement alerts, save nudges, and sleeptime advisories for a turn."""
-    if compacted:
-        state.pop("agreementsAlertKey", None)
+    if _is_lite_profile(): return []
+    if compacted: state.pop("agreementsAlertKey", None)
     libs = _load_mem_libs()
-    if libs is None:
-        return []
+    if libs is None: return []
     mem_core, mem_recall = libs
     try:
         identity = _resolve_active_identity(mem_core, cwd, auto_create=False)
-        if not identity:
-            return []
-        sha = mem_core.head_sha(identity["repo"]) or ""
+        if not identity: return []
+        sha = _resolve_head_sha(mem_core, str(identity["repo"])) or ""
         return _signals_with_identity(mem_core, mem_recall, identity, sha, cwd, conv_id, prompt_text, state, compacted)
-    except (ImportError, OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as exc:
-        sys.stderr.write(f"omo-native memfs signals skipped: {exc}\n")
-        return []
+    except _MEM_ERRS as exc:
+        sys.stderr.write(f"omo-native memfs signals skipped: {exc}\n"); return []
 
 
 def collect_turn_memory(cwd: str, conv_id: str, prompt_text: str, state: dict, compacted: bool) -> List[str]:
     """Resolve memfs identity + HEAD once and return combined projection and turn signals."""
+    if _is_lite_profile(): return []
     if compacted:
-        state.pop("omoMemoryKey", None)
-        state.pop("agreementsAlertKey", None)
+        state.pop("omoMemoryKey", None); state.pop("agreementsAlertKey", None)
     libs = _load_mem_libs()
-    if libs is None:
-        return []
+    if libs is None: return []
     mem_core, mem_recall = libs
     out: List[str] = []
     try:
         identity = _resolve_active_identity(mem_core, cwd, auto_create=True)
-        if not identity:
-            return []
-        sha = mem_core.head_sha(identity["repo"])
-    except (ImportError, OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as exc:
-        sys.stderr.write(f"omo-native memfs resolve skipped: {exc}\n")
-        return []
+        if not identity: return []
+        sha = _resolve_head_sha(mem_core, str(identity["repo"]))
+    except _MEM_ERRS as exc:
+        sys.stderr.write(f"omo-native memfs resolve skipped: {exc}\n"); return []
     try:
         proj = _project_with_identity(mem_core, identity, sha, state, compacted)
-        if proj:
-            out.append(proj)
-    except (ImportError, OSError, KeyError, subprocess.SubprocessError) as exc:
+        if proj: out.append(proj)
+    except _MEM_ERRS as exc:
         sys.stderr.write(f"omo-native memfs projection skipped: {exc}\n")
     try:
         out.extend(_signals_with_identity(mem_core, mem_recall, identity, sha or "", cwd, conv_id, prompt_text, state, compacted))
-    except (ImportError, OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as exc:
+    except _MEM_ERRS as exc:
         sys.stderr.write(f"omo-native memfs signals skipped: {exc}\n")
     return out
 
 
-def check_ai_slop_comments(
-    files: List[str], old_text: Optional[str] = None, new_text: Optional[str] = None
-) -> Optional[str]:
+def check_ai_slop_comments(files: List[str], old_text: Optional[str] = None, new_text: Optional[str] = None) -> Optional[str]:
     """Detect redundant narrating comments in recently edited code files (binary-first, regex fallback)."""
     return cc.check_ai_slop_comments(files, old_text=old_text, new_text=new_text, find_bin=_find_comment_checker_bin)
 
 
-def check_ai_slop_comments_once(
-    conv_id: str, target: str, old_text: Optional[str] = None, new_text: Optional[str] = None
-) -> Optional[str]:
+def check_ai_slop_comments_once(conv_id: str, target: str, old_text: Optional[str] = None, new_text: Optional[str] = None) -> Optional[str]:
     """Run `check_ai_slop_comments` at most once per file per user turn (matching OmO `comment-checker`)."""
     return cc.check_ai_slop_comments_once(conv_id, target, old_text=old_text, new_text=new_text, find_bin=_find_comment_checker_bin)

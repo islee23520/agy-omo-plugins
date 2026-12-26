@@ -2,7 +2,7 @@
   "name": "omo-native",
   "displayName": "OmO Native",
   "description": "OmO 5.1.164 Thin Native Fabric v3 for Antigravity (agy): Zero-OmO `--profile lite|standard|full` dynamic MCP installer with preflight conflict auto-fix & backup/restore, official 3-tier CLI<->GUI bridge (`/gui`), native `settings.json` statusline deduplication (`/sl dedupe`), cross-OS fleet error/debug logging (`/logs`), Windows hook hot-path hardening, Neon-first Direct Orchestrator (`omo-neon`) with Carbon reserved strictly for frontier roles & unrestricted external concurrency (`omo-hybrid`), 31 specialized subagents, 40 native skills, 9 MCP servers, SubagentModelTierGuard, claim-receipt Stop gate, durable Goal Loop, DagCache, automated fleet issue channel, and live config/bundle /reload.",
-  "version": "3.5.1",
+  "version": "3.5.2",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "/ulw-plan then /ulw-execute: plan and implement a verified multi-file feature",

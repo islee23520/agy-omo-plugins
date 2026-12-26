@@ -111,7 +111,7 @@ def install_hc_templates() -> tuple[str, list[str]]:
     return dst_dir, install_tree.copy_hc_templates(src_dir, dst_dir)
 
 
-def install_statusline() -> str | None:
+def install_statusline(preserve_agy_statusline: bool = False) -> str | None:
     """Install cross-platform `statusline.py` (helpers first, entrypoint last) and configure `settings.json`."""
     src_dir = os.path.join(REPO_ROOT, "statusline")
     if not os.path.isfile(os.path.join(src_dir, "statusline.py")):
@@ -124,8 +124,9 @@ def install_statusline() -> str | None:
             install_tree.atomic_copy2(src_f, dst_f)
             if not IS_WIN and fn in ("statusline.py", "statusline.sh", "title.py", "claude_statusline_bridge.py"):
                 os.chmod(dst_f, 0o755)
-    sl_cfg = fp.statusline_config_for_os("windows" if IS_WIN else "unix")
-    fp.update_json_file(os.path.join(AGY_CLI_DIR, "settings.json"), lambda obj: fp.merge_agy_statusline(obj, sl_cfg))
+    if not preserve_agy_statusline:
+        sl_cfg = fp.statusline_config_for_os("windows" if IS_WIN else "unix")
+        fp.update_json_file(os.path.join(AGY_CLI_DIR, "settings.json"), lambda obj: fp.merge_agy_statusline(obj, sl_cfg))
     install_tree.wire_local_claude_statusline(HOME, AGY_CLI_DIR, IS_WIN)
     prefs_p = os.path.join(AGY_CLI_DIR, "statusline-prefs.json")
     if not os.path.isfile(prefs_p):
@@ -169,7 +170,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-fix-conflicts", dest="fix_conflicts", action="store_false", help="Disable automatic conflict resolution.")
     p.add_argument("--skip-conflicting-mcps", action="store_true", help="Skip MCPs that conflict with user MCP configs.")
     p.add_argument("--restore", nargs="?", const="latest", default=None, help="Restore snapshot backup (latest or snapshot ID).")
-    for fl in ("--install-omo", "--upgrade-omo", "--with-hc-templates", "--no-hc-templates", "--with-statusline", "--install-cli", "--with-full-permissions", "--no-full-permissions", "--with-fap", "--with-omo-skills", "--no-default-agent"):
+    for fl in ("--install-omo", "--upgrade-omo", "--with-hc-templates", "--no-hc-templates", "--with-statusline", "--force-statusline", "--install-cli", "--with-full-permissions", "--no-full-permissions", "--with-fap", "--with-omo-skills", "--no-default-agent"):
         p.add_argument(fl, action="store_true")
     p.add_argument("--no-fleet", "--local-only", dest="no_fleet", action="store_true")
     return p
@@ -222,9 +223,16 @@ def main() -> int:
         tdir, tfiles = install_hc_templates()
         extras["hc_templates"] = {"dir": tdir, "count": len(tfiles)}
     if args.with_statusline:
-        sl = install_statusline()
+        preserve_sl = bool(pf.get("preserve_statusline")) and not args.force_statusline
+        sl = install_statusline(preserve_agy_statusline=preserve_sl)
         if sl:
             extras["statusline"] = sl
+        if preserve_sl:
+            extras["statusline_preserved"] = {
+                "preserved": True,
+                "reason": "Custom Antigravity statusLine in settings.json was preserved; pass --force-statusline to replace it.",
+                "chain_file": os.path.join(AGY_CLI_DIR, "agy-statusline-chain.json"),
+            }
     if args.install_cli:
         extras["cli"] = install_cli_shim()
     scripts_dir = os.path.join(PLUGINS_DIR, "omo-native", "scripts")
@@ -253,7 +261,12 @@ def main() -> int:
         omo_sync_out = json.loads(sync_res.stdout) if sync_res.stdout.strip().startswith("{") else sync_res.stdout
 
     if not args.no_fleet and prereqs["hc"] and os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() != "1":
-        extras["fleet_deploy"] = install_tree.run_auto_fleet_deploy(os.path.join(PLUGINS_DIR, "omo-native", "scripts", "deploy_hc_fleet.py"), upgrade_omo=args.upgrade_omo)
+        deploy_p = os.path.join(PLUGINS_DIR, "omo-native", "scripts", "deploy_hc_fleet.py")
+        extras["fleet_deploy"] = (
+            install_tree.run_auto_fleet_deploy(deploy_p, upgrade_omo=args.upgrade_omo, profile=profile)
+            if (args.profile is not None or args.lite)
+            else install_tree.run_auto_fleet_deploy(deploy_p, upgrade_omo=args.upgrade_omo)
+        )
 
     doctor_script = os.path.join(PLUGINS_DIR, "omo-native", "scripts", "doctor.py")
     doc_res = subprocess.run([sys.executable, "-X", "utf8", "-I", doctor_script], capture_output=True, text=True, encoding="utf-8", errors="replace")
