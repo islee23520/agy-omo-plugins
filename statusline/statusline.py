@@ -10,10 +10,15 @@ if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
 try:
-    import statusline_agents, statusline_dynamic, statusline_native_dedupe, statusline_omo, statusline_prefs, statusline_quota_fleet  # noqa: E401, E402
+    import statusline_agents, statusline_dynamic, statusline_error_log, statusline_native_dedupe, statusline_omo, statusline_prefs, statusline_quota_fleet  # noqa: E401, E402
     from statusline_prefs import CYAN, DIM, ESC, GREEN, RED, RESET, YELLOW  # noqa: E402
-except Exception:  # noqa: BROAD_EXCEPT_OK
+except Exception as _imp_exc:  # noqa: BROAD_EXCEPT_OK
     if __name__ == "__main__":
+        try:
+            import statusline_error_log as _sel  # noqa: PLC0415
+            _sel.log_statusline_event("import_error", str(_imp_exc), exc=_imp_exc)
+        except Exception:  # noqa: BROAD_EXCEPT_OK
+            sys.exit(0)
         sys.exit(0)
     raise
 
@@ -272,19 +277,19 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
 
 def main() -> int:
     """Read status JSON from stdin and write the formatted statusline to stdout."""
+    t0 = time.monotonic()
     try:
         for stream in (sys.stdin, sys.stdout):
-            if hasattr(stream, "reconfigure"):
-                stream.reconfigure(encoding="utf-8", errors="replace")
-        payload = sys.stdin.read()
-        data = json.loads(payload) if payload.strip() else None
-        if data is not None:
-            out = render(data)
-            if out:
-                sys.stdout.write(out + "\n")
-                sys.stdout.flush()
-    except Exception:  # noqa: BROAD_EXCEPT_OK
-        return 0
+            if hasattr(stream, "reconfigure"): stream.reconfigure(encoding="utf-8", errors="replace")
+        payload = sys.stdin.read(); data = json.loads(payload) if payload.strip() else None; out = render(data) if data is not None else ""
+        if out:
+            try: sys.stdout.write(out + "\n"); sys.stdout.flush()
+            except (BrokenPipeError, OSError): statusline_error_log.silence_broken_stdout(); return 0
+        if (elapsed_ms := (time.monotonic() - t0) * 1000.0) >= 1200.0: statusline_error_log.log_statusline_event("slow_render", f"statusline render took {elapsed_ms:.0f}ms", level="slow", elapsed_ms=elapsed_ms)
+    except BrokenPipeError: statusline_error_log.silence_broken_stdout()
+    except Exception as exc:  # noqa: BROAD_EXCEPT_OK
+        if isinstance(exc, OSError) and getattr(exc, "errno", None) in (22, 32): statusline_error_log.silence_broken_stdout()
+        else: statusline_error_log.log_statusline_event("render_error", str(exc), exc=exc, elapsed_ms=(time.monotonic() - t0) * 1000.0)
     return 0
 
 

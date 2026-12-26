@@ -64,19 +64,10 @@ def _cache_path(env_key: str, filename: str) -> Optional[str]:
     return os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "cache", filename)
 
 
-def codex_rate_limits_path() -> Optional[str]:
-    """Return path to cached official `codex app-server` rate-limits JSON."""
-    return _cache_path("OMO_CODEX_RATE_LIMITS_PATH", "codex-rate-limits.json")
-
-
-def claude_rate_limits_path() -> Optional[str]:
-    """Return path to bridged official Claude Code `statusLine` rate-limits JSON."""
-    return _cache_path("OMO_CLAUDE_RATE_LIMITS_PATH", "claude-rate-limits.json")
-
-
-def agy_usage_cache_path() -> Optional[str]:
-    """Return path to cached official `agy usage --json` quota JSON."""
-    return _cache_path("OMO_AGY_USAGE_CACHE_PATH", "agy-usage.json")
+def codex_rate_limits_path() -> Optional[str]: return _cache_path("OMO_CODEX_RATE_LIMITS_PATH", "codex-rate-limits.json")
+def claude_rate_limits_path() -> Optional[str]: return _cache_path("OMO_CLAUDE_RATE_LIMITS_PATH", "claude-rate-limits.json")
+def claude_usage_cache_path() -> Optional[str]: return _cache_path("OMO_CLAUDE_USAGE_CACHE_PATH", "claude-usage-cache.json")
+def agy_usage_cache_path() -> Optional[str]: return _cache_path("OMO_AGY_USAGE_CACHE_PATH", "agy-usage.json")
 
 
 def read_json(path: Optional[str]) -> Optional[JsonMap]:
@@ -199,6 +190,19 @@ def load_cached_codex_rate_limits(now: float, max_age: float = CODEX_MAX_AGE_SEC
     return (rl, ts) if age <= eff_max else (None, 0.0)
 
 
+def spawn_detached(cmd: List[str]) -> bool:
+    """Spawn a detached background child process, trying `CREATE_BREAKAWAY_FROM_JOB` first on Windows."""
+    base = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+    attempts: Tuple[Dict[str, Union[bool, int]], ...] = ({"creationflags": base | 0x01000000}, {"creationflags": base}) if os.name == "nt" else ({"start_new_session": True},)
+    for kw in attempts:
+        try:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **kw)
+            return True
+        except OSError:
+            continue
+    return False
+
+
 def _maybe_spawn_refresh(cpath: Optional[str], flag: str, now: float, ttl: float, cooldown: float) -> bool:
     if not cpath:
         return False
@@ -220,28 +224,13 @@ def _maybe_spawn_refresh(cpath: Optional[str], flag: str, now: float, ttl: float
     probe_script = os.path.join(_THIS_DIR, "statusline_quota_probes.py")
     if not os.path.isfile(probe_script):
         return False
-    cmd = [sys.executable, "-X", "utf8", "-I", probe_script, flag]
-    kw: Dict[str, Union[bool, int]] = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)} if os.name == "nt" else {"start_new_session": True}
-    try:
-        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **kw)
-        return True
-    except OSError:
-        return False
+    return spawn_detached([sys.executable, "-X", "utf8", "-I", probe_script, flag])
 
 
-def maybe_spawn_codex_refresh(now: float, ttl: float = CODEX_TTL_SEC, cooldown: float = CODEX_COOLDOWN_SEC) -> bool:
-    """Trigger a detached non-blocking `codex app-server` cache refresh when stale and not in cooldown."""
-    return _maybe_spawn_refresh(codex_rate_limits_path(), "--codex", now, ttl, cooldown)
-
-
-def maybe_spawn_agy_refresh(now: float, ttl: float = AGY_TTL_SEC, cooldown: float = AGY_COOLDOWN_SEC) -> bool:
-    """Trigger a detached non-blocking `agy usage --json` cache refresh when stale and not in cooldown."""
-    return _maybe_spawn_refresh(agy_usage_cache_path(), "--agy", now, ttl, cooldown)
-
-
-def maybe_spawn_claude_fleet_refresh(now: float, ttl: float = 300.0, cooldown: float = 300.0) -> bool:
-    """Trigger a detached non-blocking `hc` fleet pull for bridged `claude-rate-limits.json`."""
-    return bool(shutil.which("hc")) and _maybe_spawn_refresh(claude_rate_limits_path(), "--claude-fleet", now, ttl, cooldown)
+def maybe_spawn_codex_refresh(now: float, ttl: float = CODEX_TTL_SEC, cooldown: float = CODEX_COOLDOWN_SEC) -> bool: return _maybe_spawn_refresh(codex_rate_limits_path(), "--codex", now, ttl, cooldown)
+def maybe_spawn_agy_refresh(now: float, ttl: float = AGY_TTL_SEC, cooldown: float = AGY_COOLDOWN_SEC) -> bool: return _maybe_spawn_refresh(agy_usage_cache_path(), "--agy", now, ttl, cooldown)
+def maybe_spawn_claude_fleet_refresh(now: float, ttl: float = 300.0, cooldown: float = 300.0) -> bool: return bool(shutil.which("hc")) and _maybe_spawn_refresh(claude_rate_limits_path(), "--claude-fleet", now, ttl, cooldown)
+def maybe_spawn_claude_usage_refresh(now: float, ttl: float = 30.0, cooldown: float = 30.0) -> bool: return _maybe_spawn_refresh(claude_usage_cache_path(), "--claude-usage", now, ttl, cooldown)
 
 
 def load_cached_claude_rate_limits(

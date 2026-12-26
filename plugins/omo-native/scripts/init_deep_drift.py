@@ -257,17 +257,7 @@ def write_snapshot(root: str, mode: Optional[str] = None) -> Optional[InfoMap]:
     eff_mode = mode if mode in ("local", "committed") else suggested_mode(root)
     doc: InfoMap = {"commitSha": sha, "fileCount": len(tracked), "loc": loc, "timestamp": int(time.time() * 1000), "mode": eff_mode}
     snap_path = os.path.join(root, SNAPSHOT_REL)
-    os.makedirs(os.path.dirname(snap_path), exist_ok=True)
-    tmp = f"{snap_path}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(doc, f)
-        os.replace(tmp, snap_path)
-    except OSError:
-        if os.path.exists(tmp):
-            try:
-                os.remove(tmp)
-            except OSError as exc:
-                sys.stderr.write(f"warning: failed to clean snapshot tmp {tmp}: {exc}\n")
-        raise
+    import hook_state  # noqa: PLC0415
+
+    hook_state.atomic_write_text(snap_path, json.dumps(doc))
     return doc

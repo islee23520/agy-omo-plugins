@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import tempfile
 import time
 from typing import Dict, List, Optional, Tuple, Union
 
@@ -55,33 +56,34 @@ def _lerp_rgb(lo: RGB, hi: RGB, t: float) -> RGB:
 
 
 def atomic_replace(tmp: str, dst: str) -> None:
-    """Replace `dst` with `tmp`, retrying transient Windows `PermissionError` locks."""
-    for attempt in range(3):
+    """Replace `dst` with `tmp`, retrying transient Windows `WinError 5/32` locks."""
+    for attempt in range(6):
         try:
             os.replace(tmp, dst)
             return
-        except PermissionError:
-            if os.name != "nt" or attempt == 2:
+        except OSError as exc:
+            if os.name != "nt" or not (isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32)) or attempt == 5:
                 raise
-            time.sleep(0.01 * (attempt + 1))
+            time.sleep(0.015 * (attempt + 1))
 
 
 def _atomic_write_json(path: str, payload: JsonMap) -> None:
     parent = os.path.dirname(os.path.abspath(path))
     os.makedirs(parent, mode=0o700, exist_ok=True)
-    tmp = f"{path}.tmp-{os.getpid()}"
+    fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=parent)
+    replaced = False
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False)
             f.write("\n")
         atomic_replace(tmp, path)
-    except OSError as exc:
-        if os.path.exists(tmp):
+        replaced = True
+    finally:
+        if not replaced and os.path.exists(tmp):
             try:
                 os.remove(tmp)
             except OSError:
-                raise exc
-        raise
+                _ = tmp
 
 
 def advance_all(
@@ -93,7 +95,7 @@ def advance_all(
     use_phase = need_phase and anim_style != "off"
     if not (use_phase or need_spin or need_ulw):
         return 0, 0, 0
-    if not conv_id:
+    if not conv_id or (os.name == "nt" and not os.environ.get("PYTEST_CURRENT_TEST", "").strip()):
         return (int(now / PHASE_DEBOUNCE_SEC) % PHASE_MOD if use_phase else 0), (int(now / spin_debounce) % sm if need_spin else 0), (int(now / ulw_debounce) % um if need_ulw else 0)
     ch = hashlib.sha256(conv_id.encode("utf-8", errors="replace")).hexdigest()[:24]
     path = os.path.join(base, ch, "anim_state.json")

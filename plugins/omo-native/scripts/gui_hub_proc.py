@@ -2,7 +2,7 @@
 """Private `0700`/`0600` (POSIX) & SID-validated DACL (Windows) storage, locking, and exact PID guards."""
 from __future__ import annotations
 
-import contextlib, json, os, shlex, stat, subprocess, sys, time  # noqa: E401
+import contextlib, json, os, shlex, stat, subprocess, sys, tempfile, time  # noqa: E401
 from typing import Final, Iterator, List, Mapping, Optional, Tuple, Union
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
@@ -129,26 +129,27 @@ def write_private_json_strict(path: str, payload: Mapping[str, JsonVal]) -> Tupl
         return False, "refusing reparse point for private state file"
     try:
         os.makedirs(parent, mode=0o700, exist_ok=True)
-        tmp = f"{path}.tmp-{os.getpid()}-{int(time.time() * 1000)}"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=parent)
+        fd_owned = True
         try:
             if os.name != "nt":
                 os.fchmod(fd, 0o600)
                 st = os.fstat(fd)
                 if st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o600:
                     raise OSError(f"state file mode not 0600: {oct(stat.S_IMODE(st.st_mode))}")
+            fd_owned = False
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(dict(payload), fh, indent=2, ensure_ascii=False)
-                fh.write("\n")
+                json.dump(dict(payload), fh, indent=2, ensure_ascii=False); fh.write("\n")
             if os.name == "nt":
                 ok_acl, acl_err = _harden_win_acl(tmp, is_dir=False)
-                if not ok_acl:
-                    raise OSError(acl_err)
+                if not ok_acl: raise OSError(acl_err)
         except (OSError, ValueError, TypeError):
-            if os.path.exists(tmp):
-                os.remove(tmp)
+            if fd_owned: os.close(fd)
+            if os.path.exists(tmp): os.remove(tmp)
             raise
-        os.replace(tmp, path)
+        import hook_state  # noqa: PLC0415
+
+        hook_state.atomic_replace(tmp, path)
         return True, ""
     except OSError as exc:
         return False, str(exc)
@@ -266,7 +267,7 @@ def verify_hub_process(pid: int, port: int, cmd_hint: str = "") -> str:
     if port <= 0 or not want: return "unknown"
     cmdline = _read_process_cmdline(pid)
     tokens = _cmdline_tokens(cmdline) if (cmdline and cmdline.strip()) else []
-    if not tokens: return "unknown"
+    if not tokens: return "mismatch" if not proc_liveness.is_pid_alive(pid) else "unknown"
     args = _extract_target_args(tokens, want)
     if args is None or not any(t.lower() in ("--hub", "--hub=true", "--hub=1", "--hub=yes") for t in args):
         return "mismatch"

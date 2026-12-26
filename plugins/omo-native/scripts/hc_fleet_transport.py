@@ -2,11 +2,7 @@
 """Remote `hc` file/exec transport and host-specific template/config rendering."""
 from __future__ import annotations
 
-import json
-import os
-import re
-import subprocess
-import time
+import json, os, re, subprocess, time
 from collections.abc import Callable
 from typing import Final
 
@@ -27,33 +23,56 @@ def run_hc(args: list[str], input_bytes: bytes | None = None, timeout: int = 30)
     return subprocess.run(["hc", *args], input=input_bytes, capture_output=True, timeout=timeout)
 
 
+_MACHINE_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"); _MACHINE_STATE_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+
+def is_valid_machine_entry(entry: object) -> bool:  # noqa: OBJECT_OK
+    """Validate one canonical `hc machine ls` entry (no padding, control chars, or malformed states)."""
+    return isinstance(entry, dict) and isinstance(entry.get("name"), str) and bool(_MACHINE_NAME_RE.fullmatch(entry["name"])) and isinstance(entry.get("state"), str) and bool(_MACHINE_STATE_RE.fullmatch(entry["state"]))
+
+
 def list_machines() -> list[dict[str, object]]:  # noqa: OBJECT_OK
     """List connected and known machines reported by `hc machine ls --json`."""
     res = run_hc(["machine", "ls", "--json"], timeout=15)
-    if res.returncode != 0:
-        raise FleetDeployError(res.stderr.decode("utf-8", errors="replace").strip())
-    data = json.loads(res.stdout.decode("utf-8"))
-    machines = data.get("machines") or []
-    return list(machines) if isinstance(machines, list) else []
+    if res.returncode != 0: raise FleetDeployError(res.stderr.decode("utf-8", errors="replace").strip())
+    try: data = json.loads(res.stdout.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc: raise FleetDeployError("invalid JSON from hc machine ls") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("machines"), list): raise FleetDeployError("malformed machine list from hc machine ls")
+    machines = data["machines"]
+    if not all(is_valid_machine_entry(m) for m in machines): raise FleetDeployError("malformed machine entry from hc machine ls")
+    return list(machines)
+
+
+_WIN_ABS_PROFILE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:[A-Za-z]:[\\/][^<>\"|?*\x00-\x1f\x7f]+|\\\\[^\\/:*?\"<>|\x00-\x1f\x7f]+[\\/][^\\/:*?\"<>|\x00-\x1f\x7f]+(?:[\\/][^<>\"|?*\x00-\x1f\x7f]*)?)$"
+)
+_CTRL_CHAR_RE: Final[re.Pattern[str]] = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def detect_remote_home(machine: str, os_kind: str) -> str:
-    """Resolve and cache the user profile directory on Windows `hc` targets (avoiding System32 CWD)."""
-    if os_kind != "windows":
-        return ""
+    """Resolve and cache the home/profile directory on remote `hc` targets."""
     cached = _REMOTE_HOME_CACHE.get(machine)
     if cached:
         return cached
-    res = run_hc(["exec", "--on", machine, "cmd /c echo %USERPROFILE%"], timeout=15)
-    home = res.stdout.decode("utf-8", errors="replace").strip() if res.returncode == 0 else ""
-    if not home or home.upper() == "%USERPROFILE%":
-        err = res.stderr.decode("utf-8", errors="replace").strip()
-        raise FleetDeployError(f"Could not resolve %USERPROFILE% on {machine}: {err or home}")
+    if os_kind == "windows":
+        res = run_hc(["exec", "--on", machine, "cmd /c echo %USERPROFILE%"], timeout=15)
+        try: raw = res.stdout.decode("utf-8") if res.returncode == 0 else ""
+        except UnicodeDecodeError as exc: raise FleetDeployError(f"Non-UTF-8 %USERPROFILE% on {machine}: {exc}") from exc
+        home = raw[:-2] if raw.endswith("\r\n") else (raw[:-1] if raw.endswith("\n") else raw)
+        if not home or home != home.strip() or _CTRL_CHAR_RE.search(home) or "%" in home or not _WIN_ABS_PROFILE_RE.fullmatch(home):
+            raise FleetDeployError(f"Could not resolve %USERPROFILE% on {machine}: {res.stderr.decode('utf-8', errors='replace').strip() or home}")
+        _REMOTE_HOME_CACHE[machine] = home
+        return home
+    res = run_hc(["exec", "--on", machine, "--", "sh", "-c", 'printf %s "$HOME"'], timeout=15)
+    try: home = res.stdout.decode("utf-8") if res.returncode == 0 else ""
+    except UnicodeDecodeError as exc: raise FleetDeployError(f"Non-UTF-8 $HOME on {machine}: {exc}") from exc
+    if not home or not home.startswith("/") or home != home.strip() or _CTRL_CHAR_RE.search(home):
+        raise FleetDeployError(f"Could not resolve $HOME on {machine}: {res.stderr.decode('utf-8', errors='replace').strip() or home}")
     _REMOTE_HOME_CACHE[machine] = home
     return home
 
 
-def _resolve_remote_path(machine: str, rel_path: str) -> str:
+def _resolve_remote_path(machine: str, rel_path: str, verify_posix_home: bool = False) -> str:
     if rel_path.startswith("/") or re.match(r"^[A-Za-z]:[/\\]", rel_path):
         return rel_path
     os_kind = _REMOTE_OS_CACHE.get(machine) or detect_os(machine)
@@ -61,54 +80,83 @@ def _resolve_remote_path(machine: str, rel_path: str) -> str:
         home = detect_remote_home(machine, "windows").rstrip("/\\")
         win_rel = rel_path.replace("/", "\\").lstrip("\\")
         return f"{home}\\{win_rel}"
+    if verify_posix_home:
+        home = detect_remote_home(machine, os_kind).rstrip("/")
+        return f"{home}/{rel_path.lstrip('/')}"
+    cached = _REMOTE_HOME_CACHE.get(machine, "")
+    if cached.startswith("/"):
+        return f"{cached.rstrip('/')}/{rel_path.lstrip('/')}"
     return rel_path
 
 
 _REMOTE_EXACT_MISSING_LINE_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:(?:error|hc(?:\s+file\s+read)?)\s*:\s*)*"
-    r"(?:(?:failed to (?:read|open)|cannot (?:read|open))\s+(?P<path>(?:[A-Za-z]:)?[^\s:]+)\s*:\s*)?"
+    r"(?:(?:failed to (?:read|open)|cannot (?:read|open))\s+(?P<path>(?:[\"'`]?[A-Za-z]:)?[^:\r\n]+?)\s*:\s*"
     r"(?:no such file or directory|file not found|(?:the system )?cannot find the (?:file|path) specified|file does not exist)"
+    r"|no\s+file\s+(?P<nf_path>(?:[\"'`]?[A-Za-z]:)?[^:\r\n]+?))"
     r"(?:\.?\s*\((?:os error|errno)\s*(?:2|3)\))?\.?$",
     re.IGNORECASE,
 )
 
 
-def _norm_diag_path(raw: str, is_win: bool) -> str:
+def _unquote_path(raw: str, is_win: bool) -> str:
     s = raw.strip()
     if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'`":
         s = s[1:-1]
-    if is_win:
-        s = s.replace("\\", "/")
-    while s.startswith("./"):
-        s = s[2:]
-    return s.lower() if is_win else s
+    return s.replace("\\", "/") if is_win else s
+
+
+def _is_abs_path(p: str, is_win: bool) -> bool:
+    return (bool(re.match(r"^[A-Za-z]:/", p)) or p.startswith("//")) if is_win else p.startswith("/")
+
+
+def _matches_missing_path(diag_raw: str, target: str, is_win: bool) -> bool:
+    d, t = _unquote_path(diag_raw, is_win), _unquote_path(target, is_win)
+    if not d or not t or _is_abs_path(d, is_win) != _is_abs_path(t, is_win):
+        return False
+    if not _is_abs_path(d, is_win):
+        while d.startswith("./") and not d.startswith(".//"):
+            d = d[2:]
+        while t.startswith("./") and not t.startswith(".//"):
+            t = t[2:]
+    return (d.lower() == t.lower()) if is_win else (d == t)
 
 
 def remote_read_checked(machine: str, rel_path: str) -> tuple[str, bytes | None]:
     """Read a remote file distinguishing `('ok', bytes)`, confirmed `('missing', None)`, and `('error', None)`."""
     try:
         is_win = (_REMOTE_OS_CACHE.get(machine) or detect_os(machine)) == "windows"
-        target = _resolve_remote_path(machine, rel_path)
+        target = _resolve_remote_path(machine, rel_path, verify_posix_home=True)
         res = run_hc(["file", "read", "--on", machine, target], timeout=20)
-    except (FleetDeployError, OSError, subprocess.SubprocessError):
+    except (FleetDeployError, OSError, subprocess.SubprocessError, ValueError):
         return "error", None
     if res.returncode == 0:
         return "ok", res.stdout
-    lines = [
-        ln.strip()
-        for raw in ((res.stderr or b"").decode("utf-8", errors="replace"), (res.stdout or b"").decode("utf-8", errors="replace"))
-        for ln in raw.splitlines()
-        if ln.strip()
-    ]
+    try:
+        dec_err = (res.stderr or b"").decode("utf-8")
+        dec_out = (res.stdout or b"").decode("utf-8")
+    except UnicodeDecodeError:
+        return "error", None
+    lines = [ln.strip() for raw in (dec_err, dec_out) for ln in raw.splitlines() if ln.strip()]
     if not lines:
         return "error", None
-    allowed_paths = {_norm_diag_path(target, is_win), _norm_diag_path(rel_path, is_win)}
+    if len(lines) == 1 and lines[0].startswith("{"):
+        try:
+            err = json.loads(lines[0]).get("error")
+            if isinstance(err, dict) and err.get("kind") == "not_found":
+                raw_msg = str(err.get("message") or "").strip()
+                diag = re.sub(r"^(?:no\s+file|file\s+not\s+found|not\s+found)\s*:?\s*", "", raw_msg, flags=re.I)
+                if _matches_missing_path(diag, target, is_win):
+                    return "missing", None
+        except (ValueError, RecursionError):
+            return "error", None
+        return "error", None
     for ln in lines:
         m = _REMOTE_EXACT_MISSING_LINE_RE.fullmatch(ln)
         if not m:
             return "error", None
-        gp = m.group("path")
-        if gp and _norm_diag_path(gp, is_win) not in allowed_paths:
+        gp = m.group("path") or m.group("nf_path")
+        if not gp or not _matches_missing_path(gp, target, is_win):
             return "error", None
     return "missing", None
 
@@ -121,12 +169,7 @@ def _default_remote_read(machine: str, rel_path: str) -> bytes | None:
 remote_read = _default_remote_read
 
 
-_TRANSIENT_WIN_WRITE_MARKERS: Final[tuple[str, ...]] = (
-    "os error 5",
-    "os error 32",
-    "access is denied",
-    "액세스가 거부",
-)
+_TRANSIENT_WIN_WRITE_MARKERS: Final[tuple[str, ...]] = ("os error 5", "os error 32", "access is denied", "액세스가 거부")
 
 
 def remote_write(machine: str, rel_path: str, data_bytes: bytes) -> None:
@@ -164,7 +207,7 @@ def merge_json_remote(
         try:
             text = raw.decode("utf-8-sig").strip()
             loaded = json.loads(text) if text else None
-        except (UnicodeDecodeError, ValueError) as exc:
+        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
             raise FleetDeployError(f"Invalid UTF-8/JSON in {machine}:{rel_path}: {exc}") from exc
         if not isinstance(loaded, dict):
             raise FleetDeployError(f"Expected JSON object in {machine}:{rel_path}")
@@ -200,7 +243,7 @@ def probe_remote_codex_models(machine: str) -> set[str]:
         return set()
     try:
         data = json.loads(raw.decode("utf-8", errors="replace"))
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
         return set()
     models = data.get("models") if isinstance(data, dict) else data
     if not isinstance(models, list):

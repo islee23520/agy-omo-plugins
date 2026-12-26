@@ -21,7 +21,7 @@ PS_BLOCK_END: Final[str] = "# <<< agy-omo full-permissions <<<"
 _TRUTHY: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
 _FALSY: Final[frozenset[str]] = frozenset({"0", "false", "no", "off"})
 _AGY_ALLOW_RULES: Final[Tuple[str, ...]] = ("read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "download_url(*)", "command(*)", "mcp(*)")
-AGY_SYNCED_UI_KEYS: Final[Tuple[str, ...]] = ("altScreenMode", "seasonalThemesOptIn", "seasonalThemesOff", "sharedServer")
+AGY_SYNCED_UI_KEYS: Final[Tuple[str, ...]] = ("altScreenMode", "pickerGrouping", "seasonalThemesOptIn", "seasonalThemesOff", "sharedServer")
 
 JsonScalar = Union[str, int, float, bool, None]
 JsonMap = Dict[str, Union[JsonScalar, List[str], Dict[str, Union[JsonScalar, List[str], Dict[str, JsonScalar]]]]]

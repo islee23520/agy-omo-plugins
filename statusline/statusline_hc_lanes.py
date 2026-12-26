@@ -244,10 +244,7 @@ def _spawn_hc_refresh(cpath: str, hc_tid: str, now: float) -> bool:
         os.makedirs(os.path.dirname(os.path.abspath(lock_path)), mode=0o700, exist_ok=True)
         with open(lock_path, "w", encoding="utf-8") as f:
             f.write(f"{now:.3f}\n")
-        cmd = [sys.executable, "-X", "utf8", "-I", os.path.abspath(__file__), "--refresh", "--parent", hc_tid, "--cache", cpath]
-        kw = _win_flags(detached=True) if os.name == "nt" else {"start_new_session": True}
-        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **kw)
-        return True
+        return qc.spawn_detached([sys.executable, "-X", "utf8", "-I", os.path.abspath(__file__), "--refresh", "--parent", hc_tid, "--cache", cpath])
     except OSError:
         return False
 

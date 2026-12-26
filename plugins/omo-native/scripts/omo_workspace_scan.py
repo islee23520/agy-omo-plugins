@@ -272,10 +272,8 @@ def update_workflow_state(
             entry["phase_meta"] = phase_meta[:6]
         wfs[conv_id] = entry
     try:
-        os.makedirs(surface_base, mode=0o700, exist_ok=True)
-        tmp = f"{path}.{os.getpid()}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"workflows": wfs}, f, ensure_ascii=False)
-        os.replace(tmp, path)
+        import hook_state  # noqa: PLC0415
+
+        hook_state.atomic_write_text(path, json.dumps({"workflows": wfs}, ensure_ascii=False))
     except OSError as exc:
         sys.stderr.write(f"omo_workspace_scan workflow state skipped: {exc}\n")

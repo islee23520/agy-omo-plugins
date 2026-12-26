@@ -172,11 +172,9 @@ def _read_cache() -> Tuple[int, Dict[str, Optional[str]]]:
 
 
 def _write_json_atomic(path: str, obj: Dict[str, object]) -> None:  # noqa: OBJECT_OK
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, indent=2, ensure_ascii=False)
-    os.replace(tmp, path)
+    import hook_state  # noqa: PLC0415
+
+    hook_state.atomic_write_text(path, json.dumps(obj, indent=2, ensure_ascii=False))
 
 
 def _write_cache(checked_at: int, latest: Dict[str, Optional[str]]) -> None:

@@ -89,10 +89,9 @@ def ensure_default_agy_omo_config(path: Optional[str] = None, force: bool = Fals
         return target, False
     content = defs.render_default_agy_omo_jsonc()
     json.loads(omo_config.strip_jsonc(content))
-    os.makedirs(os.path.dirname(target), exist_ok=True)
-    with open(f"{target}.tmp", "w", encoding="utf-8") as f:
-        f.write(content)
-    os.replace(f"{target}.tmp", target)
+    import hook_state  # noqa: PLC0415
+
+    hook_state.atomic_write_text(target, content)
     return target, True
 
 
@@ -260,9 +259,9 @@ def _set_strategy(strategy: str, path: Optional[str] = None) -> str:
     raw = open(target, "r", encoding="utf-8-sig").read()
     updated = _STRATEGY_RE.sub(rf"\g<1>{norm}\g<2>", raw, count=1) if _STRATEGY_RE.search(raw) else re.sub(r"^\{", f'{{\n  "routing_strategy": "{norm}",', raw, count=1)
     json.loads(omo_config.strip_jsonc(updated))
-    with open(f"{target}.tmp", "w", encoding="utf-8") as f:
-        f.write(updated)
-    os.replace(f"{target}.tmp", target)
+    import hook_state  # noqa: PLC0415
+
+    hook_state.atomic_write_text(target, updated)
     return target
 
 

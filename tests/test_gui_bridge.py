@@ -290,6 +290,11 @@ def test_managed_hub_lifecycle_security_reap_denied_stop_and_print_url(
         assert ghp.verify_hub_process(4242, 4400, "agy") == "verified", good_cmd
     monkeypatch.setattr(ghp, "_read_process_cmdline", lambda _p: "")
     assert ghp.verify_hub_process(4242, 4400, "agy") == "unknown"
+    alive_seq = iter([True, False])
+    monkeypatch.setattr(ghp.proc_liveness, "is_pid_alive", lambda _p: next(alive_seq))
+    monkeypatch.setattr(ghp, "_read_process_cmdline", lambda _p: None)
+    assert ghp.verify_hub_process(4242, 4400, "agy") == "mismatch"
+    monkeypatch.setattr(ghp.proc_liveness, "is_pid_alive", lambda _p: True)
     monkeypatch.setattr(ghp, "_read_process_cmdline", lambda _p: "/usr/bin/other --hub --hub-port 4400")
     assert ghp.verify_hub_process(4242, 4400, "") == "unknown"
     monkeypatch.setattr(ghp, "_read_process_cmdline", lambda _p: "/usr/local/bin/agy --hub --hub-port 9999")
