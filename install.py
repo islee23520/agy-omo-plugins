@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Installer for the Antigravity (agy) OmO Plugin Suite (`omo-native` + `omo-bundle`).
 
-IMPORTANT: `omo.dev` (`omo-ai`) is a mandatory prerequisite for this suite.
-By default this installer checks for an existing `omo-ai` installation and aborts
-with installation instructions if missing; pass `--install-omo` to install it via `bun`.
+Supports `--profile {auto,lite,standard,full}` (`--lite` for Zero-OmO),
+preflight conflict detection/auto-fix, dynamic MCP rendering, and snapshot restore.
 """
 from __future__ import annotations
 
@@ -13,7 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
-from typing import Final
+from typing import Final, Optional, Set
 
 HOME: Final[str] = os.path.expanduser("~")
 IS_WIN: bool = os.name == "nt"
@@ -26,6 +25,9 @@ if NATIVE_SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, NATIVE_SCRIPTS_DIR)
 
 import full_permissions as fp  # noqa: E402
+import install_backup  # noqa: E402
+import install_conflicts  # noqa: E402
+import install_profile  # noqa: E402
 import install_tree  # noqa: E402
 import omo_paths  # noqa: E402
 
@@ -54,14 +56,9 @@ def check_prereqs() -> dict[str, object]:  # noqa: OBJECT_OK
     omo_ver = get_omo_version()
     omo_skills = os.path.isdir(os.path.join(omo_ai_root(), "plugin", "skills"))
     return {
-        "omo_ai_installed": bool(omo_ver and omo_skills),
-        "omo_ai_version": omo_ver,
-        "omo_ai_root": omo_ai_root(),
-        "bun": find_bun(),
-        "agy": shutil.which("agy") or os.path.isfile(os.path.join(HOME, ".local", "bin", "agy.exe" if IS_WIN else "agy")),
-        "codex": bool(shutil.which("codex")),
-        "claude": bool(shutil.which("claude")),
-        "hc": bool(shutil.which("hc")),
+        "omo_ai_installed": bool(omo_ver and omo_skills), "omo_ai_version": omo_ver, "omo_ai_root": omo_ai_root(),
+        "bun": find_bun(), "agy": shutil.which("agy") or os.path.isfile(os.path.join(HOME, ".local", "bin", "agy.exe" if IS_WIN else "agy")),
+        "codex": bool(shutil.which("codex")), "claude": bool(shutil.which("claude")), "hc": bool(shutil.which("hc")),
     }
 
 
@@ -75,12 +72,12 @@ def install_or_upgrade_omo(bun_bin: str | None) -> None:
         raise InstallError(f"`bun add -g omo-ai@latest` failed with exit code {res.returncode}")
 
 
-def _copy_plugin_tree(src_dir: str, dst_dir: str, pname: str = "") -> None:
-    install_tree.copy_plugin_tree(src_dir, dst_dir, is_win=IS_WIN, pname=pname)
+def _copy_plugin_tree(src_dir: str, dst_dir: str, pname: str = "", skip_global_skills: Optional[Set[str]] = None) -> None:
+    install_tree.copy_plugin_tree(src_dir, dst_dir, is_win=IS_WIN, pname=pname, skip_global_skills=skip_global_skills)
 
 
-def enable_plugins_in_config() -> None:
-    """Enable `swarm`, `omo-native`, and `omo-bundle` in `~/.gemini/config/config.json`."""
+def enable_plugins_in_config(include_bundle: bool = True) -> None:
+    """Enable `swarm`, `omo-native` (and `omo-bundle` unless `lite`) in `~/.gemini/config/config.json`."""
     os.makedirs(GEMINI_CFG_DIR, exist_ok=True)
     cfg_path = os.path.join(GEMINI_CFG_DIR, "config.json")
     cfg: dict[str, object] = {}  # noqa: OBJECT_OK
@@ -93,11 +90,14 @@ def enable_plugins_in_config() -> None:
     plugins = cfg.setdefault("plugins", {})
     if not isinstance(plugins, dict):
         plugins = cfg["plugins"] = {}
-    for name in ("swarm", "omo-native", "omo-bundle"):
+    targets = ("swarm", "omo-native", "omo-bundle") if include_bundle else ("swarm", "omo-native")
+    for name in targets:
         entry = plugins.setdefault(name, {})
         if not isinstance(entry, dict):
             entry = plugins[name] = {}
         entry["enabled"] = True
+    if not include_bundle and isinstance(plugins.get("omo-bundle"), dict):
+        plugins["omo-bundle"]["enabled"] = False
     with open(cfg_path, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2, ensure_ascii=False)
         f.write("\n")
@@ -159,51 +159,65 @@ def probe_usable_agents() -> dict[str, dict[str, object]]:  # noqa: OBJECT_OK
     return ea.probe_harnesses(live_check=False)
 
 
+def _build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="Install omo-native + omo-bundle Antigravity plugins.")
+    p.add_argument("--profile", choices=install_profile.VALID_PROFILES, default=None, help="Install profile: auto, lite (Zero-OmO), standard, or full.")
+    p.add_argument("--lite", action="store_true", help="Shorthand for --profile lite (Zero-OmO, no omo-ai required).")
+    p.add_argument("--check", action="store_true", help="Check prerequisites without modifying files.")
+    p.add_argument("--check-conflicts", action="store_true", help="Scan for conflicts without modifying files.")
+    p.add_argument("--fix-conflicts", dest="fix_conflicts", action="store_true", default=True, help="Apply safe non-destructive conflict resolutions (default).")
+    p.add_argument("--no-fix-conflicts", dest="fix_conflicts", action="store_false", help="Disable automatic conflict resolution.")
+    p.add_argument("--skip-conflicting-mcps", action="store_true", help="Skip MCPs that conflict with user MCP configs.")
+    p.add_argument("--restore", nargs="?", const="latest", default=None, help="Restore snapshot backup (latest or snapshot ID).")
+    for fl in ("--install-omo", "--upgrade-omo", "--with-hc-templates", "--no-hc-templates", "--with-statusline", "--install-cli", "--with-full-permissions", "--no-full-permissions", "--with-fap", "--with-omo-skills", "--no-default-agent"):
+        p.add_argument(fl, action="store_true")
+    p.add_argument("--no-fleet", "--local-only", dest="no_fleet", action="store_true")
+    return p
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Install omo-native + omo-bundle Antigravity plugins (requires omo.dev / omo-ai).")
-    parser.add_argument("--check", action="store_true", help="Check omo.dev (omo-ai) prerequisite without modifying files.")
-    parser.add_argument("--install-omo", action="store_true", help="Install/upgrade global omo-ai via bun if missing.")
-    parser.add_argument("--upgrade-omo", action="store_true", help="Run omo_sync.py --upgrade instead of --sync.")
-    parser.add_argument("--with-hc-templates", action="store_true", help="Install 16 herdr-core (hc) agent templates (auto-enabled when hc is installed).")
-    parser.add_argument("--no-hc-templates", action="store_true", help="Skip installing herdr-core (hc) agent templates.")
-    parser.add_argument("--with-statusline", action="store_true", help="Install cross-platform statusline.py and configure settings.json.")
-    parser.add_argument("--install-cli", action="store_true", help="Install `agy-omo` launcher into ~/.local/bin/.")
-    parser.add_argument("--with-full-permissions", action="store_true", help="Register full-permission env vars, shell profiles, and CLI configs.")
-    parser.add_argument("--no-full-permissions", action="store_true", help="Skip full-permission registration even when requested.")
-    parser.add_argument("--with-fap", action="store_true", help="Install or update `sisyphuslabs/fap-drivers` and link skill directories.")
-    parser.add_argument("--with-omo-skills", action="store_true", help="Install or update `sisyphuslabs/omo-skills` POSIX handover bridge and wire FAP defaults.")
-    parser.add_argument("--no-default-agent", action="store_true", help="Skip configuring shell profiles and default Orchestrator (Neon) model.")
-    parser.add_argument("--no-fleet", "--local-only", dest="no_fleet", action="store_true", help="Skip automatic `hc` fleet deployment after local install.")
-    args = parser.parse_args()
+    args = _build_parser().parse_args()
+    native_src = os.path.join(REPO_ROOT, "plugins", "omo-native")
+    if args.restore is not None:
+        res = install_backup.restore_backup(install_backup.default_backup_root(HOME), snapshot_id=args.restore)
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0 if res.get("ok") else 1
+    if args.check_conflicts:
+        rep = install_conflicts.scan_conflicts(HOME, GEMINI_CFG_DIR, AGY_CLI_DIR, PLUGINS_DIR, is_win=IS_WIN, native_src_dir=native_src)
+        print(json.dumps(rep, indent=2, ensure_ascii=False))
+        return 0 if rep.get("ok") else 1
 
     prereqs = check_prereqs()
     if args.check:
         print(json.dumps(prereqs, indent=2, ensure_ascii=False))
         return 0 if prereqs["omo_ai_installed"] else 2
 
-    if not prereqs["omo_ai_installed"]:
+    profile, fallback_msg = install_profile.resolve_profile(args.profile, bool(prereqs["omo_ai_installed"]), lite_flag=args.lite)
+    if fallback_msg:
+        sys.stderr.write(fallback_msg)
+    if profile != "lite" and not prereqs["omo_ai_installed"]:
         if args.install_omo or args.upgrade_omo:
             bun_val = prereqs["bun"]
             install_or_upgrade_omo(bun_val if isinstance(bun_val, str) else None)
             prereqs = check_prereqs()
         else:
             sys.stderr.write(
-                "[ERROR] `omo.dev` (`omo-ai`) is required before installing this plugin suite.\n"
-                f"Expected at: {prereqs['omo_ai_root']}\n\n"
-                "Install omo.dev first:\n"
-                "  1) Install Bun & omo-ai:  bun add -g omo-ai\n"
-                "     (or official script: curl -fsSL https://omo.dev/install.sh | bash)\n"
-                "  2) Re-run:                python3 install.py\n"
-                "  Or let this script install it: python3 install.py --install-omo\n"
+                f"[ERROR] `omo.dev` (`omo-ai`) is required before installing this plugin suite.\nExpected at: {prereqs['omo_ai_root']}\n\n"
+                "Install omo.dev first (`bun add -g omo-ai`), run `python3 install.py --install-omo`, or use `--profile lite` for Zero-OmO.\n"
             )
             return 2
 
+    pf = install_profile.preflight_install(HOME, GEMINI_CFG_DIR, AGY_CLI_DIR, PLUGINS_DIR, IS_WIN, native_src, args.fix_conflicts, args.skip_conflicting_mcps)
     os.makedirs(PLUGINS_DIR, exist_ok=True)
-    for pname in ("omo-native", "omo-bundle"):
-        _copy_plugin_tree(os.path.join(REPO_ROOT, "plugins", pname), os.path.join(PLUGINS_DIR, pname), pname=pname)
-    enable_plugins_in_config()
+    skip_skills = pf["skip_global_skills"] if isinstance(pf["skip_global_skills"], set) else set()
+    for pname in (("omo-native",) if profile == "lite" else ("omo-native", "omo-bundle")):
+        _copy_plugin_tree(os.path.join(REPO_ROOT, "plugins", pname), os.path.join(PLUGINS_DIR, pname), pname=pname, skip_global_skills=skip_skills if pname == "omo-native" else None)
+    enable_plugins_in_config(include_bundle=False) if profile == "lite" else enable_plugins_in_config()
 
-    extras: dict[str, object] = {}  # noqa: OBJECT_OK
+    skip_mcps = pf["skip_mcps"] if isinstance(pf["skip_mcps"], list) else []
+    scoped_home = str(pf["scoped_home"])
+    profile_info = install_profile.apply_post_copy_profile(PLUGINS_DIR, profile, str(prereqs["omo_ai_root"]), bool(prereqs["omo_ai_installed"]), skip_mcps, IS_WIN, home=scoped_home)
+    extras: dict[str, object] = {"profile": profile_info, "conflicts": pf["conflicts"], "backup": pf["backup"]}  # noqa: OBJECT_OK
     if (args.with_hc_templates or prereqs["hc"]) and not args.no_hc_templates:
         tdir, tfiles = install_hc_templates()
         extras["hc_templates"] = {"dir": tdir, "count": len(tfiles)}
@@ -217,10 +231,10 @@ def main() -> int:
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     import agy_omo_config
-    cfg_path, cfg_created = agy_omo_config.ensure_default_agy_omo_config()
-    extras["agy_omo_config"] = {"path": cfg_path, "created": cfg_created}
     import fap_installer
     import omo_skills_installer
+    cfg_path, cfg_created = agy_omo_config.ensure_default_agy_omo_config()
+    extras["agy_omo_config"] = {"path": cfg_path, "created": cfg_created}
     extras["fap_drivers"] = fap_installer.install_or_update() if args.with_fap else fap_installer.status()
     extras["omo_skills"] = omo_skills_installer.install_or_update(wire_fap_defaults=True) if args.with_omo_skills else omo_skills_installer.status()
     if args.with_full_permissions and not args.no_full_permissions:
@@ -228,38 +242,27 @@ def main() -> int:
     elif not args.no_default_agent:
         extras["default_agent"] = fp.apply_local_default_agent()
 
-    sync_script = os.path.join(PLUGINS_DIR, "omo-native", "scripts", "omo_sync.py")
-    sync_flag = "--upgrade" if args.upgrade_omo else "--sync"
-    sync_res = subprocess.run(
-        [sys.executable, "-X", "utf8", "-I", sync_script, sync_flag],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=dict(os.environ, OMO_IN_FLEET_DEPLOY="1"),
-    )
-    if sync_res.returncode != 0:
-        sys.stderr.write(sync_res.stderr or sync_res.stdout)
-        return sync_res.returncode
+    if profile == "lite":
+        omo_sync_out: object = {"skipped": "lite_profile"}  # noqa: OBJECT_OK
+    else:
+        sync_script = os.path.join(PLUGINS_DIR, "omo-native", "scripts", "omo_sync.py")
+        sync_res = subprocess.run([sys.executable, "-X", "utf8", "-I", sync_script, "--upgrade" if args.upgrade_omo else "--sync"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, OMO_IN_FLEET_DEPLOY="1"))
+        if sync_res.returncode != 0:
+            sys.stderr.write(sync_res.stderr or sync_res.stdout)
+            return sync_res.returncode
+        omo_sync_out = json.loads(sync_res.stdout) if sync_res.stdout.strip().startswith("{") else sync_res.stdout
 
     if not args.no_fleet and prereqs["hc"] and os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() != "1":
         extras["fleet_deploy"] = install_tree.run_auto_fleet_deploy(os.path.join(PLUGINS_DIR, "omo-native", "scripts", "deploy_hc_fleet.py"), upgrade_omo=args.upgrade_omo)
 
     doctor_script = os.path.join(PLUGINS_DIR, "omo-native", "scripts", "doctor.py")
-    doc_res = subprocess.run(
-        [sys.executable, "-X", "utf8", "-I", doctor_script],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    doc_res = subprocess.run([sys.executable, "-X", "utf8", "-I", doctor_script], capture_output=True, text=True, encoding="utf-8", errors="replace")
     usable = probe_usable_agents()
     summary_parts = [f"{k}={'OK' if (usable.get(k) or {}).get('usable') else (usable.get(k) or {}).get('reason', 'off')}" for k in ("omo", "codex", "claude", "agy", "hc")]
     sys.stderr.write("[agy-omo] Usable tools: " + " | ".join(summary_parts) + "\n")
-
     report: dict[str, object] = {  # noqa: OBJECT_OK
-        "ok": doc_res.returncode == 0, "omo_ai_version": get_omo_version(), "extras": extras, "usable_agents": usable,
-        "omo_sync": json.loads(sync_res.stdout) if sync_res.stdout.strip().startswith("{") else sync_res.stdout,
+        "ok": doc_res.returncode == 0, "profile": profile, "omo_ai_version": get_omo_version(), "extras": extras,
+        "usable_agents": usable, "omo_sync": omo_sync_out,
         "doctor": json.loads(doc_res.stdout) if doc_res.stdout.strip().startswith("{") else doc_res.stdout,
     }
     print(json.dumps(report, indent=2, ensure_ascii=False))

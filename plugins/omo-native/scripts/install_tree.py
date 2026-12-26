@@ -163,11 +163,12 @@ def atomic_copy2(src: str, dst: str) -> None:
 def prune_orphans(src_dir: str, dst_dir: str, pname: str) -> None:
     """Remove deleted files in `dst_dir` while preserving compiled agents/skills."""
     expected: Set[str] = set()
+    preserved = (".DS_Store", ".linked-omo-skills.json", ".synced-omo-agents.json", ".install-profile.json")
     for root, dirs, files in os.walk(src_dir):
         dirs[:] = [d for d in dirs if d != "__pycache__"]
         rel_root = os.path.relpath(root, src_dir)
         for fn in files:
-            if fn.endswith((".pyc", ".pyo")) or fn in (".DS_Store", ".linked-omo-skills.json", ".synced-omo-agents.json"):
+            if fn.endswith((".pyc", ".pyo")) or fn in preserved:
                 continue
             rel = fn if rel_root == "." else os.path.join(rel_root, fn).replace("\\", "/")
             expected.add(rel.replace("\\", "/"))
@@ -186,25 +187,25 @@ def prune_orphans(src_dir: str, dst_dir: str, pname: str) -> None:
                         os.unlink(p) if os.path.islink(p) else shutil.rmtree(p, ignore_errors=True)
             continue
         for fn in files:
-            if fn in (".linked-omo-skills.json", ".synced-omo-agents.json"):
+            if fn in preserved[1:]:
                 continue
             rel = fn if rel_root == "." else f"{rel_root}/{fn}"
             if rel not in expected:
                 os.remove(os.path.join(root, fn))
 
 
-def copy_plugin_tree(src_dir: str, dst_dir: str, is_win: bool = False, pname: str = "") -> None:
+def copy_plugin_tree(src_dir: str, dst_dir: str, is_win: bool = False, pname: str = "", skip_global_skills: Optional[Set[str]] = None) -> None:
     """Copy a plugin source tree cleanly and prune orphan files when `pname` is set."""
+    skip_files = (".DS_Store", ".linked-omo-skills.json", ".synced-omo-agents.json", ".install-profile.json")
     for root, dirs, files in os.walk(src_dir):
         dirs[:] = [d for d in dirs if d != "__pycache__"]
         rel_root = os.path.relpath(root, src_dir)
         target_root = dst_dir if rel_root == "." else os.path.join(dst_dir, rel_root)
         os.makedirs(target_root, exist_ok=True)
         for fn in files:
-            if fn.endswith((".pyc", ".pyo")) or fn in (".DS_Store", ".linked-omo-skills.json", ".synced-omo-agents.json"):
+            if fn.endswith((".pyc", ".pyo")) or fn in skip_files:
                 continue
-            src_file = os.path.join(root, fn)
-            dst_file = os.path.join(target_root, fn)
+            src_file, dst_file = os.path.join(root, fn), os.path.join(target_root, fn)
             if is_win and rel_root == "." and fn in ("hooks.json", "mcp_config.json"):
                 with open(src_file, encoding="utf-8") as f:
                     raw = hc_fleet_transport.render_python_commands(f.read(), "windows")
@@ -214,10 +215,10 @@ def copy_plugin_tree(src_dir: str, dst_dir: str, is_win: bool = False, pname: st
     if pname:
         prune_orphans(src_dir, dst_dir, pname)
     if pname == "omo-native" and os.path.basename(os.path.dirname(os.path.abspath(dst_dir))) == "plugins":
-        cfg_root = os.path.dirname(os.path.dirname(os.path.abspath(dst_dir)))
+        cfg_root, skip_sk = os.path.dirname(os.path.dirname(os.path.abspath(dst_dir))), (skip_global_skills or set())
         for sname in GLOBAL_SLASH_SKILLS:
             src_sk = os.path.join(src_dir, "skills", sname, "SKILL.md")
-            if os.path.isfile(src_sk):
+            if sname not in skip_sk and os.path.isfile(src_sk):
                 dst_sk = os.path.join(cfg_root, "skills", sname, "SKILL.md")
                 os.makedirs(os.path.dirname(dst_sk), exist_ok=True)
                 atomic_copy2(src_sk, dst_sk)

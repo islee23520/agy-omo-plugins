@@ -43,6 +43,8 @@ SHORTCUT_NAMES: Final[frozenset[str]] = frozenset({
     "orch",
     "gui",
     "logs",
+    "conflicts",
+    "restore",
     "report-issue",
     "dispatch-issue",
 })
@@ -62,6 +64,8 @@ PY_SCRIPT_MAP: Final[Dict[str, str]] = {
     "orch": "orchestrator_ctl.py",
     "gui": "gui_hub_ctl.py",
     "logs": "fleet_log_collector.py",
+    "conflicts": "install_conflicts.py",
+    "restore": "install_backup.py",
     "report-issue": "issue_reporter.py",
     "dispatch-issue": "maintainer_dispatch.py",
 }
