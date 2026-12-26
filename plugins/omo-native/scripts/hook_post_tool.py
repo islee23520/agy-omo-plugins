@@ -31,11 +31,22 @@ def handle_post_tool(raw_stdin: str) -> Dict[str, str]:
 
 
 def main() -> None:
+    import time  # noqa: PLC0415
+
+    t0 = time.monotonic()
     hook_state.configure_stdio()
     try:
         out = handle_post_tool(sys.stdin.read())
         sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        elapsed = (time.monotonic() - t0) * 1000.0
+        if elapsed >= 2000.0:
+            import plugin_error_log as pel  # noqa: PLC0415
+
+            pel.log_slow("hook_post_tool", elapsed, 2000.0)
     except Exception as exc:  # noqa: BROAD_EXCEPT_OK
+        import plugin_error_log as pel  # noqa: PLC0415
+
+        pel.log_event("hook_post_tool", "hook_exception", str(exc), exc=exc, elapsed_ms=(time.monotonic() - t0) * 1000.0)
         sys.stderr.write(f"omo-native hook_post_tool warning: {exc}\n")
         sys.stdout.write("{}")
 

@@ -18,10 +18,11 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import omo_paths  # noqa: E402
+import plugin_error_log as pel  # noqa: E402
 
 DEFAULT_REPO: Final[str] = "islee23520/agy-omo-plugins"
 VALID_COMPONENTS: Final[Tuple[str, ...]] = (
-    "hooks", "mcp", "cli", "statusline", "fleet", "fap", "memory", "skills", "other",
+    "hooks", "mcp", "cli", "statusline", "fleet", "install", "fap", "memory", "skills", "other",
 )
 FP_PREFIX: Final[str] = "<!-- agy-omo-issue-fp:"
 CHANNEL_PREFIX: Final[str] = "<!-- agy-omo-channel:v1 "
@@ -31,17 +32,14 @@ JsonScalar = Union[str, int, bool, None]
 JsonPayload = Mapping[str, Union[JsonScalar, List[str], Dict[str, JsonScalar]]]
 GhResult = Tuple[int, str, str]
 
-_SECRET_PATTERNS: Final[Tuple[Tuple[re.Pattern[str], str], ...]] = (
-    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"), "[REDACTED_PRIVATE_KEY]"),
+_ISSUE_TOKEN_PATS: Final[Tuple[Tuple[re.Pattern[str], str], ...]] = (
+    (re.compile(r"-----BEGIN (?P<pem>[A-Z0-9 ]*)PRIVATE KEY-----[\s\S]*?(?:-----END (?P=pem)PRIVATE KEY-----|$)"), "[REDACTED_PRIVATE_KEY]"),
     (re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{16,}\b"), "[REDACTED_GH_TOKEN]"),
     (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"), "[REDACTED_GH_TOKEN]"),
     (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), "[REDACTED_SLACK_TOKEN]"),
     (re.compile(r"\bxapp-[A-Za-z0-9-]{10,}\b"), "[REDACTED_SLACK_TOKEN]"),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"), "[REDACTED_API_KEY]"),
     (re.compile(r"\bAIza[A-Za-z0-9_-]{20,}\b"), "[REDACTED_GOOGLE_KEY]"),
-    (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/-]{12,}=*"), r"\1[REDACTED_TOKEN]"),
-    (re.compile(r"(?i)(Authorization\s*:\s*)(?!Bearer\s+\[REDACTED)[^\r\n]{8,}"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)\b((?:token|password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\s*[:=]\s*)['\"]?[^\s'\",;]{6,}['\"]?"), r"\1[REDACTED]"),
 )
 _FP_RE: Final[re.Pattern[str]] = re.compile(r"<!--\s*agy-omo-issue-fp:\s*([0-9a-f]{12})\s*-->")
 _CH_RE: Final[re.Pattern[str]] = re.compile(r"<!--\s*agy-omo-channel:v1\s+([^>]*?)\s*-->")
@@ -49,24 +47,16 @@ _KV_RE: Final[re.Pattern[str]] = re.compile(r"([a-z0-9_]+)=([^\s]+)")
 
 
 def redact_secrets(text: str) -> str:
-    """Strip common credentials, PEM blocks, and local home directory prefixes from text."""
-    out = text or ""
-    for pat, repl in _SECRET_PATTERNS:
-        out = pat.sub(repl, out)
-    home = os.path.expanduser("~")
+    out, home = text or "", os.path.expanduser("~")
     if home and len(home) > 2:
-        out = out.replace(home, "~")
-        norm_home = home.replace("\\", "/")
-        if norm_home != home:
-            out = out.replace(norm_home, "~")
-    return out
+        out = out.replace(home, "~").replace(home.replace("\\", "/"), "~")
+    for pat, repl in _ISSUE_TOKEN_PATS:
+        out = pat.sub(repl, out)
+    return pel.redact_text(out)
 
 
 def compute_fingerprint(component: str, title: str, error_sig: str) -> str:
-    """Return a deterministic 12-char SHA-256 fingerprint for issue deduplication."""
-    parts = [re.sub(r"\s+", " ", (v or "").strip().lower()) for v in (component, title, error_sig[:240])]
-    digest = hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
-    return digest[:12]
+    return hashlib.sha256("\n".join(re.sub(r"\s+", " ", (v or "").strip().lower()) for v in (component, title, error_sig[:240])).encode("utf-8")).hexdigest()[:12]
 
 
 def _read_plugin_version() -> str:
@@ -85,10 +75,7 @@ def _collect_doctor_summary() -> str:
     if not os.path.isfile(doc_path):
         return "doctor.py unavailable"
     try:
-        proc = subprocess.run(
-            [sys.executable, "-X", "utf8", "-I", doc_path],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
-        )
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-I", doc_path], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
         data = json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {}
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         return redact_secrets(f"doctor failed: {exc}")
@@ -96,41 +83,33 @@ def _collect_doctor_summary() -> str:
         return "doctor output invalid"
     builtins = data.get("omo_builtins") if isinstance(data.get("omo_builtins"), dict) else {}
     fap = data.get("fap_drivers") if isinstance(data.get("fap_drivers"), dict) else {}
-    summary = {
-        "adapter_status": builtins.get("adapter_status"),
-        "missing_scripts": data.get("missing_scripts") or [],
-        "stale_linked_skills": builtins.get("stale_linked_skills") or [],
-        "fap_installed": bool(fap.get("installed")),
-    }
-    return redact_secrets(json.dumps(summary, ensure_ascii=False))
+    return redact_secrets(json.dumps({"adapter_status": builtins.get("adapter_status"), "missing_scripts": data.get("missing_scripts") or [], "stale_linked_skills": builtins.get("stale_linked_skills") or [], "fap_installed": bool(fap.get("installed"))}, ensure_ascii=False))
 
 
 def anonymize_host(host: str) -> str:
-    """Return a stable, non-identifying `host-<8hex>` hash for public issue reports."""
-    digest = hashlib.sha256((host or "unknown").strip().lower().encode("utf-8")).hexdigest()
-    return f"host-{digest[:8]}"
+    return f"host-{hashlib.sha256((host or 'unknown').strip().lower().encode('utf-8')).hexdigest()[:8]}"
+
+
+def _safe_anon_cwd(abs_cwd: str) -> str:
+    home = os.path.abspath(os.path.expanduser("~"))
+    if os.path.normcase(abs_cwd) == os.path.normcase(home) or os.path.normcase(os.path.realpath(abs_cwd)) == os.path.normcase(os.path.realpath(home)):
+        return "~"
+    if redact_secrets(abs_cwd) == "~":
+        return "~"
+    base = os.path.basename(abs_cwd) or "~"
+    cur_user = (os.environ.get("USER") or os.environ.get("USERNAME") or "").strip().lower()
+    if cur_user and base.lower() == cur_user:
+        return "~"
+    return base
 
 
 def collect_host_context(cwd: Optional[str] = None, with_doctor: bool = False, include_host: bool = False) -> Dict[str, str]:
-    """Collect safe, non-secret diagnostics (anonymizing host/terminal/cwd unless `include_host=True`)."""
-    raw_host = (platform.node() or socket.gethostname() or "unknown").strip()
-    abs_cwd = os.path.abspath(cwd or os.getcwd())
+    raw_host, abs_cwd = (platform.node() or socket.gethostname() or "unknown").strip(), os.path.abspath(cwd or os.getcwd())
     if include_host:
-        host = raw_host
-        machine = os.environ.get("HC_MACHINE_NAME", "").strip() or raw_host.split(".")[0].lower()
-        term_id = os.environ.get("HC_TERMINAL_ID", "").strip() or "none"
-        cwd_val = redact_secrets(abs_cwd)
+        host, machine, term_id, cwd_val = raw_host, (os.environ.get("HC_MACHINE_NAME", "").strip() or raw_host.split(".")[0].lower()), (os.environ.get("HC_TERMINAL_ID", "").strip() or "none"), redact_secrets(abs_cwd)
     else:
-        host = anonymize_host(raw_host)
-        machine = host
-        term_id = "redacted"
-        cwd_val = os.path.basename(abs_cwd) or "~"
-    ctx: Dict[str, str] = {
-        "host": host,
-        "os": platform.system(),
-        "os_release": platform.release(),
-        "python": platform.python_version(),
-        "plugin_version": _read_plugin_version(),
+        host = anonymize_host(raw_host); machine, term_id, cwd_val = host, "redacted", _safe_anon_cwd(abs_cwd)
+    ctx: Dict[str, str] = {"host": host, "os": platform.system(), "os_release": platform.release(), "python": platform.python_version(), "plugin_version": _read_plugin_version(),
         "omo_ai_version": omo_paths.resolve_omo_version() or "missing",
         "hc_terminal_id": term_id,
         "hc_machine": machine,

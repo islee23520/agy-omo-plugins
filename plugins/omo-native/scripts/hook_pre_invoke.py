@@ -267,12 +267,23 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
 
 
 def main() -> None:
+    import time  # noqa: PLC0415
+
+    t0 = time.monotonic()
     hook_state.configure_stdio()
     try:
         payload = json.load(sys.stdin)
         out = process_pre_invoke(payload) if isinstance(payload, dict) else {}
         print(json.dumps(out, ensure_ascii=False))
+        elapsed = (time.monotonic() - t0) * 1000.0
+        if elapsed >= 2000.0:
+            import plugin_error_log as pel  # noqa: PLC0415
+
+            pel.log_slow("hook_pre_invoke", elapsed, 2000.0)
     except Exception as exc:  # noqa: BROAD_EXCEPT_OK
+        import plugin_error_log as pel  # noqa: PLC0415
+
+        pel.log_event("hook_pre_invoke", "hook_exception", str(exc), exc=exc, elapsed_ms=(time.monotonic() - t0) * 1000.0)
         sys.stderr.write(f"omo-native hook_pre_invoke warning: {exc}\n")
         print("{}")
 
