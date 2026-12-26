@@ -187,13 +187,14 @@ def test_mcp_conflict_detection_name_url_role_alias_and_check_only_cli(tmp_path:
         encoding="utf-8",
     )
     (plug / "third-party" / "mcp_config.json").write_text(
-        json.dumps({"mcpServers": {"memory": {"command": "mem-srv"}}}),
+        json.dumps({"mcpServers": {"memory": {"command": "mem-srv"}, "engram-memory": {"url": "https://example.invalid/mem"}}}),
         encoding="utf-8",
     )
 
     scan = install_conflicts.scan_conflicts(str(home), str(gem), str(cli), str(plug), is_win=False)
     assert scan["ok"] is False
     assert scan["skip_mcps"] == ["ast-grep", "bsk", "context7", "grep_app", "omo-memory"]
+    assert not any(c.get("user_server") == "engram-memory" for c in scan["conflicts"])
     by_mcp = {c["our_mcp"]: c["match_by"] for c in scan["conflicts"] if c["kind"] == "mcp"}
     assert by_mcp == {
         "context7": "name",
