@@ -137,6 +137,23 @@ def filter_mcp_servers(
     return kept, skipped
 
 
+def render_mcp_payload(
+    src_mcp_path: str, profile: str, readiness: Dict[str, bool], skip_mcps: Iterable[str] = (), is_win: bool = False
+) -> Tuple[bytes, List[str], List[str]]:
+    """Return `(rendered_bytes, enabled_mcps, skipped_mcps)` for `src_mcp_path` under `profile`."""
+    with open(src_mcp_path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    if not isinstance(servers, dict):
+        return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8"), [], []
+    kept, skipped = filter_mcp_servers(servers, profile, readiness, skip_mcps=skip_mcps)
+    out_obj = dict(data)
+    out_obj["mcpServers"] = kept
+    raw_text = json.dumps(out_obj, indent=2, ensure_ascii=False) + "\n"
+    raw_bytes = hc_fleet_transport.render_python_commands(raw_text, "windows" if is_win else "unix")
+    return raw_bytes, sorted(kept.keys()), sorted(skipped)
+
+
 def render_installed_mcp_config(
     dst_plugin_dir: str, profile: str, readiness: Dict[str, bool], skip_mcps: Iterable[str] = (), is_win: bool = False
 ) -> Dict[str, List[str]]:
@@ -144,18 +161,23 @@ def render_installed_mcp_config(
     cfg_path = os.path.join(dst_plugin_dir, "mcp_config.json")
     if not os.path.isfile(cfg_path):
         return {"enabled": [], "skipped": []}
-    with open(cfg_path, encoding="utf-8") as fh:
-        data = json.load(fh)
-    servers = data.get("mcpServers") if isinstance(data, dict) else None
-    if not isinstance(servers, dict):
+    raw_bytes, enabled, skipped = render_mcp_payload(cfg_path, profile, readiness, skip_mcps=skip_mcps, is_win=is_win)
+    if not enabled and not skipped:
         return {"enabled": [], "skipped": []}
-    kept, skipped = filter_mcp_servers(servers, profile, readiness, skip_mcps=skip_mcps)
-    out_obj = dict(data)
-    out_obj["mcpServers"] = kept
-    raw_text = json.dumps(out_obj, indent=2, ensure_ascii=False) + "\n"
-    raw_bytes = hc_fleet_transport.render_python_commands(raw_text, "windows") if is_win else raw_text.encode("utf-8")
     install_tree.atomic_write_bytes(cfg_path, raw_bytes)
-    return {"enabled": sorted(kept.keys()), "skipped": sorted(skipped)}
+    return {"enabled": enabled, "skipped": skipped}
+
+
+def build_profile_manifest_bytes(
+    profile: str, enabled_mcps: List[str], skipped_mcps: List[str], conflicts_skipped: Optional[List[str]] = None
+) -> bytes:
+    """Serialize `.install-profile.json` payload bytes."""
+    payload: Dict[str, object] = {  # noqa: OBJECT_OK
+        "profile": profile, "enabled_mcps": sorted(set(enabled_mcps)),
+        "skipped_mcps": sorted(set(skipped_mcps)), "conflicts_skipped": sorted(set(conflicts_skipped or ())),
+        "ts": int(time.time()),
+    }
+    return (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
 def write_profile_manifest(
@@ -164,20 +186,16 @@ def write_profile_manifest(
     """Write `.install-profile.json` into installed `omo-native` directory."""
     manifest_path = os.path.join(native_dst_dir, PROFILE_MANIFEST_NAME)
     os.makedirs(native_dst_dir, exist_ok=True)
-    payload: Dict[str, object] = {  # noqa: OBJECT_OK
-        "profile": profile, "enabled_mcps": sorted(set(enabled_mcps)),
-        "skipped_mcps": sorted(set(skipped_mcps)), "conflicts_skipped": sorted(set(conflicts_skipped or ())),
-        "ts": int(time.time()),
-    }
-    install_tree.atomic_write_bytes(manifest_path, (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+    install_tree.atomic_write_bytes(manifest_path, build_profile_manifest_bytes(profile, enabled_mcps, skipped_mcps, conflicts_skipped))
     return manifest_path
 
 
 def read_profile_manifest(native_dir: Optional[str] = None) -> Optional[Dict[str, object]]:  # noqa: OBJECT_OK
     """Read `.install-profile.json` from `native_dir` or default installed `omo-native` location."""
-    candidates = ([os.path.join(native_dir, PROFILE_MANIFEST_NAME)] if native_dir else []) + [
-        os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "omo-native", PROFILE_MANIFEST_NAME)
-    ]
+    default_path = os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "omo-native", PROFILE_MANIFEST_NAME)
+    candidates: List[str] = [os.path.join(native_dir, PROFILE_MANIFEST_NAME)] if native_dir else []
+    if not native_dir or os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(native_dir)))) != "config":
+        candidates.append(default_path)
     for path in candidates:
         if not os.path.isfile(path):
             continue
@@ -197,12 +215,17 @@ def is_lite_profile(native_dir: Optional[str] = None) -> bool:
     return bool(manifest and manifest.get("profile") == "lite")
 
 
-def collect_backup_targets(gemini_cfg_dir: str, agy_cli_dir: str, plugins_dir: str) -> List[str]:
+def collect_backup_targets(
+    gemini_cfg_dir: str, agy_cli_dir: str, plugins_dir: str, home: Optional[str] = None
+) -> List[str]:
     """Return installer-managed target file paths that should be snapshotted before overwriting."""
+    base_home = os.path.abspath(home) if home else os.path.dirname(os.path.dirname(os.path.abspath(gemini_cfg_dir)))
     targets = [
         os.path.join(gemini_cfg_dir, "config.json"), os.path.join(agy_cli_dir, "settings.json"),
+        os.path.join(agy_cli_dir, "statusline-prefs.json"),
         os.path.join(plugins_dir, "omo-native", "mcp_config.json"), os.path.join(plugins_dir, "omo-bundle", "mcp_config.json"),
         os.path.join(plugins_dir, "omo-native", PROFILE_MANIFEST_NAME),
+        os.path.join(base_home, ".claude", "settings.json"), os.path.join(base_home, ".omo", "agy-omo.jsonc"),
     ]
     return targets + [os.path.join(gemini_cfg_dir, "skills", s, "SKILL.md") for s in install_tree.GLOBAL_SLASH_SKILLS]
 
@@ -223,16 +246,18 @@ def preflight_install(
     s_home, s_gem, s_cli, s_plug = _scoped_dirs(home, gemini_cfg_dir, agy_cli_dir, plugins_dir)
     backup_root = install_backup.default_backup_root(s_home)
     scan = install_conflicts.scan_conflicts(s_home, s_gem, s_cli, s_plug, is_win=is_win, native_src_dir=native_src_dir)
-    backup = install_backup.create_backup(collect_backup_targets(s_gem, s_cli, s_plug), backup_root, label="install")
+    backup = install_backup.create_backup(collect_backup_targets(s_gem, s_cli, s_plug, home=s_home), backup_root, label="install")
     resolved = (
         install_conflicts.apply_conflict_fixes(scan, s_home, s_gem, s_cli, s_plug, is_win=is_win, native_src_dir=native_src_dir, backup_root=backup_root)
         if fix_conflicts
         else {**scan, "fixes_applied": []}
     )
+    has_custom_sl = any(isinstance(c, dict) and c.get("kind") == "statusline" for c in (resolved.get("conflicts") or []))
     return {
         "conflicts": resolved, "backup": backup, "scoped_home": s_home,
         "skip_mcps": list(resolved.get("skip_mcps") or []) if (fix_conflicts or skip_conflicting_mcps) else [],
         "skip_global_skills": set(resolved.get("skip_global_skills") or []) if fix_conflicts else set(),
+        "preserve_statusline": bool(fix_conflicts and has_custom_sl),
     }
 
 

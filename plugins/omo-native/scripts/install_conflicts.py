@@ -176,7 +176,7 @@ def _scan_statusline_and_hygiene(home: str, gemini_cfg_dir: str, agy_cli_dir: st
     sl_obj = settings.get("statusLine") if isinstance(settings, dict) else None
     cmd = str(sl_obj.get("command") or "").strip() if isinstance(sl_obj, dict) else ""
     if cmd and "statusline.py" not in cmd and "statusline.sh" not in cmd:
-        conflicts.append(_conflict("statusline", settings_path, "Custom Antigravity statusLine command detected; auto-fix preserves it in agy-statusline-chain.json.", command=cmd))
+        conflicts.append(_conflict("statusline", settings_path, "Custom Antigravity statusLine command detected; it will be preserved unless --force-statusline is passed (recorded in agy-statusline-chain.json).", command=cmd))
     for scan_root in (plugins_dir, os.path.join(agy_cli_dir, "skills"), os.path.join(gemini_cfg_dir, "skills")):
         if not os.path.isdir(scan_root):
             continue
@@ -264,6 +264,7 @@ def apply_conflict_fixes(
     return {
         "ok": True, "conflicts": conflicts, "skip_mcps": list(scan.get("skip_mcps") or []),
         "skip_global_skills": list(scan.get("skip_global_skills") or []),
+        "preserve_statusline": any(isinstance(c, dict) and c.get("kind") == "statusline" for c in conflicts),
         "fixes_applied": fixes, "warnings": list(scan.get("warnings") or []),
     }
 

@@ -11,6 +11,7 @@ COMPACT_TAIL_BYTES: Final[int] = 65536
 STEP_INSPECT_TAIL_BYTES: Final[int] = 524288
 PRIOR_READ_TAIL_BYTES: Final[int] = 262144
 MAX_FALLBACK_SCAN_BYTES: Final[int] = 2 * 1024 * 1024
+MAX_DEEP_SCAN_BYTES: Final[int] = 32 * 1024 * 1024
 
 EXIT_CODE_RE: Final[re.Pattern[str]] = re.compile(r"Command exited with code (\d+)", re.IGNORECASE)
 BG_TASK_ID_RE: Final[re.Pattern[str]] = re.compile(r"Tool is running as a background task with task id:\s*([^\s\r\n]+)", re.IGNORECASE)
@@ -39,19 +40,12 @@ def read_aligned_tail_lines(path: str, max_bytes: int = COMPACT_TAIL_BYTES) -> T
 def is_compaction_record(obj: Dict[str, object]) -> bool:  # noqa: OBJECT_OK
     """Return True only for genuine Antigravity compaction records, never tool output or subagent messages."""
     typ = str(obj.get("type") or "").upper()
-    if typ in ("CHECKPOINT", "COMPACTION", "CONTEXT_COMPACTION"):
-        return True
-    src = str(obj.get("source") or "").upper()
-    if typ == "SYSTEM_MESSAGE" and src in ("SYSTEM", "SYSTEM_SDK"):
+    if typ in ("CHECKPOINT", "COMPACTION", "CONTEXT_COMPACTION"): return True
+    if typ == "SYSTEM_MESSAGE" and str(obj.get("source") or "").upper() in ("SYSTEM", "SYSTEM_SDK"):
         content = str(obj.get("content") or "")
-        if any(tok in content for tok in ("[Message]", "[omo-native", "PreInvocation hook:", "SessionStart hook:")):
-            return False
+        if any(tok in content for tok in ("[Message]", "[omo-native", "PreInvocation hook:", "SessionStart hook:")): return False
         low = content.lower()
-        return (
-            "# resuming from a compaction" in low
-            or "deterministically compacted" in low
-            or low.lstrip().startswith("context compacted")
-        )
+        return "# resuming from a compaction" in low or "deterministically compacted" in low or low.lstrip().startswith("context compacted")
     return False
 
 
@@ -100,24 +94,31 @@ def detect_compaction(transcript_path: str, state: Dict[str, StateVal]) -> bool:
 def _iter_rev_dicts(raw_lines: List[bytes]) -> Iterator[Dict[str, object]]:  # noqa: OBJECT_OK
     for raw_bytes in reversed(raw_lines):
         s = raw_bytes.strip()
-        if not s.startswith(b"{"):
-            continue
-        try:
-            obj = json.loads(s.decode("utf-8", errors="replace"))
-        except json.JSONDecodeError:
-            continue
-        if isinstance(obj, dict):
-            yield obj
+        if not s.startswith(b"{"): continue
+        try: obj = json.loads(s.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError: continue
+        if isinstance(obj, dict): yield obj
+
+
+def _stream_filtered_window(
+    path: str, start: int, end: int, needles: Tuple[bytes, ...], pat: Optional[re.Pattern[bytes]] = None
+) -> Tuple[int, List[bytes]]:
+    out: List[bytes] = []
+    with open(path, "rb") as f:
+        f.seek(start)
+        if start > 0: f.readline()
+        aligned = f.tell()
+        while f.tell() < end:
+            line = f.readline()
+            if not line: break
+            if all(n in line for n in needles) and (pat is None or pat.search(line) is not None):
+                out.append(line)
+    return aligned, out
 
 
 def _stream_filtered_lines(path: str, needles: Tuple[bytes, ...], max_bytes: int = MAX_FALLBACK_SCAN_BYTES) -> List[bytes]:
     size = os.path.getsize(path)
-    start = max(0, size - max_bytes)
-    with open(path, "rb") as f:
-        if start > 0:
-            f.seek(start)
-            f.readline()
-        return [line for line in f if all(n in line for n in needles)]
+    return _stream_filtered_window(path, max(0, size - max_bytes), size, needles)[1]
 
 
 def _latest_user_step_in_lines(raw_lines: List[bytes]) -> Optional[int]:
@@ -207,17 +208,21 @@ def _inspect_step_lines(raw_lines: List[bytes], step_idx: int) -> Tuple[bool, Op
 
 def inspect_step_state(transcript_path: str, step_idx: int) -> Tuple[Optional[str], Optional[str]]:
     """Inspect `step_idx` at PostToolUse time: return `(immediate_error, bg_task_id)`."""
-    if not transcript_path or step_idx <= 0 or not os.path.isfile(transcript_path):
-        return None, None
+    if not transcript_path or step_idx <= 0 or not os.path.isfile(transcript_path): return None, None
     try:
         offset, raw_lines = read_aligned_tail_lines(transcript_path, STEP_INSPECT_TAIL_BYTES)
         found, err, bg_id = _inspect_step_lines(raw_lines, step_idx)
-        if found or offset == 0:
-            return err, bg_id
-        _, err, bg_id = _inspect_step_lines(_stream_filtered_lines(transcript_path, (str(step_idx).encode("ascii"),)), step_idx)
-        return err, bg_id
-    except OSError:
+        if found or offset == 0: return err, bg_id
+        size, end, idx_b = os.path.getsize(transcript_path), offset, str(step_idx).encode("ascii")
+        pat = re.compile(rb'"step_index"\s*:\s*' + idx_b + rb"(?![0-9])")
+        for win in (MAX_FALLBACK_SCAN_BYTES, 8 * 1024 * 1024, MAX_DEEP_SCAN_BYTES):
+            start = max(0, size - win)
+            if start < end:
+                end, matched = _stream_filtered_window(transcript_path, start, end, (b'"step_index"', idx_b), pat)
+                found, err, bg_id = _inspect_step_lines(matched, step_idx)
+                if found or end == 0: return err, bg_id
         return None, None
+    except OSError: return None, None
 
 
 def inspect_step_outcome(transcript_path: str, step_idx: int) -> Optional[str]:

@@ -51,7 +51,7 @@ _PROVIDER_HARNESS: Final[Tuple[Tuple[str, frozenset[str]], ...]] = (
 
 def is_astra_model(name: Optional[str]) -> bool:
     """Return True when a model ref or template name targets GPT Astra."""
-    return bool(name and "astra" in str(name).strip().lower())
+    return bool(name and "astra" in _norm_mc_key(str(name)))
 
 
 def _declared_astra_targets(cfg: omo_config.ConfigMap) -> List[str]:
@@ -77,27 +77,31 @@ def _norm_mc_key(key: str) -> str:
     return key.split("/", 1)[-1].strip().lower()
 
 
-def get_model_concurrency_map(path: Optional[str] = None, cwd: Optional[str] = None) -> Dict[str, int]:
-    """Return merged `task.model_concurrency` map from `omo.jsonc` overlaid with `agy-omo.jsonc`."""
+def _load_mc_merged_and_agy(path: Optional[str] = None, cwd: Optional[str] = None) -> Tuple[Dict[str, int], Dict[str, int]]:
     import agy_omo_config
 
     o_cfg, _ = omo_config.load_omo_config(path, cwd=cwd)
     a_cfg, _ = agy_omo_config.load_agy_omo_config(cwd=cwd)
-    merged = _extract_mc(o_cfg)
-    for k, v in _extract_mc(a_cfg).items():
+    merged, a_mc = _extract_mc(o_cfg), _extract_mc(a_cfg)
+    for k, v in a_mc.items():
         nk = _norm_mc_key(k)
         for old in [ok for ok in merged if _norm_mc_key(ok) == nk and ok != k]:
             merged.pop(old, None)
         merged[k] = v
-    return merged
+    return merged, a_mc
+
+
+def get_model_concurrency_map(path: Optional[str] = None, cwd: Optional[str] = None) -> Dict[str, int]:
+    """Return merged `task.model_concurrency` map from `omo.jsonc` overlaid with `agy-omo.jsonc`."""
+    return _load_mc_merged_and_agy(path=path, cwd=cwd)[0]
 
 
 def get_astra_concurrency_cap(path: Optional[str] = None, cwd: Optional[str] = None) -> Optional[int]:
     """Return strictest positive Astra concurrency cap from `task.model_concurrency`, or `None` if uncapped."""
-    mc = get_model_concurrency_map(path=path, cwd=cwd)
-    if any(_norm_mc_key(k) == "astra" and v == 0 for k, v in mc.items()):
+    mc, a_mc = _load_mc_merged_and_agy(path=path, cwd=cwd)
+    if any(_norm_mc_key(k) == "astra" and v == 0 for k, v in a_mc.items()) and not any("astra" in _norm_mc_key(k) and v > 0 for k, v in a_mc.items()):
         return None
-    caps = [v for k, v in mc.items() if "astra" in k.lower() and v > 0]
+    caps = [v for k, v in mc.items() if "astra" in _norm_mc_key(k) and v > 0]
     return min(caps) if caps else None
 
 

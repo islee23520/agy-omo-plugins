@@ -238,7 +238,7 @@ def process_post_tool(inp: HookToolInput) -> None:
                 hook_state.queue_advisory(inp.conv_id, "todo_fanout", "[omo-native todo-fanout-reminder] Verify observed tool output on every completed step before final report.")
         return
     if tool == "mcp_omo-native_lsp_diagnostics" or (tool == "call_mcp_tool" and (inp.args.get("ServerName") or "").strip() == "omo-native_lsp" and (inp.args.get("ToolName") or "").strip() == "diagnostics"):
-        hook_state.record_receipt(inp.conv_id, "check", {"command": "lsp_diagnostics", "categories": ["lsp", "typecheck"], "errored": bool(inp.error), "stepIdx": inp.step_idx})
+        hook_state.record_receipt(inp.conv_id, "check", {"command": "lsp_diagnostics", "categories": ["lsp", "typecheck"], "errored": bool(inp.error) or bool(__import__("transcript_scan").inspect_step_state(inp.transcript_path, inp.step_idx)[0]), "stepIdx": inp.step_idx})
         return
     if tool in ("run_command", "shell_exec"):
         cc = __import__("claim_cmd_classify")

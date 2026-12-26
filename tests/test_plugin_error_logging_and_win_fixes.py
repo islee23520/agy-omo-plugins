@@ -2882,6 +2882,8 @@ def test_pass42_mixed_quote_shell_and_escaped_option_redaction_every_stage(
     p64_log = tmp_path / "p64_tail.jsonl"
     p64_log.write_text(json.dumps({"ts": time.time(), "component": "hook:test", "event": "e", "message": "Account Name: P64_CANARY    User Name: P64_OTHER; Workstation Name: P64-PC; open cli-P64_CANARY {2 errors}.log: PermissionError", "extra": {"WorkstationName": "P64-PC", "ComputerName": "P64-PC", "TargetUserName": "P64_OTHER"}}) + "\n", encoding="utf-8")
     with monkeypatch.context() as mp:
+        mp.setenv("HOME", str(tmp_path))
+        mp.setenv("USERPROFILE", str(tmp_path))
         mp.setenv("AGY_OMO_LOG_INBOX_DIR", str(tmp_path / "p64_inbox"))
         mp.setenv("AGY_OMO_ERROR_LOG_PATH", str(p64_log))
         capfd.readouterr()
@@ -2928,6 +2930,8 @@ def test_pass42_mixed_quote_shell_and_escaped_option_redaction_every_stage(
     p65_log = tmp_path / "p65_tail.jsonl"
     p65_log.write_text(json.dumps({"ts": time.time(), "component": "hook:test", "event": "e", "message": "HostName=P65-PC:443; Account Name: P65_CANARY: Access denied", "extra": {"argv": ["probe", "--hostname", "P65-PC"]}}) + "\n", encoding="utf-8")
     with monkeypatch.context() as mp:
+        mp.setenv("HOME", str(tmp_path))
+        mp.setenv("USERPROFILE", str(tmp_path))
         mp.setenv("AGY_OMO_LOG_INBOX_DIR", str(tmp_path / "p65_inbox"))
         mp.setenv("AGY_OMO_ERROR_LOG_PATH", str(p65_log))
         mp.setattr(collector.transport, "list_machines", lambda: [{"name": "p65-bad", "state": "connected"}, {"name": "p65-good", "state": "connected"}])

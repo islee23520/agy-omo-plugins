@@ -240,7 +240,7 @@ def copy_hc_templates(src_dir: str, dst_dir: str) -> List[str]:
 
 
 def run_auto_fleet_deploy(
-    deploy_script: str, upgrade_omo: bool = False, sync_omo_config: bool = False, only: Optional[List[str]] = None
+    deploy_script: str, upgrade_omo: bool = False, sync_omo_config: bool = False, only: Optional[List[str]] = None, profile: Optional[str] = None
 ) -> Dict[str, object]:  # noqa: OBJECT_OK
     """Run `deploy_hc_fleet.py` automatically when `hc` is installed and not already inside fleet deploy."""
     if os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() == "1":
@@ -252,6 +252,8 @@ def run_auto_fleet_deploy(
         cmd.append("--upgrade-omo")
     if sync_omo_config:
         cmd.append("--sync-omo-config")
+    if profile:
+        cmd.extend(["--profile", profile])
     if only:
         cmd.extend(["--only", *only])
     env = dict(os.environ, OMO_IN_FLEET_DEPLOY="1")

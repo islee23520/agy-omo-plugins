@@ -22,6 +22,7 @@ import install_tree  # noqa: E402
 
 MAX_SNAPSHOTS: Final[int] = 10
 MANIFEST_NAME: Final[str] = "manifest.json"
+MANAGED_BY: Final[str] = "agy-omo-install-backup"
 _SAFE_NAME_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
@@ -66,6 +67,22 @@ def _is_safe_target_path(orig_path: str, allowed_root: Optional[str] = None) -> 
     return True
 
 
+def _is_managed_manifest(data: Dict[str, object]) -> bool:  # noqa: OBJECT_OK
+    if data.get("managed_by") == MANAGED_BY:
+        return True
+    if "managed_by" in data:
+        return False
+    ts_val = data.get("ts")
+    return (
+        isinstance(data.get("files"), list)
+        and isinstance(ts_val, (int, float))
+        and not isinstance(ts_val, bool)
+        and float(ts_val) > 0
+        and isinstance(data.get("id"), str)
+        and bool(data.get("id"))
+    )
+
+
 def list_backups(backup_root: str) -> List[Dict[str, object]]:  # noqa: OBJECT_OK
     """List valid backup snapshots sorted newest-first."""
     if not os.path.isdir(backup_root):
@@ -81,7 +98,7 @@ def list_backups(backup_root: str) -> List[Dict[str, object]]:  # noqa: OBJECT_O
                 data = json.load(fh)
         except (OSError, ValueError):
             continue
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or not _is_managed_manifest(data):
             continue
         files_list = data.get("files") if isinstance(data.get("files"), list) else []
         ts_raw = data.get("ts")
@@ -141,7 +158,7 @@ def create_backup(
         })
 
     manifest: Dict[str, object] = {  # noqa: OBJECT_OK
-        "id": snap_id, "label": safe_label, "ts": now,
+        "managed_by": MANAGED_BY, "id": snap_id, "label": safe_label, "ts": now,
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "files": entries,
     }
     manifest_path = os.path.join(snap_dir, MANIFEST_NAME)

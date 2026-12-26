@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""SessionStart hook for `omo-native`:
-1. Automatic `.omo/` resume (`ulw-loop` & `boulder.json`).
-2. Startup external-agent usability detection (`[omo-native agent-matrix]`).
-3. Live `omo-ai` version & adapter check with interactive `ask_question` upgrade directive.
-4. One-time per-repo `/init-deep` advisor (`[omo-native init-deep-advisor]`).
-"""
+"""SessionStart hook for `omo-native`: `.omo/` resume, agent-matrix, update checks, and `/init-deep`."""
 from __future__ import annotations
 
 import json
@@ -28,6 +23,20 @@ import omo_config_audit  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
 
 SESSION_BUDGET_SEC: float = 5.0 if IS_WIN else 8.0
+EVIDENCE_PRUNE_INTERVAL_SEC: Final[float] = 12 * 3600.0
+
+
+def _maybe_run_evidence_retention(roots: List[str]) -> bool:
+    marker = os.path.join(hook_state.SURFACE_BASE, ".evidence-prune", f"{hook_state.path_hash16(roots[0])}.ts")
+    try: recent = (time.time() - os.path.getmtime(marker)) < EVIDENCE_PRUNE_INTERVAL_SEC
+    except OSError: recent = False
+    if recent: return False
+    import evidence_retention  # noqa: PLC0415
+
+    evidence_retention.run_session_start(roots)
+    try: hook_state.atomic_write_text(marker, str(int(time.time())))
+    except OSError as exc: sys.stderr.write(f"[omo-native] warning: evidence marker write skipped: {exc}\n")
+    return True
 
 
 def _budget_left(t0: float) -> float:
@@ -45,16 +54,11 @@ def _net_timeout() -> float:
 
 def _is_lite_profile() -> bool:
     for p in (os.path.join(PLUGIN_ROOT, ".install-profile.json"), os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "omo-native", ".install-profile.json")):
-        if not os.path.isfile(p):
-            continue
+        if not os.path.isfile(p): continue
         try:
-            with open(p, encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict) and str(data.get("profile") or "").strip().lower() == "lite":
-                return True
-            return False
-        except (OSError, json.JSONDecodeError):
-            continue
+            with open(p, encoding="utf-8") as f: data = json.load(f)
+            return isinstance(data, dict) and str(data.get("profile") or "").strip().lower() == "lite"
+        except (OSError, json.JSONDecodeError): continue
     return False
 
 
@@ -186,16 +190,10 @@ def _run_omo_startup_check(skip_omo_upgrade_prompt: bool = False) -> str:
         eng_ver = audit.get("engine_version") or "missing"
         alerts.append(f"`senpi-desktop-engine` ({eng_ver}) trails `omo-ai` ({installed_ver})")
 
-    drift_details: List[str] = []
     drift_keys = ("broken_adapters", "new_runtimes", "removed_runtimes", "unlinked_skills", "stale_linked_skills", "missing_agents", "drifted_agents", "frontmatter_errors", "unclassified_extensions")
-    for key in drift_keys:
-        items = audit.get(key)
-        if isinstance(items, list) and items:
-            drift_details.append(f"{key}=" + ",".join(str(x) for x in items))
-    if drift_details:
-        alerts.append("adapter drift (" + "; ".join(drift_details) + ")")
-    if not alerts:
-        return ""
+    drift_details = [f"{k}=" + ",".join(str(x) for x in audit[k]) for k in drift_keys if isinstance(audit.get(k), list) and audit[k]]
+    if drift_details: alerts.append("adapter drift (" + "; ".join(drift_details) + ")")
+    if not alerts: return ""
 
     summary = "; ".join(alerts)
     if needs_upgrade:
@@ -263,9 +261,7 @@ def _run_session_start(t0: float) -> None:
                     f"Run `agy-omo -r {prev_todos['convId']}` to resume that exact conversation, or continue those steps here if appropriate."
                 )
         if _budget_left(t0) >= 1.5:
-            import evidence_retention  # noqa: PLC0415
-
-            evidence_retention.run_session_start(roots)
+            _maybe_run_evidence_retention(roots)
         if interactive and _budget_left(t0) >= 1.5 and not omo_config.is_hook_disabled("init-deep-advisor", cwd=first_root):
             import init_deep_advisor  # noqa: PLC0415
 
