@@ -25,11 +25,11 @@ OUR_MCPS: Final[frozenset[str]] = frozenset({
     "context7", "grep_app", "bsk", "ast-grep", "omo-memory",
 })
 REMOTE_HOST_MAP: Final[Dict[str, str]] = {"mcp.context7.com": "context7", "mcp.grep.app": "grep_app"}
+EXACT_ROLE_ALIASES: Final[Dict[str, str]] = {"memory": "omo-memory", "omo_memory": "omo-memory", "memfs": "omo-memory"}
 ROLE_ALIAS_MAP: Final[Dict[str, str]] = {
     "playwright": "bsk", "chrome-devtools": "bsk", "chrome_devtools": "bsk", "puppeteer": "bsk",
-    "ast_grep": "ast-grep", "astgrep": "ast-grep", "memory": "omo-memory", "omo_memory": "omo-memory",
-    "memfs": "omo-memory", "grep-app": "grep_app", "grepapp": "grep_app", "context-7": "context7",
-    "computer-use": "computer", "computer_use": "computer", "language-server": "lsp",
+    "ast_grep": "ast-grep", "astgrep": "ast-grep", "grep-app": "grep_app", "grepapp": "grep_app",
+    "context-7": "context7", "computer-use": "computer", "computer_use": "computer", "language-server": "lsp",
 }
 _OWN_SKILL_MARKERS: Final[Tuple[str, ...]] = ("agy-omo", "[omo-native ", "agy-omo-plugins", "Antigravity CLI ↔ GUI App Instant Bridge")
 _MAIN_AGENT_RE: Final[re.Pattern[str]] = re.compile(r"(?im)^\s*mainAgent\s*:\s*true\s*$")
@@ -67,6 +67,8 @@ def _match_mcp_conflict(srv_name: str, spec: Dict[str, object]) -> Optional[Tupl
         host = (urlparse(raw_url.strip()).hostname or "").lower()
         if host in REMOTE_HOST_MAP:
             return REMOTE_HOST_MAP[host], "url"
+    if norm in EXACT_ROLE_ALIASES:
+        return EXACT_ROLE_ALIASES[norm], "role_alias"
     if norm in ROLE_ALIAS_MAP:
         return ROLE_ALIAS_MAP[norm], "role_alias"
     return next(((target, "role_alias") for alias, target in ROLE_ALIAS_MAP.items() if alias in norm), None)
