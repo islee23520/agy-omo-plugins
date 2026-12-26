@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from typing import Dict, Final, List, Mapping, Optional, Tuple
 
 from omo_hybrid_policy import VALID_ROUTING_STRATEGIES
@@ -14,7 +13,7 @@ TIER_RANK: Final[Dict[str, int]] = {"flash_lite": 0, "flash": 1, "inherit": 2, "
 
 DEFAULT_ORCHESTRATOR_PAIR: Final[Dict[str, str]] = {
     "planner": "Gemini Neon (High)",
-    "executor": "Gemini Helium (High)",
+    "executor": "Gemini Neon (Medium)",
 }
 
 ORCHESTRATOR_PRESETS: Final[Dict[str, Dict[str, str]]] = {
@@ -26,7 +25,7 @@ ORCHESTRATOR_PRESETS: Final[Dict[str, Dict[str, str]]] = {
     "carbon-heavy": {"planner": "Gemini Carbon (High)", "executor": "Gemini Helium (High)"},
     "carbon-neon": {"planner": "Gemini Carbon (High)", "executor": "Gemini Neon (High)"},
     "carbon-neon-xhigh": {"planner": "Gemini Carbon (High)", "executor": "Gemini Neon (XHigh)"},
-    "daily-normal": {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (High)"},
+    "daily-normal": {"planner": "Gemini Neon (High)", "executor": "Gemini Neon (Medium)"},
     "neon-pure": {"planner": "Gemini Neon (XHigh)", "executor": "Gemini Neon (Medium)"},
 }
 
@@ -65,33 +64,22 @@ ROLE_DEFAULT_TARGET: Final[Dict[str, str]] = {
     "implementer": "deep-low",
 }
 
-DEFAULT_MODEL_CONCURRENCY: Final[Dict[str, int]] = {
-    "gpt-6.3-astra": 1,
-    "gpt-6.2-astra": 1,
-    "gpt-6.2-sol": 3,
-    "gpt-6-luna-fast": 4,
-    "gemini-4-carbon-high": 2,
-    "claude-opus-5-5-high": 2,
-    "claude-opus-5-5-medium": 4,
-    "gemini-4-neon-xhigh": 3,
-    "gemini-4-neon-high": 4,
-    "gemini-4-hydrogen-high": 5,
-}
+DEFAULT_MODEL_CONCURRENCY: Final[Dict[str, int]] = {}
 
-# Maps OmO 5.1.101 Model Matching Guide philosophy strictly onto live `agy` models:
-# (models, subagent_tier, min_tier).
+# Maps OmO Model Matching Guide onto live `agy` models — Neon-first orchestrator/workers,
+# Carbon reserved strictly for frontier roles & Codex-unavailable fallbacks: (models, subagent_tier, min_tier).
 DEFAULT_CATEGORIES: Final[Dict[str, Tuple[Tuple[str, ...], str, str]]] = {
     "ultrabrain": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
-    "deep": (("gemini-4-carbon-medium", "gemini-4-carbon-high", "gemini-4-neon-xhigh"), "pro", "pro"),
+    "deep": (("gemini-4-neon-xhigh", "gemini-4-carbon-high", "gemini-4-neon-high"), "inherit", "inherit"),
     "deep-high": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
     "deep-low": (("gemini-4-neon-xhigh", "gemini-4-neon-high", "gemini-helium-xhigh"), "inherit", "inherit"),
     "architect": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
     "artistry": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
     "visual-engineering": (("gemini-4-carbon-high", "gemini-4-carbon-medium", "gemini-4-neon-high"), "pro", "pro"),
-    "writing": (("gemini-4-carbon-low", "gemini-4-neon-high", "gemini-4-hydrogen-high"), "pro", "inherit"),
-    "unspecified-high": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
-    "unspecified-low": (("gemini-4-neon-high", "gemini-helium-high", "gemini-4-hydrogen-high"), "inherit", "inherit"),
-    "quick": (("gemini-helium-high", "gemini-4-hydrogen-high", "gemini-4-hydrogen-medium"), "flash", "flash_lite"),
+    "writing": (("gemini-4-neon-high", "gemini-4-neon-medium", "gemini-4-hydrogen-high"), "inherit", "inherit"),
+    "unspecified-high": (("gemini-4-neon-xhigh", "gemini-4-neon-high", "gemini-4-carbon-high"), "inherit", "inherit"),
+    "unspecified-low": (("gemini-4-neon-high", "gemini-4-neon-medium", "gemini-4-hydrogen-high"), "inherit", "inherit"),
+    "quick": (("gemini-4-neon-medium", "gemini-helium-high", "gemini-4-hydrogen-high"), "flash", "flash_lite"),
 }
 
 DEFAULT_AGENTS: Final[Dict[str, Tuple[Tuple[str, ...], str, str]]] = {
@@ -99,16 +87,16 @@ DEFAULT_AGENTS: Final[Dict[str, Tuple[Tuple[str, ...], str, str]]] = {
     "plan-reviewer": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
     "omo-native-gate-reviewer": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
     "omo-native-code-reviewer": (("gemini-4-carbon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high"), "pro", "pro"),
-    "omo-native-qa-executor": (("gemini-helium-high", "gemini-4-neon-high", "gemini-4-hydrogen-high"), "inherit", "inherit"),
+    "omo-native-qa-executor": (("gemini-4-neon-high", "gemini-4-neon-medium", "gemini-helium-high"), "inherit", "inherit"),
     "explore": (("gemini-4-hydrogen-high", "gemini-4-hydrogen-medium"), "flash_lite", "flash_lite"),
     "librarian": (("gemini-helium-high", "gemini-4-hydrogen-high"), "flash", "flash_lite"),
-    "multimodal-looker": (("gemini-4-carbon-medium", "gemini-4-neon-high", "gemini-4-carbon-high"), "inherit", "flash"),
-    "dream": (("gemini-4-neon-xhigh", "gemini-4-carbon-medium", "gemini-4-neon-high"), "inherit", "inherit"),
-    "reflection": (("gemini-4-neon-high", "gemini-helium-high", "gemini-4-hydrogen-high"), "flash", "flash"),
+    "multimodal-looker": (("gemini-4-neon-high", "gemini-4-neon-medium", "gemini-4-carbon-medium"), "inherit", "flash"),
+    "dream": (("gemini-4-neon-xhigh", "gemini-4-neon-high", "gemini-4-carbon-medium"), "inherit", "inherit"),
+    "reflection": (("gemini-4-neon-high", "gemini-4-neon-medium", "gemini-4-hydrogen-high"), "flash", "flash"),
     "facts": (("gemini-4-hydrogen-low", "gemini-4-hydrogen-medium"), "flash_lite", "flash_lite"),
     "kibitzer": (("gemini-4-hydrogen-low", "gemini-4-hydrogen-medium"), "flash_lite", "flash_lite"),
     "deep-worker": (("gemini-4-neon-xhigh", "gemini-4-neon-high", "gemini-helium-xhigh"), "inherit", "inherit"),
-    "quick-worker": (("gemini-helium-high", "gemini-4-hydrogen-high"), "flash", "flash_lite"),
+    "quick-worker": (("gemini-4-neon-medium", "gemini-helium-high", "gemini-4-hydrogen-high"), "flash", "flash_lite"),
 }
 
 
@@ -121,31 +109,37 @@ def _block_lines(spec_map: Dict[str, Tuple[Tuple[str, ...], str, str]]) -> str:
 
 
 def render_default_agy_omo_jsonc() -> str:
-    """Render default `~/.omo/agy-omo.jsonc` aligned to AGY-first OmO Model Matching Guide + Astra lane cap."""
-    conc_lines = ",\n".join(f"      {json.dumps(k)}: {v}" for k, v in DEFAULT_MODEL_CONCURRENCY.items())
+    """Render default `~/.omo/agy-omo.jsonc` aligned to Neon-first OmO Model Matching Guide (unrestricted concurrency)."""
+    mc_block = (
+        "{}"
+        if not DEFAULT_MODEL_CONCURRENCY
+        else "{\n" + ",\n".join(f"      {json.dumps(k)}: {v}" for k, v in DEFAULT_MODEL_CONCURRENCY.items()) + "\n    }"
+    )
     return (
         "{\n"
         "  // agy-native knobs read by omo-native: \"auto\" enables `omo-hybrid` (`hc` cross-harness + exact\n"
         "  // AGY Carbon/Neon subagents) automatically whenever `hc` is installed, else `agy-native-first`.\n"
-        "  // Astra `hc` lanes are capped at 1. Switchable to `hc-cross-harness` or `agy-native-first` anytime.\n"
+        "  // External concurrency is unrestricted by default (performance-first); add explicit positive limits\n"
+        "  // under `task.model_concurrency` (or 0 to override an `omo.jsonc` cap) only if desired.\n"
         '  "routing_strategy": "auto",\n'
+        '  "session_mode": "direct",\n'
+        '  "direct_model": "Gemini Neon (High)",\n'
+        '  "reasoning_floor": "neon",\n'
         "  // Plugin-only: `false` keeps every category on its guide model (no quota-driven detours).\n"
         '  "quota_balance": false,\n'
-        '  "model_profile": "daily-heavy",\n'
+        '  "model_profile": "daily-normal",\n'
         '  "orchestrator": {\n'
         '    "planner": "Gemini Neon (High)",\n'
-        '    "executor": "Gemini Helium (High)"\n'
+        '    "executor": "Gemini Neon (Medium)"\n'
         "  },\n"
         '  "model_profiles": {\n'
-        '    "daily-normal": {"models": ["gemini-pro-orchestrator-neon", "gemini-4-neon-high", "gemini-helium-high"]},\n'
+        '    "daily-normal": {"models": ["gemini-pro-orchestrator-neon", "gemini-4-neon-high", "gemini-4-neon-medium"]},\n'
         '    "daily-heavy": {"models": ["gemini-pro-orchestrator", "gemini-4-carbon-high", "gemini-4-neon-xhigh"]},\n'
         '    "argon": {"models": ["gemini-pro-orchestrator", "gemini-4-carbon-high"]}\n'
         "  },\n"
         '  "task": {\n'
         '    "subagent_tier_guard": true,\n'
-        '    "model_concurrency": {\n'
-        f"{conc_lines}\n"
-        "    }\n"
+        f'    "model_concurrency": {mc_block}\n'
         "  },\n"
         '  "categories": {\n'
         f"{_block_lines(DEFAULT_CATEGORIES)}\n"

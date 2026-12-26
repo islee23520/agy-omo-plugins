@@ -113,8 +113,8 @@ def execute_action(argv: List[str], cfg_path: Optional[str] = None, settings_pat
 
     mutated, new_strat, preset_used = False, None, None
     if head == "reset":
-        pair, new_strat, preset_used, mutated = dict(defs.DEFAULT_ORCHESTRATOR_PAIR), "auto", "neon-guide", True
-        pol.update({"session_mode": "orchestrator", "reasoning_floor": "standard"})
+        pair, new_strat, preset_used, mutated = dict(defs.DEFAULT_ORCHESTRATOR_PAIR), "auto", "omo-neon", True
+        pol.update({"session_mode": "direct", "direct_model": "Gemini Neon (High)", "reasoning_floor": "neon"})
     elif head == "strategy":
         if len(args) < 2 or args[1].lower() not in defs.VALID_ROUTING_STRATEGIES:
             return _base(False, "strategy", f"expected one of: {', '.join(defs.VALID_ROUTING_STRATEGIES)}")
@@ -175,7 +175,7 @@ def run_interactive(cfg_path: Optional[str] = None, settings_path: Optional[str]
     """Interactive terminal configurator for Antigravity 2-phase Orchestrator settings."""
     st = execute_action(["status"], cfg_path=cfg_path, settings_path=settings_path)
     pair, strat = _pair_of(st), str(st["strategy"])
-    preset_keys = ("omo-max", "carbon-direct", "omo-orch", "carbon-neon", "neon-guide", "neon-heavy")
+    preset_keys = ("omo-neon", "omo-orch", "neon-direct", "carbon-max", "carbon-neon", "neon-guide")
     alt_s = "hc-cross-harness" if strat != "hc-cross-harness" else "auto"
     sys.stdout.write(f"\n=== Antigravity Orchestrator Configurator ===\nActive: Planner={pair['planner']} | Executor={pair['executor']} | Strategy={strat}\n\n")
     for idx, k in enumerate(preset_keys, 1):
@@ -243,9 +243,9 @@ def maybe_handle_orch_command(last_input: str, _conv_id: str, _cwd: str) -> Opti
             f"[omo-native /orchestrator interactive-panel] Current Antigravity session & routing state:\n"
             f"- mode=`{st.get('sessionMode')}` | direct=`{st.get('directModel')}` | planner=`{pair['planner']}` | executor=`{pair['executor']}` | strategy=`{st['strategy']}` | floor=`{st.get('reasoningFloor')}`\n"
             "- Call `ask_question` immediately (1 focused question) offering presets: "
-            "`(Recommended) omo-max — Direct Gemini Carbon (High) + omo-hybrid hc Codex + Neon floor (No-Helium)`, "
-            "`omo-orch — Carbon (High) + Neon (High) 2-phase + omo-hybrid hc Codex (No-Helium)`, "
-            "`carbon-direct — Direct Gemini Carbon (High)`, `neon-direct — Direct Gemini Neon (XHigh)`, "
+            "`(Recommended) omo-neon — Direct Gemini Neon (High) + omo-hybrid hc Codex + Neon floor (Carbon reserved for frontier roles)`, "
+            "`omo-orch — Neon (High) + Neon (Medium) 2-phase + omo-hybrid hc Codex (No-Helium)`, "
+            "`neon-direct — Direct Gemini Neon (High)`, `carbon-max — Direct Gemini Carbon (High) + omo-hybrid (opt-in)`, "
             "`carbon-neon — Carbon (High) + Neon (High) 2-phase`, `neon-guide — Neon (High) + Helium (High)`, "
             "or `strategy` switch (`omo-hybrid` / `agy-native-first` / `hc-cross-harness`), then apply via `agy-omo orch <choice>`."
         )

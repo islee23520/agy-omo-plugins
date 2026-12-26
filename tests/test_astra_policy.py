@@ -198,7 +198,7 @@ def test_astra_concurrency_cap_counts_only_active_lanes_and_blocks_excess(
     agy_cfg.write_text(json.dumps({
         "routing_strategy": "hc-cross-harness",
         "quota_balance": False,
-        "task": {"model_concurrency": {"gpt-6.3-astra": 2}},
+        "task": {"model_concurrency": {"gpt-6.2-astra": 2}},
     }), encoding="utf-8")
     monkeypatch.setenv("OMO_CONFIG_PATH", str(omo_cfg))
     monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(agy_cfg))

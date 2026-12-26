@@ -644,7 +644,7 @@ def test_wrappers_skip_dangerously_skip_permissions_and_model_for_hub_and_subcom
     agy_omo.cmd_start(["--sandbox=true", "-c"], no_update_check=True)
     assert calls[0] == [str(exe), "--hub=true", "--hub-port", "4400"]
     assert calls[1] == [str(exe), "--add-dir", "workspace", "server", "status"]
-    assert calls[2] == [str(exe), "--model", "gemini-pro-orchestrator", "--sandbox=true", "-c"]
+    assert calls[2] == [str(exe), "--model", "gemini-pro-orchestrator-neon", "--sandbox=true", "-c"]
     assert agy_omo._should_default_orchestrator(["--add-dir", "workspace", "server", "status"]) is False
     assert agy_omo._should_default_orchestrator(["server", "status"]) is False
     assert agy_omo._should_default_orchestrator(["agentview"]) is False

@@ -49,10 +49,10 @@ def test_default_agy_omo_jsonc_uses_live_agy_catalog_and_tiers(tmp_path: Path, m
     assert agy_omo_config.get_routing_strategy(hc_available=True) == "omo-hybrid"
     task_cfg = cfg.get("task") or {}
     mc = task_cfg.get("model_concurrency") or {}  # type: ignore[union-attr]
-    assert mc.get("gpt-6.3-astra") == 1
-    assert mc.get("gpt-6.2-astra") == 1
+    assert mc == {}
     assert "deep" in (cfg.get("categories") or {})  # type: ignore[operator]
-    assert agy_omo_config.get_orchestrator_model() == "gemini-pro-orchestrator"
+    assert agy_omo_config.get_orchestrator_model() == "gemini-4-neon-high"
+    assert agy_omo_config.get_orchestrator_model("daily-normal") == "gemini-pro-orchestrator-neon"
     assert agy_omo_config.get_orchestrator_model("daily-heavy") == "gemini-pro-orchestrator"
 
     for section in ("categories", "agents"):
@@ -91,7 +91,7 @@ def test_agy_native_first_routing_and_cross_harness_override(
         "plan-consultant": ("gemini-4-carbon-high", "pro", "agy-carbon"),
         "architect": ("gemini-4-carbon-high", "pro", "agy-carbon"),
         "ultrabrain": ("gemini-4-carbon-high", "pro", "agy-carbon"),
-        "deep": ("gemini-4-carbon-medium", "pro", "agy-carbon"),
+        "deep": ("gemini-4-neon-xhigh", "pro", "agy-carbon"),
         "deep-high": ("gemini-4-carbon-high", "pro", "agy-carbon"),
         "visual-engineering": ("gemini-4-carbon-high", "pro", "agy-carbon"),
         "omo-native-gate-reviewer": ("gemini-4-carbon-high", "pro", "agy-carbon"),
@@ -271,8 +271,15 @@ def test_session_start_emits_agy_first_and_astra_cap_when_agy_native_first(
     assert "[omo-native agy-first]" in out
     assert "[omo-native hc-default]" not in out
     assert "strategy=agy-native-first" in out
-    assert "astra_max_concurrency=1" in out
-    assert "Astra lane cap=1" in out
+    assert "astra_max_concurrency=" not in out
+    assert "Astra concurrency unrestricted." in out
+
+    omo_cap = tmp_path / "capped-omo.jsonc"
+    omo_cap.write_text(json.dumps({"task": {"model_concurrency": {"chatgpt-subscription/gpt-6.3-astra": 1}}}), encoding="utf-8")
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(omo_cap))
+    out_capped = hook_session_start._build_agent_matrix_message()
+    assert "astra_max_concurrency=1" in out_capped
+    assert "Astra lane cap=1" in out_capped
 
 
 def test_agy_omo_jsonc_codex_override_routes_to_codex(
@@ -328,10 +335,10 @@ def test_orchestrator_pair_presets_and_gemini_helium_support(
     agy_omo_config.ensure_default_agy_omo_config()
 
     default_pair = agy_omo_config.get_orchestrator_pair()
-    assert default_pair == {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (High)"}
+    assert default_pair == {"planner": "Gemini Neon (High)", "executor": "Gemini Neon (Medium)"}
     pol_blk = agy_omo_config.format_agy_model_policy_block()
-    assert "planner=`Gemini Neon (High)`" in pol_blk
-    assert "executor=`Gemini Helium (High)`" in pol_blk
+    assert "direct=`Gemini Neon (High)`" in pol_blk
+    assert "gemini-4-neon-high" in pol_blk
 
     res = defs.apply_orchestrator_cli(["claude-pure", "--no-fleet"], str(agy_cfg), settings_path=str(settings_p))
     assert res["ok"] is True

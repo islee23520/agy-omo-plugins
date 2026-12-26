@@ -51,17 +51,17 @@ CODING_AND_QA_FLOOR_TARGETS: Final[frozenset[str]] = frozenset({
 })
 
 # preset_name -> (session_mode, direct_model, planner, executor, strategy_opt, floor_opt)
+_NEON_DIRECT: Final[Tuple[str, str, Optional[str], Optional[str], Optional[str], Optional[str]]] = ("direct", "Gemini Neon (High)", "Gemini Neon (High)", "Gemini Neon (Medium)", "omo-hybrid", "neon")
+_NEON_ORCH: Final[Tuple[str, str, Optional[str], Optional[str], Optional[str], Optional[str]]] = ("orchestrator", "Gemini Neon (High)", "Gemini Neon (High)", "Gemini Neon (Medium)", "omo-hybrid", "neon")
+_CARBON_MAX: Final[Tuple[str, str, Optional[str], Optional[str], Optional[str], Optional[str]]] = ("direct", "Gemini Carbon (High)", "Gemini Carbon (High)", "Gemini Neon (High)", "omo-hybrid", "neon")
 SESSION_BUNDLE_PRESETS: Final[Dict[str, Tuple[str, str, Optional[str], Optional[str], Optional[str], Optional[str]]]] = {
-    "carbon-direct": ("direct", "Gemini Carbon (High)", None, None, None, None),
-    "carbon-med-direct": ("direct", "Gemini Carbon (Medium)", None, None, None, None),
-    "neon-direct": ("direct", "Gemini Neon (XHigh)", None, None, None, None),
+    "omo-neon": _NEON_DIRECT, "omo-philosophy": _NEON_DIRECT, "omo-orch": _NEON_ORCH, "neon-orch": _NEON_ORCH,
+    "carbon-max": _CARBON_MAX, "omo-max": _CARBON_MAX,
+    "carbon-direct": ("direct", "Gemini Carbon (High)", None, None, None, None), "carbon-med-direct": ("direct", "Gemini Carbon (Medium)", None, None, None, None),
+    "neon-direct": ("direct", "Gemini Neon (High)", None, None, None, None), "neon-high-direct": ("direct", "Gemini Neon (High)", None, None, None, None),
     "neon-xhigh-direct": ("direct", "Gemini Neon (XHigh)", None, None, None, None),
-    "neon-high-direct": ("direct", "Gemini Neon (High)", None, None, None, None),
     "carbon-neon": ("orchestrator", "", "Gemini Carbon (High)", "Gemini Neon (High)", None, None),
     "carbon-neon-xhigh": ("orchestrator", "", "Gemini Carbon (High)", "Gemini Neon (XHigh)", None, None),
-    "omo-max": ("direct", "Gemini Carbon (High)", "Gemini Carbon (High)", "Gemini Neon (High)", "omo-hybrid", "neon"),
-    "omo-philosophy": ("direct", "Gemini Carbon (High)", "Gemini Carbon (High)", "Gemini Neon (High)", "omo-hybrid", "neon"),
-    "omo-orch": ("orchestrator", "Gemini Carbon (High)", "Gemini Carbon (High)", "Gemini Neon (High)", "omo-hybrid", "neon"),
 }
 
 
@@ -115,7 +115,7 @@ def extract_session_policy(cfg: Mapping[str, object]) -> Dict[str, str]:  # noqa
     """Extract `{session_mode, direct_model, reasoning_floor}` from `agy-omo.jsonc`."""
     mode_raw = str(cfg.get("session_mode") or "orchestrator").strip().lower()
     mode = mode_raw if mode_raw in VALID_SESSION_MODES else "orchestrator"
-    dm = resolve_direct_model_label(str(cfg.get("direct_model") or "").strip()) or "Gemini Carbon (High)"
+    dm = resolve_direct_model_label(str(cfg.get("direct_model") or "").strip()) or "Gemini Neon (High)"
     fl_raw = str(cfg.get("reasoning_floor") or "").strip().lower()
     default_fl = "neon" if resolve_effective_strategy(str(cfg.get("routing_strategy") or "auto")) == "omo-hybrid" else "standard"
     return {"session_mode": mode, "direct_model": dm, "reasoning_floor": fl_raw if fl_raw in VALID_REASONING_FLOORS else default_fl}
@@ -208,7 +208,7 @@ def resolve_settings_model_label(cfg: Mapping[str, object], existing_model: Opti
     pol = extract_session_policy(cfg)
     if pol["session_mode"] == "direct":
         return pol["direct_model"]
-    return existing_model.strip() if (existing_model and existing_model.strip().startswith("Orchestrator")) else "Orchestrator (Carbon)"
+    return existing_model.strip() if (existing_model and existing_model.strip().startswith("Orchestrator")) else "Orchestrator (Neon)"
 
 
 def resolve_launch_model_id(cfg: Mapping[str, object], fallback_orch_id: Optional[str]) -> str:  # noqa: OBJECT_OK
@@ -218,7 +218,7 @@ def resolve_launch_model_id(cfg: Mapping[str, object], fallback_orch_id: Optiona
         slug = display_to_slug(pol["direct_model"])
         if slug:
             return slug
-    return fallback_orch_id or "gemini-pro-orchestrator"
+    return fallback_orch_id or "gemini-pro-orchestrator-neon"
 
 
 _HARNESS_ROLE_ALIASES: Final[Dict[str, Tuple[str, str]]] = {
@@ -231,8 +231,8 @@ _HARNESS_ROLE_ALIASES: Final[Dict[str, Tuple[str, str]]] = {
 }
 _FRONTIER_WORKFLOW_CATS: Final[frozenset[str]] = frozenset({
     "gate-reviewer", "plan-reviewer", "omo-native-gate-reviewer", "omo-native-code-reviewer",
-    "architect", "plan-consultant", "ultrabrain", "deep", "deep-high",
-    "visual-engineering", "artistry", "unspecified-high",
+    "architect", "plan-consultant", "ultrabrain", "deep-high",
+    "visual-engineering", "artistry",
 })
 _DISCOVERY_WORKFLOW_CATS: Final[frozenset[str]] = frozenset({"explore", "librarian", "facts", "kibitzer"})
 
@@ -261,12 +261,12 @@ def resolve_active_session_model(
     eff_cfg = cfg or {}
     pol = extract_session_policy(eff_cfg)
     if pol["session_mode"] == "direct":
-        return pol["direct_model"], AGY_DISPLAY_TO_SLUG.get(pol["direct_model"], "gemini-4-carbon-high")
-    profs, prof_key = eff_cfg.get("model_profiles"), str(eff_cfg.get("model_profile") or "daily-heavy").strip()
+        return pol["direct_model"], AGY_DISPLAY_TO_SLUG.get(pol["direct_model"], "gemini-4-neon-high")
+    profs, prof_key = eff_cfg.get("model_profiles"), str(eff_cfg.get("model_profile") or "daily-normal").strip()
     p_mods = (profs.get(prof_key) or {}).get("models") if (isinstance(profs, Mapping) and isinstance(profs.get(prof_key), Mapping)) else None
     p_slug = str(p_mods[0]).strip().lower() if (isinstance(p_mods, list) and p_mods and isinstance(p_mods[0], str)) else ""
-    lbl = AGY_SLUG_TO_DISPLAY.get(p_slug) or "Orchestrator (Carbon)"
-    return lbl, AGY_DISPLAY_TO_SLUG.get(lbl, p_slug or "gemini-pro-orchestrator")
+    lbl = AGY_SLUG_TO_DISPLAY.get(p_slug) or "Orchestrator (Neon)"
+    return lbl, AGY_DISPLAY_TO_SLUG.get(lbl, p_slug or "gemini-pro-orchestrator-neon")
 
 
 def normalize_workflow_category(raw_category: str) -> str:

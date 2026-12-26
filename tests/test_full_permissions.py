@@ -99,9 +99,9 @@ def test_agy_omo_cmd_start_injects_dangerously_skip_permissions_unless_safe(
     agy_omo.cmd_start(["-c"], no_update_check=True, safe=True)
     agy_omo.cmd_start(["--sandbox", "-c"], no_update_check=True)
 
-    assert calls[0] == [str(fake_agy), "--dangerously-skip-permissions", "--model", "gemini-pro-orchestrator", "-c"]
-    assert calls[1] == [str(fake_agy), "--model", "gemini-pro-orchestrator", "-c"]
-    assert calls[2] == [str(fake_agy), "--model", "gemini-pro-orchestrator", "--sandbox", "-c"]
+    assert calls[0] == [str(fake_agy), "--dangerously-skip-permissions", "--model", "gemini-pro-orchestrator-neon", "-c"]
+    assert calls[1] == [str(fake_agy), "--model", "gemini-pro-orchestrator-neon", "-c"]
+    assert calls[2] == [str(fake_agy), "--model", "gemini-pro-orchestrator-neon", "--sandbox", "-c"]
 
 
 def test_external_agents_honors_full_permission_env_only_for_non_readonly(
@@ -160,7 +160,7 @@ def test_carbon_orchestrator_default_and_carbon_flag_in_agy_omo_cli(
         "seasonalThemesOptIn": "winter-2026",
         "artifactReviewPolicy": "always-proceed",
     })
-    assert merged["model"] == "Orchestrator (Carbon)"
+    assert merged["model"] == "Orchestrator (Neon)"
     assert merged["artifactReviewPolicy"] == "agent-decides"
     assert "altScreenMode" not in merged
     assert "seasonalThemesOptIn" not in merged
@@ -180,7 +180,7 @@ def test_carbon_orchestrator_default_and_carbon_flag_in_agy_omo_cli(
     agy_omo.main()
 
     assert "--agent" not in calls[0]
-    assert "--model" in calls[0] and "gemini-pro-orchestrator" in calls[0]
+    assert "--model" in calls[0] and "gemini-pro-orchestrator-neon" in calls[0]
     assert "--agent" not in calls[1]
     assert "--model" in calls[1] and "gemini-pro-orchestrator" in calls[1]
     assert "gemini-pro-orchestrator-neon" not in calls[1]
@@ -280,4 +280,4 @@ def test_sync_agy_ui_prefs_mirrors_local_and_clears_absent_keys(
     assert propagated["trustedWorkspaces"] == ["/work"]
 
     merged = fp.merge_agy_full_permissions_settings({})
-    assert merged["orchestrator"] == {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (High)"}
+    assert merged["orchestrator"] == {"planner": "Gemini Neon (High)", "executor": "Gemini Neon (Medium)"}

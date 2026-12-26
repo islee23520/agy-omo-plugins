@@ -7,10 +7,10 @@ from collections.abc import Callable
 from typing import Dict, Final, List, Mapping, Optional, Tuple, Union
 
 IS_WIN_DEFAULT: Final[bool] = os.name == "nt"
-DEFAULT_ORCHESTRATOR_MODEL: Final[str] = "Orchestrator (Carbon)"
-DEFAULT_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator"
+DEFAULT_ORCHESTRATOR_MODEL: Final[str] = "Orchestrator (Neon)"
+DEFAULT_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator-neon"
 CARBON_ORCHESTRATOR_MODEL_ID: Final[str] = "gemini-pro-orchestrator"
-DEFAULT_ORCHESTRATOR_PAIR: Final[Dict[str, str]] = {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (High)"}
+DEFAULT_ORCHESTRATOR_PAIR: Final[Dict[str, str]] = {"planner": "Gemini Neon (High)", "executor": "Gemini Neon (Medium)"}
 DEFAULT_AGENT_ENV_KEYS: Final[Tuple[str, ...]] = ("AGY_OMO_DEFAULT_ORCHESTRATOR",)
 FULL_PERM_ENV_KEYS: Final[Tuple[str, ...]] = ("AGY_OMO_FULL_PERMISSIONS", "AGY_DANGEROUSLY_SKIP_PERMISSIONS", "CLAUDE_DANGEROUSLY_SKIP_PERMISSIONS", "AGY_OMO_DEFAULT_ORCHESTRATOR")
 POSIX_BLOCK_START: Final[str] = "# >>> agy-omo full-permissions >>>"
