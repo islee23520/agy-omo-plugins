@@ -22,14 +22,40 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import dori_handshake  # noqa: E402
-import evidence_retention  # noqa: E402
 import hook_state  # noqa: E402
-import init_deep_advisor  # noqa: E402
 import omo_config  # noqa: E402
 import omo_config_audit  # noqa: E402
-import omo_session_sync as oss  # noqa: E402
 import omo_state_resume as resume  # noqa: E402
-import todo_resume  # noqa: E402
+
+SESSION_BUDGET_SEC: float = 5.0 if IS_WIN else 8.0
+
+
+def _budget_left(t0: float) -> float:
+    raw = os.environ.get("OMO_SESSION_START_BUDGET_SEC", "").strip()
+    try:
+        budget = float(raw) if raw else SESSION_BUDGET_SEC
+    except ValueError:
+        budget = SESSION_BUDGET_SEC
+    return budget - (time.monotonic() - t0)
+
+
+def _net_timeout() -> float:
+    return 0.8 if IS_WIN else 1.5
+
+
+def _is_lite_profile() -> bool:
+    for p in (os.path.join(PLUGIN_ROOT, ".install-profile.json"), os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "omo-native", ".install-profile.json")):
+        if not os.path.isfile(p):
+            continue
+        try:
+            with open(p, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and str(data.get("profile") or "").strip().lower() == "lite":
+                return True
+            return False
+        except (OSError, json.JSONDecodeError):
+            continue
+    return False
 
 
 def _script_cmd(script_name: str, args: str = "") -> str:
@@ -39,7 +65,8 @@ def _script_cmd(script_name: str, args: str = "") -> str:
 
 def _read_cached_latest(cache_path: str) -> Optional[str]:
     try:
-        data = json.load(open(cache_path, encoding="utf-8"))
+        with open(cache_path, encoding="utf-8") as f:
+            data = json.load(f)
         ver = data.get("latest_version") if isinstance(data, dict) else None
         return ver.strip() if isinstance(ver, str) and ver.strip() else None
     except (OSError, json.JSONDecodeError):
@@ -87,7 +114,7 @@ def _build_agent_matrix_message() -> str:
             hc_default_line = "\n[omo-native hc-default] Use interactive hc lanes for external routes."
     else:
         hc_desc = "unavailable (direct CLI fallback)"
-    omo_desc = f"installed ({omo.get('version')})" if omo.get("usable") else "MISSING (omo.dev required)"
+    omo_desc = f"installed ({omo.get('version')})" if omo.get("usable") else ("not installed (lite profile)" if _is_lite_profile() else "MISSING (omo.dev required)")
 
     policy_line = ""
     try:
@@ -114,46 +141,38 @@ def _build_agent_matrix_message() -> str:
 
 def _run_tool_updates_check() -> Tuple[str, bool]:
     try:
-        import tool_updates
+        import tool_updates  # noqa: PLC0415
 
-        report = tool_updates.check_all(timeout=2.0)
-        return tool_updates.format_session_start_message(report, _script_cmd)
+        return tool_updates.format_session_start_message(tool_updates.check_all(timeout=_net_timeout()), _script_cmd)
     except (ImportError, OSError, subprocess.SubprocessError, ValueError) as exc:
-        sys.stderr.write(f"[omo-native] tool updates check skipped: {exc}\n")
-        return "", False
+        sys.stderr.write(f"[omo-native] tool updates check skipped: {exc}\n"); return "", False
 
 
 def _run_plugin_self_update_check() -> str:
     try:
-        import plugin_self_update
+        import plugin_self_update  # noqa: PLC0415
 
-        return plugin_self_update.format_session_start_update(timeout=2.0)
+        return plugin_self_update.format_session_start_update(timeout=_net_timeout())
     except (ImportError, OSError, subprocess.SubprocessError, ValueError) as exc:
-        sys.stderr.write(f"[omo-native] plugin self-update check skipped: {exc}\n")
-        return ""
+        sys.stderr.write(f"[omo-native] plugin self-update check skipped: {exc}\n"); return ""
 
 
 def _run_omo_startup_check(skip_omo_upgrade_prompt: bool = False) -> str:
     try:
-        import omo_sync
+        import omo_sync  # noqa: PLC0415
 
         latest_ver = _read_cached_latest(omo_sync.CACHE_PATH)
         audit = omo_sync.audit_adapters(latest_version=latest_ver)
     except (ImportError, OSError, subprocess.SubprocessError, ValueError) as exc:
-        sys.stderr.write(f"[omo-native] omo startup audit skipped: {exc}\n")
-        return ""
-
-    try:
-        omo_sync.write_cache(audit, latest_ver)
-    except OSError as exc:
-        sys.stderr.write(f"[omo-native] warning: failed to update omo-sync cache: {exc}\n")
+        sys.stderr.write(f"[omo-native] omo startup audit skipped: {exc}\n"); return ""
+    try: omo_sync.write_cache(audit, latest_ver)
+    except OSError as exc: sys.stderr.write(f"[omo-native] warning: failed to update omo-sync cache: {exc}\n")
 
     installed_ver = audit.get("installed_version")
-    upgrade_cmd = _script_cmd("omo_sync.py", "--upgrade")
-    sync_cmd = _script_cmd("omo_sync.py", "--sync")
-    check_cmd = _script_cmd("omo_sync.py", "--check")
-
+    upgrade_cmd, sync_cmd, check_cmd = _script_cmd("omo_sync.py", "--upgrade"), _script_cmd("omo_sync.py", "--sync"), _script_cmd("omo_sync.py", "--check")
     if not installed_ver:
+        if _is_lite_profile():
+            return ""
         return (
             "[omo-native omo-required] `omo.dev` (`omo-ai`) is NOT installed on this machine, and this plugin suite depends on `omo-ai`.\n"
             f"- In an interactive session, inform the user and use `ask_question` to ask whether to install `omo.dev` (`bun add -g omo-ai`) and run `{sync_cmd}` right now."
@@ -214,17 +233,12 @@ def _run_session_start(t0: float) -> None:
     conv_id = str(payload.get("conversationId") or "default").strip() or "default"
     sp = resume.hook_state_path(conv_id)
     state = resume.load_hook_state(sp)
-    state["sessionStartInjected"] = True
-    state["lastParentPid"] = os.getppid()
-    state["lastBundleDigest"] = resume.compute_bundle_digest(PLUGIN_ROOT)
-    try:
-        resume.save_hook_state(sp, state)
-    except OSError as exc:
-        sys.stderr.write(f"[omo-native] warning: failed to save hook state: {exc}\n")
+    state["sessionStartInjected"], state["lastParentPid"], state["lastBundleDigest"] = True, os.getppid(), resume.compute_bundle_digest(PLUGIN_ROOT)
+    try: resume.save_hook_state(sp, state)
+    except OSError as exc: sys.stderr.write(f"[omo-native] warning: failed to save hook state: {exc}\n")
 
     surface = dori_handshake.detect_surface(payload)
-    interactive = bool(surface["isInteractive"])
-    messages: List[str] = []
+    interactive, messages = bool(surface["isInteractive"]), []
     if surface["isDoriLane"]:
         messages.append(
             f"[omo-native dori-lane] Managed Dori lane `{surface['doriLaneKey']}` active (`host={surface['hostId']}`): "
@@ -233,15 +247,13 @@ def _run_session_start(t0: float) -> None:
     roots = resume.candidate_roots(payload)
     first_root = roots[0] if roots else None
     cfg_notice = omo_config_audit.format_startup_config_notice(cwd=first_root)
-    if cfg_notice:
-        messages.append(cfg_notice)
+    if cfg_notice: messages.append(cfg_notice)
     if roots:
-        evidence_retention.run_session_start(roots)
         if not omo_config.is_hook_disabled("session-resume", cwd=first_root):
-            snapshot = resume.collect_resume_snapshot(roots, conv_id)
-            resume_msg = resume.render_session_start_message(snapshot, conv_id)
-            if resume_msg:
-                messages.append(resume_msg)
+            import todo_resume  # noqa: PLC0415
+
+            resume_msg = resume.render_session_start_message(resume.collect_resume_snapshot(roots, conv_id), conv_id)
+            if resume_msg: messages.append(resume_msg)
             prev_todos = todo_resume.load_interrupted_cwd_todos(roots[0], conv_id)
             if prev_todos:
                 items_txt = "\n".join(f"- [{t['status']}] {t['title']}" for t in prev_todos["items"][:6])
@@ -250,32 +262,34 @@ def _run_session_start(t0: float) -> None:
                     f"{prev_todos['count']} unfinished step(s) in `update_steps`:\n{items_txt}\n"
                     f"Run `agy-omo -r {prev_todos['convId']}` to resume that exact conversation, or continue those steps here if appropriate."
                 )
-        if interactive and not omo_config.is_hook_disabled("init-deep-advisor", cwd=first_root) and init_deep_advisor.is_interactive_session(payload):
-            advisor_msg = init_deep_advisor.should_advise(roots, mark_proposed=False, require_confirmed=True)
-            if advisor_msg:
-                messages.append(advisor_msg)
+        if _budget_left(t0) >= 1.5:
+            import evidence_retention  # noqa: PLC0415
 
-    if interactive and not omo_config.is_hook_disabled("model-mode-advisor", cwd=first_root):
+            evidence_retention.run_session_start(roots)
+        if interactive and _budget_left(t0) >= 1.5 and not omo_config.is_hook_disabled("init-deep-advisor", cwd=first_root):
+            import init_deep_advisor  # noqa: PLC0415
+
+            if init_deep_advisor.is_interactive_session(payload):
+                advisor_msg = init_deep_advisor.should_advise(roots, mark_proposed=False, require_confirmed=True)
+                if advisor_msg: messages.append(advisor_msg)
+
+    if interactive and _budget_left(t0) >= 1.2 and not omo_config.is_hook_disabled("model-mode-advisor", cwd=first_root):
+        import omo_session_sync as oss  # noqa: PLC0415
+
         model_adv = oss.format_session_model_advisor(cwd=first_root, is_win=IS_WIN)
         if model_adv:
-            messages.append(model_adv)
-            state["modelAdvisorInjected"] = True
-            resume.save_hook_state(sp, state)
+            messages.append(model_adv); state["modelAdvisorInjected"] = True; resume.save_hook_state(sp, state)
 
-    matrix_msg = "" if omo_config.is_hook_disabled("agent-matrix", cwd=first_root) else _build_agent_matrix_message()
-    if matrix_msg:
-        messages.append(matrix_msg)
+    matrix_msg = "" if (_budget_left(t0) < 1.0 or omo_config.is_hook_disabled("agent-matrix", cwd=first_root)) else _build_agent_matrix_message()
+    if matrix_msg: messages.append(matrix_msg)
     covers_omo = False
-    if interactive and not omo_config.is_hook_disabled("tool-updates", cwd=first_root):
+    if interactive and _budget_left(t0) >= 1.5 and not omo_config.is_hook_disabled("tool-updates", cwd=first_root):
         updates_msg, covers_omo = _run_tool_updates_check()
-        if updates_msg:
-            messages.append(updates_msg)
-    plugin_msg = "" if (not interactive or omo_config.is_hook_disabled("plugin-auto-update", cwd=first_root)) else _run_plugin_self_update_check()
-    if plugin_msg:
-        messages.append(plugin_msg)
-    omo_msg = "" if (not interactive or omo_config.is_hook_disabled("omo-update-check", cwd=first_root)) else _run_omo_startup_check(skip_omo_upgrade_prompt=covers_omo)
-    if omo_msg:
-        messages.append(omo_msg)
+        if updates_msg: messages.append(updates_msg)
+    plugin_msg = "" if (not interactive or _budget_left(t0) < 1.2 or omo_config.is_hook_disabled("plugin-auto-update", cwd=first_root)) else _run_plugin_self_update_check()
+    if plugin_msg: messages.append(plugin_msg)
+    omo_msg = "" if (not interactive or _budget_left(t0) < 1.0 or omo_config.is_hook_disabled("omo-update-check", cwd=first_root)) else _run_omo_startup_check(skip_omo_upgrade_prompt=covers_omo)
+    if omo_msg: messages.append(omo_msg)
 
     elapsed = (time.monotonic() - t0) * 1000.0
     if elapsed >= 3000.0:

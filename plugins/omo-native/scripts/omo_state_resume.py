@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from typing import Callable, Dict, Final, List, Optional, Tuple, Union
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
@@ -17,6 +18,7 @@ if SCRIPT_DIR not in sys.path:
 
 import hook_state  # noqa: E402
 import omo_workspace_scan as ws_scan  # noqa: E402
+import transcript_scan  # noqa: E402
 from omo_resume_render import (  # noqa: E402, F401
     plan_counts as _plan_counts,
     render_compaction_resume_message,
@@ -25,6 +27,9 @@ from omo_resume_render import (  # noqa: E402, F401
 
 DONE_BOULDER: Final[frozenset[str]] = frozenset({"completed", "done", "paused", "cancelled", "canceled"})
 STOPPED_LOOP: Final[frozenset[str]] = frozenset({"completed", "paused", "stopped"})
+BUNDLE_DIGEST_TTL_SEC: Final[float] = 5.0
+TAIL_JSONL_BYTES: Final[int] = 65536
+MAX_DAG_SCAN_BYTES: Final[int] = 2 * 1024 * 1024
 
 JsonDict = Dict[str, Union[str, int, bool, List[str], Dict[str, str]]]
 
@@ -49,16 +54,32 @@ def save_hook_state(path: str, data: JsonDict) -> None:
     hook_state.atomic_write_json(path, data)
 
 
-def compute_bundle_digest(plugin_root: str) -> str:
-    """Compute a 24-char digest over `plugin.json`, `AGENTS.md`, and installed `SKILL.md` files."""
+def _stat_tok(path: str) -> str:
+    try:
+        st = os.stat(path)
+        return f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}"
+    except OSError:
+        return "0"
+
+
+def _bundle_stat_sig(plugin_root: str) -> str:
+    return "|".join(_stat_tok(os.path.join(plugin_root, rel)) for rel in ("plugin.json", os.path.join("rules", "AGENTS.md"), "skills"))
+
+
+def compute_bundle_digest(plugin_root: str, *, force: bool = False) -> str:
+    """Compute a 24-char digest over `plugin.json`, `AGENTS.md`, and installed `SKILL.md` files (TTL+stat cached)."""
+    real_root, sig, now = os.path.realpath(plugin_root), _bundle_stat_sig(plugin_root), time.time()
+    cache_path = os.path.join(hook_state.SURFACE_BASE, f"_bundle_digest_{hashlib.sha256(real_root.encode('utf-8', errors='replace')).hexdigest()[:12]}.json")
+    if not force:
+        cached = _read_json(cache_path)
+        ts = cached.get("ts") if cached else None
+        if cached and cached.get("sig") == sig and isinstance(cached.get("digest"), str) and isinstance(ts, (int, float)) and 0.0 <= (now - float(ts)) < BUNDLE_DIGEST_TTL_SEC:
+            return str(cached["digest"])
     h = hashlib.sha256()
-    targets = [os.path.join(plugin_root, "plugin.json"), os.path.join(plugin_root, "rules", "AGENTS.md")]
     skills_dir = os.path.join(plugin_root, "skills")
+    targets = [os.path.join(plugin_root, "plugin.json"), os.path.join(plugin_root, "rules", "AGENTS.md")]
     if os.path.isdir(skills_dir):
-        for name in sorted(os.listdir(skills_dir)):
-            md = os.path.join(skills_dir, name, "SKILL.md")
-            if os.path.isfile(md):
-                targets.append(md)
+        targets.extend(md for name in sorted(os.listdir(skills_dir)) for md in (os.path.join(skills_dir, name, "SKILL.md"),) if os.path.isfile(md))
     for path in targets:
         h.update(os.path.relpath(path, plugin_root).replace("\\", "/").encode("utf-8") + b"\x00")
         try:
@@ -67,36 +88,32 @@ def compute_bundle_digest(plugin_root: str) -> str:
         except OSError as exc:
             sys.stderr.write(f"omo_state_resume digest warning: {exc}\n")
         h.update(b"\x00")
-    return h.hexdigest()[:24]
+    digest = h.hexdigest()[:24]
+    try: hook_state.atomic_write_json(cache_path, {"ts": now, "sig": sig, "digest": digest})
+    except OSError: return digest
+    return digest
 
 
 def safe_name(value: str) -> str:
     """Sanitize conversation/session identifier for filesystem safety."""
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(value or "default").strip()).strip("._") or "default"
-    return cleaned[:120]
+    return (re.sub(r"[^A-Za-z0-9._-]+", "_", str(value or "default").strip()).strip("._") or "default")[:120]
 
 
 def candidate_roots(payload: Dict[str, Union[str, List[str]]]) -> List[str]:
     """Collect normalized existing workspace directories, enclosing `.omo/` roots, and git worktree roots."""
-    raw_list: List[str] = []
     cwd = payload.get("cwd")
-    if isinstance(cwd, str) and cwd.strip():
-        raw_list.append(cwd.strip())
-    for wp in payload.get("workspacePaths") or []:
-        if isinstance(wp, str) and wp.strip():
-            raw_list.append(wp.strip())
+    raw_list = ([cwd.strip()] if isinstance(cwd, str) and cwd.strip() else []) + [wp.strip() for wp in (payload.get("workspacePaths") or []) if isinstance(wp, str) and wp.strip()]
     return ws_scan.discover_omo_roots(raw_list)
 
 
 def git_tree_sha(cwd: str) -> Optional[str]:
     """Return short tree SHA of `HEAD^{tree}`, or `None` outside git repos."""
     try:
-        res = subprocess.run(["git", "rev-parse", "--short", "HEAD^{tree}"], cwd=cwd, capture_output=True, text=True, timeout=2)
-        if res.returncode == 0:
-            return res.stdout.strip() or None
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+        res = subprocess.run(["git", "rev-parse", "--short", "HEAD^{tree}"], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=(1.0 if os.name == "nt" else 2.0), creationflags=flags)
+        return res.stdout.strip() or None if res.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         return None
-    return None
 
 
 def _read_json(path: str) -> Optional[JsonDict]:
@@ -111,22 +128,25 @@ def _read_json(path: str) -> Optional[JsonDict]:
 def _tail_jsonl(path: str, limit: int = 3, filter_fn: Optional[Callable[[JsonDict], bool]] = None) -> List[JsonDict]:
     if not os.path.isfile(path):
         return []
-    buf: collections.deque[JsonDict] = collections.deque(maxlen=max(1, limit))
-    try:
-        with open(path, "r", encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                s = line.strip()
-                if not s:
-                    continue
-                try:
-                    obj = json.loads(s)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(obj, dict) and (filter_fn is None or filter_fn(obj)):
-                    buf.append(obj)
-    except OSError:
-        return []
-    return list(buf)
+    lim, out = max(1, limit), []
+    for win in ((TAIL_JSONL_BYTES, 262144) if filter_fn is not None else (TAIL_JSONL_BYTES,)):
+        try:
+            offset, raw_lines = transcript_scan.read_aligned_tail_lines(path, win)
+        except OSError:
+            return []
+        buf: collections.deque[JsonDict] = collections.deque(maxlen=lim)
+        for raw in raw_lines:
+            s = raw.strip()
+            if not s.startswith(b"{"):
+                continue
+            try: obj = json.loads(s.decode("utf-8", errors="ignore"))
+            except json.JSONDecodeError: continue
+            if isinstance(obj, dict) and (filter_fn is None or filter_fn(obj)):
+                buf.append(obj)
+        out = list(buf)
+        if len(out) >= lim or offset == 0:
+            break
+    return out
 
 
 def _goal_criteria(goal: JsonDict) -> List[JsonDict]:
@@ -138,25 +158,16 @@ def _goal_criteria(goal: JsonDict) -> List[JsonDict]:
 def _parse_goal_loop_doc(
     root: str, session_name: str, doc: JsonDict, cur_sha: Union[Optional[str], Callable[[], Optional[str]]]
 ) -> Optional[JsonDict]:
-    if str(doc.get("driverStatus") or "").strip().lower() in STOPPED_LOOP:
-        return None
     agg = doc.get("aggregateCompletion")
-    if isinstance(agg, dict) and str(agg.get("status") or "").strip().lower() == "complete":
+    if str(doc.get("driverStatus") or "").strip().lower() in STOPPED_LOOP or (isinstance(agg, dict) and str(agg.get("status") or "").strip().lower() == "complete"):
         return None
     goals = [g for g in (doc.get("goals") or []) if isinstance(g, dict)]
-    unfinished = [
-        g for g in goals
-        if g.get("status") in ("pending", "in_progress")
-        and str(g.get("steeringStatus") or "").strip().lower() not in ("superseded", "blocked")
-    ]
+    unfinished = [g for g in goals if g.get("status") in ("pending", "in_progress") and str(g.get("steeringStatus") or "").strip().lower() not in ("superseded", "blocked")]
     if not unfinished:
         return None
     counts: Dict[str, int] = {"pending": 0, "in_progress": 0, "complete": 0, "failed": 0, "blocked": 0}
-    stale = 0
-    resolved_sha: Optional[str] = None
-    sha_loaded = not callable(cur_sha)
-    if sha_loaded and isinstance(cur_sha, str):
-        resolved_sha = cur_sha
+    stale, sha_loaded = 0, not callable(cur_sha)
+    resolved_sha: Optional[str] = cur_sha if (sha_loaded and isinstance(cur_sha, str)) else None
     for g in goals:
         st = str(g.get("status") or "pending")
         counts[st] = counts.get(st, 0) + 1
@@ -164,8 +175,7 @@ def _parse_goal_loop_doc(
             c_sha = c.get("treeSha") or c.get("tree_sha")
             if c.get("status") == "pass" and c_sha:
                 if not sha_loaded and callable(cur_sha):
-                    resolved_sha = cur_sha()
-                    sha_loaded = True
+                    resolved_sha, sha_loaded = cur_sha(), True
                 if resolved_sha and c_sha != resolved_sha:
                     stale += 1
     active = next((g for g in unfinished if g.get("status") == "in_progress"), unfinished[0])
@@ -178,24 +188,21 @@ def _parse_goal_loop_doc(
 def _boulder_works(boulder: JsonDict) -> List[Tuple[str, JsonDict]]:
     works = boulder.get("works")
     if isinstance(works, dict) and works:
-        active_id = boulder.get("active_work_id") or boulder.get("activeWorkId")
-        out: List[Tuple[str, JsonDict]] = []
-        if active_id and isinstance(works.get(active_id), dict):
-            out.append((str(active_id), works[active_id]))
-        for wid, entry in works.items():
-            if wid != active_id and isinstance(entry, dict):
-                out.append((str(wid), entry))
-        return out
+        aid = boulder.get("active_work_id") or boulder.get("activeWorkId")
+        head = [(str(aid), works[aid])] if aid and isinstance(works.get(aid), dict) else []
+        return head + [(str(w), e) for w, e in works.items() if w != aid and isinstance(e, dict)]
     return [(str(boulder.get("work_id") or "default"), boulder)]
 
 
 def _scan_root_extras(root: str, notices: List[JsonDict], tracked_plans: set) -> None:
     runs_dir = os.path.join(root, ".omo", "dags", "runs")
     if os.path.isdir(runs_dir):
-        for fname in sorted(os.listdir(runs_dir)):
-            if not fname.endswith(".json"):
-                continue
-            run_doc = _read_json(os.path.join(runs_dir, fname))
+        for fname in sorted(n for n in os.listdir(runs_dir) if n.endswith(".json"))[:100]:
+            fpath = os.path.join(runs_dir, fname)
+            try:
+                if os.path.getsize(fpath) > MAX_DAG_SCAN_BYTES: continue
+            except OSError: continue
+            run_doc = _read_json(fpath)
             nodes = run_doc.get("nodes") if run_doc else None
             if not isinstance(nodes, dict) or not nodes:
                 continue
@@ -210,8 +217,7 @@ def _scan_root_extras(root: str, notices: List[JsonDict], tracked_plans: set) ->
                 with open(os.path.join(drafts_dir, fname), "r", encoding="utf-8", errors="ignore") as f:
                     if "status: awaiting-approval" in f.read(4096):
                         notices.append({"type": "draft", "file": fname})
-            except OSError:
-                continue
+            except OSError: continue
     plans_dir = os.path.join(root, ".omo", "plans")
     if os.path.isdir(plans_dir):
         for fname in sorted(n for n in os.listdir(plans_dir) if n.endswith(".md")):

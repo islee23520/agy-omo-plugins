@@ -76,8 +76,13 @@ def find_binary(name: str) -> str | None:
         found = shutil.which(name, path=env["PATH"])
         if found:
             return found
-    exts = [".exe", ".cmd", ".bat", ""] if IS_WIN else [""]
-    for ext in exts:
+        pathext = {e.strip().lower() for e in env.get("PATHEXT", "").split(";") if e.strip()}
+        exts = [".exe", ".cmd", ".bat", ""]
+        extra_which_exts = [e for e in (".exe", ".cmd", ".bat") if e not in pathext]
+    else:
+        exts = [""]
+        extra_which_exts = [""]
+    for ext in extra_which_exts:
         found = shutil.which(name + ext, path=env["PATH"])
         if found:
             return found
@@ -125,7 +130,7 @@ def _claude_auth_ready() -> bool:
             return False
     if sys.platform == "darwin":
         try:
-            return subprocess.run(["security", "find-generic-password", "-s", "Claude Code-credentials"], capture_output=True, timeout=2).returncode == 0
+            return subprocess.run(["security", "find-generic-password", "-s", "Claude Code-credentials"], stdin=subprocess.DEVNULL, capture_output=True, timeout=1.5).returncode == 0
         except (OSError, subprocess.SubprocessError):
             return False
     return False
@@ -138,14 +143,17 @@ def _agy_auth_ready() -> bool:
 
 def _probe_version(bin_path: str) -> str | None:
     try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if IS_WIN else 0
         res = subprocess.run(
             [bin_path, "--version"],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=3,
+            timeout=(1.5 if IS_WIN else 3),
             env=_extended_env(),
+            creationflags=flags,
         )
         out = (res.stdout or res.stderr or "").strip().splitlines()
         return out[0][:120] if out else None
@@ -155,14 +163,17 @@ def _probe_version(bin_path: str) -> str | None:
 
 def _probe_agy_claude3p_models(agy_bin: str) -> list[str]:
     try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if IS_WIN else 0
         res = subprocess.run(
             [agy_bin, "models"],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=10,
+            timeout=(4 if IS_WIN else 10),
             env=_extended_env(),
+            creationflags=flags,
         )
     except (OSError, subprocess.SubprocessError):
         return []
@@ -180,12 +191,13 @@ def probe_harnesses(live_check: bool = False) -> dict[str, dict[str, object]]:  
     omo_ver = omo_paths.resolve_omo_version()
     omo_ok = bool(omo_ver and os.path.isdir(os.path.join(omo_root, "plugin", "skills")))
 
+    disabled = set(agy_omo_config.get_disabled_harnesses())
     codex_bin, claude_bin, agy_bin, hc_bin = (find_binary(n) for n in ("codex", "claude", "agy", "hc"))
-    codex_auth = _codex_auth_ready() if codex_bin else False
-    claude_auth = _claude_auth_ready() if claude_bin else False
-    claude_cd = get_active_cooldown("claude")
-    agy_auth = _agy_auth_ready() if agy_bin else False
-    agy_models = _probe_agy_claude3p_models(agy_bin) if (live_check and agy_bin) else list(DEFAULT_AGY_CLAUDE_3P_MODELS)
+    codex_auth = _codex_auth_ready() if (codex_bin and "codex" not in disabled) else False
+    claude_auth = _claude_auth_ready() if (claude_bin and "claude" not in disabled) else False
+    claude_cd = get_active_cooldown("claude") if "claude" not in disabled else None
+    agy_auth = _agy_auth_ready() if (agy_bin and "agy" not in disabled) else False
+    agy_models = _probe_agy_claude3p_models(agy_bin) if (live_check and agy_bin and "agy" not in disabled) else list(DEFAULT_AGY_CLAUDE_3P_MODELS)
 
     harnesses: dict[str, dict[str, object]] = {  # noqa: OBJECT_OK
         "omo": {"installed": omo_ok, "usable": omo_ok, "version": omo_ver, "path": find_binary("omo"), "reason": "ready" if omo_ok else "omo-ai missing (install via omo.dev)"},
@@ -194,7 +206,7 @@ def probe_harnesses(live_check: bool = False) -> dict[str, dict[str, object]]:  
         "agy": {"installed": bool(agy_bin), "usable": bool(agy_bin and agy_auth and agy_models), "path": agy_bin, "authReady": agy_auth, "claude3pModels": agy_models if (agy_bin and agy_auth) else [], "reason": "ready (3P Claude quota)" if (agy_bin and agy_auth and agy_models) else ("not installed" if not agy_bin else "auth marker missing")},
         "hc": {"installed": bool(hc_bin), "usable": bool(hc_bin), "path": hc_bin, "templates": list_hc_templates(), "reason": "ready" if hc_bin else "not installed"},
     }
-    for d_name in agy_omo_config.get_disabled_harnesses():
+    for d_name in disabled:
         if d_name in harnesses:
             harnesses[d_name]["usable"] = False
             harnesses[d_name]["disabled"] = True

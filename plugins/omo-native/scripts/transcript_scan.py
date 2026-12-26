@@ -10,27 +10,14 @@ from typing import Callable, Dict, Final, Iterator, List, Optional, Tuple, Union
 COMPACT_TAIL_BYTES: Final[int] = 65536
 STEP_INSPECT_TAIL_BYTES: Final[int] = 524288
 PRIOR_READ_TAIL_BYTES: Final[int] = 262144
+MAX_FALLBACK_SCAN_BYTES: Final[int] = 2 * 1024 * 1024
 
 EXIT_CODE_RE: Final[re.Pattern[str]] = re.compile(r"Command exited with code (\d+)", re.IGNORECASE)
-BG_TASK_ID_RE: Final[re.Pattern[str]] = re.compile(
-    r"Tool is running as a background task with task id:\s*([^\s\r\n]+)",
-    re.IGNORECASE,
-)
-BG_FAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:failed|killed|cancelled|canceled|timed out|error)\b",
-    re.IGNORECASE,
-)
-INCOMPLETE_CMD_RE: Final[re.Pattern[str]] = re.compile(
-    r"Tool is running as a background task|still running in the background|Command timed out",
-    re.IGNORECASE,
-)
-LSP_DIAG_ERR_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:^\s*error(?:\[[^\]]*\])?(?:\s*\([^)]*\))?\s+at\s+\d+:\d+:|Files with errors:\s*[1-9]|\bFound [1-9]\d* errors?\b|\berror TS\d+)",
-    re.IGNORECASE | re.MULTILINE,
-)
-PRIOR_READ_RE: Final[re.Pattern[str]] = re.compile(
-    r'"name"\s*:\s*"(?:read_file|view_file)"[^}]{0,400}?"(?:Path|AbsolutePath|TargetFile|path)"\s*:\s*"((?:[^"\\]|\\.)+)"'
-)
+BG_TASK_ID_RE: Final[re.Pattern[str]] = re.compile(r"Tool is running as a background task with task id:\s*([^\s\r\n]+)", re.IGNORECASE)
+BG_FAIL_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:failed|killed|cancelled|canceled|timed out|error)\b", re.IGNORECASE)
+INCOMPLETE_CMD_RE: Final[re.Pattern[str]] = re.compile(r"Tool is running as a background task|still running in the background|Command timed out", re.IGNORECASE)
+LSP_DIAG_ERR_RE: Final[re.Pattern[str]] = re.compile(r"(?:^\s*error(?:\[[^\]]*\])?(?:\s*\([^)]*\))?\s+at\s+\d+:\d+:|Files with errors:\s*[1-9]|\bFound [1-9]\d* errors?\b|\berror TS\d+)", re.IGNORECASE | re.MULTILINE)
+PRIOR_READ_RE: Final[re.Pattern[str]] = re.compile(r'"name"\s*:\s*"(?:read_file|view_file)"[^}]{0,400}?"(?:Path|AbsolutePath|TargetFile|path)"\s*:\s*"((?:[^"\\]|\\.)+)"')
 
 StateVal = Union[str, int, bool, List[str], Dict[str, str]]
 StopPayload = Dict[str, Union[str, int, bool, List[str]]]
@@ -123,8 +110,13 @@ def _iter_rev_dicts(raw_lines: List[bytes]) -> Iterator[Dict[str, object]]:  # n
             yield obj
 
 
-def _stream_filtered_lines(path: str, needles: Tuple[bytes, ...]) -> List[bytes]:
+def _stream_filtered_lines(path: str, needles: Tuple[bytes, ...], max_bytes: int = MAX_FALLBACK_SCAN_BYTES) -> List[bytes]:
+    size = os.path.getsize(path)
+    start = max(0, size - max_bytes)
     with open(path, "rb") as f:
+        if start > 0:
+            f.seek(start)
+            f.readline()
         return [line for line in f if all(n in line for n in needles)]
 
 
