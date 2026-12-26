@@ -253,6 +253,9 @@ def test_dispatch_three_tiers(monkeypatch: pytest.MonkeyPatch) -> None:
     assert rc1 == 0 and res1["mode"] == "sent_preferred_terminal" and res1["target"] == "workstation-a/t1a"
     assert hc_calls[0][0:3] == ["send", "--json", "workstation-a/t1a"]
     assert gh_calls[0][0] == ["issue", "edit"] and gh_calls[0][1]["addLabels"] == ["gonow:dispatched"]
+    assert gh_calls[1][0] == ["issue", "comment"]
+    cbody = str(gh_calls[1][1]["body"])
+    assert "workstation-a" not in cbody and "t1a" not in cbody and "/maintainer` (`sent_preferred_terminal`)" in cbody
 
     hc_calls.clear()
     monkeypatch.setattr(md, "_hc_get", lambda addr: {"state": "live", "status": {"app": "antigravity"}} if addr == "workstation-a/agy-omo-maintainer" else {"state": "finished"})

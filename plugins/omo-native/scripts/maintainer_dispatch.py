@@ -174,7 +174,7 @@ def build_fix_prompt(cfg: ChannelConfig, number: int, title: str, url: str, auth
         "2. Set `AGY_OMO_MAINTAINER_FIXING=1` while fixing (never auto-report duplicate issues during this fix turn).\n"
         "3. Reproduce with a regression test, fix cleanly (Py3.8+, `<= 250` pure LOC, `python3 -I`, cross-OS), and verify with `pytest -q` and `agy plugin validate --strict`.\n"
         "4. Bump both `plugin.json` versions, commit (NO `Co-Authored-By`), tag `vX.Y.Z`, push `origin main --tags`, and run `python3 install.py --with-statusline --install-cli`.\n"
-        f"5. Comment the release SHA/tag and fleet deploy summary on #{number}, swap `gonow:in-progress` -> `gonow:deployed`, and close #{number}."
+        f"5. Comment the release SHA/tag and anonymized fleet deploy summary on #{number} (no hostnames, terminal IDs, UUIDs, or personal paths), swap `gonow:in-progress` -> `gonow:deployed`, and close #{number}."
     )
 
 
@@ -230,7 +230,7 @@ def dispatch_issue(number: int, dry_run: bool = False, force: bool = False) -> T
         if rc != 0:
             return 1, {"ok": False, "status": "hc_dispatch_failed", "target": target_addr, "error": serr or out}
         fmt.run_gh_cli(["issue", "edit"], payload={"repo": cfg["repo"], "number": number, "addLabels": ["gonow:dispatched"]})
-        fmt.run_gh_cli(["issue", "comment"], payload={"repo": cfg["repo"], "number": number, "body": f"GoNow dispatched this issue to `{target_addr}` (`{mode}`)."})
+        fmt.run_gh_cli(["issue", "comment"], payload={"repo": cfg["repo"], "number": number, "body": f"GoNow dispatched this issue to `{fmt.anonymize_host(cfg['target_machine'])}/maintainer` (`{mode}`)."})
     return 0, {"ok": True, "status": "dry_run" if dry_run else "dispatched", "issue": number, "mode": mode, "target": target_addr}
 
 
