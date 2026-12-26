@@ -2,6 +2,7 @@
 """Cross-platform health check for omo-native, omo-bundle, Antigravity settings, and hc templates."""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import platform
@@ -35,6 +36,7 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "omo_config_audit", "native_substrate", "prompt_router", "skill_resolver",
     "hook_session_start", "hook_pre_tool", "hook_post_tool", "hook_pre_invoke", "hook_stop", "stop_drivers",
     "todo_resume", "proc_liveness", "hot_reload_lanes", "hc_fleet_transport", "hc_fleet_config", "deploy_hc_fleet",
+    "install_profile", "install_conflicts", "install_backup",
     "issue_report_fmt", "issue_reporter", "maintainer_dispatch",
     "log_redactor", "log_redactor_core", "log_redactor_shell", "plugin_error_log", "cli_log_scanner", "fleet_log_collector",
 )
@@ -77,7 +79,7 @@ def find_bin(name: str) -> Optional[str]:
     return None
 
 
-def _probe_omo_modules(scripts_dir: str, agents_dir: str) -> Dict[str, Union[Optional[str], bool, List[str], Dict[str, str]]]:
+def _probe_omo_modules(scripts_dir: str, agents_dir: str, is_lite: bool = False) -> Dict[str, Union[Optional[str], bool, List[str], Dict[str, str]]]:
     sys.path.insert(0, scripts_dir)
     desktop_engine: Optional[str] = None
     desktop_ver: Optional[str] = None
@@ -98,25 +100,28 @@ def _probe_omo_modules(scripts_dir: str, agents_dir: str) -> Dict[str, Union[Opt
         desktop_ver = computer_use_mcp.installed_engine_version()
     except (ImportError, OSError):
         desktop_engine = None
-    try:
-        import omo_sync
+    if is_lite:
+        adapter_status = "lite_zero_omo"
+    else:
+        try:
+            import omo_sync
 
-        aa = omo_sync.audit_adapters()
-        adapter_status = str(aa.get("status") or "")
-        omo_ai_ver = aa.get("installed_version")
-        engine_matches = bool(aa.get("engine_matches_omo"))
-        stale_skills = list(aa.get("stale_linked_skills") or [])
-        missing_ag = list(aa.get("missing_agents") or [])
-        drifted_ag = list(aa.get("drifted_agents") or [])
-        unclass_ext = list(aa.get("unclassified_extensions") or [])
-    except (ImportError, OSError, json.JSONDecodeError):
-        adapter_status = None
+            aa = omo_sync.audit_adapters()
+            adapter_status = str(aa.get("status") or "")
+            omo_ai_ver = aa.get("installed_version")
+            engine_matches = bool(aa.get("engine_matches_omo"))
+            stale_skills = list(aa.get("stale_linked_skills") or [])
+            missing_ag = list(aa.get("missing_agents") or [])
+            drifted_ag = list(aa.get("drifted_agents") or [])
+            unclass_ext = list(aa.get("unclassified_extensions") or [])
+        except (ImportError, OSError, json.JSONDecodeError):
+            adapter_status = None
     try:
         import omo_agents_sync
 
         ag = omo_agents_sync.audit_agents(agents_dir=agents_dir)
-        audit_ok = bool(ag.get("ok"))
         fm_errors = list(ag.get("frontmatter_errors") or [])
+        audit_ok = (not fm_errors) if is_lite else bool(ag.get("ok"))
     except (ImportError, OSError, json.JSONDecodeError):
         audit_ok = False
 
@@ -135,15 +140,31 @@ def _probe_omo_modules(scripts_dir: str, agents_dir: str) -> Dict[str, Union[Opt
     }
 
 
-def main() -> int:
-    """Emit JSON diagnostics covering plugins, MCP servers, adapters, and CLI binaries."""
+def main(argv: Optional[List[str]] = None) -> int:
+    """Emit JSON diagnostics covering plugins, MCP servers, adapters, profiles, conflicts, and CLI binaries."""
+    parser = argparse.ArgumentParser(description="Health check for omo-native and omo-bundle.")
+    parser.add_argument("--fix", action="store_true", help="Apply safe, non-destructive conflict fixes.")
+    args, _ = parser.parse_known_args(argv)
     scripts_dir = os.path.join(PLUGIN_ROOT, "scripts")
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     import hook_state
+    import install_conflicts
+    import install_profile
     import omo_paths
 
     hook_state.configure_stdio()
+    profile_manifest = install_profile.read_profile_manifest(PLUGIN_ROOT)
+    profile_name = str(profile_manifest.get("profile") or "full") if isinstance(profile_manifest, dict) else "full"
+    is_lite = profile_name == "lite"
+    gem_dir = os.path.join(HOME, ".gemini", "config")
+    cli_dir = os.path.join(HOME, ".gemini", "antigravity-cli")
+    plug_dir = os.path.join(gem_dir, "plugins")
+    conflict_res = (
+        install_conflicts.apply_conflict_fixes(home=HOME, gemini_cfg_dir=gem_dir, agy_cli_dir=cli_dir, plugins_dir=plug_dir, is_win=IS_WIN, native_src_dir=PLUGIN_ROOT)
+        if args.fix
+        else install_conflicts.scan_conflicts(home=HOME, gemini_cfg_dir=gem_dir, agy_cli_dir=cli_dir, plugins_dir=plug_dir, is_win=IS_WIN, native_src_dir=PLUGIN_ROOT)
+    )
     plugin = read_json(os.path.join(PLUGIN_ROOT, "plugin.json")) or {}
     mcp = read_json(os.path.join(PLUGIN_ROOT, "mcp_config.json")) or {}
     bundle_mcp = read_json(os.path.join(OMO_BUNDLE_ROOT, "mcp_config.json")) or {}
@@ -171,7 +192,7 @@ def main() -> int:
     hc_templates = sorted(os.path.splitext(f)[0] for f in (os.listdir(tmpl_dir) if os.path.isdir(tmpl_dir) else []) if f.endswith(".md"))
     omo_root = omo_paths.resolve_omo_plugin_dir()
 
-    probed = _probe_omo_modules(scripts_dir, agents_dir)
+    probed = _probe_omo_modules(scripts_dir, agents_dir, is_lite=is_lite)
     ext_harnesses: Optional[str] = None
     hc_orch: Dict[str, object] = {"enabled": False, "mode": "direct-fallback"}  # noqa: OBJECT_OK
     try:
@@ -189,6 +210,9 @@ def main() -> int:
     report = {
         "host": platform.node(), "os": platform.system(),
         "plugin_name": plugin.get("name"), "plugin_version": plugin.get("version"),
+        "install_profile": profile_manifest or {"profile": profile_name},
+        "omo_ai_required": not is_lite,
+        "conflicts": conflict_res,
         "logo_present": os.path.isfile(os.path.join(PLUGIN_ROOT, "assets", "logo.svg")),
         "agents_count": len(agents), "agents": agents,
         "main_agents": [],

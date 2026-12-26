@@ -23,6 +23,7 @@ import agy_omo_shortcuts  # noqa: E402
 import external_agents as ea  # noqa: E402
 import full_permissions as fp  # noqa: E402
 import hook_state  # noqa: E402
+import install_profile  # noqa: E402
 import install_tree  # noqa: E402
 import omo_agents_sync  # noqa: E402
 import omo_harness_catalog  # noqa: E402
@@ -95,7 +96,7 @@ def _check_update(timeout: float = 2.0) -> dict[str, object]:  # noqa: OBJECT_OK
 def cmd_start(extra_args: list[str], no_update_check: bool = False, auto_update: bool = False, safe: bool = False, no_auto_resume: bool = False) -> int:
     """Check readiness and launch `agy`."""
     harnesses = ea.probe_harnesses(live_check=False)
-    if not (harnesses.get("omo") or {}).get("usable"):
+    if not (harnesses.get("omo") or {}).get("usable") and not install_profile.is_lite_profile(os.path.dirname(SCRIPT_DIR)):
         sys.stderr.write(
             "[agy-omo] WARNING: `omo.dev` (`omo-ai`) is not installed. "
             "Install it with `bun add -g omo-ai` so bundled skills, MCPs, and engines work.\n"
@@ -276,7 +277,7 @@ def main() -> int:
         return _run_start_cmd(args, rest)
     dispatch = {
         "status": cmd_status,
-        "doctor": lambda: subprocess.call([sys.executable, "-I", os.path.join(SCRIPT_DIR, "doctor.py")]),
+        "doctor": lambda: subprocess.call([sys.executable, "-X", "utf8", "-I", os.path.join(SCRIPT_DIR, "doctor.py"), *rest]),
         "probe": lambda: cmd_probe(live=args.live, clear_cd=args.clear_cooldown),
         "route": lambda: cmd_route(category=args.category),
         "harness": cmd_harness,
