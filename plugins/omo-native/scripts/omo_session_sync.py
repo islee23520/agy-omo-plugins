@@ -5,8 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
-from typing import Dict, List, Mapping, Optional, Union
+from typing import Dict, List, Mapping, Optional, Tuple, Union
 
 import omo_hybrid_policy as hp
 
@@ -129,7 +128,8 @@ def save_pair_and_policy(
     import agy_omo_config, agy_omo_config_defaults as defs, full_permissions as fp, omo_config  # noqa: E401
 
     target, _ = agy_omo_config.ensure_default_agy_omo_config(cfg_path, force=False)
-    updated = defs._upsert_jsonc_orchestrator(open(target, "r", encoding="utf-8-sig").read(), pair)
+    with open(target, "r", encoding="utf-8-sig") as f:
+        updated = defs._upsert_jsonc_orchestrator(f.read(), pair)
     updates: List[Tuple[str, object]] = [(k, v) for k, v in (("routing_strategy", strategy), ("session_mode", session_mode), ("direct_model", direct_model), ("reasoning_floor", floor)) if v]  # noqa: OBJECT_OK
     if suppress_advisor is not None:
         updates.append(("suppress_orchestrator_advisor", bool(suppress_advisor)))
@@ -151,7 +151,8 @@ def set_orchestrator_advisor_ack(cfg_path: str, ack: bool) -> str:
     import agy_omo_config, omo_config  # noqa: E401
 
     target, _ = agy_omo_config.ensure_default_agy_omo_config(cfg_path, force=False)
-    updated = upsert_jsonc_key(open(target, "r", encoding="utf-8-sig").read(), "suppress_orchestrator_advisor", "true" if ack else "false")
+    with open(target, "r", encoding="utf-8-sig") as f:
+        updated = upsert_jsonc_key(f.read(), "suppress_orchestrator_advisor", "true" if ack else "false")
     parsed = json.loads(omo_config.strip_jsonc(updated))
     if not isinstance(parsed, dict) or parsed.get("suppress_orchestrator_advisor") is not bool(ack):
         raise SessionSyncError(f"Failed to verify suppress_orchestrator_advisor={bool(ack)} in {target}")
@@ -166,7 +167,8 @@ def format_session_model_advisor(cwd: Optional[str] = None, is_win: bool = False
     cfg, _ = agy_omo_config.load_agy_omo_config(cwd=cwd)
     s_path = os.environ.get("OMO_AGY_SETTINGS_PATH", "").strip() or os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "settings.json")
     try:
-        loaded = json.load(open(s_path, "r", encoding="utf-8-sig"))
+        with open(s_path, "r", encoding="utf-8-sig") as f:
+            loaded = json.load(f)
         st: Dict[str, object] = loaded if isinstance(loaded, dict) else {}  # noqa: OBJECT_OK
     except (OSError, ValueError):
         st = {}
@@ -180,12 +182,12 @@ def format_session_model_advisor(cwd: Optional[str] = None, is_win: bool = False
     cur_desc = f"`{settings_model or 'Orchestrator (2-phase)'}` (session_mode=`{pol['session_mode']}`, executor=`{pair['executor']}`)"
     return (
         f"[omo-native model-mode-advisor] Current Antigravity model setting {cur_desc} uses 2-phase Orchestrator turn splitting "
-        "(plan -> exit_plan_mode -> executor, e.g. Helium) or a below-Neon direct model, which interferes with OmO-like continuous frontier orchestration.\n"
+        "(plan -> exit_plan_mode -> executor, e.g. Helium) or a below-Neon direct model, which interferes with OmO-like continuous orchestration.\n"
         "ACTION REQUIRED (interactive session — skip only if running headless `-p` / ACP / managed lane): "
         "Before or alongside starting the user's request on this turn, call `ask_question` to ask whether to switch model settings now with these options:\n"
-        f"1. `(Recommended) omo-max로 변경 (이 머신 + 연결된 hc 플릿 전체) — Direct Gemini Carbon (High) 단일 프론티어 + hc 크로스 하니스(omo-hybrid) + Neon 하한` -> run `{orch_cmd} omo-max`\n"
-        f"2. `carbon-direct로 변경 — Direct Gemini Carbon (High) 단일 프론티어 (hc 설치 시 크로스 하니스 자동 활성)` -> run `{orch_cmd} carbon-direct`\n"
-        f"3. `omo-orch로 변경 (2페이즈 유지 + Helium 제거) — Carbon (High) 플래너 + Neon (High) 실행기` -> run `{orch_cmd} omo-orch --ack-orchestrator`\n"
+        f"1. `(Recommended) omo-neon으로 변경 (이 머신 + 연결된 hc 플릿 전체) — Direct Gemini Neon (High) 메인 오케스트레이터 + hc 크로스 하니스(omo-hybrid) + Neon 하한 (Carbon은 핵심 프론티어 역할 전용)` -> run `{orch_cmd} omo-neon`\n"
+        f"2. `omo-orch로 변경 (2페이즈 유지 + Helium/Carbon 절약) — Neon (High) 플래너 + Neon (Medium) 실행기 + omo-hybrid` -> run `{orch_cmd} omo-orch --ack-orchestrator`\n"
+        f"3. `carbon-max로 변경 (명시적 Carbon 옵트인) — Direct Gemini Carbon (High) 메인 + hc 크로스 하니스(omo-hybrid) + Neon 하한` -> run `{orch_cmd} carbon-max`\n"
         f"4. `현재 Orchestrator 설정 유지 (다시 묻지 않음)` -> run `{orch_cmd} ack-orchestrator`\n"
         "5. `이번 세션만 건너뛰기` -> proceed without modifying config."
     )
@@ -221,7 +223,7 @@ def render_updated_dori_config(raw_bytes: Optional[bytes], cfg: Mapping[str, obj
         return None
     if not isinstance(doc, dict) or not (isinstance(doc.get("agentCommand"), list) and doc["agentCommand"] and str(doc["agentCommand"][0]).strip() == "agy"):
         return None
-    orch_profs, prof_name, fb_id = cfg.get("model_profiles"), str(cfg.get("model_profile") or "daily-heavy"), "gemini-pro-orchestrator"
+    orch_profs, prof_name, fb_id = cfg.get("model_profiles"), str(cfg.get("model_profile") or "daily-normal"), "gemini-pro-orchestrator-neon"
     if isinstance(orch_profs, Mapping) and isinstance(orch_profs.get(prof_name), Mapping):
         import omo_config
         ents = omo_config.extract_entry_models(orch_profs.get(prof_name))
@@ -237,12 +239,14 @@ def compute_config_digest(agy_path: str, omo_path: str, settings_path: str) -> s
     h = hashlib.sha256()
     for p in (agy_path, omo_path):
         try:
-            h.update(open(p, "rb").read())
+            with open(p, "rb") as f:
+                h.update(f.read())
         except OSError:
             h.update(b"<missing>")
         h.update(b"\0")
     try:
-        st = json.load(open(settings_path, "r", encoding="utf-8-sig"))
+        with open(settings_path, "r", encoding="utf-8-sig") as f:
+            st = json.load(f)
         if isinstance(st, dict):
             h.update(json.dumps({"m": st.get("model"), "o": st.get("orchestrator")}, sort_keys=True).encode("utf-8"))
     except (OSError, ValueError):

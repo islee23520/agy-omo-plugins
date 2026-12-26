@@ -335,11 +335,11 @@ def test_auto_hc_cross_harness_and_session_start_model_mode_advisor(
     assert agy_omo_config.get_routing_strategy(hc_available=True) == "agy-native-first"
     monkeypatch.delenv("OMO_DISABLE_HC_LANES", raising=False)
 
-    # 2-phase Orchestrator triggers interactive model-mode-advisor recommending omo-max
+    # 2-phase Orchestrator triggers interactive model-mode-advisor recommending omo-neon
     set_p.write_text(json.dumps({"model": "Orchestrator (Carbon)", "orchestrator": {"planner": "Gemini Carbon (High)", "executor": "Gemini Helium (High)"}}), encoding="utf-8")
     adv = oss.format_session_model_advisor(cwd=str(tmp_path), is_win=False)
     assert adv is not None and "[omo-native model-mode-advisor]" in adv
-    assert "(Recommended) omo-max" in adv and "ask_question" in adv
+    assert "(Recommended) omo-neon" in adv and "omo-orch" in adv and "carbon-max" in adv and "ask_question" in adv
 
     # ack-orchestrator silences the advisor; omo-max also suppresses it
     ack_res = orchestrator_ctl.execute_action(["ack-orchestrator", "--no-fleet"])

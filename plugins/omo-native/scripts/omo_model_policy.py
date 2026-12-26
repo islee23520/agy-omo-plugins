@@ -18,12 +18,8 @@ import omo_config
 from agent_cache import split_codex_fast_slug
 from omo_effective_models import effective_chain
 
-DEFAULT_ASTRA_TARGETS: Final[frozenset[str]] = frozenset({
-    "ultrabrain", "deep-high", "omo-native-gate-reviewer", "gate-reviewer", "plan-reviewer",
-})
-INACTIVE_HC_STATUSES: Final[frozenset[str]] = frozenset({
-    "done", "idle", "finished", "completed", "failed", "error", "exited",
-})
+DEFAULT_ASTRA_TARGETS: Final[frozenset[str]] = frozenset({"ultrabrain", "deep-high", "omo-native-gate-reviewer", "gate-reviewer", "plan-reviewer"})
+INACTIVE_HC_STATUSES: Final[frozenset[str]] = frozenset({"done", "idle", "finished", "completed", "failed", "error", "exited"})
 
 
 class ModelPolicySummary(TypedDict):
@@ -74,13 +70,11 @@ def _declared_astra_targets(cfg: omo_config.ConfigMap) -> List[str]:
 def _extract_mc(cfg: omo_config.ConfigMap) -> Dict[str, int]:
     task = cfg.get("task")
     mc = task.get("model_concurrency") if isinstance(task, dict) else None
-    if not isinstance(mc, dict):
-        return {}
-    return {
-        k: v
-        for k, v in mc.items()
-        if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0
-    }
+    return {k: v for k, v in mc.items() if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0} if isinstance(mc, dict) else {}
+
+
+def _norm_mc_key(key: str) -> str:
+    return key.split("/", 1)[-1].strip().lower()
 
 
 def get_model_concurrency_map(path: Optional[str] = None, cwd: Optional[str] = None) -> Dict[str, int]:
@@ -90,13 +84,19 @@ def get_model_concurrency_map(path: Optional[str] = None, cwd: Optional[str] = N
     o_cfg, _ = omo_config.load_omo_config(path, cwd=cwd)
     a_cfg, _ = agy_omo_config.load_agy_omo_config(cwd=cwd)
     merged = _extract_mc(o_cfg)
-    merged.update(_extract_mc(a_cfg))
+    for k, v in _extract_mc(a_cfg).items():
+        nk = _norm_mc_key(k)
+        for old in [ok for ok in merged if _norm_mc_key(ok) == nk and ok != k]:
+            merged.pop(old, None)
+        merged[k] = v
     return merged
 
 
 def get_astra_concurrency_cap(path: Optional[str] = None, cwd: Optional[str] = None) -> Optional[int]:
     """Return strictest positive Astra concurrency cap from `task.model_concurrency`, or `None` if uncapped."""
     mc = get_model_concurrency_map(path=path, cwd=cwd)
+    if any(_norm_mc_key(k) == "astra" and v == 0 for k, v in mc.items()):
+        return None
     caps = [v for k, v in mc.items() if "astra" in k.lower() and v > 0]
     return min(caps) if caps else None
 
