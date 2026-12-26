@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from typing import Final, List, Optional, Tuple
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
@@ -33,21 +34,16 @@ import todo_resume  # noqa: E402
 
 def _script_cmd(script_name: str, args: str = "") -> str:
     suffix = f" {args}" if args else ""
-    if IS_WIN:
-        return f'python -X utf8 -I "%USERPROFILE%\\.gemini\\config\\plugins\\omo-native\\scripts\\{script_name}"{suffix}'
-    return f"python3 -I ~/.gemini/config/plugins/omo-native/scripts/{script_name}{suffix}"
+    return f'python -X utf8 -I "%USERPROFILE%\\.gemini\\config\\plugins\\omo-native\\scripts\\{script_name}"{suffix}' if IS_WIN else f"python3 -I ~/.gemini/config/plugins/omo-native/scripts/{script_name}{suffix}"
 
 
 def _read_cached_latest(cache_path: str) -> Optional[str]:
     try:
-        with open(cache_path, encoding="utf-8") as f:
-            data = json.load(f)
+        data = json.load(open(cache_path, encoding="utf-8"))
+        ver = data.get("latest_version") if isinstance(data, dict) else None
+        return ver.strip() if isinstance(ver, str) and ver.strip() else None
     except (OSError, json.JSONDecodeError):
         return None
-    if isinstance(data, dict):
-        ver = data.get("latest_version")
-        return ver.strip() if isinstance(ver, str) and ver.strip() else None
-    return None
 
 
 def _build_agent_matrix_message() -> str:
@@ -201,12 +197,19 @@ def _run_omo_startup_check(skip_omo_upgrade_prompt: bool = False) -> str:
 
 def main() -> None:
     """Read SessionStart JSON payload from stdin and emit merged system instructions."""
+    t0 = time.monotonic()
     hook_state.configure_stdio()
-    try:
-        payload = json.load(sys.stdin)
-    except (OSError, json.JSONDecodeError):
-        print("{}")
-        return
+    try: _run_session_start(t0)
+    except Exception as exc:  # noqa: BROAD_EXCEPT_OK
+        import plugin_error_log as pel  # noqa: PLC0415
+
+        pel.log_event("hook_session_start", "hook_exception", str(exc), exc=exc, elapsed_ms=(time.monotonic() - t0) * 1000.0)
+        sys.stderr.write(f"[omo-native] hook_session_start error: {exc}\n"); print("{}")
+
+
+def _run_session_start(t0: float) -> None:
+    try: payload = json.load(sys.stdin)
+    except (OSError, json.JSONDecodeError): print("{}"); return
 
     conv_id = str(payload.get("conversationId") or "default").strip() or "default"
     sp = resume.hook_state_path(conv_id)
@@ -274,11 +277,12 @@ def main() -> None:
     if omo_msg:
         messages.append(omo_msg)
 
-    if not messages:
-        print("{}")
-        return
+    elapsed = (time.monotonic() - t0) * 1000.0
+    if elapsed >= 3000.0:
+        import plugin_error_log as pel  # noqa: PLC0415
 
-    print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": "\n\n".join(messages)}}]}, ensure_ascii=False))
+        pel.log_slow("hook_session_start", elapsed, 3000.0)
+    print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": "\n\n".join(messages)}}]}, ensure_ascii=False) if messages else "{}")
 
 
 if __name__ == "__main__":
