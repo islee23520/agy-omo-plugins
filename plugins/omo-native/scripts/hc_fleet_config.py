@@ -27,7 +27,7 @@ def _resolve_statusline_bytes(fname: str) -> Optional[bytes]:
     for base in (os.path.join(REPO_ROOT_FALLBACK, "statusline"), AGY_CLI_ROOT):
         cand = os.path.join(base, fname)
         if os.path.isfile(cand):
-            return open(cand, "rb").read()
+            with open(cand, "rb") as f: return f.read()
     return None
 
 
@@ -73,7 +73,8 @@ def collect_bundle_files(bundle_root: str) -> List[str]:
 def render_bundle_os_file(bundle_root: str, rel_path: str, os_kind: str) -> Optional[bytes]:
     """Render bundle hooks and MCP launchers for the destination OS."""
     src = os.path.join(bundle_root, rel_path)
-    return render_python_commands(open(src, encoding="utf-8").read(), os_kind) if os.path.isfile(src) else None
+    if not os.path.isfile(src): return None
+    with open(src, encoding="utf-8") as f: return render_python_commands(f.read(), os_kind)
 
 
 def prune_remote_orphans(machine: str, os_kind: str, expected_native: List[str], expected_bundle: List[str]) -> None:
@@ -148,9 +149,18 @@ def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLi
         if sl_py_bytes is None and remote_read(name, ".gemini/antigravity-cli/statusline.py") is None:
             return {"type": "command", "command": "~/.gemini/antigravity-cli/statusline.sh", "enabled": True, "stack_with_default": True}
     sync_claude_statusline_remote(name, os_kind)
+    win_py, win_home = None, None
     if not os.environ.get("PYTEST_CURRENT_TEST", "").strip():
         sync_statusline_prefs_remote(name)
-    return fp.statusline_config_for_os("windows" if is_win else "unix")
+        if is_win:
+            try:
+                pr = run_hc(["exec", "--on", name, "--", "python", "-c", "import json,os,sys; print(json.dumps([sys.executable, os.environ.get('USERPROFILE','')]))"], timeout=10)
+                pair = json.loads(pr.stdout.decode("utf-8", errors="replace").strip()) if pr.returncode == 0 else None
+                if isinstance(pair, list) and len(pair) == 2 and all(isinstance(x, str) for x in pair):
+                    win_py, win_home = pair[0], pair[1]
+            except (FleetDeployError, OSError, ValueError):
+                win_py, win_home = None, None
+    return fp.statusline_config_for_os("windows" if is_win else "unix", python_bin=win_py, home=win_home)
 
 
 def sync_statusline_prefs_remote(name: str, local_path: Optional[str] = None) -> bool:
@@ -158,7 +168,7 @@ def sync_statusline_prefs_remote(name: str, local_path: Optional[str] = None) ->
     src = os.path.expanduser(local_path) if local_path else os.path.join(AGY_CLI_ROOT, "statusline-prefs.json")
     if not os.path.isfile(src):
         return False
-    payload = open(src, "rb").read()
+    with open(src, "rb") as f: payload = f.read()
     if remote_read(name, ".gemini/antigravity-cli/statusline-prefs.json") != payload:
         remote_write(name, ".gemini/antigravity-cli/statusline-prefs.json", payload)
     return True
@@ -169,7 +179,8 @@ def _load_local_agy_settings(local_path: Optional[str] = None) -> Optional[JsonM
         return None
     src = os.path.expanduser(local_path) if local_path else os.path.join(AGY_CLI_ROOT, "settings.json")
     try:
-        loaded = json.load(open(src, encoding="utf-8-sig")) if os.path.isfile(src) else None
+        if not os.path.isfile(src): return None
+        with open(src, encoding="utf-8-sig") as f: loaded = json.load(f)
         return loaded if isinstance(loaded, dict) else None
     except (OSError, ValueError):
         return None
@@ -184,7 +195,8 @@ def _sync_omo_file_remote(name: str, filename: str, local_path: Optional[str] = 
     src = os.path.expanduser(local_path) if local_path else os.path.join(HOME, ".omo", filename)
     if not os.path.isfile(src):
         return False
-    payload, rel = open(src, "rb").read(), f".omo/{filename}"
+    with open(src, "rb") as f: payload = f.read()
+    rel = f".omo/{filename}"
     prev = remote_read(name, rel)
     if prev != payload:
         if prev is not None:

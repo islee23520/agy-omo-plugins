@@ -62,6 +62,14 @@ def _ensure_plugin_scripts_path() -> None:
             sys.path.insert(0, sdir)
 
 
+def _read_json_dict(path: str, enc: str = "utf-8-sig", errors: str = "strict") -> Optional[Dict[str, JsonVal]]:
+    if not os.path.isfile(path):
+        return None
+    with open(path, "r", encoding=enc, errors=errors) as f:
+        raw = json.loads(f.read() or "{}")
+    return raw if isinstance(raw, dict) else None
+
+
 def read_native_status_config(path: Optional[str] = None) -> NativeStatusConfig:
     """Read Antigravity CLI `settings.json` status flags with `(mtime, size)` caching."""
     target = settings_path(path)
@@ -75,10 +83,10 @@ def read_native_status_config(path: Optional[str] = None) -> NativeStatusConfig:
     if cached is not None and cached[0] == st.st_mtime and cached[1] == st.st_size:
         return cached[2]
     try:
-        raw = json.load(open(target, "r", encoding="utf-8-sig"))
+        raw = _read_json_dict(target)
     except (OSError, ValueError, TypeError):
         return empty
-    if not isinstance(raw, dict):
+    if raw is None:
         return empty
     sl, raw_ind, tt = raw.get("statusLine"), raw.get("usageIndicators"), raw.get("terminalTitle")
     inds = frozenset(str(x).strip().lower() for x in (raw_ind if isinstance(raw_ind, list) else ()) if isinstance(x, str) and str(x).strip().lower() in VALID_NATIVE_INDICATORS)
@@ -113,17 +121,14 @@ def apply_native_indicators(indicators: Sequence[str], stack_with_default: Optio
     cleaned: List[str] = []
     for raw in indicators:
         tok = str(raw).strip().lower()
-        if not tok:
-            continue
-        if tok not in VALID_NATIVE_INDICATORS:
+        if tok and tok not in VALID_NATIVE_INDICATORS:
             return False, [], f"invalid native indicator {raw!r}; expected {', '.join(VALID_NATIVE_INDICATORS)}"
-        if tok not in cleaned:
+        if tok and tok not in cleaned:
             cleaned.append(tok)
     target, obj = settings_path(path), {}
     if os.path.isfile(target):
         try:
-            loaded = json.loads(open(target, "r", encoding="utf-8-sig").read() or "{}")
-            obj = loaded if isinstance(loaded, dict) else {}
+            obj = _read_json_dict(target) or {}
         except (OSError, ValueError):
             return False, [], f"failed to read {target}"
     obj["usageIndicators"] = cleaned
@@ -177,10 +182,10 @@ def sync_native_status_settings_remote(name: str, local_settings_path: Optional[
 
     src = os.path.expanduser(local_settings_path) if local_settings_path else settings_path()
     try:
-        local = json.load(open(src, encoding="utf-8-sig")) if os.path.isfile(src) else None
+        local = _read_json_dict(src)
     except (OSError, ValueError):
-        return False
-    if not isinstance(local, dict):
+        local = None
+    if local is None:
         return False
     raw_ind, loc_sl = local.get("usageIndicators"), local.get("statusLine")
     inds = [str(x).strip().lower() for x in raw_ind if isinstance(x, str) and str(x).strip().lower() in VALID_NATIVE_INDICATORS] if isinstance(raw_ind, list) else None
@@ -189,18 +194,12 @@ def sync_native_status_settings_remote(name: str, local_settings_path: Optional[
         return True
     rel = ".gemini/antigravity-cli/settings.json"
     st, prev = hc_fleet_transport.remote_read_checked(name, rel)
-    if st == "error":
+    if st == "error" or (st != "missing" and prev is None):
         return False
-    if st == "missing":
-        loaded: JsonVal = {}
-    else:
-        if prev is None:
-            return False
-        try:
-            text = prev.decode("utf-8-sig").strip()
-            loaded = json.loads(text) if text else None
-        except (UnicodeDecodeError, ValueError):
-            return False
+    try:
+        loaded: JsonVal = {} if st == "missing" else (json.loads(prev.decode("utf-8-sig").strip()) if prev and prev.decode("utf-8-sig").strip() else None)
+    except (UnicodeDecodeError, ValueError):
+        return False
     if not isinstance(loaded, dict):
         return False
     updated = {**loaded, **({"usageIndicators": inds} if inds is not None else {})}
@@ -267,13 +266,13 @@ def format_gui_bridge_chip(show_gui: bool = True) -> Optional[str]:
     hpath = os.environ.get("OMO_GUI_HUB_STATE_PATH", "").strip() or os.path.join(base_cache, "agy-hub-state.json")
     rc_live, hub_port = False, 0
     try:
-        bdoc = json.load(open(bpath, "r", encoding="utf-8", errors="ignore")) if os.path.isfile(bpath) else None
-        rc_live = isinstance(bdoc, dict) and (time.time() - float(bdoc.get("ts") or 0.0)) < 86400.0 and bool(bdoc.get("remoteControlRunning")) and str(bdoc.get("sharedServer") or "off") != "off"
+        bdoc = _read_json_dict(bpath, enc="utf-8", errors="ignore")
+        rc_live = bool(bdoc and (time.time() - float(bdoc.get("ts") or 0.0)) < 86400.0 and bdoc.get("remoteControlRunning") and str(bdoc.get("sharedServer") or "off") != "off")
     except (OSError, ValueError, TypeError):
         rc_live = False
     try:
-        hdoc = json.load(open(hpath, "r", encoding="utf-8", errors="ignore")) if os.path.isfile(hpath) else None
-        pid, port = (int(hdoc.get("pid") or 0), int(hdoc.get("port") or 0)) if isinstance(hdoc, dict) else (0, 0)
+        hdoc = _read_json_dict(hpath, enc="utf-8", errors="ignore")
+        pid, port = (int(hdoc.get("pid") or 0), int(hdoc.get("port") or 0)) if hdoc else (0, 0)
         hub_port = port if (pid > 0 and port > 0 and _pid_alive(pid)) else 0
     except (OSError, ValueError, TypeError):
         hub_port = 0

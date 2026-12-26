@@ -24,7 +24,7 @@ Scalar = Union[None, bool, int, float, str]
 JsonVal = Union[Scalar, list, dict]
 JsonMap = Dict[str, JsonVal]
 
-LIVE_TTL_SEC, LIVE_COOLDOWN_SEC, LIVE_MAX_AGE_SEC, MAX_ENRICH, MAX_DEPTH = (6.0 if os.name == "nt" else 4.0), (5.0 if os.name == "nt" else 3.0), 120.0, 6, 3
+LIVE_TTL_SEC, IDLE_LIVE_TTL_SEC, LIVE_COOLDOWN_SEC, LIVE_MAX_AGE_SEC, MAX_ENRICH, MAX_DEPTH = (6.0 if os.name == "nt" else 4.0), (30.0 if os.name == "nt" else 15.0), (5.0 if os.name == "nt" else 3.0), 120.0, 6, 3
 AGENT_APPS = frozenset({"claude-code", "claude", "codex", "antigravity", "agy", "omo", "opencode", "gemini", "aider", "amp", "cursor"})
 GENERIC_TITLES = frozenset({"codex", "claude", "claude code", "antigravity", "agy", "execute", "node", "cmd", "cmd.exe", "pwsh", "pwsh.exe", "powershell", "powershell.exe", "bash", "zsh", "sh", "sh.exe"})
 GENERIC_SPINNERS = frozenset({"working", "thinking", "running", "processing"})
@@ -50,14 +50,10 @@ def _win_flags(detached: bool = False) -> Dict[str, int]:
 
 
 def _find_hc_bin() -> Optional[str]:
-    is_win = os.name == "nt"
-    for nm in (("hc.exe", "hc") if is_win else ("hc",)):
-        found = shutil.which(nm)
-        if found:
-            return found
-    home = os.path.expanduser("~")
-    cands = (os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local"), "Programs", "herdr-core", "hc.exe"), os.path.join(home, ".local", "bin", "hc.exe"), os.path.join(home, ".bun", "bin", "hc.exe")) if is_win else (os.path.join(home, ".local", "bin", "hc"), "/opt/homebrew/bin/hc", "/usr/local/bin/hc")
-    return next((p for p in cands if os.path.isfile(p) and (is_win or os.access(p, os.X_OK))), None)
+    is_win, home = os.name == "nt", os.path.expanduser("~")
+    cands = (os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local"), "Programs", "herdr-core", "hc.exe"), os.path.join(home, ".local", "bin", "hc.exe"), os.path.join(home, ".bun", "bin", "hc.exe")) if is_win else (os.path.join(home, ".local", "bin", "hc"), os.path.join(home, ".bun", "bin", "hc"), "/opt/homebrew/bin/hc", "/usr/local/bin/hc")
+    direct = next((p for p in cands if os.path.isfile(p) and (is_win or os.access(p, os.X_OK))), None)
+    return direct or next((f for nm in (("hc.exe", "hc") if is_win else ("hc",)) for f in (shutil.which(nm),) if f), None)
 
 
 def _hc_live_cache_path(base: str, hc_tid: str) -> str:
@@ -259,12 +255,15 @@ def load_live_hc_lanes(base: str, now: Optional[float] = None, hc_tid: Optional[
     ts_raw = obj.get("ts") if obj else None
     ts = float(ts_raw) if qc._is_finite_num(ts_raw) else 0.0
     valid_owner = bool(obj and str(obj.get("parent_id") or "") == tid)
-    if trigger_refresh and (not valid_owner or ts <= 0.0 or (cur_now - ts) >= LIVE_TTL_SEC):
-        _spawn_hc_refresh(cpath, tid, cur_now)
-    if not valid_owner or ts <= 0.0 or (cur_now - ts) > LIVE_MAX_AGE_SEC:
-        return []
     raw_lanes = obj.get("lanes") if obj else None
-    return [ln for ln in raw_lanes if isinstance(ln, dict)] if isinstance(raw_lanes, list) else []
+    lanes = [ln for ln in raw_lanes if isinstance(ln, dict)] if isinstance(raw_lanes, list) else []
+    has_active = any(str(ln.get("status") or "").lower() not in INACTIVE_STATUSES for ln in lanes)
+    hl_p = os.path.join(base, "_hc_lanes.json")
+    hl_new = os.path.isfile(hl_p) and os.path.getmtime(hl_p) > ts
+    eff_ttl = (LIVE_TTL_SEC if os.name == "nt" else 4.0) if (has_active or hl_new) else (30.0 if os.name == "nt" else 15.0)
+    if trigger_refresh and (not valid_owner or ts <= 0.0 or (cur_now - ts) >= eff_ttl):
+        _spawn_hc_refresh(cpath, tid, cur_now)
+    return [] if (not valid_owner or ts <= 0.0 or (cur_now - ts) > LIVE_MAX_AGE_SEC) else lanes
 
 
 def main(argv: List[str]) -> int:

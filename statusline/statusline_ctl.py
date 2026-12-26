@@ -33,7 +33,8 @@ def _title_action(val: str, prefs: PrefsMap) -> Tuple[bool, PrefsMap, str]:
     obj: Dict[str, object] = {}  # noqa: OBJECT_OK
     if os.path.isfile(spath):
         try:
-            loaded = json.loads(open(spath, "r", encoding="utf-8-sig").read() or "{}")
+            with open(spath, "r", encoding="utf-8-sig") as f:
+                loaded = json.loads(f.read() or "{}")
             obj = loaded if isinstance(loaded, dict) else {}
         except (OSError, ValueError):
             return False, prefs, f"failed to read {spath}"
