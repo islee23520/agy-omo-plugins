@@ -211,7 +211,7 @@ def spawn_detached(cmd: List[str]) -> bool:
     """Spawn a detached background child process, avoiding unnecessary `WinError 5` breakaway retries."""
     global _WIN_SPAWN_USED
     if not can_spawn_bg(): return False
-    base = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+    base = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
     attempts: Tuple[Dict[str, Union[bool, int]], ...] = (({"creationflags": base | 0x01000000}, {"creationflags": base}) if _in_windows_job() else ({"creationflags": base},)) if os.name == "nt" else ({"start_new_session": True},)
     for kw in attempts:
         try:

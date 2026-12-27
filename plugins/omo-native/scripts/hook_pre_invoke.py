@@ -202,6 +202,7 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
     if last_input.strip() and not handled_reload and is_new_turn:
         import hook_stop  # noqa: PLC0415
 
+        if os.name == "nt": __import__("dori_handshake").maybe_refresh_win_statusline_caches()
         state["lastPromptHash"], state["lastTurnKey"] = prompt_hash, turn_key
         hook_stop.reset_turn_stop_state(conv_id)
         for key in ("gh_reminded", "claim_flags", "comment_checked"):

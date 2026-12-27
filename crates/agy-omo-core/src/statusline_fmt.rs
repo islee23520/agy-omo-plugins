@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
 use std::process::{Command, Stdio};
 
 pub const RESET: &str = "\x1b[0m";
@@ -433,6 +434,12 @@ pub fn pack_sections(sections: &[(Vec<String>, &str)], avail: usize) -> Vec<Stri
     lines
 }
 
+#[cfg(windows)]
+pub fn spawn_probe_detached(_flag: &str, _lock_name: &str, _cooldown_secs: f64, _now: f64) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
 pub fn spawn_probe_detached(flag: &str, lock_name: &str, cooldown_secs: f64, now: f64) -> bool {
     if std::env::var("PYTEST_CURRENT_TEST").is_ok_and(|v| !v.trim().is_empty()) {
         return false;
@@ -453,20 +460,12 @@ pub fn spawn_probe_detached(flag: &str, lock_name: &str, cooldown_secs: f64, now
         let _ok = fs::create_dir_all(parent).is_ok();
     }
     let _ok = fs::write(&lock, format!("{now:.0}\n")).is_ok();
-    let py = if cfg!(windows) { "python" } else { "python3" };
-    let mut cmd = Command::new(py);
+    let mut cmd = Command::new("python3");
     cmd.args(["-X", "utf8", "-I"])
         .arg(&probe)
         .arg(flag)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-    }
     cmd.spawn().is_ok()
 }

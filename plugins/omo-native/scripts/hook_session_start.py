@@ -238,6 +238,7 @@ def _run_session_start(t0: float) -> None:
     roots = resume.candidate_roots(payload)
     first_root = roots[0] if roots else None
     surface = dori_handshake.detect_surface(payload)
+    if IS_WIN: dori_handshake.maybe_refresh_win_statusline_caches()
     interactive, messages = bool(surface["isInteractive"]), []
     if surface["isDoriLane"]:
         messages.append(

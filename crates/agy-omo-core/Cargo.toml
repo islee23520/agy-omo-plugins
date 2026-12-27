@@ -1,6 +1,6 @@
 [package]
 name = "agy-omo-core"
-version = "3.10.2"
+version = "3.10.3"
 edition = "2024"
 description = "Native zero-startup-overhead Rust hot-path core for agy-omo-plugins hooks and secret redaction."
 license = "MIT"

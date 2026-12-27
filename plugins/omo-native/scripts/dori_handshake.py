@@ -9,6 +9,7 @@ import os
 import platform
 import subprocess
 import sys
+import time
 from typing import Dict, Final, List, Mapping, Optional, Tuple
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
@@ -236,3 +237,34 @@ def write_dori_receipt(
     out_path = os.path.join(sdir, "dori-receipt.json")
     store.atomic_write_text(out_path, json.dumps(receipt, indent=2, ensure_ascii=False) + "\n")
     return out_path, receipt
+
+
+def maybe_refresh_win_statusline_caches() -> bool:
+    """Spawn at most one stale statusline probe on Windows via `close_fds=True` (zero pipe inheritance)."""
+    if os.name != "nt" or os.environ.get("PYTEST_CURRENT_TEST", "").strip():
+        return False
+    cli = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli")
+    probe = os.path.join(cli, "statusline_quota_probes.py")
+    if not os.path.isfile(probe):
+        return False
+    cdir, now = os.path.join(cli, "cache"), time.time()
+    specs = (("codex-rate-limits.json", "--codex", 120.0, 60.0), ("agy-account.json", "--agy-account", 300.0, 120.0), ("agy-usage.json", "--agy", 300.0, 120.0))
+    flags = 0x08000000 | 0x00000008 | 0x00000200
+    for fname, arg, ttl, cd in specs:
+        cpath, lpath = os.path.join(cdir, fname), os.path.join(cdir, fname + ".lock")
+        try:
+            if os.path.isfile(lpath) and (now - os.path.getmtime(lpath)) < cd:
+                continue
+            if os.path.isfile(cpath):
+                with open(cpath, "r", encoding="utf-8", errors="ignore") as fh:
+                    ts = float((json.load(fh) or {}).get("ts") or 0.0)
+                if ts > 0.0 and (now - ts) < ttl:
+                    continue
+            os.makedirs(cdir, exist_ok=True)
+            with open(lpath, "w", encoding="utf-8") as fh:
+                fh.write(f"{now:.0f}\n")
+            subprocess.Popen([sys.executable, "-X", "utf8", "-I", "-S", probe, arg], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, creationflags=flags)
+            return True
+        except (OSError, ValueError, TypeError):
+            continue
+    return False
