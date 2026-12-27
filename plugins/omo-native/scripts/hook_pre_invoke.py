@@ -7,11 +7,7 @@
 """
 from __future__ import annotations
 
-import hashlib
-import json
-import os
-import re
-import sys
+import hashlib, json, os, re, sys  # noqa: E401
 from typing import Dict, Final, List, Optional, Tuple, Union
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
@@ -125,6 +121,18 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
     initial_steps = int(raw_steps) if isinstance(raw_steps, int) else None
 
     transcript_path = str(payload.get("transcriptPath") or "")
+    if transcript_path and not omo_config.is_hook_disabled("stale-restart-guard", cwd=mem_cwd):
+        import stale_restart_guard as srg, time as _t  # noqa: E401, PLC0415
+        fresh_ss = bool(initial_steps and initial_steps > 0 and state.get("freshSessionStartTs") and (_t.time() - float(state.get("freshSessionStartTs") or 0)) <= 120.0)
+        stale_hit = srg.detect_stale_server_restart(transcript_path, fresh_session_start=fresh_ss)
+        if stale_hit is not None or srg.is_guard_active(conv_id, transcript_path):
+            if stale_hit is not None: srg.activate_guard(conv_id, stale_hit)
+            eff_hit = stale_hit or (hook_state.read_turn_state(conv_id, "stale_restart_guard") or {"gap_sec": int(srg.DEFAULT_STALE_GAP_SEC)})
+            state["lastInterruptedStep"], state["lastParentPid"], state["freshSessionStartTs"] = max(int(state.get("lastInterruptedStep") or -1), int(eff_hit.get("restart_step") or 0)), os.getppid(), 0
+            try: resume.save_hook_state(sp, state)
+            except OSError as exc: sys.stderr.write(f"omo-native stale-restart-guard state warning: {exc}\n")
+            return {"injectSteps": [{"systemMessage": {"systemMessage": srg.format_guard_message(eff_hit)}}]}
+        if state.get("freshSessionStartTs"): state["freshSessionStartTs"] = 0
     user_step = transcript_scan.latest_user_input_step(transcript_path) if last_input.strip() else None
     handled_reload, fired_reload, reload_msg = _handle_reload(payload, state, (last_input, prompt_hash, cur_digest, user_step))
     bundle_changed = False

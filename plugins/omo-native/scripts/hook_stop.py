@@ -39,6 +39,7 @@ def reset_turn_stop_state(conv_id: str) -> None:
         stop_drivers.reset_tool_watermark(conv_id)
     except OSError as exc:
         sys.stderr.write(f"warning: tool watermark reset: {exc}\n")
+    hook_state.write_turn_state(conv_id, "stale_restart_guard", {})
 
 
 def allow_continue(conv_id: str, source: str, progress_token: str) -> bool:
@@ -201,6 +202,9 @@ def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[
         return {}
     tpath = str(payload.get("transcriptPath") or "")
     if payload.get("hasPendingQuestion") is True:
+        return {}
+    import stale_restart_guard as srg  # noqa: PLC0415
+    if srg.is_guard_active(conv_id, tpath):
         return {}
     if tpath:
         import omo_resume_render as rr  # noqa: PLC0415

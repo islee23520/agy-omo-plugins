@@ -231,9 +231,19 @@ def _run_session_start(t0: float) -> None:
     conv_id = str(payload.get("conversationId") or "default").strip() or "default"
     sp = resume.hook_state_path(conv_id)
     state = resume.load_hook_state(sp)
-    state["sessionStartInjected"], state["lastParentPid"], state["lastBundleDigest"] = True, os.getppid(), resume.compute_bundle_digest(PLUGIN_ROOT)
+    state["sessionStartInjected"], state["lastParentPid"], state["lastBundleDigest"], state["freshSessionStartTs"] = True, os.getppid(), resume.compute_bundle_digest(PLUGIN_ROOT), int(time.time())
     try: resume.save_hook_state(sp, state)
     except OSError as exc: sys.stderr.write(f"[omo-native] warning: failed to save hook state: {exc}\n")
+
+    roots = resume.candidate_roots(payload)
+    first_root = roots[0] if roots else None
+    tpath = str(payload.get("transcriptPath") or "").strip() or (os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "brain", conv_id, ".system_generated", "logs", "transcript.jsonl") if conv_id != "default" else "")
+    if tpath and os.path.isfile(tpath) and not omo_config.is_hook_disabled("stale-restart-guard", cwd=first_root):
+        import stale_restart_guard as srg  # noqa: PLC0415
+        stale_hit = srg.detect_stale_server_restart(tpath, fresh_session_start=True)
+        if stale_hit is not None:
+            srg.activate_guard(conv_id, stale_hit)
+            print("{}"); return
 
     surface = dori_handshake.detect_surface(payload)
     interactive, messages = bool(surface["isInteractive"]), []
@@ -242,8 +252,6 @@ def _run_session_start(t0: float) -> None:
             f"[omo-native dori-lane] Managed Dori lane `{surface['doriLaneKey']}` active (`host={surface['hostId']}`): "
             "interactive `ask_question` startup nags suppressed; `.omo/ulw-loop/<session>/dori-receipt.json` auto-emits on evidence/checkpoint."
         )
-    roots = resume.candidate_roots(payload)
-    first_root = roots[0] if roots else None
     cfg_notice = omo_config_audit.format_startup_config_notice(cwd=first_root)
     if cfg_notice: messages.append(cfg_notice)
     if roots:
