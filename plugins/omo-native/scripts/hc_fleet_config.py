@@ -118,7 +118,7 @@ def sync_claude_statusline_remote(name: str, os_kind: str) -> bool:
     return True
 
 
-def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLineCfg]:
+def deploy_cli_shim_and_statusline(name: str, os_kind: str, native_core: bool = False) -> Optional[StatusLineCfg]:
     """Install OS-specific `agy-omo` wrapper shim and cross-platform `statusline.py` (helpers first)."""
     sl_py_bytes = _resolve_statusline_bytes("statusline.py")
     sl_extras = [(fn, _resolve_statusline_bytes(fn)) for fn in install_tree.STATUSLINE_HELPER_FILES]
@@ -159,7 +159,7 @@ def deploy_cli_shim_and_statusline(name: str, os_kind: str) -> Optional[StatusLi
                     win_py, win_home = pair[0], pair[1]
             except (FleetDeployError, OSError, ValueError):
                 win_py, win_home = None, None
-    return fp.statusline_config_for_os("windows" if is_win else "unix", python_bin=win_py, home=win_home)
+    return fp.statusline_config_for_os("windows" if is_win else "unix", python_bin=win_py, home=win_home, native_core=native_core)
 
 
 def sync_statusline_prefs_remote(name: str, local_path: Optional[str] = None) -> bool:

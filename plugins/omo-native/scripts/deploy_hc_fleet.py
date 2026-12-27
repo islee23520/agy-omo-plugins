@@ -219,7 +219,7 @@ def deploy_machine(
                 remote_write(name, f".gemini/config/plugins/omo-bundle/{brel}", rendered)
         prune_remote_orphans(name, os_kind, native_files, bundle_files)
 
-    merge_agy_configs(name, deploy_cli_shim_and_statusline(name, os_kind))
+    merge_agy_configs(name, deploy_cli_shim_and_statusline(name, os_kind, native_core=native_deployed))
     if is_lite:
         merge_json_remote(name, ".gemini/config/config.json", _disable_bundle_in_config)
     deploy_full_permissions_env(name, os_kind)

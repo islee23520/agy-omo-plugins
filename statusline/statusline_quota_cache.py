@@ -2,7 +2,7 @@
 """Fast read-only quota cache readers, timestamp normalization, and non-blocking refresh trigger."""
 from __future__ import annotations
 
-import json, math, os, re, shutil, subprocess, sys  # noqa: E401
+import json, math, os, re, subprocess, sys  # noqa: E401
 from typing import Dict, List, Optional, Tuple, Union
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -223,6 +223,8 @@ def spawn_detached(cmd: List[str]) -> bool:
 
 
 def _has_hc_bin() -> bool:
+    import shutil  # noqa: PLC0415
+
     is_win, home = os.name == "nt", os.path.expanduser("~")
     cands = (os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local"), "Programs", "herdr-core", "hc.exe"), os.path.join(home, ".local", "bin", "hc.exe"), os.path.join(home, ".bun", "bin", "hc.exe")) if is_win else (os.path.join(home, ".local", "bin", "hc"), os.path.join(home, ".bun", "bin", "hc"), "/opt/homebrew/bin/hc", "/usr/local/bin/hc")
     return any(os.path.isfile(p) and (is_win or os.access(p, os.X_OK)) for p in cands) or bool(shutil.which("hc.exe" if is_win else "hc") or (is_win and shutil.which("hc")))

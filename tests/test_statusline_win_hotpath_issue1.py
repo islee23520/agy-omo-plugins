@@ -149,8 +149,10 @@ def test_quota_cache_and_other_agents_avoid_per_tick_path_scans_and_partial_thra
     with monkeypatch.context() as mp:
         mp.setenv("OMO_CLAUDE_RATE_LIMITS_PATH", str(cld_rl))
         mp.setenv("OMO_ALLOW_BG_PROBE_IN_TEST", "1")
+        import shutil as _shutil  # noqa: PLC0415
+
         mp.setattr(
-            qc.shutil,
+            _shutil,
             "which",
             lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("shutil.which must not run while lock is in cooldown")),
         )

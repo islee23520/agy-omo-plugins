@@ -107,7 +107,7 @@ def install_hc_templates() -> tuple[str, list[str]]:
     return dst_dir, install_tree.copy_hc_templates(src_dir, dst_dir)
 
 
-def install_statusline(preserve_agy_statusline: bool = False) -> str | None:
+def install_statusline(preserve_agy_statusline: bool = False, native_core: bool = False) -> str | None:
     """Install cross-platform `statusline.py` (helpers first, entrypoint last) and configure `settings.json`."""
     src_dir = os.path.join(REPO_ROOT, "statusline")
     if not os.path.isfile(os.path.join(src_dir, "statusline.py")):
@@ -124,7 +124,7 @@ def install_statusline(preserve_agy_statusline: bool = False) -> str | None:
         stale_p = os.path.join(AGY_CLI_DIR, *stale_rel.split("/"))
         if os.path.isfile(stale_p): os.remove(stale_p)
     if not preserve_agy_statusline:
-        fp.update_json_file(os.path.join(AGY_CLI_DIR, "settings.json"), lambda obj: fp.merge_agy_statusline(obj, fp.statusline_config_for_os("windows" if IS_WIN else "unix")))
+        fp.update_json_file(os.path.join(AGY_CLI_DIR, "settings.json"), lambda obj: fp.merge_agy_statusline(obj, fp.statusline_config_for_os("windows" if IS_WIN else "unix", native_core=native_core)))
     install_tree.wire_local_claude_statusline(HOME, AGY_CLI_DIR, IS_WIN)
     prefs_p = os.path.join(AGY_CLI_DIR, "statusline-prefs.json")
     if not os.path.isfile(prefs_p):
@@ -231,7 +231,7 @@ def main() -> int:
         extras["hc_templates"] = {"dir": tdir, "count": len(tfiles)}
     if args.with_statusline:
         preserve_sl = bool(pf.get("preserve_statusline")) and not args.force_statusline
-        sl = install_statusline(preserve_agy_statusline=preserve_sl)
+        sl = install_statusline(preserve_agy_statusline=preserve_sl, native_core=bool(native_bin))
         if sl:
             extras["statusline"] = sl
         if preserve_sl:

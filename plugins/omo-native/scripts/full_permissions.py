@@ -51,10 +51,13 @@ def resolve_windows_python_cmd(python_bin: Optional[str] = None, home: Optional[
     return norm if not any(ch.isspace() or ch == '"' for ch in norm) else "python"
 
 
-def statusline_config_for_os(os_kind: str, python_bin: Optional[str] = None, home: Optional[str] = None) -> StatusLineCfg:
+def statusline_config_for_os(os_kind: str, python_bin: Optional[str] = None, home: Optional[str] = None, native_core: bool = False) -> StatusLineCfg:
     """Return the Antigravity CLI `statusLine` config object for `os_kind`."""
-    py = resolve_windows_python_cmd(python_bin=python_bin, home=home) if os_kind == "windows" else ""
-    cmd = rf"{py} -X utf8 -I -S %USERPROFILE%\.gemini\antigravity-cli\statusline.py" if os_kind == "windows" else "~/.gemini/antigravity-cli/statusline.py"
+    if native_core:
+        cmd = r"%USERPROFILE%\.gemini\config\plugins\omo-native\bin\agy-omo-core.exe statusline" if os_kind == "windows" else "~/.gemini/config/plugins/omo-native/bin/agy-omo-core statusline"
+    else:
+        py = resolve_windows_python_cmd(python_bin=python_bin, home=home) if os_kind == "windows" else ""
+        cmd = rf"{py} -X utf8 -I -S %USERPROFILE%\.gemini\antigravity-cli\statusline.py" if os_kind == "windows" else "~/.gemini/antigravity-cli/statusline.py"
     return {"type": "command", "command": cmd, "enabled": True, "stack_with_default": True}
 
 

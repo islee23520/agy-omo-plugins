@@ -2,19 +2,13 @@
 """Native Rust `agy-omo-core` binary builder, cache resolver, and hooks.json accelerator."""
 from __future__ import annotations
 
-import json
-import os
-import platform
-import re
-import shutil
-import stat
-import subprocess
+import json, os, platform, re, shutil, stat, subprocess  # noqa: E401
 from typing import Final, Optional
 
 import hc_fleet_transport
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
-CORE_VERSION: Final[str] = "3.6.0"
+CORE_VERSION: Final[str] = "3.10.0"
 _CARGO_VER_RE: Final[re.Pattern[str]] = re.compile(r'^\s*version\s*=\s*"([^"]+)"\s*$', re.MULTILINE)
 CACHE_ROOT: Final[str] = os.path.join(os.path.expanduser("~"), ".omo", "cache", "native-core")
 _PRE_HOOK_RE: Final[re.Pattern[str]] = re.compile(
@@ -210,15 +204,19 @@ def deploy_remote_binary(machine: str, os_kind: str, cache_root: str = CACHE_ROO
     rel_dst = f".gemini/config/plugins/omo-native/bin/{binary_filename(os_kind)}"
     try:
         with open(local_bin, "rb") as fh:
-            hc_fleet_transport.remote_write(machine, rel_dst, fh.read())
+            blob = fh.read()
         if os_kind == "windows":
-            ver_res = hc_fleet_transport.run_hc(
-                ["exec", "--on", machine, r'cmd /c "%USERPROFILE%\.gemini\config\plugins\omo-native\bin\agy-omo-core.exe" --version'],
-                timeout=15,
+            hc_fleet_transport.remote_write(machine, f"{rel_dst}.new", blob)
+            swap_py = (
+                "import os, subprocess; d=os.path.expanduser('~/.gemini/config/plugins/omo-native/bin/agy-omo-core.exe'); "
+                "n,o=d+'.new',d+'.old'; (os.path.isfile(o) and os.remove(o)); (os.path.isfile(d) and os.replace(d,o)); "
+                "os.replace(n,d); print(subprocess.check_output([d,'--version'],text=True).strip())"
             )
+            ver_res = hc_fleet_transport.run_hc(["exec", "--on", machine, f'python -c "{swap_py}"'], timeout=15)
             return ver_res.returncode == 0 and _version_matches(_decode_out(ver_res.stdout), exp_ver)
+        hc_fleet_transport.remote_write(machine, f"{rel_dst}.new", blob)
         ch_res = hc_fleet_transport.run_hc(
-            ["exec", "--on", machine, "--", "sh", "-c", f'chmod +x "$HOME/{rel_dst}" && "$HOME/{rel_dst}" --version'],
+            ["exec", "--on", machine, "--", "sh", "-c", f'chmod +x "$HOME/{rel_dst}.new" && mv -f "$HOME/{rel_dst}.new" "$HOME/{rel_dst}" && "$HOME/{rel_dst}" --version'],
             timeout=15,
         )
         return ch_res.returncode == 0 and _version_matches(_decode_out(ch_res.stdout), exp_ver)
@@ -241,9 +239,17 @@ def install_local_native_core(repo_root: str, plugin_dst_dir: str, is_win: bool)
         return None
     dst_bin = os.path.join(plugin_dst_dir, "bin", binary_filename(os_kind))
     os.makedirs(os.path.dirname(dst_bin), exist_ok=True)
-    shutil.copy2(bin_src, dst_bin)
+    tmp_bin = f"{dst_bin}.new"
+    shutil.copy2(bin_src, tmp_bin)
     if not is_win:
-        os.chmod(dst_bin, os.stat(dst_bin).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        os.chmod(tmp_bin, os.stat(tmp_bin).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    else:
+        old_bin = f"{dst_bin}.old"
+        if os.path.isfile(old_bin):
+            _remove_stale_file(old_bin)
+        if os.path.isfile(dst_bin):
+            os.replace(dst_bin, old_bin)
+    os.replace(tmp_bin, dst_bin)
     verified = _verify_local_binary(dst_bin, exp_ver)
     if os.path.isfile(hooks_p):
         with open(hooks_p, encoding="utf-8") as fh:

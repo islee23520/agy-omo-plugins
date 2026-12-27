@@ -7,6 +7,9 @@ mod sha256;
 mod shell_parse;
 mod stale_guard;
 mod state;
+mod statusline;
+mod statusline_fmt;
+mod statusline_omo;
 mod types;
 
 use std::io::{self, Read, Write};
@@ -204,9 +207,10 @@ fn main() -> ExitCode {
             write_stdout(&clean);
             ExitCode::SUCCESS
         }
+        ("statusline", _) => statusline::run(),
         _ => {
             eprintln!(
-                "usage: agy-omo-core <version|hook pre-tool|hook post-tool|hook stale-check [cid]|redact>"
+                "usage: agy-omo-core <version|hook pre-tool|hook post-tool|hook stale-check [cid]|redact|statusline>"
             );
             ExitCode::from(2)
         }

@@ -399,3 +399,57 @@ def test_tilde_omo_memory_home_expands_for_python_memfs_tracking(
     assert agy_print_runner.get_aborted_conversation("conv-lockfree-1") is not None
     agy_print_runner.clear_aborted_conversation("conv-lockfree-1")
     assert agy_print_runner.get_aborted_conversation("conv-lockfree-1") is None
+
+
+def test_native_core_statusline_subcommand_and_windows_atomic_swap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import full_permissions as fp  # noqa: PLC0415
+
+    assert fp.statusline_config_for_os("windows", native_core=True)["command"] == r"%USERPROFILE%\.gemini\config\plugins\omo-native\bin\agy-omo-core.exe statusline"
+    assert fp.statusline_config_for_os("unix", native_core=True)["command"] == "~/.gemini/config/plugins/omo-native/bin/agy-omo-core statusline"
+
+    bin_path = native_core_bin.ensure_local_binary(str(REPO_ROOT))
+    assert bin_path and Path(bin_path).is_file()
+    env = dict(
+        os.environ,
+        NO_COLOR="1",
+        OMO_STATUSLINE_PREFS_PATH=str(tmp_path / "prefs.json"),
+        OMO_STATUSLINE_SNAPSHOT_PATH=str(tmp_path / "snap.json"),
+        OMO_AGY_SETTINGS_PATH=str(tmp_path / "settings.json"),
+        OMO_AGY_USAGE_CACHE_PATH=str(tmp_path / "usage.json"),
+        OMO_AGY_ACCOUNT_CACHE_PATH=str(tmp_path / "acct.json"),
+        OMO_CODEX_RATE_LIMITS_PATH=str(tmp_path / "codex.json"),
+        OMO_CLAUDE_RATE_LIMITS_PATH=str(tmp_path / "claude.json"),
+        OMO_OTHER_AGENTS_CACHE_PATH=str(tmp_path / "other.json"),
+        OMO_SURFACE_BASE=str(tmp_path / "surf"),
+        OMO_MEMORY_HOME=str(tmp_path / "mem"),
+    )
+    payload = json.dumps({
+        "terminal_width": 100,
+        "agent_state": "working",
+        "quota": {"gemini-weekly": {"remaining_fraction": 0.77, "reset_in_seconds": 360000}},
+    })
+    res = subprocess.run([bin_path, "statusline"], input=payload, text=True, capture_output=True, env=env, timeout=5)
+    assert res.returncode == 0 and res.stderr == ""
+    assert "WORKING" in res.stdout and "G7d 77%" in res.stdout and "\x1b[" not in res.stdout
+    bad = subprocess.run([bin_path, "statusline"], input="{not-json", text=True, capture_output=True, env=env, timeout=5)
+    assert bad.returncode == 0
+
+    # Verify Windows remote deploy stages `.new` and atomically swaps `.old`/`.exe`
+    cache_root = tmp_path / "win-cache"
+    win_bin = cache_root / "windows-x86_64" / "agy-omo-core.exe"
+    win_bin.parent.mkdir(parents=True)
+    win_bin.write_bytes(b"MZ-test")
+    writes: list[str] = []
+    execs: list[list[str]] = []
+    monkeypatch.setattr(native_core_bin, "detect_remote_target_tag", lambda _m, _o: "windows-x86_64")
+    monkeypatch.setattr(native_core_bin.hc_fleet_transport, "remote_write", lambda _m, rel, _b: writes.append(rel))
+    monkeypatch.setattr(
+        native_core_bin.hc_fleet_transport,
+        "run_hc",
+        lambda args, **_kw: (execs.append(list(args)) or SimpleNamespace(returncode=0, stdout=f"agy-omo-core {native_core_bin.CORE_VERSION}\n".encode("utf-8"))),
+    )
+    assert native_core_bin.deploy_remote_binary("win-box", "windows", cache_root=str(cache_root)) is True
+    assert writes == [".gemini/config/plugins/omo-native/bin/agy-omo-core.exe.new"]
+    assert len(execs) == 1 and "os.replace(n,d)" in " ".join(execs[0])
