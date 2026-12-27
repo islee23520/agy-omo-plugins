@@ -6,10 +6,6 @@ import json
 import os
 import subprocess
 import sys
-import threading
-import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -27,10 +23,10 @@ import statusline  # noqa: E402
 import statusline_anim  # noqa: E402
 import statusline_ctl  # noqa: E402
 import statusline_dash  # noqa: E402
+import statusline_dash_ui  # noqa: E402
 import statusline_dynamic  # noqa: E402
 import statusline_graph  # noqa: E402
 import statusline_prefs  # noqa: E402
-import statusline_web  # noqa: E402
 import title as sl_title  # noqa: E402
 
 
@@ -198,7 +194,7 @@ def test_dag_deps_wave_inference_styles_focus_and_workflow_meta(tmp_path: Path, 
     assert statusline_ctl.run_cli(["focus", "clear"]) == 0
 
 
-def test_dashboard_and_live_web_studio_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pure_tui_cockpit_box_geometry_tabs_and_interactive_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _init_env(tmp_path, monkeypatch, no_color="1")
     repo = tmp_path / "repo-ui"
     (repo / ".git").mkdir(parents=True)
@@ -215,62 +211,41 @@ def test_dashboard_and_live_web_studio_end_to_end(tmp_path: Path, monkeypatch: p
 
     st = statusline_dash.collect_live_state(cwd=str(repo))
     assert len(st["dags"]) == 1
-    for tab in (0, 1, 2):
-        lines, sels = statusline_dash.build_dashboard_lines(st, tab=tab, cursor=0, show_detail=True, msg="ok", cols=100, anim_phase=3)
-        assert lines
-        if tab == 1:
-            assert len(sels) == 2
+    for cols, rows in ((80, 24), (100, 24), (120, 36)):
+        for tab in (0, 1, 2):
+            lines, sels = statusline_dash.build_dashboard_lines(st, tab=tab, cursor=0, show_detail=True, msg="ok", cols=cols, anim_phase=3, rows=rows)
+            assert lines and len(lines) <= rows
+            for ln in lines:
+                assert statusline_prefs.vis_width(ln) <= cols, f"tab={tab} cols={cols} overflowed: {ln!r}"
+            joined = "\n".join(lines)
+            assert joined.count("╭") == 1 and joined.count("╮") == 1 and joined.count("╰") == 1 and joined.count("╯") == 1
+            if tab == 1:
+                assert len(sels) == 2
+            elif tab == 2:
+                assert len(sels) == len(statusline_dash_ui.SETTING_ROWS)
 
-    html_path = statusline_web.generate_html(out_path=str(tmp_path / "studio.html"), cwd=str(repo), open_browser=False)
-    html_text = Path(html_path).read_text(encoding="utf-8")
-    assert "<svg id='dagSvg'" in html_text and "@keyframes flowDash" in html_text and "prefers-reduced-motion" in html_text
-
-    # Live HTTP server: token-protected POST /api/action + GET /api/state
-    ready_info: dict[str, str] = {}
-    done_evt = threading.Event()
-
-    def _on_ready(url: str, token: str) -> None:
-        ready_info["url"] = url
-        ready_info["token"] = token
-        done_evt.set()
-
-    srv_thread = threading.Thread(
-        target=statusline_web.serve_live,
-        kwargs={"port": 0, "cwd": str(repo), "open_browser": False, "duration_sec": 3.0, "ready_cb": _on_ready},
-        daemon=True,
-    )
-    srv_thread.start()
-    assert done_evt.wait(timeout=3.0)
-    url, token = ready_info["url"], ready_info["token"]
-
-    with urllib.request.urlopen(url + "api/state", timeout=2.0) as resp:
-        assert resp.status == 200 and json.loads(resp.read().decode("utf-8"))["prefs"]["pipeline_style"] == "flow"
-
-    bad_req = urllib.request.Request(url + "api/action", data=b'{"action":"pipeline","value":"graph"}', headers={"Content-Type": "application/json"}, method="POST")
-    with pytest.raises(urllib.error.HTTPError) as exc_info:
-        urllib.request.urlopen(bad_req, timeout=2.0)
-    assert exc_info.value.code == 403
-
-    for body in (
-        {"action": "pipeline", "value": "graph"},
-        {"action": "anim", "value": "minimal"},
-        {"action": "focus", "target": "ui-dag:step2"},
-        {"action": "invalidate_node", "path": str(dc.path), "node": "step1"},
-    ):
-        req = urllib.request.Request(
-            url + "api/action",
-            data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json", "X-SL-Token": token},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=2.0) as resp:
-            assert resp.status == 200
-            out = json.loads(resp.read().decode("utf-8"))
-    assert out["prefs"]["pipeline_style"] == "graph"
-    assert out["prefs"]["anim_style"] == "minimal"
-    assert out["focus"]["node"] == "step2"
+    # Interactive TUI key actions: focus + invalidate on Pipeline tab, toggle/cycle on Settings tab
+    _, pipe_sels = statusline_dash.build_dashboard_lines(st, tab=1, cursor=1, show_detail=True, msg="", cols=100, rows=24)
+    _, _, _, msg_foc, dirty_foc = statusline_dash._handle_key("\n", 1, 1, True, pipe_sels, st)
+    assert dirty_foc and "ui-dag:step2" in msg_foc and statusline_dynamic.load_focus(cid)["node"] == "step2"
+    _, _, _, msg_inv, dirty_inv = statusline_dash._handle_key("i", 1, 0, True, pipe_sels, st)
+    assert dirty_inv and "step1" in msg_inv
     assert "step1" not in json.loads(Path(dc.path).read_text(encoding="utf-8"))["nodes"]
-    srv_thread.join(timeout=4.0)
+
+    _, set_sels = statusline_dash.build_dashboard_lines(st, tab=2, cursor=2, show_detail=False, msg="", cols=100, rows=24)
+    _, _, _, msg_pipe, dirty_pipe = statusline_dash._handle_key(" ", 2, 2, False, set_sels, st)
+    assert dirty_pipe and "pipeline" in msg_pipe
+    assert statusline_prefs.load_prefs()["pipeline_style"] == "graph"
+
+    # Tab switching via arrow keys & vim h/l
+    t_next, _, _, _, _ = statusline_dash._handle_key("RIGHT", 0, 0, False, [], st)
+    t_prev, _, _, _, _ = statusline_dash._handle_key("h", 0, 0, False, [], st)
+    assert (t_next, t_prev) == (1, 2)
+
+    # Obsolete web subcommand stays TUI-only cleanly without starting any HTTP server
+    assert statusline_ctl.run_cli(["web"]) == 0
+    assert not (STATUSLINE_DIR / "statusline_web.py").exists()
+    assert not (STATUSLINE_DIR / "statusline_web_tpl.py").exists()
 
 
 def test_real_git_branch_instant_sl_pre_invoke_and_bg_studio(
@@ -334,16 +309,9 @@ def test_real_git_branch_instant_sl_pre_invoke_and_bg_studio(
     assert "[omo-native /sl interactive-panel]" in panel
     assert "inst-dag:n1" in panel and "ask_question" in panel
 
-    # 3. Background live studio daemon lifecycle (spawn -> reuse -> stop)
-    st1 = statusline_web.start_live_bg(port=0, cwd=str(repo), open_browser=False)
-    try:
-        assert st1["running"] is True and st1["reused"] is False and str(st1["url"]).startswith("http://127.0.0.1:")
-        st2 = statusline_web.start_live_bg(port=0, cwd=str(repo), open_browser=False)
-        assert st2["running"] is True and st2["reused"] is True and st2["pid"] == st1["pid"]
-    finally:
-        stopped = statusline_web.stop_live_bg()
-        assert stopped["running"] is False
-        assert statusline_web.studio_status()["running"] is False
+    # 3. `/sl dash` and `/sl web` both route cleanly to the TUI cockpit
+    assert "agy-omo sl dash" in _run_pre("/sl dash", 7)
+    assert "agy-omo sl dash" in _run_pre("/sl web", 8)
 
     # 4. Hot-reload message version matches plugin.json
     ver = json.loads((REPO_ROOT / "plugins" / "omo-native" / "plugin.json").read_text(encoding="utf-8"))["version"]

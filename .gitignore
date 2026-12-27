@@ -8,6 +8,7 @@ Thumbs.db
 *.bak
 *.bak-*
 .omo/
+
 .ruff_cache/
 node_modules/
 .pytest_cache/

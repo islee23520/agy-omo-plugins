@@ -23,12 +23,12 @@ import full_permissions as fp  # noqa: E402
 import statusline  # noqa: E402
 import statusline_anim  # noqa: E402
 import statusline_ctl  # noqa: E402
+import statusline_dash  # noqa: E402
 import statusline_dynamic  # noqa: E402
 import statusline_hc_lanes as hcl  # noqa: E402
 import statusline_native_dedupe as dedupe  # noqa: E402
 import statusline_other_agents as oa  # noqa: E402
 import statusline_quota_cache as qc  # noqa: E402
-import statusline_web  # noqa: E402
 
 
 def test_statusline_main_silences_broken_pipe_without_logging_error(
@@ -270,7 +270,7 @@ def test_all_statusline_and_installer_opens_close_handles_deterministically(
     dedupe.format_gui_bridge_chip(show_gui=True)
     assert statusline_dynamic._read_git_branch(str(repo_d)) == "main"
     assert statusline_ctl._title_action("status", dedupe.statusline_prefs.load_prefs())[0] is True
-    assert statusline_web.studio_status()["running"] is False
+    assert statusline_dash.collect_live_state(cwd=str(repo_d))["prefs"]["quota_mode"]
     fp.update_json_file(str(tmp_path / "u.json"), lambda o: {**o, "k": 1})
     assert unclosed == [], f"Unclosed file handles leaked: {unclosed}"
 

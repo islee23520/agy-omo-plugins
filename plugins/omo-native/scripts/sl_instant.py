@@ -16,7 +16,7 @@ SL_CMD_RE = re.compile(r"^\s*/(?:(?:omo-native|skill):)?(sl|quota-bar|pipeline)(
 JsonMap = Dict[str, Union[None, bool, int, float, str, list, dict]]
 
 
-def _import_mods() -> Optional[Tuple[object, object, object, object, object]]:  # noqa: OBJECT_OK
+def _import_mods() -> Optional[Tuple[object, object, object, object]]:  # noqa: OBJECT_OK
     repo_sl = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), "statusline")
     cli_dir = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli")
     ov = os.environ.get("OMO_STATUSLINE_PREFS_PATH", "").strip()
@@ -32,8 +32,7 @@ def _import_mods() -> Optional[Tuple[object, object, object, object, object]]:  
     import statusline_dash  # noqa: PLC0415
     import statusline_dynamic  # noqa: PLC0415
     import statusline_prefs  # noqa: PLC0415
-    import statusline_web  # noqa: PLC0415
-    return statusline_ctl, statusline_dash, statusline_dynamic, statusline_prefs, statusline_web
+    return statusline_ctl, statusline_dash, statusline_dynamic, statusline_prefs
 
 
 def _read_json(path: str) -> Optional[JsonMap]:
@@ -75,53 +74,40 @@ def _session_targets(conv_id: str, roots: List[str]) -> Tuple[List[Tuple[str, st
 
 
 def _interactive_panel(conv_id: str, roots: List[str], mods: Tuple[object, ...]) -> str:  # noqa: OBJECT_OK
-    _, _, dyn, prefs_m, web = mods
+    _, _, dyn, prefs_m = mods
     import statusline_native_dedupe as nd  # noqa: PLC0415
 
     p = prefs_m.load_prefs()
     dp = nd.compute_dedupe_plan({}, p)
     foc = dyn.load_focus(conv_id)
-    st = web.studio_status()
     nodes, lanes = _session_targets(conv_id, roots)
     foc_txt = str(foc.get("target") or "none") if isinstance(foc, dict) else "none"
-    st_txt = f"running ({st.get('url')})" if st.get("running") else "off"
     sup_txt = ",".join(dp["suppressed"]) or "none"
     tgt_list = [t for t, _, _ in nodes] + lanes
     tgt_line = f"\n- Live targets in this session: {', '.join(tgt_list[:6])}" if tgt_list else ""
     return (
         "[omo-native /sl interactive-panel] Current live statusline state:\n"
-        f"- mode={p.get('quota_mode')} | window={p.get('quota_window')} | pipeline={p.get('pipeline_style')} | anim={p.get('anim_style')} | dedupe={'on' if dp['enabled'] else 'off'} (native=[{','.join(dp['native_indicators'])}], suppressed={sup_txt}) | focus={foc_txt} | studio={st_txt}"
+        f"- mode={p.get('quota_mode')} | window={p.get('quota_window')} | pipeline={p.get('pipeline_style')} | anim={p.get('anim_style')} | dedupe={'on' if dp['enabled'] else 'off'} (native=[{','.join(dp['native_indicators'])}], suppressed={sup_txt}) | focus={foc_txt}"
         f"{tgt_line}\n"
         "- Call `ask_question` immediately (1 focused question) offering live actions tailored to this state "
-        "(e.g., `dedupe apply` to delegate ctx/quota/reset to native Antigravity settings with zero duplication, toggle `pipeline graph`/`flow`, launch/stop live Web Studio `web --bg --open`, toggle `anim smooth`/`minimal`, toggle `title on/off`, or `focus <target>` / `retry <node>` if live targets exist), "
+        "(e.g., `dedupe apply` to delegate ctx/quota/reset to native Antigravity settings with zero duplication, toggle `pipeline graph`/`flow`, launch interactive TUI cockpit `dash`, toggle `anim smooth`/`minimal`, toggle `title on/off`, or `focus <target>` / `retry <node>` if live targets exist), "
         "then apply the selection via `agy-omo statusline <args>` (add `--no-fleet` only if requested)."
     )
 
 
 def _apply_instant(cmd_name: str, rest: str, conv_id: str, cwd: str, roots: List[str], mods: Tuple[object, ...]) -> str:  # noqa: OBJECT_OK
-    ctl, dash, dyn, prefs_m, web = mods
+    ctl, dash, dyn, prefs_m = mods
     tokens = rest.split()
     head, tail = tokens[0].lower(), tokens[1:]
-    if head in ("web", "studio"):
-        if "stop" in tail:
-            res = web.stop_live_bg()
-            summary = f"studio stopped={res.get('stopped')}"
-        elif "status" in tail:
-            res = web.studio_status()
-            summary = f"studio running={res.get('running')} url={res.get('url', '-')}"
-        else:
-            do_open = "--no-open" not in tail and not os.environ.get("PYTEST_CURRENT_TEST", "").strip()
-            res = web.start_live_bg(cwd=cwd, open_browser=do_open)
-            summary = f"studio running={res.get('running')} url={res.get('url', '-')}"
-        return f"[omo-native /sl instant-applied] {summary}. Reply in 1 concise line without extra tools."
-    if head in ("dash", "cockpit"):
+    if head in ("dash", "cockpit", "tui", "web", "studio"):
         hc_bin = shutil.which("hc")
         if os.environ.get("HC_TERMINAL_ID") and hc_bin and not os.environ.get("PYTEST_CURRENT_TEST", "").strip():
-            cmd = ["hc", "run", "--bg", "--name", "sl-cockpit", "agy-omo", "sl", "dash", *tail]
+            dash_args = [t for t in tail if t in ("graph", "pipeline", "settings")]
+            cmd = ["hc", "run", "--bg", "--name", "sl-cockpit", "agy-omo", "sl", "dash", *dash_args]
             kw: Dict[str, Union[bool, int]] = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)} if os.name == "nt" else {"start_new_session": True}
             subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **kw)
             return "[omo-native /sl instant-applied] Launched live TUI cockpit in a background `hc` pane (`sl-cockpit`). Confirm in 1 line."
-        return "[omo-native /sl instant-applied] Run `agy-omo sl dash` in a terminal (or `hc` session) to open the 10-FPS cockpit."
+        return "[omo-native /sl instant-applied] Run `agy-omo sl dash` in a terminal (or `hc` session) to open the TUI cockpit."
     if head == "focus":
         tgt = " ".join(tail).strip()
         if not tgt or tgt.lower() in ("clear", "off", "none"):

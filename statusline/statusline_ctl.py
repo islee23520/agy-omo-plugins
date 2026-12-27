@@ -181,24 +181,19 @@ def _render_preview() -> str:
     return statusline.render(qp.preview_payload())
 
 
-def _run_web_cli(args: List[str]) -> int:
-    import statusline_web  # noqa: PLC0415
-
-    return statusline_web.run_web_cli(args)
-
-
-def run_interactive() -> int:
+def run_interactive(initial_tab: int = 0) -> int:
     """Launch the interactive TUI cockpit (`statusline_dash.run_dashboard`)."""
     import statusline_dash  # noqa: PLC0415
 
-    return statusline_dash.run_dashboard(initial_tab=0)
+    return statusline_dash.run_dashboard(initial_tab=initial_tab)
 
 
 def run_cli(argv: List[str]) -> int:
     """Handle `agy-omo statusline` / `agy-omo sl` subcommands or launch interactive cockpit."""
     as_json, explicit_fleet = "--json" in argv, "--fleet" in argv
     no_fleet = "--no-fleet" in argv or "--local-only" in argv
-    args = [a for a in argv if a not in ("--json", "--fleet", "--no-fleet", "--local-only")]
+    once = "--once" in argv
+    args = [a for a in argv if a not in ("--json", "--fleet", "--no-fleet", "--local-only", "--once")]
     act, ref_data = "show", None
     if not args:
         if not as_json and sys.stdin.isatty() and sys.stdout.isatty():
@@ -206,12 +201,17 @@ def run_cli(argv: List[str]) -> int:
         ok, prefs, msg = True, statusline_prefs.load_prefs(), "ok"
     else:
         raw_act = args[0].lower()
-        if raw_act == "dash":
+        if raw_act in ("dash", "cockpit", "tui"):
             import statusline_dash  # noqa: PLC0415
             tab = 1 if ("graph" in args[1:] or "pipeline" in args[1:]) else (2 if "settings" in args[1:] else 0)
+            if once:
+                return statusline_dash.render_once(tab=tab)
             return statusline_dash.run_dashboard(initial_tab=tab)
-        if raw_act == "web":
-            return _run_web_cli(args[1:])
+        if raw_act in ("web", "studio"):
+            if not as_json and sys.stdin.isatty() and sys.stdout.isatty():
+                return run_interactive(initial_tab=0)
+            sys.stdout.write("[agy-omo statusline] TUI-only cockpit — run `agy-omo sl dash` in a terminal.\n")
+            return 0
         if raw_act == "refresh":
             msg, ref_data = _refresh_all_data()
             act, ok, prefs = "refresh", True, statusline_prefs.load_prefs()
