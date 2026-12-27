@@ -316,6 +316,7 @@ def test_exec_harness_agy_uses_plan_mode_and_ndjson_stdin_and_agy_first_gemini(
     assert isinstance(cmd_list, list)
     assert "--mode" in cmd_list and cmd_list[cmd_list.index("--mode") + 1] == "plan"
     assert "--input-format" in cmd_list and "stream-json" in cmd_list
+    assert "--print-timeout" in cmd_list and cmd_list[cmd_list.index("--print-timeout") + 1] == "25s"
     assert "--json-schema" in cmd_list
     assert not any(str(x).startswith("--print=") for x in cmd_list)
     assert json.loads(str(seen["input"]))["message"]["content"] == "audit codebase"

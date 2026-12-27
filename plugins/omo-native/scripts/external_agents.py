@@ -104,7 +104,8 @@ def _exec_harness(selected: str, bin_path: str, work_dir: str, prompt: str, read
         cmd, stdin_text = [bin_path, "-p", "--output-format", "json", "--add-dir", work_dir, *cmd[1:]], prompt
     else:
         mode_flags = ["--sandbox", "--mode", "plan"] if read_only else (["--dangerously-skip-permissions"] if unsafe else ["--mode", "accept-edits"])
-        cmd = [bin_path, "--input-format", "stream-json", "--output-format", "stream-json", *mode_flags, *(["--json-schema", json_schema] if json_schema else [])]
+        p_to = max(1, int(timeout_seconds) - 5) if int(timeout_seconds) >= 15 else max(1, int(timeout_seconds))
+        cmd = [bin_path, "--input-format", "stream-json", "--output-format", "stream-json", "--print-timeout", f"{p_to}s", *mode_flags, *(["--json-schema", json_schema] if json_schema else [])]
         stdin_text = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
     cmd.extend([*(["--model", model] if model else []), *(["--effort", effort] if (effort and not (selected == "agy" and model and str(model).startswith("claude-"))) else []), *(["--resume", resume_id] if resume_id else [])])
     if selected == "agy":

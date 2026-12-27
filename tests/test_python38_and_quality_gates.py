@@ -146,6 +146,8 @@ V240_PYTHON_FILES = (
     "plugins/omo-bundle/scripts/omo_paths.py",
     "plugins/omo-native/scripts/omo_paths.py",
     "plugins/omo-native/scripts/proc_liveness.py",
+    "plugins/omo-native/scripts/agy_print_runner.py",
+    "plugins/omo-native/scripts/stale_restart_guard.py",
 )
 
 
@@ -211,3 +213,41 @@ def test_repo_plugins_pass_agy_strict_validate_when_installed() -> None:
             timeout=20,
         )
         assert proc.returncode == 0, f"{pname} strict validate failed:\n{proc.stdout}\n{proc.stderr}"
+
+
+def test_agy_print_mode_and_stale_restart_guard_invariants() -> None:
+    """Prevent zombie server-restart quota storms from ever regressing."""
+    scripts_dir = REPO_ROOT / "plugins" / "omo-native" / "scripts"
+    allow_direct = {"agy_print_runner.py", "dag_run.py"}
+    bad_raw_agy: list[str] = []
+    for path in (REPO_ROOT / "plugins").rglob("*.py"):
+        if path.name in allow_direct:
+            continue
+        src = path.read_text(encoding="utf-8")
+        if "--input-format" in src and "stream-json" in src:
+            tree = ast.parse(src, filename=str(path))
+            uses_runner = "run_agy_print" in src
+            calls_sub_run = any(
+                isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Attribute)
+                and n.func.attr == "run"
+                and isinstance(n.func.value, ast.Name)
+                and n.func.value.id == "subprocess"
+                for n in ast.walk(tree)
+            )
+            if not uses_runner and calls_sub_run:
+                bad_raw_agy.append(str(path.relative_to(REPO_ROOT)))
+    assert bad_raw_agy == [], f"agy print-mode must route through agy_print_runner.run_agy_print: {bad_raw_agy}"
+
+    ea_src = (scripts_dir / "external_agents.py").read_text(encoding="utf-8")
+    assert "agy_print_runner.run_agy_print(" in ea_src
+    assert '"--print-timeout"' in ea_src
+
+    pre_src = (scripts_dir / "hook_pre_invoke.py").read_text(encoding="utf-8")
+    assert "detect_stale_server_restart(" in pre_src and "is_guard_active(" in pre_src
+
+    stop_src = (scripts_dir / "hook_stop.py").read_text(encoding="utf-8")
+    assert "stale_restart_guard" in stop_src and "is_guard_active(" in stop_src
+
+    ss_src = (scripts_dir / "hook_session_start.py").read_text(encoding="utf-8")
+    assert "activate_guard(" not in ss_src, "SessionStart must never activate stale_restart_guard (protects manual agy -r resume)"
