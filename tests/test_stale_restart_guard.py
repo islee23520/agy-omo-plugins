@@ -169,6 +169,113 @@ def test_fresh_live_restart_and_live_wait_and_explicit_user_resume_never_false_t
             {"step_index": 7, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": _iso(now_dt), "content": "이어서 작업해"},
         ],
     )
-    srg.activate_guard(conv_id, {"reason": "stale-server-restart", "restart_step": 6, "gap_sec": 86400})
+    srg.activate_guard(conv_id, {"reason": "stale-server-restart", "prior_step": 5, "restart_step": 6, "prior_ts": (now_dt - timedelta(days=1)).timestamp(), "gap_sec": 86400})
     assert srg.detect_stale_server_restart(str(tp_resumed), fresh_session_start=True, now=now_dt.timestamp()) is None
     assert srg.is_guard_active(conv_id, str(tp_resumed), now=now_dt.timestamp()) is False
+
+
+def test_manual_resume_after_fresh_session_start_is_never_blocked_and_consecutive_restarts_plus_stop_drivers_stay_blocked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(tmp_path / "surf"))
+    monkeypatch.setattr(hook_state, "SURFACE_BASE", str(tmp_path / "surf"))
+    now_dt = datetime.now(timezone.utc)
+    old_dt = now_dt - timedelta(days=2)
+
+    conv_manual = "manual-resume-old"
+    tp_manual = tmp_path / "manual.jsonl"
+    _write_jsonl(
+        tp_manual,
+        [
+            {"step_index": 1, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": _iso(old_dt), "content": "/plan Old task"},
+            {"step_index": 17, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": _iso(old_dt + timedelta(minutes=1))},
+            {"step_index": 18, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": _iso(now_dt), "content": "이어서 작업해"},
+        ],
+    )
+    sp_m = resume.hook_state_path(conv_manual)
+    resume.save_hook_state(sp_m, {"sessionStartInjected": True, "freshSessionStartTs": int(time.time()), "lastParentPid": os.getppid()})
+    out_m = hook_pre_invoke.process_pre_invoke(
+        {
+            "conversationId": conv_manual,
+            "cwd": str(tmp_path),
+            "lastUserInput": "이어서 작업해",
+            "initialNumSteps": 18,
+            "transcriptPath": str(tp_manual),
+        }
+    )
+    joined_m = "\n".join(s["systemMessage"]["systemMessage"] for s in (out_m.get("injectSteps") or []))
+    assert "[omo-native stale-restart-guard]" not in joined_m
+    assert srg.is_guard_active(conv_manual, str(tp_manual)) is False
+
+    conv_z = "zombie-consecutive-and-stop"
+    tp_z = tmp_path / "zombie_consec.jsonl"
+    _write_jsonl(
+        tp_z,
+        [
+            {"step_index": 1, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": _iso(old_dt), "content": "/plan Blind audit"},
+            {"step_index": 17, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": _iso(old_dt + timedelta(minutes=1)), "model": "gemini-4-carbon-high"},
+            {"step_index": 18, "source": "SYSTEM_SDK", "type": "SYSTEM_MESSAGE", "created_at": _iso(now_dt - timedelta(seconds=60)), "content": "SessionStart hook: ..."},
+            {"step_index": 19, "source": "SYSTEM_SDK", "type": "SYSTEM_MESSAGE", "created_at": _iso(now_dt - timedelta(seconds=55)), "content": "PreInvocation hook: ..."},
+            {"step_index": 20, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "created_at": _iso(now_dt - timedelta(seconds=54)), "content": "[Notice] All your background tasks have been stopped due to server restart."},
+            {"step_index": 21, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": _iso(now_dt - timedelta(seconds=50)), "content": "Paused."},
+            {"step_index": 22, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "created_at": _iso(now_dt - timedelta(seconds=5)), "content": "[Notice] All your background tasks have been stopped due to server restart."},
+        ],
+    )
+    hit1 = srg.detect_stale_server_restart(str(tp_z), now=(now_dt - timedelta(seconds=53)).timestamp())
+    assert hit1 is None or hit1["gap_sec"] >= 1800
+    srg.activate_guard(conv_z, {"reason": "stale-server-restart", "prior_step": 17, "restart_step": 20, "prior_ts": (old_dt + timedelta(minutes=1)).timestamp(), "gap_sec": 172800})
+    assert srg.is_guard_active(conv_z, str(tp_z)) is True
+
+    todo_resume.persist_todos(conv_z, json.dumps([{"title": "Old unfinished audit", "status": "in_progress"}]), cwd=str(tmp_path), step_idx=17, transcript_path=str(tp_z))
+    hook_state.write_turn_state(conv_z, "ultrawork_armed", {"armed": True, "ts": time.time()})
+    (tmp_path / ".omo" / "plans").mkdir(parents=True, exist_ok=True)
+    (tmp_path / ".omo" / "plans" / "p.md").write_text("- [ ] Unchecked item\n", encoding="utf-8")
+    (tmp_path / ".omo" / "boulder.json").write_text(
+        json.dumps({"active_plan": ".omo/plans/p.md", "plan_name": "p", "status": "active", "session_ids": [conv_z]}),
+        encoding="utf-8",
+    )
+    (tmp_path / ".omo" / "ulw-loop" / conv_z).mkdir(parents=True, exist_ok=True)
+    (tmp_path / ".omo" / "ulw-loop" / conv_z / "goals.json").write_text(
+        json.dumps({"driverStatus": "active", "revision": 1, "goals": [{"id": "G001", "status": "in_progress", "title": "Old goal"}]}),
+        encoding="utf-8",
+    )
+
+    out_z2 = hook_pre_invoke.process_pre_invoke(
+        {
+            "conversationId": conv_z,
+            "cwd": str(tmp_path),
+            "lastUserInput": "/plan Blind audit",
+            "initialNumSteps": 22,
+            "transcriptPath": str(tp_z),
+        }
+    )
+    msg_z2 = out_z2["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "[omo-native stale-restart-guard]" in msg_z2
+    assert "[omo-native todo-resume]" not in msg_z2
+
+    stop_z = hook_stop.evaluate_stop(
+        {
+            "conversationId": conv_z,
+            "cwd": str(tmp_path),
+            "transcriptPath": str(tp_z),
+            "terminationReason": "NO_TOOL_CALL",
+            "finalModelOutput": "All tests passed! Paused.",
+        }
+    )
+    assert stop_z == {}
+
+    with open(tp_z, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"step_index": 23, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": _iso(now_dt), "content": "이제 다시 이어서 진행해"}) + "\n")
+    assert srg.is_guard_active(conv_z, str(tp_z)) is False
+    out_rel = hook_pre_invoke.process_pre_invoke(
+        {
+            "conversationId": conv_z,
+            "cwd": str(tmp_path),
+            "lastUserInput": "이제 다시 이어서 진행해",
+            "initialNumSteps": 23,
+            "transcriptPath": str(tp_z),
+        }
+    )
+    joined_rel = "\n".join(s["systemMessage"]["systemMessage"] for s in (out_rel.get("injectSteps") or []))
+    assert "[omo-native stale-restart-guard]" not in joined_rel
+

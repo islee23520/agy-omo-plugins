@@ -130,7 +130,7 @@ def detect_stale_server_restart(
         return None
     return {
         "reason": reason,
-        "restart_step": restart_step if restart_step >= 0 else max(0, prior_step + 1),
+        "restart_step": restart_step if restart_step >= 0 else max(0, prior_step),
         "prior_step": prior_step,
         "gap_sec": int(gap),
         "anchor_ts": round(anchor_ts, 3),
@@ -142,11 +142,16 @@ def is_guard_active(conv_id: str, transcript_path: str = "", now: Optional[float
     """Return True if a stale-restart guard is active for `conv_id` with no newer user input."""
     rec = hook_state.read_turn_state(conv_id, "stale_restart_guard")
     if isinstance(rec, dict) and rec.get("active") is True:
+        p_step = int(rec.get("prior_step") or 0) if isinstance(rec.get("prior_step"), (int, float)) else 0
         r_step = int(rec.get("restart_step") or 0) if isinstance(rec.get("restart_step"), (int, float)) else 0
+        floor_step = max(p_step, r_step)
         r_ts = float(rec.get("ts") or 0.0) if isinstance(rec.get("ts"), (int, float)) else 0.0
+        p_ts = float(rec.get("prior_ts") or 0.0) if isinstance(rec.get("prior_ts"), (int, float)) else 0.0
+        cur_now = time.time() if now is None else float(now)
+        gap_lim = stale_gap_sec()
         if transcript_path and os.path.isfile(transcript_path):
             u_step = transcript_scan.latest_user_input_step(transcript_path)
-            if u_step is not None and r_step > 0 and u_step > r_step:
+            if u_step is not None and floor_step > 0 and u_step > floor_step:
                 clear_guard(conv_id)
                 return False
             try:
@@ -154,7 +159,7 @@ def is_guard_active(conv_id: str, transcript_path: str = "", now: Optional[float
                 for obj in objs:
                     if _is_user_record(obj):
                         u_ts = _parse_iso_epoch(obj.get("created_at"))
-                        if u_ts is not None and r_ts > 0 and u_ts > (r_ts - 2.0):
+                        if u_ts is not None and ((r_ts > 0 and u_ts > (r_ts - 2.0)) or (p_ts > 0 and u_ts > p_ts and (cur_now - u_ts) < gap_lim)):
                             clear_guard(conv_id)
                             return False
                         break
@@ -172,7 +177,9 @@ def activate_guard(conv_id: str, hit: GuardHit) -> None:
         {
             "active": True,
             "reason": str(hit.get("reason") or "stale-server-restart"),
+            "prior_step": int(hit.get("prior_step") or 0),
             "restart_step": int(hit.get("restart_step") or 0),
+            "prior_ts": float(hit.get("prior_ts") or 0.0),
             "gap_sec": int(hit.get("gap_sec") or 0),
             "ts": time.time(),
         },

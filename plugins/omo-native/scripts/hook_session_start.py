@@ -237,14 +237,6 @@ def _run_session_start(t0: float) -> None:
 
     roots = resume.candidate_roots(payload)
     first_root = roots[0] if roots else None
-    tpath = str(payload.get("transcriptPath") or "").strip() or (os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "brain", conv_id, ".system_generated", "logs", "transcript.jsonl") if conv_id != "default" else "")
-    if tpath and os.path.isfile(tpath) and not omo_config.is_hook_disabled("stale-restart-guard", cwd=first_root):
-        import stale_restart_guard as srg  # noqa: PLC0415
-        stale_hit = srg.detect_stale_server_restart(tpath, fresh_session_start=True)
-        if stale_hit is not None:
-            srg.activate_guard(conv_id, stale_hit)
-            print("{}"); return
-
     surface = dori_handshake.detect_surface(payload)
     interactive, messages = bool(surface["isInteractive"]), []
     if surface["isDoriLane"]:
