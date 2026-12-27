@@ -243,3 +243,34 @@ def test_run_agent_reports_agy_print_abort_metadata(tmp_path: Path, monkeypatch:
     assert res["cleanedUp"] is True
     assert res["cancelled"] is False
     assert "Timed out after 150s" in str(res["error"])
+
+
+def test_late_cid_arriving_during_graceful_stop_cleans_up_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OMO_ABORTED_AGY_CONVS_PATH", str(tmp_path / "aborted.json"))
+    stub = tmp_path / "late_cid_stub.py"
+    stub.write_text(
+        "import json, signal, sys, time\n"
+        "def _on_term(_s, _f):\n"
+        "    print(json.dumps({'type': 'init', 'conversation_id': 'conv-mid-stop-9'}), flush=True)\n"
+        "    sys.exit(0)\n"
+        "signal.signal(signal.SIGTERM, _on_term)\n"
+        "if hasattr(signal, 'SIGBREAK'): signal.signal(signal.SIGBREAK, _on_term)\n"
+        "sys.stdin.read()\n"
+        "for _ in range(200): time.sleep(0.05)\n",
+        encoding="utf-8",
+    )
+    del_calls: list[str] = []
+
+    def _delete_once(cid: str, env: object = None) -> bool:  # noqa: OBJECT_OK
+        del_calls.append(cid)
+        return len(del_calls) == 1
+
+    monkeypatch.setattr(apr, "delete_agy_conversation", _delete_once)
+    with pytest.raises(apr.AgyPrintAbort) as exc_info:
+        apr.run_agy_print([sys.executable, "-u", str(stub)], "hi\n", str(tmp_path), 1, dict(os.environ), resume_id="")
+    assert exc_info.value.conversation_id == "conv-mid-stop-9"
+    assert exc_info.value.cleaned_up is True
+    assert del_calls == ["conv-mid-stop-9"]
+    assert apr.get_aborted_conversation("conv-mid-stop-9") is not None

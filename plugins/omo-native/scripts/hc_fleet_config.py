@@ -58,8 +58,8 @@ def collect_bundle_files(bundle_root: str) -> List[str]:
     if not os.path.isdir(bundle_root):
         return out
     for cur_dir, dirnames, filenames in os.walk(bundle_root):
-        dirnames[:] = sorted(d for d in dirnames if d not in ("__pycache__", ".git", ".pytest_cache"))
         rel_dir = os.path.relpath(cur_dir, bundle_root).replace(os.sep, "/")
+        dirnames[:] = sorted(d for d in dirnames if d not in ("__pycache__", ".git", ".pytest_cache") and not (rel_dir == "." and d == "bin"))
         if rel_dir == "skills":
             dirnames[:] = [d for d in dirnames if d == "browser"]
         for fn in sorted(filenames):

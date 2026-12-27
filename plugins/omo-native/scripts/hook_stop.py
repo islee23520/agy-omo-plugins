@@ -203,9 +203,12 @@ def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[
     tpath = str(payload.get("transcriptPath") or "")
     if payload.get("hasPendingQuestion") is True:
         return {}
-    import stale_restart_guard as srg  # noqa: PLC0415
-    if srg.is_guard_active(conv_id, tpath):
-        return {}
+    guard_rec = hook_state.read_turn_state(conv_id, "stale_restart_guard")
+    if (isinstance(guard_rec, dict) and guard_rec.get("active") is True) or tpath:
+        import stale_restart_guard as srg  # noqa: PLC0415
+
+        if srg.is_guard_active(conv_id, tpath):
+            return {}
     if tpath:
         import omo_resume_render as rr  # noqa: PLC0415
 

@@ -269,10 +269,17 @@ def transcript_has_prior_read(
         _, raw_lines = read_aligned_tail_lines(transcript_path, PRIOR_READ_TAIL_BYTES)
     except OSError:
         return False
-    tail = b"".join(raw_lines).decode("utf-8", errors="replace")
-    for m in PRIOR_READ_RE.finditer(tail):
-        raw = m.group(1).replace('\\"', '"').replace("\\\\", "\\")
-        resolved = resolve_fn(raw, cwd)
-        if resolved and os.path.normcase(os.path.realpath(resolved)) == norm_target:
-            return True
+    for raw_line in raw_lines:
+        line = raw_line.decode("utf-8", errors="replace").strip()
+        if not line:
+            continue
+        if line.startswith("{"):
+            try: obj = json.loads(line)
+            except ValueError: obj = None
+            if isinstance(obj, dict) and (obj.get("error") or obj.get("is_error") or str(obj.get("status") or "").lower() in ("error", "failed")):
+                continue
+        for m in PRIOR_READ_RE.finditer(line):
+            resolved = resolve_fn(m.group(1).replace('\\"', '"').replace("\\\\", "\\"), cwd)
+            if resolved and os.path.normcase(os.path.realpath(resolved)) == norm_target:
+                return True
     return False

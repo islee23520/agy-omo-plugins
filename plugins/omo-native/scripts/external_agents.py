@@ -24,10 +24,7 @@ import hc_lanes  # noqa: E402
 import hook_state  # noqa: E402
 import omo_model_policy as mp  # noqa: E402
 from agent_cache import parse_codex_jsonl as _parse_codex_jsonl, parse_json_result as _parse_json_result  # noqa: E402
-from agent_routing import (  # noqa: E402
-    CATEGORY_ROUTING, READ_ONLY_ROLES, ROLE_DEFAULT_ROUTING, VALID_FALLBACKS, VALID_HARNESSES,
-    VALID_ROLES, VALID_SERVICE_TIERS, _is_claude_unavailable, resolve_agy_claude_model, resolve_route, routing_table,
-)
+from agent_routing import CATEGORY_ROUTING, READ_ONLY_ROLES, ROLE_DEFAULT_ROUTING, VALID_FALLBACKS, VALID_HARNESSES, VALID_ROLES, VALID_SERVICE_TIERS, _is_claude_unavailable, resolve_agy_claude_model, resolve_route, routing_table  # noqa: E402
 from harness_probe import (  # noqa: E402
     CLAUDE_COOLDOWN_SECONDS, CODEX_TIER_CANDIDATES, HOME, IS_WIN, READINESS_CACHE_PATH, _extended_env,
     _probe_version, clear_cooldown, find_binary, get_active_cooldown, list_hc_templates,
@@ -97,6 +94,7 @@ def _run_codex(bin_path: str, work_dir: str, prompt: str, read_only: bool, unsaf
 
 
 def _exec_harness(selected: str, bin_path: str, work_dir: str, prompt: str, read_only: bool, unsafe: bool, model: str | None, effort: str | None, resume_id: str | None, timeout_seconds: int, env: dict[str, str], json_schema: str | None = None, service_tier: str | None = None) -> tuple[int, str | None, str, str]:
+    resume_id = (resume_id or "").strip() or None
     cmd = [bin_path, *( ["--permission-mode", "plan", "--tools", "Read,Grep,Glob"] if read_only else (["--dangerously-skip-permissions"] if unsafe else ["--permission-mode", "acceptEdits"])) ] if selected == "claude" else []
     if selected == "codex":
         return _run_codex(bin_path, work_dir, prompt, read_only, unsafe, model, effort, resume_id, timeout_seconds, env, service_tier=service_tier)
@@ -117,6 +115,7 @@ def _exec_harness(selected: str, bin_path: str, work_dir: str, prompt: str, read
 
 def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = "", cwd: str | None = None, model: str | None = None, effort: str | None = None, machine: str | None = None, resume_id: str | None = None, timeout_seconds: int = 300, fallback: str = "cross", unsafe: bool = False, category: str | None = None, json_schema: str | None = None, execution_mode: str = "auto", keep_lane: bool = True, conv_id: str | None = None, service_tier: str | None = None, writes: list[str] | None = None) -> dict[str, object]:  # noqa: OBJECT_OK
     """Execute a scoped subagent task (via interactive `hc` child lane when `hc` is installed)."""
+    resume_id = (resume_id or "").strip() or None
     norm_tier = (service_tier or "").strip().lower() or None
     if harness not in VALID_HARNESSES or role not in VALID_ROLES or fallback not in VALID_FALLBACKS or execution_mode not in VALID_EXEC_MODES or (norm_tier and norm_tier not in VALID_SERVICE_TIERS):
         return {"ok": False, "error": f"Invalid run parameter (harness={harness}, role={role}, fallback={fallback}, execution_mode={execution_mode}, service_tier={norm_tier})."}

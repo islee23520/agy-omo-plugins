@@ -2,10 +2,9 @@
 """Graceful streaming runner and official-API orphan cleanup for `agy` print-mode calls."""
 from __future__ import annotations
 
-import json, os, signal, subprocess, threading, time, urllib.error, urllib.request  # noqa: E401
+import hashlib, json, math, os, signal, subprocess, threading, time  # noqa: E401
 from typing import Dict, Final, List, Mapping, Optional, Sequence, Tuple
 
-import agent_cache
 import hook_state
 import mcp_jsonrpc_server as rpc
 import omo_config
@@ -36,6 +35,13 @@ def aborted_registry_path() -> str:
     return os.path.expanduser(override) if override else os.path.join(omo_config.omo_home(), "cache", "aborted-agy-convs.json")
 
 
+def _finite_ts(val: object) -> Optional[float]:  # noqa: OBJECT_OK
+    if isinstance(val, bool) or not isinstance(val, (int, float)): return None
+    try: out = float(val)
+    except (TypeError, ValueError, OverflowError): return None
+    return out if math.isfinite(out) else None
+
+
 def _load_aborted_map(path: str, now: float) -> Dict[str, Dict[str, object]]:  # noqa: OBJECT_OK
     try:
         with open(path, "r", encoding="utf-8") as fh:
@@ -44,52 +50,80 @@ def _load_aborted_map(path: str, now: float) -> Dict[str, Dict[str, object]]:  #
         return {}
     if not isinstance(raw, dict):
         return {}
-    return {
-        cid: entry for cid, entry in raw.items()
-        if isinstance(cid, str) and cid.strip() and isinstance(entry, dict)
-        and isinstance(entry.get("ts"), (int, float)) and (now - float(entry["ts"])) <= ABORTED_TTL_SEC
-    }
+    out: Dict[str, Dict[str, object]] = {}  # noqa: OBJECT_OK
+    for cid, entry in raw.items():
+        if isinstance(cid, str) and cid.strip() and isinstance(entry, dict):
+            ts = _finite_ts(entry.get("ts"))
+            if ts is not None and (now - ts) <= ABORTED_TTL_SEC:
+                out[cid] = entry
+    return out
 
 
-def record_aborted_conversation(conv_id: str, reason: str = "timeout", now: Optional[float] = None) -> None:
-    """Record a timed-out or cancelled print-mode `agy` conversation ID for zero-gap restart blocking."""
+def _aborted_entry_path(reg_path: str, conv_id: str) -> str:
+    return os.path.join(os.path.dirname(reg_path), "aborted-agy-convs", f"{hashlib.sha256(conv_id.encode('utf-8', errors='replace')).hexdigest()[:24]}.json")
+
+
+def _try_write_json(path: str, payload: Dict[str, object]) -> bool:  # noqa: OBJECT_OK
+    try:
+        hook_state.atomic_write_json(path, payload)
+        return True
+    except OSError:
+        return False
+
+
+def record_aborted_conversation(conv_id: str, reason: str = "timeout", now: Optional[float] = None) -> bool:
+    """Persist an aborted print-mode `agy` conversation ID atomically (lock-free sidecar + JSON map)."""
     cid = str(conv_id or "").strip()
     if not cid:
-        return
+        return False
     cur, path = (time.time() if now is None else float(now)), aborted_registry_path()
+    entry: Dict[str, object] = {"ts": round(cur, 3), "reason": str(reason or "timeout")}  # noqa: OBJECT_OK
+    sidecar_ok = _try_write_json(_aborted_entry_path(path, cid), {"cid": cid, **entry})
     with _ABORTED_LOCK:
         data = _load_aborted_map(path, cur)
-        data[cid] = {"ts": round(cur, 3), "reason": str(reason or "timeout")}
+        data[cid] = entry
         if len(data) > ABORTED_MAX_ENTRIES:
-            data = dict(sorted(data.items(), key=lambda kv: float(kv[1].get("ts") or 0.0))[-ABORTED_MAX_ENTRIES:])
-        try:
-            hook_state.atomic_write_json(path, data)
-        except OSError:
-            return
+            data = dict(sorted(data.items(), key=lambda kv: _finite_ts(kv[1].get("ts")) or 0.0)[-ABORTED_MAX_ENTRIES:])
+        _try_write_json(path, data)
+    return sidecar_ok
 
 
 def get_aborted_conversation(conv_id: str, now: Optional[float] = None) -> Optional[Dict[str, object]]:  # noqa: OBJECT_OK
     """Return recorded abort metadata for `conv_id` if present and within TTL."""
     cid, path = str(conv_id or "").strip(), aborted_registry_path()
-    if not cid or not os.path.isfile(path):
+    if not cid:
         return None
-    return _load_aborted_map(path, time.time() if now is None else float(now)).get(cid)
+    cur, ep = (time.time() if now is None else float(now)), _aborted_entry_path(path, cid)
+    if os.path.isfile(ep):
+        try:
+            with open(ep, "r", encoding="utf-8") as fh:
+                raw = json.load(fh)
+        except (OSError, ValueError):
+            raw = None
+        ts = _finite_ts(raw.get("ts")) if isinstance(raw, dict) else None
+        if isinstance(raw, dict) and ts is not None and (cur - ts) <= ABORTED_TTL_SEC:
+            return {"ts": ts, "reason": str(raw.get("reason") or "timeout")}
+    return _load_aborted_map(path, cur).get(cid) if os.path.isfile(path) else None
 
 
 def clear_aborted_conversation(conv_id: str) -> None:
     """Remove `conv_id` from the aborted print-mode registry when resumed explicitly."""
     cid, path = str(conv_id or "").strip(), aborted_registry_path()
-    if not cid or not os.path.isfile(path):
+    if not cid:
+        return
+    ep = _aborted_entry_path(path, cid)
+    if os.path.isfile(ep):
+        try:
+            os.remove(ep)
+        except OSError as exc:
+            ep = str(exc)
+    if not os.path.isfile(path):
         return
     with _ABORTED_LOCK:
         data = _load_aborted_map(path, time.time())
-        if cid not in data:
-            return
-        data.pop(cid, None)
-        try:
-            hook_state.atomic_write_json(path, data)
-        except OSError:
-            return
+        if cid in data:
+            data.pop(cid, None)
+            _try_write_json(path, data)
 
 
 def _resolve_conversation_service(env: Optional[Mapping[str, str]] = None) -> Optional[Tuple[str, str]]:
@@ -114,6 +148,7 @@ def _resolve_conversation_service(env: Optional[Mapping[str, str]] = None) -> Op
 
 def delete_agy_conversation(conv_id: str, env: Optional[Mapping[str, str]] = None) -> bool:
     """Delete an aborted print-mode conversation via Antigravity's official ConversationService API."""
+    import urllib.error, urllib.request  # noqa: E401, PLC0415
     cid = str(conv_id or "").strip()
     ep = _resolve_conversation_service(env) if cid else None
     if ep is None:
@@ -136,49 +171,36 @@ def extract_conversation_id(text: str) -> Optional[str]:
     """Extract the first `conversation_id` / `session_id` emitted in `agy` stream-json output."""
     for raw in (text or "").splitlines():
         line = raw.strip()
-        if not line.startswith("{"):
-            continue
-        try:
-            obj = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(obj, dict):
-            continue
+        if not line.startswith("{"): continue
+        try: obj = json.loads(line)
+        except ValueError: continue
+        if not isinstance(obj, dict): continue
         for holder in (obj, obj.get("result") if isinstance(obj.get("result"), dict) else None):
-            if not isinstance(holder, dict):
-                continue
+            if not isinstance(holder, dict): continue
             for key in ("conversation_id", "conversationId", "session_id", "sessionId"):
                 val = holder.get(key)
-                if isinstance(val, str) and val.strip():
-                    return val.strip()
+                if isinstance(val, str) and val.strip(): return val.strip()
     return None
 
 
 def _graceful_stop(proc: subprocess.Popen[str]) -> None:
-    if proc.poll() is not None:
-        return
+    if proc.poll() is not None: return
     try:
         ctrl_break = getattr(signal, "CTRL_BREAK_EVENT", None) if os.name == "nt" else None
         proc.send_signal(ctrl_break) if ctrl_break is not None else proc.terminate()
     except (OSError, ValueError):
-        if proc.poll() is not None:
-            return
+        if proc.poll() is not None: return
     deadline = time.monotonic() + GRACEFUL_TERM_WAIT_SEC
     while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            return
+        if proc.poll() is not None: return
         time.sleep(0.1)
-    try:
-        proc.kill()
-        proc.wait(timeout=2.0)
-    except (OSError, subprocess.SubprocessError):
-        return
+    try: proc.kill(); proc.wait(timeout=2.0)
+    except (OSError, subprocess.SubprocessError): return
 
 
-def _cleanup_aborted(cid: Optional[str], resume_id: Optional[str], reason: str, env: Optional[Mapping[str, str]]) -> bool:
-    if not cid:
+def _cleanup_aborted(cid: Optional[str], resume_id: Optional[str], reason: str, env: Optional[Mapping[str, str]], pre_recorded: bool = False) -> bool:
+    if not cid or not (pre_recorded or record_aborted_conversation(cid, reason=reason)):
         return False
-    record_aborted_conversation(cid, reason=reason)
     return False if resume_id else delete_agy_conversation(cid, env=env)
 
 
@@ -187,6 +209,8 @@ def run_agy_print(
     *, resume_id: Optional[str] = None, subprocess_mod: object = subprocess,  # noqa: OBJECT_OK
 ) -> Tuple[int, Optional[str], str, str]:
     """Run `agy` print-mode with live conversation-ID capture, graceful stop, and orphan cleanup."""
+    import agent_cache  # noqa: PLC0415
+    resume_id = (resume_id or "").strip() or None
     sub_run = getattr(subprocess_mod, "run", _ORIG_SUBPROCESS_RUN)
     if sub_run is not _ORIG_SUBPROCESS_RUN:
         try:
@@ -205,55 +229,58 @@ def run_agy_print(
     stdout_lines: List[str] = []
     stderr_chunks: List[str] = []
     cid_box: List[Optional[str]] = [resume_id]
+    cid_lock, cid_ready = threading.Lock(), threading.Event()
+    abort_state: Dict[str, Optional[str]] = {"reason": None}
+    if resume_id: cid_ready.set()
 
     def _read_out() -> None:
-        if proc.stdout is None:
-            return
+        if proc.stdout is None: return
         try:
             for line in proc.stdout:
                 stdout_lines.append(line)
                 if cid_box[0] is None:
                     found = extract_conversation_id(line)
                     if found:
-                        cid_box[0] = found
-        except (OSError, ValueError):
-            return
+                        with cid_lock:
+                            cid_box[0] = found
+                            late_reason = abort_state["reason"]
+                        cid_ready.set()
+                        if late_reason:
+                            _cleanup_aborted(found, resume_id, late_reason, env)
+        except (OSError, ValueError): return
 
     def _read_err() -> None:
-        if proc.stderr is None:
-            return
-        try:
-            stderr_chunks.append(proc.stderr.read())
-        except (OSError, ValueError):
-            return
+        if proc.stderr is None: return
+        try: stderr_chunks.append(proc.stderr.read())
+        except (OSError, ValueError): return
 
     t_out, t_err = threading.Thread(target=_read_out, daemon=True), threading.Thread(target=_read_err, daemon=True)
-    t_out.start()
-    t_err.start()
+    t_out.start(); t_err.start()
     if proc.stdin is not None:
-        try:
-            proc.stdin.write(stdin_text)
-            proc.stdin.close()
-        except (BrokenPipeError, OSError):
-            stderr_chunks.append("")
+        try: proc.stdin.write(stdin_text); proc.stdin.close()
+        except (BrokenPipeError, OSError): stderr_chunks.append("")
 
     deadline, abort_reason = time.monotonic() + max(1.0, float(timeout_seconds)), None
     while proc.poll() is None:
-        if rpc.is_request_cancelled():
-            abort_reason = "cancelled"
-            break
-        if time.monotonic() >= deadline:
-            abort_reason = "timeout"
-            break
+        if rpc.is_request_cancelled(): abort_reason = "cancelled"; break
+        if time.monotonic() >= deadline: abort_reason = "timeout"; break
         time.sleep(0.1)
 
     if abort_reason is not None:
-        _graceful_stop(proc)
-        t_out.join(timeout=0.5)
-        t_err.join(timeout=0.5)
+        pre_recorded = False
+        try:
+            if cid_box[0] is None: cid_ready.wait(timeout=1.0)
+            cur_cid = cid_box[0]
+            pre_recorded = bool(cur_cid and record_aborted_conversation(cur_cid, reason=abort_reason))
+        finally:
+            _graceful_stop(proc)
+        t_out.join(timeout=2.0); t_err.join(timeout=1.0)
         out_raw, err_raw = "".join(stdout_lines), "".join(stderr_chunks)
-        cid = cid_box[0] or extract_conversation_id(out_raw) or resume_id
-        cleaned = _cleanup_aborted(cid, resume_id, abort_reason, env)
+        with cid_lock:
+            cid = cid_box[0] or extract_conversation_id(out_raw) or resume_id
+            if not cid:
+                abort_state["reason"] = abort_reason
+        cleaned = _cleanup_aborted(cid, resume_id, abort_reason, env, pre_recorded=pre_recorded) if cid else False
         raise AgyPrintAbort(cmd, float(timeout_seconds), cancelled=(abort_reason == "cancelled"), conversation_id=cid, cleaned_up=cleaned, output=out_raw, stderr=err_raw)
 
     t_out.join(timeout=2.0)

@@ -102,6 +102,7 @@ V240_PYTHON_FILES = (
     "plugins/omo-native/scripts/cli_log_scanner.py",
     "plugins/omo-native/scripts/fleet_log_collector.py",
     "plugins/omo-native/scripts/install_tree.py",
+    "plugins/omo-native/scripts/native_core_bin.py",
     "plugins/omo-native/scripts/full_permissions.py",
     "plugins/omo-native/scripts/gui_bridge.py",
     "plugins/omo-native/scripts/gui_handoff.py",

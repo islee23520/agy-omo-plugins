@@ -2,15 +2,7 @@
 """Lock-free per-conversation hook state under `<temp>/omo-native-surface/`."""
 from __future__ import annotations
 
-import errno
-import hashlib
-import json
-import os
-import shutil
-import subprocess
-import sys
-import tempfile
-import time
+import errno, hashlib, json, os, shutil, subprocess, sys, tempfile, time  # noqa: E401
 from typing import Dict, Final, List, Optional, TypedDict, Union
 
 SURFACE_BASE: str = os.path.join(tempfile.gettempdir(), "omo-native-surface")
@@ -46,7 +38,7 @@ def _safe_makedirs(path: str) -> None:
 
 def _is_stale_dir(ent: os.DirEntry[str], now: float) -> bool:
     try:
-        return not ent.name.startswith(".") and ent.is_dir() and (now - ent.stat().st_mtime) > TTL_SECONDS
+        return not ent.name.startswith(".") and ent.is_dir(follow_symlinks=False) and (now - ent.stat(follow_symlinks=False).st_mtime) > TTL_SECONDS
     except OSError:
         return False
 
@@ -92,12 +84,16 @@ def _prune_old_dirs(base_dir: str) -> int:
 
 def conv_dir(conv_id: str) -> str:
     """Return lock-free state directory for `conv_id`, creating subdirs atomically."""
-    key = f"{SURFACE_BASE}\0{conv_id or 'default'}"
+    env_base = os.environ.get("OMO_SURFACE_BASE", "").strip()
+    base = env_base or SURFACE_BASE
+    key = f"{base}\0{conv_id or 'default'}"
     cached = _READY_CONV_DIRS.get(key)
     if cached and os.path.isdir(os.path.join(cached, "wm")):
         return cached
-    _safe_makedirs(SURFACE_BASE); _prune_old_dirs(SURFACE_BASE)
-    root = os.path.join(SURFACE_BASE, hashlib.sha256((conv_id or "default").encode("utf-8", errors="replace")).hexdigest()[:24])
+    _safe_makedirs(base)
+    if not env_base or os.path.isfile(os.path.join(base, ".omo-surface-root")):
+        _prune_old_dirs(base)
+    root = os.path.join(base, hashlib.sha256((conv_id or "default").encode("utf-8", errors="replace")).hexdigest()[:24])
     for sub in ("", "advisories", "receipts", "reads", "wm"):
         _safe_makedirs(os.path.join(root, sub) if sub else root)
     _READY_CONV_DIRS[key] = root

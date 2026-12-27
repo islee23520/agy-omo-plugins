@@ -213,7 +213,7 @@ def process_post_tool(inp: HookToolInput) -> None:
         target = _arg_path(inp) if not inp.error else ""
         if target:
             hook_state.mark_read_flag(inp.conv_id, target)
-            mem_root = os.environ.get("OMO_MEMORY_HOME", "").strip() or os.path.join(os.path.expanduser(os.environ.get("OMO_HOME", "").strip()) or os.path.join(os.path.expanduser("~"), ".omo"), "memory")
+            mem_root = __import__("omo_paths").omo_memory_home()
             if os.path.normcase(os.path.realpath(target)).startswith(os.path.normcase(os.path.realpath(mem_root)) + os.sep):
                 __import__("omo_memory_bridge").track_memfs_file_read(inp.cwd, target)
             hook_state.record_receipt(inp.conv_id, "check", {"command": tool, "categories": ["lookup"], "errored": False, "stepIdx": inp.step_idx})

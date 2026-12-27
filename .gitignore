@@ -38,3 +38,7 @@ plugins/omo-native/agents/kibitzer.md
 # Compiled OmO bundled skills generated locally by `link_omo_skills.py`
 plugins/omo-bundle/skills/*
 !plugins/omo-bundle/skills/browser/
+
+# Native Rust core build artifacts (distributed via ~/.omo/cache/native-core)
+crates/agy-omo-core/target/
+plugins/omo-native/bin/

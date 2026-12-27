@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Native Rust `agy-omo-core` binary builder, cache resolver, and hooks.json accelerator."""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import re
+import shutil
+import stat
+import subprocess
+from typing import Final, Optional
+
+import hc_fleet_transport
+
+SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
+CACHE_ROOT: Final[str] = os.path.join(os.path.expanduser("~"), ".omo", "cache", "native-core")
+_PRE_HOOK_RE: Final[re.Pattern[str]] = re.compile(
+    r'("command"\s*:\s*")(?:'
+    r'python3?\s+-X\s+utf8\s+-I\s+\./scripts/hook_pre_tool\.py'
+    r'|(?:\./bin/agy-omo-core|\.\\{1,2}bin\\{1,2}agy-omo-core\.exe)\s+hook\s+pre-tool'
+    r')(")'
+)
+_POST_HOOK_RE: Final[re.Pattern[str]] = re.compile(
+    r'("command"\s*:\s*")(?:'
+    r'python3?\s+-X\s+utf8\s+-I\s+\./scripts/hook_post_tool\.py'
+    r'|(?:\./bin/agy-omo-core|\.\\{1,2}bin\\{1,2}agy-omo-core\.exe)\s+hook\s+post-tool'
+    r')(")'
+)
+
+
+def _decode_out(raw: object) -> str:  # noqa: OBJECT_OK
+    return raw.decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else str(raw or "")
+
+
+def expected_core_version(repo_root: Optional[str] = None) -> Optional[str]:
+    """Read expected `agy-omo-core` SemVer from authoritative `plugins/omo-native/plugin.json`."""
+    manifest = (
+        os.path.join(repo_root, "plugins", "omo-native", "plugin.json")
+        if repo_root is not None
+        else os.path.join(os.path.dirname(SCRIPT_DIR), "plugin.json")
+    )
+    if not os.path.isfile(manifest):
+        return None
+    try:
+        ver = str(json.loads(open(manifest, encoding="utf-8").read()).get("version") or "").strip()
+        return ver or None
+    except (OSError, ValueError):
+        return None
+
+
+def _version_matches(stdout_text: str, expected_ver: Optional[str]) -> bool:
+    return bool(expected_ver) and stdout_text.strip() == f"agy-omo-core {expected_ver}"
+
+
+def normalize_target_tag(sysname: str, machine: str) -> Optional[str]:
+    """Map OS/arch strings to a canonical `<os>-<arch>` native binary cache tag."""
+    os_low = (sysname or "").strip().lower()
+    arch_low = (machine or "").strip().lower()
+    if "darwin" in os_low or "mac" in os_low:
+        os_key = "darwin"
+    elif "win" in os_low or "mingw" in os_low or "msys" in os_low:
+        os_key = "windows"
+    elif "linux" in os_low:
+        os_key = "linux"
+    else:
+        return None
+    if arch_low in ("arm64", "aarch64"):
+        arch_key = "arm64"
+    elif arch_low in ("x86_64", "amd64", "x64"):
+        arch_key = "x86_64"
+    else:
+        return None
+    return f"{os_key}-{arch_key}"
+
+
+def local_target_tag() -> Optional[str]:
+    """Return canonical `<os>-<arch>` tag for the current host."""
+    return normalize_target_tag(platform.system(), platform.machine())
+
+
+def binary_filename(os_kind: str) -> str:
+    """Return executable filename for `os_kind` (`windows` vs `unix`)."""
+    return "agy-omo-core.exe" if os_kind == "windows" else "agy-omo-core"
+
+
+def cached_binary_path(target_tag: str, cache_root: str = CACHE_ROOT) -> str:
+    """Return cached binary path for `target_tag`."""
+    os_kind = "windows" if target_tag.startswith("windows-") else "unix"
+    return os.path.join(cache_root, target_tag, binary_filename(os_kind))
+
+
+def _crate_newest_mtime(crate_dir: str) -> float:
+    newest = 0.0
+    for name in ("Cargo.toml", "Cargo.lock"):
+        p = os.path.join(crate_dir, name)
+        if os.path.isfile(p):
+            newest = max(newest, os.path.getmtime(p))
+    src_dir = os.path.join(crate_dir, "src")
+    if os.path.isdir(src_dir):
+        for root, _, files in os.walk(src_dir):
+            for fn in files:
+                if fn.endswith(".rs"):
+                    newest = max(newest, os.path.getmtime(os.path.join(root, fn)))
+    return newest
+
+
+def _verify_local_binary(bin_path: str, expected_ver: Optional[str]) -> bool:
+    if not os.path.isfile(bin_path):
+        return False
+    try:
+        res = subprocess.run([bin_path, "--version"], capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return res.returncode == 0 and _version_matches(_decode_out(res.stdout), expected_ver)
+
+
+def _remove_stale_file(path: str) -> None:
+    try:
+        if os.path.isfile(path):
+            os.remove(path)
+    except OSError:
+        return
+
+
+def ensure_local_binary(repo_root: str, cache_root: str = CACHE_ROOT) -> Optional[str]:
+    """Build (when `cargo` is available and stale) or locate a version-verified local binary."""
+    tag = local_target_tag()
+    if not tag:
+        return None
+    os_kind = "windows" if tag.startswith("windows-") else "unix"
+    bname = binary_filename(os_kind)
+    cached = cached_binary_path(tag, cache_root=cache_root)
+    crate_dir = os.path.join(repo_root, "crates", "agy-omo-core")
+    rel_bin = os.path.join(crate_dir, "target", "release", bname)
+    exp_ver = expected_core_version(repo_root)
+    if not exp_ver:
+        return None
+    cargo = shutil.which("cargo")
+    if cargo and os.path.isfile(os.path.join(crate_dir, "Cargo.toml")):
+        newest = _crate_newest_mtime(crate_dir)
+        need_build = (not os.path.isfile(rel_bin)) or (os.path.getmtime(rel_bin) < newest)
+        if need_build:
+            try:
+                res = subprocess.run([cargo, "build", "--release"], cwd=crate_dir, capture_output=True, timeout=180)
+            except (OSError, subprocess.SubprocessError):
+                _remove_stale_file(cached)
+                return None
+            if res.returncode != 0:
+                _remove_stale_file(cached)
+                return None
+        if _verify_local_binary(rel_bin, exp_ver):
+            os.makedirs(os.path.dirname(cached), exist_ok=True)
+            shutil.copy2(rel_bin, cached)
+            if os_kind != "windows":
+                os.chmod(cached, os.stat(cached).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            return cached
+        _remove_stale_file(cached)
+        return None
+    if _verify_local_binary(rel_bin, exp_ver):
+        return rel_bin
+    return cached if _verify_local_binary(cached, exp_ver) else None
+
+
+def render_hooks_for_os(hooks_text: str, os_kind: str, has_native_bin: bool) -> bytes:
+    """Idempotently render `hooks.json` for `os_kind` with native binary or Python fallback."""
+    rendered = hc_fleet_transport.render_python_commands(hooks_text, os_kind).decode("utf-8")
+    py_exe = "python" if os_kind == "windows" else "python3"
+    if has_native_bin:
+        bin_ref = r".\\bin\\agy-omo-core.exe" if os_kind == "windows" else "./bin/agy-omo-core"
+        pre_cmd = f"{bin_ref} hook pre-tool"
+        post_cmd = f"{bin_ref} hook post-tool"
+    else:
+        pre_cmd = f"{py_exe} -X utf8 -I ./scripts/hook_pre_tool.py"
+        post_cmd = f"{py_exe} -X utf8 -I ./scripts/hook_post_tool.py"
+    rendered = _PRE_HOOK_RE.sub(lambda m: f"{m.group(1)}{pre_cmd}{m.group(2)}", rendered)
+    rendered = _POST_HOOK_RE.sub(lambda m: f"{m.group(1)}{post_cmd}{m.group(2)}", rendered)
+    return rendered.encode("utf-8")
+
+
+def detect_remote_target_tag(machine: str, os_kind: str) -> Optional[str]:
+    """Detect canonical `<os>-<arch>` tag on a remote `hc` machine (returns None on probe failure)."""
+    try:
+        if os_kind == "windows":
+            res = hc_fleet_transport.run_hc(["exec", "--on", machine, "cmd /c echo %PROCESSOR_ARCHITECTURE%"], timeout=15)
+            if res.returncode != 0:
+                return None
+            arch = _decode_out(res.stdout).strip()
+            return normalize_target_tag("windows", arch) if arch else None
+        res = hc_fleet_transport.run_hc(["exec", "--on", machine, "--", "sh", "-c", "uname -s && uname -m"], timeout=15)
+        if res.returncode != 0:
+            return None
+        lines = [ln.strip() for ln in _decode_out(res.stdout).splitlines() if ln.strip()]
+        return normalize_target_tag(lines[0], lines[1]) if len(lines) >= 2 else None
+    except (OSError, subprocess.SubprocessError, hc_fleet_transport.FleetDeployError):
+        return None
+
+
+def deploy_remote_binary(machine: str, os_kind: str, cache_root: str = CACHE_ROOT) -> bool:
+    """Upload and version-verify cached native binary for `machine`; return True only if runnable."""
+    exp_ver = expected_core_version()
+    if not exp_ver:
+        return False
+    tag = detect_remote_target_tag(machine, os_kind)
+    if not tag:
+        return False
+    local_bin = cached_binary_path(tag, cache_root=cache_root)
+    if not os.path.isfile(local_bin):
+        return False
+    rel_dst = f".gemini/config/plugins/omo-native/bin/{binary_filename(os_kind)}"
+    try:
+        with open(local_bin, "rb") as fh:
+            hc_fleet_transport.remote_write(machine, rel_dst, fh.read())
+        if os_kind == "windows":
+            ver_res = hc_fleet_transport.run_hc(
+                ["exec", "--on", machine, r'cmd /c "%USERPROFILE%\.gemini\config\plugins\omo-native\bin\agy-omo-core.exe" --version'],
+                timeout=15,
+            )
+            return ver_res.returncode == 0 and _version_matches(_decode_out(ver_res.stdout), exp_ver)
+        ch_res = hc_fleet_transport.run_hc(
+            ["exec", "--on", machine, "--", "sh", "-c", f'chmod +x "$HOME/{rel_dst}" && "$HOME/{rel_dst}" --version'],
+            timeout=15,
+        )
+        return ch_res.returncode == 0 and _version_matches(_decode_out(ch_res.stdout), exp_ver)
+    except (OSError, subprocess.SubprocessError, hc_fleet_transport.FleetDeployError):
+        return False
+
+
+def install_local_native_core(repo_root: str, plugin_dst_dir: str, is_win: bool) -> Optional[str]:
+    """Install version-verified local binary into `plugin_dst_dir/bin/` and rewrite `hooks.json`."""
+    os_kind = "windows" if is_win else "unix"
+    exp_ver = expected_core_version(repo_root)
+    bin_src = ensure_local_binary(repo_root) if exp_ver else None
+    hooks_p = os.path.join(plugin_dst_dir, "hooks.json")
+    if not exp_ver or not bin_src or not os.path.isfile(bin_src):
+        if os.path.isfile(hooks_p):
+            with open(hooks_p, encoding="utf-8") as fh:
+                rendered = render_hooks_for_os(fh.read(), os_kind, has_native_bin=False)
+            with open(hooks_p, "wb") as fh:
+                fh.write(rendered)
+        return None
+    dst_bin = os.path.join(plugin_dst_dir, "bin", binary_filename(os_kind))
+    os.makedirs(os.path.dirname(dst_bin), exist_ok=True)
+    shutil.copy2(bin_src, dst_bin)
+    if not is_win:
+        os.chmod(dst_bin, os.stat(dst_bin).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    verified = _verify_local_binary(dst_bin, exp_ver)
+    if os.path.isfile(hooks_p):
+        with open(hooks_p, encoding="utf-8") as fh:
+            rendered = render_hooks_for_os(fh.read(), os_kind, has_native_bin=verified)
+        with open(hooks_p, "wb") as fh:
+            fh.write(rendered)
+    return dst_bin if verified else None

@@ -180,6 +180,39 @@ def test_hook_session_start_omo_startup_check_states(
     )
     assert hss._run_omo_startup_check() == ""
 
+    # Newer installed version (5.1.195 > 5.1.164) must NEVER trigger a downgrade nag.
+    Path(cache_path).write_text(json.dumps({"latest_version": "5.1.164"}), encoding="utf-8")
+    monkeypatch.setattr(
+        omo_sync,
+        "audit_adapters",
+        lambda latest_version=None: {"installed_version": "5.1.195", "engine_matches_omo": True, "engine_version": "5.1.195"},
+    )
+    assert hss._run_omo_startup_check() == ""
+    assert omo_sync.is_newer_version("5.1.164", "5.1.195") is False
+    assert omo_sync.is_newer_version("5.1.195", "5.1.164") is True
+    assert omo_sync.is_newer_version("5.1.164", "5.1.164-rc.1") is True
+    assert omo_sync.is_newer_version("5.1.164-rc.1", "5.1.164") is False
+    assert omo_sync.is_newer_version("5.1.164-beta.2", "5.1.164-alpha.10") is True
+    assert omo_sync.is_newer_version("5.1.164-alpha.2", "5.1.164-alpha.10") is False
+
+
+def test_run_upgrade_skips_bun_downgrade_when_installed_is_newer(monkeypatch: pytest.MonkeyPatch) -> None:
+    bun_called = {"ran": False}
+    monkeypatch.setattr(omo_sync.omo_paths, "resolve_omo_install", lambda: ("/fake/omo", "bun"))
+    monkeypatch.setattr(omo_sync, "get_installed_omo_version", lambda: "5.1.195")
+    monkeypatch.setattr(omo_sync, "fetch_latest_npm_version", lambda timeout=10: "5.1.164")
+    monkeypatch.setattr(omo_sync, "find_bun", lambda: "/fake/bun")
+    monkeypatch.setattr(omo_sync, "run_sync", lambda latest_version=None: {"mode": "sync", "audit": {"status": "ok"}})
+
+    def _forbid_bun(*args: object, **kwargs: object) -> object:  # noqa: OBJECT_OK
+        bun_called["ran"] = True
+        raise AssertionError("bun add must not run when installed 5.1.195 > latest 5.1.164")
+
+    monkeypatch.setattr(omo_sync.subprocess, "run", _forbid_bun)
+    res = omo_sync.run_upgrade(force=False)
+    assert res["upgrade_ran"] is False
+    assert bun_called["ran"] is False
+
 
 def test_agy_omo_top_level_no_update_check_flag_is_consumed_not_forwarded(
     monkeypatch: pytest.MonkeyPatch,

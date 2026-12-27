@@ -44,7 +44,7 @@ SUBSYSTEM_OWNERS: Final[Dict[str, Tuple[str, ...]]] = {
         "hc_fleet_config.py", "hc_fleet_transport.py",
         "hot_reload_lanes.py", "install_backup.py", "install_conflicts.py", "install_profile.py", "install_tree.py",
         "issue_report_fmt.py", "issue_reporter.py",
-        "log_redactor.py", "log_redactor_core.py", "log_redactor_shell.py", "maintainer_dispatch.py", "omo_sync.py", "omo_sync_audit.py", "orchestrator_ctl.py",
+        "log_redactor.py", "log_redactor_core.py", "log_redactor_shell.py", "maintainer_dispatch.py", "native_core_bin.py", "omo_sync.py", "omo_sync_audit.py", "orchestrator_ctl.py",
         "palace_diff_render.py", "plugin_error_log.py", "plugin_self_update.py", "proc_liveness.py", "sl_instant.py",
         "tool_updates.py", "tool_updates_fleet.py", "visualize_lint.py", "visualize_mcp.py",
     ),

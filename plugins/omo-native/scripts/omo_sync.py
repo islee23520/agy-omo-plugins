@@ -28,12 +28,7 @@ import install_tree  # noqa: E402
 import omo_paths  # noqa: E402
 from engine_installer import InstallResult  # noqa: E402
 from omo_agents_sync import SyncReport  # noqa: E402
-from omo_sync_audit import (  # noqa: E402, F401
-    EXCLUDED_SKILLS,
-    KNOWN_RUNTIMES,
-    AuditSummary,
-    audit_adapters as _audit_adapters_impl,
-)
+from omo_sync_audit import EXCLUDED_SKILLS, KNOWN_RUNTIMES, AuditSummary, audit_adapters as _audit_adapters_impl  # noqa: E402, F401
 
 HOME: Final[str] = os.path.expanduser("~")
 IS_WIN: Final[bool] = os.name == "nt"
@@ -120,6 +115,13 @@ def audit_adapters(latest_version: Optional[str] = None) -> AuditSummary:
     return _audit_adapters_impl(omo_root(), get_installed_omo_version(), OMO_BUNDLE_ROOT, latest_version)
 
 
+def is_newer_version(latest: Optional[str], installed: Optional[str]) -> bool:
+    """Return True only when `latest` is strictly newer than `installed` by SemVer 2.0.0."""
+    if not latest or not installed:
+        return False
+    return omo_paths.compare_semver(latest, installed) == 1
+
+
 def write_cache(audit: AuditSummary, latest_version: Optional[str]) -> SyncCacheState:
     """Persist the latest `omo-ai` audit snapshot for `SessionStart` hooks."""
     os.makedirs(os.path.dirname(CACHE_PATH), exist_ok=True)
@@ -128,7 +130,7 @@ def write_cache(audit: AuditSummary, latest_version: Optional[str]) -> SyncCache
         "checked_at": int(time.time()),
         "installed_version": installed_ver,
         "latest_version": latest_version,
-        "update_available": bool(latest_version and installed_ver != latest_version),
+        "update_available": is_newer_version(latest_version, installed_ver if isinstance(installed_ver, str) else None),
         "engine_version": audit.get("engine_version"),
         "engine_matches_omo": bool(audit.get("engine_matches_omo")),
         "broken_adapters": list(audit.get("broken_adapters") or []),
@@ -213,7 +215,7 @@ def run_upgrade(force: bool = False) -> SyncCommandResult:
     bun_bin = find_bun()
     if not bun_bin:
         raise OmoSyncError("`bun` binary not found; cannot upgrade omo-ai.")
-    need_upgrade = force or (installed_before is None) or (latest_ver is not None and installed_before != latest_ver)
+    need_upgrade = force or (installed_before is None) or is_newer_version(latest_ver, installed_before)
     bun_rc = 0
     if need_upgrade:
         env = dict(os.environ, PATH=os.path.dirname(bun_bin) + os.pathsep + os.environ.get("PATH", ""))

@@ -29,6 +29,7 @@ import install_backup  # noqa: E402
 import install_conflicts  # noqa: E402
 import install_profile  # noqa: E402
 import install_tree  # noqa: E402
+import native_core_bin  # noqa: E402
 import omo_paths  # noqa: E402
 
 
@@ -213,12 +214,13 @@ def main() -> int:
     skip_skills = pf["skip_global_skills"] if isinstance(pf["skip_global_skills"], set) else set()
     for pname in (("omo-native",) if profile == "lite" else ("omo-native", "omo-bundle")):
         _copy_plugin_tree(os.path.join(REPO_ROOT, "plugins", pname), os.path.join(PLUGINS_DIR, pname), pname=pname, skip_global_skills=skip_skills if pname == "omo-native" else None)
+    native_bin = native_core_bin.install_local_native_core(REPO_ROOT, os.path.join(PLUGINS_DIR, "omo-native"), IS_WIN)
     enable_plugins_in_config(include_bundle=False) if profile == "lite" else enable_plugins_in_config()
 
     skip_mcps = pf["skip_mcps"] if isinstance(pf["skip_mcps"], list) else []
     scoped_home = str(pf["scoped_home"])
     profile_info = install_profile.apply_post_copy_profile(PLUGINS_DIR, profile, str(prereqs["omo_ai_root"]), bool(prereqs["omo_ai_installed"]), skip_mcps, IS_WIN, home=scoped_home)
-    extras: dict[str, object] = {"profile": profile_info, "conflicts": pf["conflicts"], "backup": pf["backup"]}  # noqa: OBJECT_OK
+    extras: dict[str, object] = {"profile": profile_info, "conflicts": pf["conflicts"], "backup": pf["backup"], "native_core": native_bin}  # noqa: OBJECT_OK
     if (args.with_hc_templates or prereqs["hc"]) and not args.no_hc_templates:
         tdir, tfiles = install_hc_templates()
         extras["hc_templates"] = {"dir": tdir, "count": len(tfiles)}

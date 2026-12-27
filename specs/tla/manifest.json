@@ -1,0 +1,27 @@
+{
+  "models": [
+    {
+      "spec": "specs/tla/stale_restart_guard.tla.ts",
+      "sources": [
+        "plugins/omo-native/scripts/stale_restart_guard.py",
+        "plugins/omo-native/scripts/hook_pre_invoke.py",
+        "plugins/omo-native/scripts/hook_stop.py",
+        "crates/agy-omo-core/src/stale_guard.rs"
+      ]
+    },
+    {
+      "spec": "specs/tla/agy_print_abort.tla.ts",
+      "sources": [
+        "plugins/omo-native/scripts/agy_print_runner.py",
+        "plugins/omo-native/scripts/external_agents.py"
+      ]
+    },
+    {
+      "spec": "specs/tla/statusline_cache_lock.tla.ts",
+      "sources": [
+        "statusline/statusline.py",
+        "statusline/statusline_quota_cache.py"
+      ]
+    }
+  ]
+}

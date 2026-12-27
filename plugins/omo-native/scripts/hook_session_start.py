@@ -183,7 +183,7 @@ def _run_omo_startup_check(skip_omo_upgrade_prompt: bool = False) -> str:
         )
 
     alerts: List[str] = []
-    needs_upgrade = False if skip_omo_upgrade_prompt else bool(latest_ver and installed_ver != latest_ver)
+    needs_upgrade = False if skip_omo_upgrade_prompt else omo_sync.is_newer_version(latest_ver, installed_ver if isinstance(installed_ver, str) else None)
     if needs_upgrade:
         alerts.append(f"`omo-ai` update available ({installed_ver} -> {latest_ver})")
     if not audit.get("engine_matches_omo"):

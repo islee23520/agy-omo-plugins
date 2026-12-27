@@ -165,8 +165,8 @@ def prune_orphans(src_dir: str, dst_dir: str, pname: str) -> None:
     expected: Set[str] = set()
     preserved = (".DS_Store", ".linked-omo-skills.json", ".synced-omo-agents.json", ".install-profile.json")
     for root, dirs, files in os.walk(src_dir):
-        dirs[:] = [d for d in dirs if d != "__pycache__"]
         rel_root = os.path.relpath(root, src_dir)
+        dirs[:] = [d for d in dirs if d != "__pycache__" and not (rel_root == "." and d == "bin")]
         for fn in files:
             if fn.endswith((".pyc", ".pyo")) or fn in preserved:
                 continue
@@ -174,6 +174,8 @@ def prune_orphans(src_dir: str, dst_dir: str, pname: str) -> None:
             expected.add(rel.replace("\\", "/"))
     for root, dirs, files in os.walk(dst_dir, topdown=False):
         rel_root = os.path.relpath(root, dst_dir).replace("\\", "/")
+        if (rel_root == "bin" or rel_root.startswith("bin/")) and pname == "omo-native":
+            continue
         if rel_root == "agents" and pname == "omo-native":
             for fn in files:
                 if fn in STALE_AGENT_FILES:
@@ -198,8 +200,8 @@ def copy_plugin_tree(src_dir: str, dst_dir: str, is_win: bool = False, pname: st
     """Copy a plugin source tree cleanly and prune orphan files when `pname` is set."""
     skip_files = (".DS_Store", ".linked-omo-skills.json", ".synced-omo-agents.json", ".install-profile.json")
     for root, dirs, files in os.walk(src_dir):
-        dirs[:] = [d for d in dirs if d != "__pycache__"]
         rel_root = os.path.relpath(root, src_dir)
+        dirs[:] = [d for d in dirs if d != "__pycache__" and not (rel_root == "." and d == "bin")]
         target_root = dst_dir if rel_root == "." else os.path.join(dst_dir, rel_root)
         os.makedirs(target_root, exist_ok=True)
         for fn in files:

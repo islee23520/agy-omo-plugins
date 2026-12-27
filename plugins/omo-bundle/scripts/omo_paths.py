@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -7,7 +8,12 @@ import shutil
 import subprocess
 from typing import Dict, List, Optional, Set, Tuple
 
-_SEMVER_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+_SEMVER_RE = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?")
+_STRICT_SEMVER_RE = re.compile(
+    r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(?:-((?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
+)
 _BUN_RELS = ((".bun", "install", "global", "node_modules", "omo-ai"), (".cache", ".bun", "install", "global", "node_modules", "omo-ai"))
 
 
@@ -16,9 +22,58 @@ def omo_home() -> str:
     return os.path.abspath(os.path.expanduser(raw)) if raw else os.path.join(os.path.expanduser("~"), ".omo")
 
 
+def omo_memory_home() -> str:
+    raw = os.environ.get("OMO_MEMORY_HOME", "").strip()
+    return os.path.abspath(os.path.expanduser(raw)) if raw else os.path.join(omo_home(), "memory")
+
+
 def parse_semver(raw: Optional[str]) -> Optional[Tuple[int, int, int]]:
     match = _SEMVER_RE.search(raw) if raw else None
-    return (int(match.group(1)), int(match.group(2)), int(match.group(3))) if match else None
+    if not match:
+        return None
+    try:
+        return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    except ValueError:
+        return None
+
+
+def _parse_semver_full(raw: Optional[str]) -> Optional[Tuple[Tuple[int, int, int], Tuple[Tuple[int, object], ...]]]:  # noqa: OBJECT_OK
+    match = _STRICT_SEMVER_RE.fullmatch(raw.strip()) if isinstance(raw, str) else None
+    if not match:
+        return None
+    try:
+        core = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        pre_raw = match.group(4)
+        if not pre_raw:
+            return core, ()
+        parts: List[Tuple[int, object]] = []  # noqa: OBJECT_OK
+        for tok in pre_raw.split("."):
+            parts.append((0, int(tok)) if tok.isascii() and tok.isdigit() else (1, tok))
+        return core, tuple(parts)
+    except ValueError:
+        return None
+
+
+def compare_semver(left: Optional[str], right: Optional[str]) -> Optional[int]:
+    """Compare two SemVer 2.0.0 strings including prerelease precedence (-1, 0, 1, or None)."""
+    pl, pr = _parse_semver_full(left), _parse_semver_full(right)
+    if pl is None or pr is None:
+        return None
+    if pl[0] != pr[0]:
+        return -1 if pl[0] < pr[0] else 1
+    lpre, rpre = pl[1], pr[1]
+    if not lpre and not rpre:
+        return 0
+    if not lpre:
+        return 1
+    if not rpre:
+        return -1
+    for lp, rp in zip(lpre, rpre):
+        if lp != rp:
+            if lp[0] != rp[0]:
+                return -1 if lp[0] < rp[0] else 1
+            return -1 if str(lp[1]) < str(rp[1]) and lp[0] == 1 else (1 if lp[0] == 1 else (-1 if int(str(lp[1])) < int(str(rp[1])) else 1))
+    return 0 if len(lpre) == len(rpre) else (-1 if len(lpre) < len(rpre) else 1)
 
 
 def bun_meets_min(version: Optional[str], minimum: Tuple[int, int, int] = (1, 5, 0)) -> bool:
@@ -84,8 +139,13 @@ def _scan_standalone(runtime_dir: str) -> Optional[str]:
         names = os.listdir(runtime_dir)
     except OSError:
         return None
-    valid = [(v, os.path.join(runtime_dir, n)) for n in names for v in (parse_semver(n),) if v is not None and os.path.isdir(os.path.join(runtime_dir, n, "plugin"))]
-    return max(valid, key=lambda item: (item[0], item[1]))[1] if valid else None
+    valid = [(n, os.path.join(runtime_dir, n)) for n in names if _parse_semver_full(n) is not None and os.path.isdir(os.path.join(runtime_dir, n, "plugin"))]
+    if not valid:
+        return None
+    def _cmp(a: Tuple[str, str], b: Tuple[str, str]) -> int:
+        res = compare_semver(a[0], b[0])
+        return res if res not in (None, 0) else (-1 if a[1] < b[1] else (1 if a[1] > b[1] else 0))
+    return max(valid, key=functools.cmp_to_key(_cmp))[1]
 
 
 def resolve_omo_install() -> Tuple[Optional[str], str]:

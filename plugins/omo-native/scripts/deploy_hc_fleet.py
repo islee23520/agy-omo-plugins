@@ -19,6 +19,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import install_profile  # noqa: E402
+import native_core_bin  # noqa: E402
 from hc_fleet_config import (  # noqa: E402, F401
     LEGACY_BUNDLE_DUPES, cleanup_legacy_bundle, collect_bundle_files, deploy_cli_shim_and_statusline,
     deploy_full_permissions_env, merge_agy_configs, prune_remote_orphans, render_bundle_os_file,
@@ -94,7 +95,8 @@ def collect_plugin_files(plugin_root: str = PLUGIN_ROOT) -> List[str]:
     """Dynamically walk `plugin_root` returning relative paths (excluding OS-rendered/cache files)."""
     files: List[str] = []
     for cur_dir, dirnames, filenames in os.walk(plugin_root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_WALK_DIRS)
+        is_root = os.path.abspath(cur_dir) == os.path.abspath(plugin_root)
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_WALK_DIRS and not (is_root and d == "bin"))
         for fname in sorted(filenames):
             if fname.endswith((".pyc", ".pyo")) or fname == ".DS_Store":
                 continue
@@ -177,7 +179,10 @@ def deploy_machine(
         if rel in ("skills/orchestrator/SKILL.md", "skills/orch/SKILL.md", "skills/sl/SKILL.md", "skills/gui/SKILL.md"):
             remote_write(name, f".gemini/config/{rel}", blob)
         files_synced.append(rel)
-    remote_write(name, ".gemini/config/plugins/omo-native/hooks.json", render_for_os("hooks.json", os_kind))
+    native_deployed = native_core_bin.deploy_remote_binary(name, os_kind)
+    with open(os.path.join(PLUGIN_ROOT, "hooks.json"), encoding="utf-8") as fh:
+        hooks_blob = native_core_bin.render_hooks_for_os(fh.read(), os_kind, has_native_bin=native_deployed)
+    remote_write(name, ".gemini/config/plugins/omo-native/hooks.json", hooks_blob)
     files_synced.append("hooks.json")
 
     if is_lite:

@@ -133,7 +133,7 @@ def project_memfs(cwd: str, state: dict, compacted: bool) -> Optional[str]:
 def track_memfs_file_read(cwd: str, file_path: str) -> None:
     """Record direct `read_file` access to committed `$MEMORY_DIR` files into usage ledgers."""
     if not file_path: return
-    mem_root = os.environ.get("OMO_MEMORY_HOME", "").strip() or os.path.join(omo_paths.omo_home(), "memory")
+    mem_root = omo_paths.omo_memory_home()
     if not os.path.normcase(os.path.realpath(file_path)).startswith(os.path.normcase(os.path.realpath(mem_root)) + os.sep): return
     libs = _load_mem_libs()
     if libs is None: return

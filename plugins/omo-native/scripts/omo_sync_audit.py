@@ -14,6 +14,10 @@ else:  # pragma: no cover
     from typing_extensions import TypedDict
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+import omo_paths  # noqa: E402
 
 KNOWN_RUNTIMES: Final[frozenset[str]] = frozenset({
     "agent-toolkit-sdk",
@@ -192,7 +196,7 @@ def compute_status(installed_ver: Optional[str], latest_ver: Optional[str], audi
         or audit["unclassified_conditional_skills"]
     ):
         return "drift_detected"
-    if latest_ver and installed_ver != latest_ver:
+    if latest_ver and omo_paths.compare_semver(latest_ver, installed_ver) == 1:
         return "update_available"
     if not audit["engine_matches_omo"]:
         return "engine_outdated"
