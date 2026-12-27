@@ -65,6 +65,7 @@ _DEFAULT_TEMPLATE_NAMES: Final[Tuple[str, ...]] = (
     "codex-reviewer.md", "codex-quick.md", "codex-quick-fast.md",
     "claude.md", "claude-worker.md", "claude-opus.md", "claude-fable.md",
     "claude-architect.md", "claude-reviewer.md", "claude-quick.md",
+    "omo-isolated.md",
 )
 
 

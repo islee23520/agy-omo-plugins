@@ -93,16 +93,19 @@ def parse_template_command(cmd_text: str) -> Tuple[str, str, str, str, bool]:
     except ValueError:
         return fail
     head = os.path.basename(toks[0]).lower() if toks else ""
-    harness = next((h for h in TEMPLATE_COMMAND_HARNESSES if head == h or head.startswith(f"{h}.")), "") if (toks and head not in ("sh", "bash", "zsh") and not any(t.startswith("#") for t in toks)) else ""
+    is_iso_omo = (head in ("agy-omo", "agy-omo.cmd", "agy-omo.exe") and len(toks) >= 2 and toks[1].lower() == "omo-isolated") or any(os.path.basename(t).lower() == "omo_child_guard.py" for t in toks[:4])
+    harness = "omo" if is_iso_omo else (next((h for h in TEMPLATE_COMMAND_HARNESSES if head == h or head.startswith(f"{h}.")), "") if (toks and head not in ("sh", "bash", "zsh") and not any(t.startswith("#") for t in toks)) else "")
     if not harness:
         return fail
-    model, effort, tier, has_ro, has_unsafe, i = "", "", "", False, False, 1
+    model, effort, tier, has_ro, has_unsafe, i = "", "", "", False, False, (2 if (is_iso_omo and head.startswith("agy-omo")) else 1)
     while i < len(toks) and toks[i] != "--":
         tok, nxt = toks[i], (toks[i + 1] if i + 1 < len(toks) else "")
         opt, eq_val = (tok.split("=", 1) if "=" in tok else (tok, ""))
         low, val, step = opt.lower(), (eq_val if "=" in tok else nxt), (1 if ("=" in tok or not nxt) else 2)
         bad_val = not val or not val.strip() or val.strip().startswith("-")
         if low in _CODEX_UNSAFE: has_unsafe, step = True, 1
+        elif low == "--read-only" and harness == "omo":
+            has_ro, step = True, 1
         elif low == "--sandbox" and harness == "codex" and not bad_val:
             has_ro, has_unsafe = (has_ro or val.lower() == "read-only"), (has_unsafe or val.lower() != "read-only")
         elif low in ("--permission-mode", "--mode") and harness == "claude" and not bad_val:

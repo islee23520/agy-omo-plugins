@@ -45,9 +45,9 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
         {
             "name": "run",
             "description": (
-                "Run a scoped external Codex/Claude (or explicit `harness='agy'`/`'gemini'`) lane. Under `agy-native-first`, prefer native "
+                "Run a scoped external Codex/Claude (or explicit `harness='agy'`/`'gemini'`/`'omo'`) lane. Under `agy-native-first`, prefer native "
                 "`invoke_subagent` for default categories; use `run` for configured cross-model/remote routes. Whenever `hc` is "
-                "installed (`executionMode='auto'|'hc'`), Codex/Claude run as persistent interactive `hc` child lanes (`hc run --bg`), "
+                "installed (`executionMode='auto'|'hc'`), Codex/Claude and explicit mechanically isolated `omo` run as persistent interactive `hc` child lanes (`hc run --bg`), "
                 "while explicit `harness='gemini'` runs as bounded one-shot headless JSON via stdin (`hc exec --stdin` remotely). "
                 "MCP waits are safely sliced to <=150s (default 120s) — returning `pending: true` + `laneAddress` while still running."
             ),
@@ -55,7 +55,7 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
                 "type": "object",
                 "properties": {
                     "category": {"type": "string", "enum": categories},
-                    "harness": {"type": "string", "enum": ["auto", "codex", "claude", "agy", "gemini"]},
+                    "harness": {"type": "string", "enum": ["auto", "codex", "claude", "agy", "gemini", "omo"]},
                     "role": {"type": "string", "enum": ["implementer", "reviewer", "architect", "researcher", "quick"]},
                     "prompt": {"type": "string"},
                     "cwd": {"type": "string"},
@@ -78,7 +78,7 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
             "name": "hc_launch",
             "description": (
                 "Launch a persistent background interactive lane (`hc run --bg`) using an hc worker/reviewer template "
-                "(e.g. codex-sol, codex-sol-fast, codex-quick, codex-quick-fast, codex-astra, codex-reviewer, claude-*). "
+                "(e.g. codex-sol, codex-sol-fast, codex-quick, codex-quick-fast, codex-astra, codex-reviewer, claude-*, omo-isolated). "
                 "`agy-orch`/`agy-neon` are blocked unless allowAgyOrchestrator=true with orchestratorReason."
             ),
             "inputSchema": {

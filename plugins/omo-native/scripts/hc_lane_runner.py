@@ -74,7 +74,9 @@ def build_interactive_argv(selected: str, model: Optional[str], effort: Optional
         return ["codex", "--no-daemon", *perm, *(["-m", model] if model else []), *(["-c", f'model_reasoning_effort="{effort}"'] if effort else []), *(["-c", f'service_tier="{service_tier}"'] if service_tier else []), *([initial_prompt] if (initial_prompt and initial_prompt.strip()) else [])]
     if selected == "claude":
         return ["claude", "--dangerously-skip-permissions", *(["--permission-mode", "plan"] if read_only else []), *(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
-    raise HcLaneError(f"Interactive hc lane only supports codex/claude, got: {selected}")
+    if selected == "omo":
+        return ["agy-omo", "omo-isolated", *(["--read-only"] if read_only else []), *(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
+    raise HcLaneError(f"Interactive hc lane only supports codex/claude/omo, got: {selected}")
 
 
 def _run_hc_json(hc_bin: str, args: List[str], timeout: int) -> Tuple[int, Dict[str, object], str]:  # noqa: OBJECT_OK

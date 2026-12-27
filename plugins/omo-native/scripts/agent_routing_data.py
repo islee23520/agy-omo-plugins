@@ -13,7 +13,7 @@ READ_ONLY_ROLES: Final[frozenset[str]] = frozenset({"reviewer", "architect", "re
 AGY_GUIDE_FIRST_CATEGORIES: Final[frozenset[str]] = frozenset({"visual-engineering", "writing", "multimodal-looker"})
 CLAUDE_GUIDE_FIRST_CATEGORIES: Final[frozenset[str]] = frozenset({"artistry", "architect", "plan-consultant"})
 VALID_ROLES: Final[frozenset[str]] = frozenset({"implementer", "reviewer", "architect", "researcher", "quick"})
-VALID_HARNESSES: Final[frozenset[str]] = frozenset({"auto", "codex", "claude", "agy", "gemini"})
+VALID_HARNESSES: Final[frozenset[str]] = frozenset({"auto", "codex", "claude", "agy", "gemini", "omo"})
 VALID_FALLBACKS: Final[frozenset[str]] = frozenset({"cross", "none", "agy"})
 VALID_SERVICE_TIERS: Final[frozenset[str]] = frozenset({"default", "fast", "priority", "flex"})
 

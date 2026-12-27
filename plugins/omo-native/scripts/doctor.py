@@ -26,7 +26,7 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "agy_omo_config_defaults", "agy_omo_config", "omo_hybrid_policy", "omo_session_sync", "orchestrator_ctl",
     "gui_bridge", "gui_handoff", "gui_hub_ctl", "gui_hub_proc",
     "omo_model_policy", "child_fabric", "dori_handshake", "fabric_subsystems", "omo_skills_installer",
-    "hc_lanes", "harness_registry", "headless_cli_runner", "external_agents", "external_agents_mcp", "agy_omo", "agy_omo_shortcuts",
+    "hc_lanes", "harness_registry", "headless_cli_runner", "omo_child_guard", "external_agents", "external_agents_mcp", "agy_omo", "agy_omo_shortcuts",
     "omo_sync_audit", "omo_paths", "omo_sync", "plugin_self_update", "engine_installer",
     "mcp_stdio_proxy", "mcp_jsonrpc_server", "computer_use_mcp", "omo_catalog_data", "omo_harness_catalog",
     "omo_js_extract", "agent_frontmatter", "omo_agent_specs", "omo_agents_sync", "relay_core", "relay_mcp",
