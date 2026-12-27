@@ -97,6 +97,8 @@ def test_qa8_single_writer_isolation_tos_and_fail_closed_version_check(
     assert cfg["task"]["allowedProviders"] == ["chatgpt-subscription", "openai"]
     assert not (iso_dir / "agent" / "auth.json").exists()
     assert not (iso_dir / "memory").exists()
+    safe_wr = iso_dir / "skills" / "web-reader" / "SKILL.md"
+    assert safe_wr.is_file() and "bsk_assist" in safe_wr.read_text(encoding="utf-8")
     assert _sha256(boulder) == boulder_h0
     assert _sha256(host_mem) == mem_h0
 

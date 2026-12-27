@@ -98,6 +98,20 @@ def _link_runtime_dir(src: str, dst: str) -> None:
         sys.stderr.write(f"omo_child_guard runtime link skipped ({os.path.basename(dst)}): {exc}\n")
 
 
+def _install_safe_web_reader_skill(target_home: str) -> None:
+    plugin_root = os.path.dirname(SCRIPT_DIR)
+    src = os.path.join(plugin_root, "skills", "web-reader", "SKILL.md")
+    if not os.path.isfile(src):
+        return
+    dst = os.path.join(target_home, "skills", "web-reader", "SKILL.md")
+    try:
+        with open(src, "r", encoding="utf-8", errors="replace") as fh:
+            content = fh.read()
+        hook_state.atomic_write_text(dst, content)
+    except OSError as exc:
+        sys.stderr.write(f"omo_child_guard web-reader mount skipped: {exc}\n")
+
+
 def prepare_isolated_omo_home(
     base_dir: Optional[str] = None,
     cwd: Optional[str] = None,
@@ -115,6 +129,7 @@ def prepare_isolated_omo_home(
             _link_runtime_dir(os.path.join(user_home, ".omo", sub), os.path.join(target, sub))
     cfg = build_isolated_omo_config(cwd=cwd, disabled_harnesses=disabled_harnesses, host_allowed=host_allowed, block_ulw=block_ulw)
     hook_state.atomic_write_json(os.path.join(target, "omo.jsonc"), cfg)
+    _install_safe_web_reader_skill(target)
     return target
 
 
