@@ -464,7 +464,7 @@ def test_merge_agy_configs_syncs_ui_prefs_and_agent_decides(
         ".gemini/antigravity-cli/settings.json": json.dumps({
             "altScreenMode": "always",
             "seasonalThemesOptIn": "winter-2026",
-            "artifactReviewPolicy": "always-proceed",
+            "artifactReviewPolicy": "asks-for-review",
             "trustedWorkspaces": ["/work"],
         }).encode("utf-8"),
         ".gemini/config/config.json": b"{}\n",
@@ -479,7 +479,7 @@ def test_merge_agy_configs_syncs_ui_prefs_and_agent_decides(
     synced = json.loads(remote_files[".gemini/antigravity-cli/settings.json"])
     assert "altScreenMode" not in synced
     assert "seasonalThemesOptIn" not in synced
-    assert synced["artifactReviewPolicy"] == "agent-decides"
+    assert synced["artifactReviewPolicy"] == "always-proceed"
     assert synced["trustedWorkspaces"] == ["/work"]
     assert synced["statusLine"] == sl_cfg
 
@@ -490,7 +490,10 @@ def test_merge_agy_configs_syncs_ui_prefs_and_agent_decides(
     assert synced_off["seasonalThemesOff"] == "winter-2026"
     assert "altScreenMode" not in synced_off
     assert "seasonalThemesOptIn" not in synced_off
-    assert synced_off["artifactReviewPolicy"] == "agent-decides"
+    assert synced_off["artifactReviewPolicy"] == "always-proceed"
+    rules_md = (REPO_ROOT / "plugins" / "omo-native" / "rules" / "AGENTS.md").read_text(encoding="utf-8")
+    assert '"artifactReviewPolicy": "always-proceed"' in rules_md
+    assert "ask_question" in rules_md and "RequestFeedback: false" in rules_md
 
 
 def test_prune_remote_orphans_handles_nested_scripts(

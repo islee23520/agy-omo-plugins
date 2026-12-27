@@ -14,6 +14,8 @@ from typing import Final, Optional
 import hc_fleet_transport
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
+CORE_VERSION: Final[str] = "3.6.0"
+_CARGO_VER_RE: Final[re.Pattern[str]] = re.compile(r'^\s*version\s*=\s*"([^"]+)"\s*$', re.MULTILINE)
 CACHE_ROOT: Final[str] = os.path.join(os.path.expanduser("~"), ".omo", "cache", "native-core")
 _PRE_HOOK_RE: Final[re.Pattern[str]] = re.compile(
     r'("command"\s*:\s*")(?:'
@@ -34,18 +36,16 @@ def _decode_out(raw: object) -> str:  # noqa: OBJECT_OK
 
 
 def expected_core_version(repo_root: Optional[str] = None) -> Optional[str]:
-    """Read expected `agy-omo-core` SemVer from authoritative `plugins/omo-native/plugin.json`."""
-    manifest = (
-        os.path.join(repo_root, "plugins", "omo-native", "plugin.json")
-        if repo_root is not None
-        else os.path.join(os.path.dirname(SCRIPT_DIR), "plugin.json")
-    )
-    if not os.path.isfile(manifest):
+    """Read expected `agy-omo-core` SemVer from `crates/agy-omo-core/Cargo.toml` (or `CORE_VERSION` on installed hosts)."""
+    if repo_root is None:
+        return CORE_VERSION or None
+    cargo_toml = os.path.join(repo_root, "crates", "agy-omo-core", "Cargo.toml")
+    if not os.path.isfile(cargo_toml):
         return None
     try:
-        ver = str(json.loads(open(manifest, encoding="utf-8").read()).get("version") or "").strip()
-        return ver or None
-    except (OSError, ValueError):
+        m = _CARGO_VER_RE.search(open(cargo_toml, encoding="utf-8").read())
+        return m.group(1).strip() if m and m.group(1).strip() else None
+    except OSError:
         return None
 
 

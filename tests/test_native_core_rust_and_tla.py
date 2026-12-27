@@ -81,7 +81,8 @@ def test_native_core_bin_fails_closed_on_build_timeout_stale_version_and_probe(
     stale_bin.write_bytes(b"stale-binary")
     fake_repo = tmp_path / "repo"
     (fake_repo / "crates" / "agy-omo-core" / "src").mkdir(parents=True)
-    (fake_repo / "crates" / "agy-omo-core" / "Cargo.toml").write_text("[package]\nname='x'\n", encoding="utf-8")
+    assert native_core_bin.CORE_VERSION == native_core_bin.expected_core_version(str(REPO_ROOT))
+    (fake_repo / "crates" / "agy-omo-core" / "Cargo.toml").write_text('[package]\nname = "x"\nversion = "3.6.0"\n', encoding="utf-8")
     (fake_repo / "crates" / "agy-omo-core" / "src" / "main.rs").write_text("fn main(){}\n", encoding="utf-8")
     (fake_repo / "plugins" / "omo-native").mkdir(parents=True)
     (fake_repo / "plugins" / "omo-native" / "plugin.json").write_text('{"version":"3.6.0"}\n', encoding="utf-8")

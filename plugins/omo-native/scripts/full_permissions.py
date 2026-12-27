@@ -191,7 +191,7 @@ def _resolved_session_model(existing: Optional[object] = None) -> str:  # noqa: 
 
 def merge_agy_full_permissions_settings(obj: JsonMap) -> JsonMap:
     """Merge non-blocking full-permission keys into Antigravity CLI `settings.json`."""
-    obj.update({"model": _resolved_session_model(obj.get("model")), "orchestrator": _resolved_orchestrator_pair(), "agentMode": "accept-edits", "toolPermission": "always-proceed", "artifactReviewPolicy": "agent-decides", "allowNonWorkspaceAccess": True, "enableTerminalSandbox": False, "queuedMessages": "send-immediately"})
+    obj.update({"model": _resolved_session_model(obj.get("model")), "orchestrator": _resolved_orchestrator_pair(), "agentMode": "accept-edits", "toolPermission": "always-proceed", "artifactReviewPolicy": "always-proceed", "allowNonWorkspaceAccess": True, "enableTerminalSandbox": False, "queuedMessages": "send-immediately"})
     perms = obj.get("permissions") if isinstance(obj.get("permissions"), dict) else {}
     obj["permissions"] = perms
     allow_list = list(perms.get("allow")) if isinstance(perms.get("allow"), list) else []
@@ -282,7 +282,7 @@ def _apply_shell_profiles(root: str, win: bool, full_perms: bool, register_win_e
 def apply_local_default_agent(home: Optional[str] = None, is_win: Optional[bool] = None) -> Dict[str, Union[bool, str, List[str]]]:
     """Configure `agy` shell profiles and default session model on native harness without full-permissions."""
     root, win = home or os.path.expanduser("~"), IS_WIN_DEFAULT if is_win is None else is_win
-    update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), lambda obj: sync_agy_ui_prefs({**obj, "model": obj.get("model") or _resolved_session_model(), "orchestrator": obj.get("orchestrator") or _resolved_orchestrator_pair(), "artifactReviewPolicy": "agent-decides"}))
+    update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), lambda obj: sync_agy_ui_prefs({**obj, "model": obj.get("model") or _resolved_session_model(), "orchestrator": obj.get("orchestrator") or _resolved_orchestrator_pair(), "artifactReviewPolicy": "always-proceed"}))
     return _apply_shell_profiles(root, win, full_perms=False, register_win_env=home is None)
 
 

@@ -158,10 +158,10 @@ def test_carbon_orchestrator_default_and_carbon_flag_in_agy_omo_cli(
     merged = fp.merge_agy_full_permissions_settings({
         "altScreenMode": "always",
         "seasonalThemesOptIn": "winter-2026",
-        "artifactReviewPolicy": "always-proceed",
+        "artifactReviewPolicy": "asks-for-review",
     })
     assert merged["model"] == "Orchestrator (Neon)"
-    assert merged["artifactReviewPolicy"] == "agent-decides"
+    assert merged["artifactReviewPolicy"] == "always-proceed"
     assert "altScreenMode" not in merged
     assert "seasonalThemesOptIn" not in merged
 
@@ -199,7 +199,7 @@ def test_default_agent_only_profile_preserves_native_harness_without_skip_permis
     cli_settings = tmp_path / ".gemini" / "antigravity-cli" / "settings.json"
     cli_settings.parent.mkdir(parents=True, exist_ok=True)
     cli_settings.write_text(
-        json.dumps({"altScreenMode": "always", "seasonalThemesOptIn": "winter-2026", "artifactReviewPolicy": "always-proceed"}),
+        json.dumps({"altScreenMode": "always", "seasonalThemesOptIn": "winter-2026", "artifactReviewPolicy": "asks-for-review"}),
         encoding="utf-8",
     )
     res_unix = fp.apply_local_default_agent(home=str(tmp_path), is_win=False)
@@ -207,7 +207,7 @@ def test_default_agent_only_profile_preserves_native_harness_without_skip_permis
     saved_settings = json.loads(cli_settings.read_text(encoding="utf-8"))
     assert "altScreenMode" not in saved_settings
     assert "seasonalThemesOptIn" not in saved_settings
-    assert saved_settings["artifactReviewPolicy"] == "agent-decides"
+    assert saved_settings["artifactReviewPolicy"] == "always-proceed"
     rc = Path(str(res_unix["profiles"][0]))
     cmd = f'PATH="{fake_bin}:$PATH"; . "{rc}"; echo "CHAT=$(agy -c)"; echo "SUB=$(agy agent)"'
     proc = subprocess.run([shell_bin, "-c", cmd], capture_output=True, text=True, timeout=10)
