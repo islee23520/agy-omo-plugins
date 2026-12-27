@@ -152,14 +152,15 @@ def persist_live_agy_quota(quota_obj: JsonVal, now: float) -> bool:
         return False
 
 
-def resolve_agy_quota_dict(q: JsonVal, qmode: str, now: float) -> JsonMap:
+def resolve_agy_quota_dict(q: JsonVal, qmode: str, now: float, persist_live: bool = True) -> JsonMap:
     """Persist live `agy` quota if provided, else load cached quota when `qmode != 'off'`."""
     if isinstance(q, dict) and q:
-        persist_live_agy_quota(q, now)
+        if persist_live:
+            persist_live_agy_quota(q, now)
         return q
     if qmode == "off":
         return {}
-    return qc.load_cached_agy_quota(now, trigger_refresh=True) or {}
+    return qc.load_cached_agy_quota(now, trigger_refresh=persist_live) or {}
 
 
 def agy_account_cache_path() -> Optional[str]:

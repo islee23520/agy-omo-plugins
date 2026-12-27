@@ -82,7 +82,7 @@ def strip_ansi(text: str) -> str:
 
 def _char_width(ch: str) -> int:
     if ch < "\x7f":
-        return 1
+        return 0 if ch < " " else 1
     if unicodedata.combining(ch) or unicodedata.category(ch) in ("Mn", "Me", "Cf"):
         return 0
     return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
@@ -95,7 +95,7 @@ def vis_width(text: str) -> int:
 
 def vis_trunc(text: str, max_cols: int) -> str:
     """Truncate ANSI-styled text to `max_cols` display columns without breaking escapes."""
-    limit = max(8, int(max_cols))
+    limit = max(1, int(max_cols))
     if vis_width(text) <= limit:
         return text
     out: List[str] = []
@@ -189,19 +189,19 @@ def focus_path() -> str:
 def _atomic_write_json(path: str, payload: Mapping[str, JsonVal], retries: int = 6) -> None:
     parent = os.path.dirname(os.path.abspath(path))
     os.makedirs(parent, mode=0o700, exist_ok=True)
-    tmp = f"{path}.tmp-{os.getpid()}"
+    tmp = f"{path}.tmp-{os.getpid()}-{os.urandom(8).hex()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    replaced = False
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(dict(payload), f, indent=2, ensure_ascii=False)
             f.write("\n")
         statusline_anim.atomic_replace(tmp, path, retries=retries)
-    except OSError as exc:
-        if os.path.exists(tmp):
-            try:
-                os.remove(tmp)
-            except OSError:
-                raise exc
-        raise
+        replaced = True
+    finally:
+        if not replaced and os.path.exists(tmp):
+            try: os.remove(tmp)
+            except OSError as rm_exc: _ = rm_exc
 
 
 def _normalize_prefs(raw: Optional[Mapping[str, JsonVal]]) -> PrefsMap:

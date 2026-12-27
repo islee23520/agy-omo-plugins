@@ -6,12 +6,7 @@ preflight conflict detection/auto-fix, dynamic MCP rendering, and snapshot resto
 """
 from __future__ import annotations
 
-import argparse
-import json
-import os
-import shutil
-import subprocess
-import sys
+import argparse, importlib.util, json, os, shutil, subprocess, sys  # noqa: E401
 from typing import Final, Optional, Set
 
 HOME: Final[str] = os.path.expanduser("~")
@@ -125,15 +120,23 @@ def install_statusline(preserve_agy_statusline: bool = False) -> str | None:
             install_tree.atomic_copy2(src_f, dst_f)
             if not IS_WIN and fn in ("statusline.py", "statusline.sh", "title.py", "claude_statusline_bridge.py"):
                 os.chmod(dst_f, 0o755)
-    for stale_p in (os.path.join(AGY_CLI_DIR, fn) for fn in ("statusline_web.py", "statusline_web_tpl.py")):
+    for stale_rel in install_tree.STALE_STATUSLINE_FILES:
+        stale_p = os.path.join(AGY_CLI_DIR, *stale_rel.split("/"))
         if os.path.isfile(stale_p): os.remove(stale_p)
     if not preserve_agy_statusline:
-        sl_cfg = fp.statusline_config_for_os("windows" if IS_WIN else "unix")
-        fp.update_json_file(os.path.join(AGY_CLI_DIR, "settings.json"), lambda obj: fp.merge_agy_statusline(obj, sl_cfg))
+        fp.update_json_file(os.path.join(AGY_CLI_DIR, "settings.json"), lambda obj: fp.merge_agy_statusline(obj, fp.statusline_config_for_os("windows" if IS_WIN else "unix")))
     install_tree.wire_local_claude_statusline(HOME, AGY_CLI_DIR, IS_WIN)
     prefs_p = os.path.join(AGY_CLI_DIR, "statusline-prefs.json")
     if not os.path.isfile(prefs_p):
-        fp.update_json_file(prefs_p, lambda o: o or {"quota_mode": "bars", "quota_window": "weekly", "bar_width": 0, "show_gemini": True, "show_3p": True, "show_codex": True, "show_claude": True, "show_other_agents": True, "show_agents": True, "show_copilot": True, "show_gemini_cli": True, "show_cursor": True, "show_opencode": True, "show_amp": True, "show_cost": True, "show_reset": True, "show_ctx": False, "show_tok": False, "show_omo": True, "show_mem": True, "dedupe_native": True, "show_gui": True})
+        defaults: dict[str, object] = {}  # noqa: OBJECT_OK
+        sp_spec = importlib.util.spec_from_file_location("_sl_prefs_seed", os.path.join(src_dir, "statusline_prefs.py"))
+        if sp_spec and sp_spec.loader:
+            sys.path.insert(0, src_dir)
+            try:
+                sp_mod = importlib.util.module_from_spec(sp_spec); sp_spec.loader.exec_module(sp_mod); defaults = dict(getattr(sp_mod, "DEFAULTS", {}))
+            finally:
+                if src_dir in sys.path: sys.path.remove(src_dir)
+        fp.update_json_file(prefs_p, lambda o: o or defaults)
     return os.path.join(AGY_CLI_DIR, "statusline.py")
 
 

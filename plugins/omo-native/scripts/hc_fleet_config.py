@@ -2,8 +2,7 @@
 """Remote host cleanup, CLI shim/statusline deploy, and Antigravity settings merge."""
 from __future__ import annotations
 
-import json
-import os
+import json, os  # noqa: E401
 from typing import Final, List, Optional
 
 import full_permissions as fp
@@ -38,15 +37,15 @@ def cleanup_legacy_bundle(machine: str, os_kind: str) -> None:
         "import os, shutil; b = os.path.expanduser('~/.gemini/config/plugins/omo-bundle'); "
         f"targets = {LEGACY_BUNDLE_DUPES!r}; "
         "[os.unlink(p) if os.path.islink(p) else (shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) "
-        "else (os.remove(p) if os.path.isfile(p) else None)) for p in (os.path.join(b, r) for r in targets)]"
+        "else (os.remove(p) if os.path.isfile(p) else None)) for p in (os.path.join(b, r) for r in targets)]; "
+        f"s = os.path.expanduser('~/.gemini/antigravity-cli'); [os.remove(p) for p in (os.path.join(s, *r.split('/')) for r in {install_tree.STALE_STATUSLINE_FILES!r}) if os.path.isfile(p)]"
     )
     run_hc(["exec", "--on", machine, f'{py_cmd} -c "{one_liner}"'], timeout=20)
 
     def trim_bundle_mcp(obj: JsonMap) -> JsonMap:
         servers = obj.get("mcpServers")
         if isinstance(servers, dict):
-            for k in ("computer", "lsp", "sessions", "context7", "grep_app"):
-                servers.pop(k, None)
+            for k in ("computer", "lsp", "sessions", "context7", "grep_app"): servers.pop(k, None)
         return obj
 
     merge_json_remote(machine, ".gemini/config/plugins/omo-bundle/mcp_config.json", trim_bundle_mcp)

@@ -15,7 +15,7 @@ if _THIS_DIR not in sys.path:
 
 import statusline_dynamic, statusline_native_dedupe, statusline_prefs  # noqa: E401, E402
 from statusline_prefs import (  # noqa: E402
-    CYCLE_ANIM_STYLES, CYCLE_PIPELINE_STYLES, CYCLE_WINDOWS, DEFAULTS, TOGGLE_KEYS,
+    CYCLE_ANIM_STYLES, CYCLE_MODES, CYCLE_PIPELINE_STYLES, CYCLE_WINDOWS, DEFAULTS, TOGGLE_KEYS,
     VALID_ANIM_STYLES, VALID_MODES, VALID_PIPELINE_STYLES, VALID_WINDOWS, JsonMap, PrefsMap,
 )
 
@@ -114,7 +114,16 @@ def apply_action(action: str, value: str = "") -> Tuple[bool, PrefsMap, str]:
     if act == "reset":
         return True, statusline_prefs.save_prefs(DEFAULTS), "reset to defaults"
     if act == "mode":
+        if val in ("", "cycle"):
+            cur = str(prefs.get("quota_mode") or "bars")
+            val = CYCLE_MODES[(CYCLE_MODES.index(cur) + 1) % len(CYCLE_MODES)] if cur in CYCLE_MODES else "bars"
         return _apply_set_pairs(prefs, f"quota_mode={val}")
+    if act in ("bar", "bar_width"):
+        if val in ("", "cycle"):
+            cur_bw = int(prefs.get("bar_width") or 0)
+            nxt_bw = BAR_CYCLE[(BAR_CYCLE.index(cur_bw) + 1) % len(BAR_CYCLE)] if cur_bw in BAR_CYCLE else 0
+            return _apply_set_pairs(prefs, f"bar_width={nxt_bw}")
+        return _apply_set_pairs(prefs, f"bar_width={val}")
     if act == "window":
         if val in ("", "cycle"):
             cur = str(prefs.get("quota_window") or "weekly")

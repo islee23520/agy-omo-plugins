@@ -207,7 +207,7 @@ def _load_active_keywords(data: PayloadMap, max_items: int = 2) -> List[str]:
     return best_kws[:max_items]
 
 
-def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
+def render(data: Union[PayloadMap, Scalar, List[Scalar]], persist_snapshot: bool = True) -> str:
     """Render an Antigravity CLI status payload dict into dynamic width-aware ANSI lines."""
     if not isinstance(data, dict):
         return ""
@@ -222,7 +222,7 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
     avail = max(24, int(eff_width) - 2)
 
     prefs = statusline_prefs.load_prefs()
-    statusline_prefs.maybe_save_snapshot(data)
+    if persist_snapshot: statusline_prefs.maybe_save_snapshot(data)
     dedupe = statusline_native_dedupe.compute_dedupe_plan(data, prefs)
 
     want_ctx, want_tok = bool(prefs.get("show_ctx")) and not dedupe["suppress_ctx"], bool(prefs.get("show_tok"))
@@ -252,7 +252,7 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]]) -> str:
     bw = statusline_prefs.bar_width_for(qmode, avail, override=bw_ov)
     acct_part = statusline_quota_fleet.format_agy_account_chip(avail, now, show_account=bool(prefs.get("show_account", True)))
     gui_part = statusline_native_dedupe.format_gui_bridge_chip(show_gui=bool(prefs.get("show_gui", True)))
-    q_dict = statusline_quota_fleet.resolve_agy_quota_dict(data.get("quota"), qmode, now)
+    q_dict = statusline_quota_fleet.resolve_agy_quota_dict(data.get("quota"), qmode, now, persist_live=persist_snapshot)
     q_pfx = "gemini-" if dedupe["suppress_gemini_quota"] else ("3p-" if dedupe["suppress_3p_quota"] else "")
     rst_pfx = ("3p-" if dedupe["active_family"] == "3p" else "gemini-") if dedupe["suppress_agy_active_reset"] else ""
     quota_chips = [] if qmode == "off" else _render_quota_chips(

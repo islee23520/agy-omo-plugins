@@ -15,7 +15,9 @@ import statusline_prefs
 from statusline_prefs import CYAN, DIM, GREEN, RED, RESET, YELLOW
 
 JsonMap = Dict[str, Union[None, bool, int, float, str, list, dict]]
+PreviewKey = Tuple[Union[float, int, bool, str], ...]
 BOLD, SPINNERS = "\u001b[1m", statusline_omo.SPINNERS
+_PREVIEW_CACHE: Tuple[Optional[PreviewKey], List[str]] = (None, [])
 
 SETTING_ROWS: Tuple[Tuple[str, str, str], ...] = (
     ("quota_mode", "Quota Mode", "cycle"), ("quota_window", "Quota Window", "cycle"),
@@ -43,11 +45,11 @@ def _box_edge(left_ch: str, right_ch: str, label: str, right: str, width: int) -
         return f"{DIM}{left_ch}{'─' * (width - 2)}{right_ch}{RESET}"
     l_w, r_w = statusline_prefs.vis_width(label), statusline_prefs.vis_width(right)
     if right and r_w + 15 <= width:
-        l_max = max(6, width - 9 - r_w)
+        l_max = max(1, width - 9 - r_w)
         l_txt = statusline_prefs.vis_trunc(label, l_max) if l_w > l_max else label
         fill = "─" * max(1, width - 8 - statusline_prefs.vis_width(l_txt) - r_w)
         return f"{DIM}{left_ch}─{RESET} {l_txt} {DIM}{fill}{RESET} {right} {DIM}─{right_ch}{RESET}"
-    l_max = max(6, width - 7)
+    l_max = max(1, width - 7)
     l_txt = statusline_prefs.vis_trunc(label, l_max) if l_w > l_max else label
     fill = "─" * max(1, width - 6 - statusline_prefs.vis_width(l_txt))
     return f"{DIM}{left_ch}─{RESET} {l_txt} {DIM}{fill}─{right_ch}{RESET}"
@@ -72,11 +74,21 @@ def _tab_bar(tab: int, width: int) -> str:
 
 
 def _preview_lines(state: JsonMap, inner_w: int) -> List[str]:
+    global _PREVIEW_CACHE
     payload = state.get("payload")
     if isinstance(payload, dict) and payload:
-        rendered = statusline.render({**payload, "terminal_width": max(32, inner_w + 2)})
+        prefs = state.get("prefs") if isinstance(state.get("prefs"), dict) else {}
+        cache_key: PreviewKey = (
+            float(state.get("ts") or 0.0), inner_w, statusline_prefs.no_color(),
+            *(f"{k}={prefs[k]}" for k in sorted(prefs)),
+        )
+        if _PREVIEW_CACHE[0] == cache_key and _PREVIEW_CACHE[1]:
+            return list(_PREVIEW_CACHE[1])
+        rendered = statusline.render({**payload, "terminal_width": max(32, inner_w + 2)}, persist_snapshot=False)
         if rendered.strip():
-            return rendered.splitlines()
+            out = rendered.splitlines()
+            _PREVIEW_CACHE = (cache_key, out)
+            return list(out)
     return str(state.get("preview") or "(empty)").splitlines() or ["(empty)"]
 
 
@@ -215,21 +227,33 @@ def render_dashboard_frame(
     cols: int = 100, rows: int = 24, anim_phase: int = 0,
 ) -> Tuple[List[str], List[JsonMap]]:
     """Build width- and height-bounded ANSI frame lines and selectable rows for the TUI cockpit."""
-    width = max(44, min(int(cols), 120))
+    raw_cols, raw_rows = int(cols), int(rows)
+    if raw_cols < 44 or raw_rows < 12:
+        lim = max(1, raw_cols)
+        tiny = [statusline_prefs.vis_trunc("Resize >= 44x12 (q to quit)", lim)]
+        if raw_rows >= 2:
+            tiny.append(statusline_prefs.vis_trunc(f"Current: {raw_cols}x{raw_rows}", lim))
+        return ([statusline_prefs.strip_ansi(ln) for ln in tiny] if statusline_prefs.no_color() else tiny[:max(1, raw_rows)]), []
+    width = max(44, min(raw_cols, 120))
     prefs = state.get("prefs") if isinstance(state.get("prefs"), dict) else {}
     title = statusline_anim.shimmer_text("Antigravity Cockpit", anim_phase, (110, 200, 255), (235, 250, 255), bold=True) if str(prefs.get("anim_style")) == "smooth" else f"{BOLD}Antigravity Cockpit{RESET}"
     meta = f"{DIM}{prefs.get('quota_mode')}/{prefs.get('quota_window')} · {prefs.get('pipeline_style')}{RESET}"
-    body_h = max(6, int(rows) - 6)
-    lines: List[str] = [_box_edge("╭", "╮", title, meta, width), _box_row(_tab_bar(tab, width), width)]
+    body_h = max(6, raw_rows - 6)
     selectables: List[JsonMap] = []
     if tab == 0:
-        lines.extend(_overview_rows(state, width, body_h))
+        body = _overview_rows(state, width, body_h)
     elif tab == 1:
-        plines, selectables = _pipeline_rows(state, width, body_h, anim_phase, cursor, show_detail)
-        lines.extend(plines)
+        body, selectables = _pipeline_rows(state, width, body_h, anim_phase, cursor, show_detail)
     else:
-        slines, selectables = _settings_rows(state, width, body_h, cursor)
-        lines.extend(slines)
-    lines.extend([_box_edge("├", "┤", f"{DIM}Status:{RESET} {msg or 'ready'}", "", width), _box_row(f"{DIM}{_footer_keys(tab, width - 4)}{RESET}", width), _box_bottom(f"{DIM}TUI · {width}×{max(12, int(rows))}{RESET}", width)])
+        body, selectables = _settings_rows(state, width, body_h, cursor)
+    body = body[:max(1, raw_rows - 5)]
+    lines: List[str] = [
+        _box_edge("╭", "╮", title, meta, width),
+        _box_row(_tab_bar(tab, width), width),
+        *body,
+        _box_edge("├", "┤", f"{DIM}Status:{RESET} {msg or 'ready'}", "", width),
+        _box_row(f"{DIM}{_footer_keys(tab, width - 4)}{RESET}", width),
+        _box_bottom(f"{DIM}TUI · {width}×{raw_rows}{RESET}", width),
+    ]
     bounded = [statusline_prefs.vis_trunc(ln, width) if statusline_prefs.vis_width(ln) > width else ln for ln in lines]
     return ([statusline_prefs.strip_ansi(ln) for ln in bounded] if statusline_prefs.no_color() else bounded), selectables

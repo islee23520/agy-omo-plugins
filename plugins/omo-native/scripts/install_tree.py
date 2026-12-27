@@ -2,19 +2,14 @@
 """Shared local plugin tree copy and stale/orphan file pruning helper."""
 from __future__ import annotations
 
-import json
-import os
-import shutil
-import subprocess
-import sys
-import tempfile
-import time
+import json, os, shutil, subprocess, sys, tempfile, time  # noqa: E401
 from typing import Dict, Final, List, Optional, Set, Tuple
 
 import agent_cache
 import hc_fleet_transport
 
 STALE_AGENT_FILES: Final[Tuple[str, ...]] = ("omo-orchestrator.md", "omo.md")
+STALE_STATUSLINE_FILES: Final[Tuple[str, ...]] = ("statusline_web.py", "statusline_web_tpl.py", "cache/statusline-studio.json")
 GLOBAL_SLASH_SKILLS: Final[Tuple[str, ...]] = ("orchestrator", "orch", "sl", "gui", "logs")
 
 STALE_SKILL_NAMES: Final[Tuple[str, ...]] = (
@@ -48,6 +43,7 @@ STATUSLINE_HELPER_FILES: Final[Tuple[str, ...]] = (
     "statusline_graph.py",
     "statusline_omo.py",
     "statusline_dash_ui.py",
+    "statusline_dash_tty.py",
     "statusline_dash.py",
     "statusline_ctl.py",
     "title.py",
