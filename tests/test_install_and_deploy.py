@@ -264,7 +264,7 @@ def test_unix_deploy_cli_shim_copies_statusline_py_without_jq(monkeypatch: pytes
 def test_install_statusline_writes_script_and_settings_on_win_and_unix(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for is_win, expected_cmd in ((True, r"python -X utf8 -I %USERPROFILE%\.gemini\antigravity-cli\statusline.py"), (False, "~/.gemini/antigravity-cli/statusline.py")):
+    for is_win, expected_cmd in ((True, r"python -X utf8 -I -S %USERPROFILE%\.gemini\antigravity-cli\statusline.py"), (False, "~/.gemini/antigravity-cli/statusline.py")):
         cli_dir = tmp_path / ("win" if is_win else "unix")
         monkeypatch.setattr(installer, "IS_WIN", is_win)
         monkeypatch.setattr(installer, "AGY_CLI_DIR", str(cli_dir))

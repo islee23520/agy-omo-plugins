@@ -283,7 +283,7 @@ def test_windows_statusline_config_resolves_direct_space_free_python(monkeypatch
     )
     assert cfg_direct["command"] == (
         r"%USERPROFILE%\AppData\Local\Programs\Python\Python312\python.exe "
-        r"-X utf8 -I %USERPROFILE%\.gemini\antigravity-cli\statusline.py"
+        r"-X utf8 -I -S %USERPROFILE%\.gemini\antigravity-cli\statusline.py"
     )
     assert '"' not in str(cfg_direct["command"])
     assert "alice" not in str(cfg_direct["command"])
@@ -293,14 +293,70 @@ def test_windows_statusline_config_resolves_direct_space_free_python(monkeypatch
         python_bin=r"C:\Users\alice\AppData\Local\Microsoft\WindowsApps\python.exe",
         home=r"C:\Users\alice",
     )
-    assert cfg_stub["command"] == r"python -X utf8 -I %USERPROFILE%\.gemini\antigravity-cli\statusline.py"
+    assert cfg_stub["command"] == r"python -X utf8 -I -S %USERPROFILE%\.gemini\antigravity-cli\statusline.py"
 
     cfg_spaced = fp.statusline_config_for_os(
         "windows",
         python_bin=r"C:\Program Files\Python312\python.exe",
         home=r"C:\Users\alice",
     )
-    assert cfg_spaced["command"] == r"python -X utf8 -I %USERPROFILE%\.gemini\antigravity-cli\statusline.py"
+    assert cfg_spaced["command"] == r"python -X utf8 -I -S %USERPROFILE%\.gemini\antigravity-cli\statusline.py"
 
     monkeypatch.setattr(fp.os, "name", "posix")
-    assert fp.statusline_config_for_os("windows")["command"] == r"python -X utf8 -I %USERPROFILE%\.gemini\antigravity-cli\statusline.py"
+    assert fp.statusline_config_for_os("windows")["command"] == r"python -X utf8 -I -S %USERPROFILE%\.gemini\antigravity-cli\statusline.py"
+
+
+def test_statusline_happy_path_defers_heavy_imports_and_runs_under_minus_S(tmp_path: Path) -> None:
+    prefs_f = tmp_path / "statusline-prefs.json"
+    prefs_f.write_text('{"show_other_agents": false}', encoding="utf-8")
+    probe = (
+        f"import sys, json; sys.path.insert(0, {str(STATUSLINE_DIR)!r}); "
+        "import statusline; "
+        "out = statusline.render({'agent_state':'idle','terminal_width':96,'cwd':'.'}); "
+        "heavy = [m for m in ('statusline_error_log','statusline_log_redactor','log_redactor_core','log_redactor_shell','statusline_graph','statusline_hc_lanes','tempfile') if m in sys.modules]; "
+        "print(json.dumps({'ok': bool(out), 'heavy': heavy}))"
+    )
+    env = {
+        **os.environ,
+        "OMO_STATUSLINE_PREFS_PATH": str(prefs_f),
+        "OMO_STATUSLINE_SNAPSHOT_PATH": str(tmp_path / "snap.json"),
+        "HC_TERMINAL_ID": "",
+        "PYTEST_CURRENT_TEST": "isolated",
+    }
+    res = subprocess.run([sys.executable, "-X", "utf8", "-I", "-S", "-c", probe], capture_output=True, text=True, env=env, timeout=10)
+    assert res.returncode == 0, res.stderr
+    parsed = json.loads(res.stdout.strip())
+    assert parsed["ok"] is True
+    assert parsed["heavy"] == []
+
+
+def test_windows_bg_spawn_budget_job_check_and_negative_account_backoff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import statusline_quota_fleet as qf  # noqa: PLC0415
+
+    seen_flags: List[int] = []
+    with monkeypatch.context() as mp:
+        mp.setattr(qc.os, "name", "nt")
+        mp.setattr(qc, "_WIN_IN_JOB_CACHE", False)
+        mp.setenv("OMO_ENFORCE_WIN_SPAWN_BUDGET", "1")
+        qc.reset_win_spawn_budget()
+        mp.setattr(qc.subprocess, "Popen", lambda _cmd, **kw: seen_flags.append(int(kw["creationflags"])) or object())
+        assert qc.spawn_detached(["python", "-c", "pass"]) is True
+        assert qc.spawn_detached(["python", "-c", "pass"]) is False
+        assert len(seen_flags) == 1
+        assert (seen_flags[0] & 0x01000000) == 0
+        qc.reset_win_spawn_budget()
+        assert qc.spawn_detached(["python", "-c", "pass"]) is True
+        assert len(seen_flags) == 2
+
+    now = 1_800_000_000.0
+    acct_f = tmp_path / "agy-account.json"
+    acct_f.write_text(json.dumps({"ts": now - 200.0, "signed_in": False, "account": "", "auth_method": ""}), encoding="utf-8")
+    spawns: List[tuple] = []
+    with monkeypatch.context() as mp:
+        mp.setenv("OMO_AGY_ACCOUNT_CACHE_PATH", str(acct_f))
+        mp.setattr(qc, "_maybe_spawn_refresh", lambda cp, fl, ts, ttl, cd: spawns.append((fl, ttl)) or True)
+        assert qf.load_cached_agy_account(now, trigger_refresh=True) is None
+        assert spawns == [("--agy-account", qf.AGY_ACCOUNT_NEG_TTL_SEC)]
+        assert qf.AGY_ACCOUNT_NEG_TTL_SEC >= 600.0

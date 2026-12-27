@@ -2,29 +2,18 @@
 """Pi/OmO-parity multi-line status, DAG/workflow tree, MemFS/Kibitzer, and `.omo/` renderer."""
 from __future__ import annotations
 
-import hashlib
-import json
-import os
-import re
-import tempfile
-import time
-import unicodedata
+import hashlib, json, os, re, time, unicodedata  # noqa: E401
 from typing import Dict, List, Optional, Tuple, Union
 
-import statusline_anim
-import statusline_dynamic
-import statusline_graph
-import statusline_hc_format
-import statusline_hc_lanes
-import statusline_prefs
-import statusline_quota_cache
+import statusline_anim, statusline_dynamic, statusline_hc_format, statusline_prefs, statusline_quota_cache  # noqa: E401
 from statusline_prefs import CYAN, DIM, GREEN, MAGENTA, RED, RESET, YELLOW
 
 SPINNERS: Tuple[str, ...] = ("⠋", "⠸", "⠴", "⠇")
-ADE: Dict[str, str] = statusline_graph.ADE
-NODE_PRIO: Dict[str, int] = statusline_graph.NODE_PRIO
+ADE: Dict[str, str] = {"running": "▶", "pending": "◌", "scheduled": "◔", "blocked": "⊟", "completed": "✓", "failed": "✗", "skipped": "⊘", "cancelled": "⊘", "paused": "⏸"}
+NODE_PRIO: Dict[str, int] = {"running": 0, "pending": 1, "scheduled": 1, "blocked": 1, "paused": 1, "failed": 2, "completed": 3, "skipped": 4, "cancelled": 4}
 CHK_ON_RE, CHK_OFF_RE = re.compile(r"^\s*[-*]\s+\[[xX]\]\s+", re.MULTILINE), re.compile(r"^\s*[-*]\s+\[\s\]\s+", re.MULTILINE)
 JsonMap = Dict[str, Union[None, bool, int, float, str, list, dict]]
+DagTuple = Tuple[str, str, List[Tuple[str, JsonMap]], int, int, int, str]
 
 
 def _short(text: str, max_len: int) -> str:
@@ -50,6 +39,8 @@ def _fmt_dur(sec: float, exact: bool = False) -> str:
 
 
 def _iso_ts(raw: object) -> Optional[float]:  # noqa: OBJECT_OK
+    if not (isinstance(raw, str) and raw.strip()): return None
+    import statusline_graph  # noqa: PLC0415
     return statusline_graph._iso_ts(raw)
 
 
@@ -169,10 +160,10 @@ def _load_todos(base: str, conv_id: str, roots: List[str]) -> Optional[Tuple[int
     return max(0, tot - inc), max(tot, inc), act
 
 
-def _collect_dags(roots: List[str], now: float, conv_id: str) -> Tuple[int, List[statusline_graph.DagTuple]]:
+def _collect_dags(roots: List[str], now: float, conv_id: str) -> Tuple[int, List[DagTuple]]:
     if not conv_id:
         return 0, []
-    dags: List[statusline_graph.DagTuple] = []
+    dags: List[DagTuple] = []
     empty_cnt = 0
     for r in roots:
         rdir = os.path.join(r, ".omo", "dags", "runs")
@@ -220,8 +211,7 @@ def render_omo_with_phase(
     show_subagents: bool = False, suppress_native_tasks: bool = False,
 ) -> Tuple[List[str], Optional[int], Optional[int]]:
     """Render OmO footer/pipeline lines and return `(lines, state_phase, spin_idx)` with a single write."""
-    now, avail = time.time(), max(24, int(width) - 2)
-    base = os.environ.get("OMO_SURFACE_BASE", "").strip() or os.path.join(tempfile.gettempdir(), "omo-native-surface")
+    now, avail, base = time.time(), max(24, int(width) - 2), statusline_anim.surface_base()
     cid, roots = _conv_id(data), _find_roots(data)
     loop, plan, todos = _active_loop(roots, cid), _active_plan(roots, cid, max_len=min(20, max(10, avail // 5))), _load_todos(base, cid, roots)
     empty_cnt, dags = _collect_dags(roots, now, cid)
@@ -229,7 +219,10 @@ def render_omo_with_phase(
     hdoc, wdoc = _read_json(os.path.join(base, "_hc_lanes.json")), _read_json(os.path.join(base, "_active_workflows.json"))
     term_st, inactive_st = ("done", "completed", "failed", "blocked"), ("done", "completed", "failed", "blocked", "idle")
     hc_file = [v for v in (hdoc.get("lanes") if hdoc and isinstance(hdoc.get("lanes"), dict) else {}).values() if isinstance(v, dict) and bool(cid) and bool(v.get("conv_id")) and _sid_matches(str(v.get("conv_id")), cid) and (now - float(v.get("ts") or 0)) < (120 if str(v.get("status") or "").lower() in term_st else 1800)]
-    live_hc = statusline_hc_lanes.load_live_hc_lanes(base, now=now) if cid else []
+    live_hc: List[JsonMap] = []
+    if cid and os.environ.get("HC_TERMINAL_ID", "").strip():
+        import statusline_hc_lanes  # noqa: PLC0415
+        live_hc = statusline_hc_lanes.load_live_hc_lanes(base, now=now)
     hc_lanes = statusline_hc_format.merge_hc_lanes(hc_file, live_hc, now)
     wfs = [v for v in (wdoc.get("workflows") if wdoc and isinstance(wdoc.get("workflows"), dict) else {}).values() if isinstance(v, dict) and v.get("status") == "running" and (now - float(v.get("ts") or 0)) < 1800 and bool(cid) and bool(v.get("conv_id")) and _sid_matches(str(v.get("conv_id")), cid)]
     subs = [s for s in (data.get("subagents") or []) if isinstance(s, dict) and str(s.get("status") or "").lower() in ("running", "paused")] if (show_subagents and not suppress_native_tasks and isinstance(data.get("subagents"), list)) else []
@@ -253,7 +246,12 @@ def render_omo_with_phase(
     state_phase, state_spin = (phase if state_active else None), (spin_i if state_active else None)
     spin = "▶" if anim_style == "off" else SPINNERS[spin_i]
     focus = statusline_dynamic.load_focus(cid, now)
-    dag_run, dag_fail, dag_rows = statusline_graph.render_dag_rows(dags, empty_cnt, now, spin, phase, avail, style=pipeline_style, focus=focus, anim_style=anim_style)
+    need_graph = bool(dags or empty_cnt or wfs or (pipeline_style == "graph" and show_topology and (subs or hc_lanes)))
+    if need_graph:
+        import statusline_graph  # noqa: PLC0415
+        dag_run, dag_fail, dag_rows = statusline_graph.render_dag_rows(dags, empty_cnt, now, spin, phase, avail, style=pipeline_style, focus=focus, anim_style=anim_style)
+    else:
+        dag_run, dag_fail, dag_rows = False, False, []
 
     chips = statusline_prefs.format_mode_chips(active_kws or [], now, bool(loop), is_armed, dag_cnt > 0, bool(plan), ulw_frame=ulw_i, anim_style=anim_style, smooth_phase=phase)
     goal_chip = (f"{CYAN}goal{RESET} {loop[0]} {GREEN}{loop[1]}/{loop[2]}{RESET}" + (f" {YELLOW}stale {loop[4]}{RESET}" if loop[4] > 0 else "")) if loop else None
@@ -267,7 +265,8 @@ def render_omo_with_phase(
         return [], state_phase, state_spin
 
     row_groups: List[List[str]] = list(dag_rows)
-    row_groups.extend(statusline_graph.render_workflow_row(wf, now, spin, phase, avail, style=pipeline_style, anim_style=anim_style) for wf in wfs[:2])
+    if wfs:
+        row_groups.extend(statusline_graph.render_workflow_row(wf, now, spin, phase, avail, style=pipeline_style, anim_style=anim_style) for wf in wfs[:2])
     if pipeline_style == "graph" and show_topology and (subs or hc_lanes):
         row_groups.extend(statusline_graph.render_topology_groups(subs, hc_lanes, spin, now, avail, phase=phase, anim_style=anim_style))
     else:

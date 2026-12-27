@@ -2,14 +2,7 @@
 """Non-blocking live `hc` (`herdr-core`) child-lane probe and exact model/category extractor."""
 from __future__ import annotations
 
-import glob
-import json
-import os
-import re
-import shutil
-import subprocess
-import sys
-import time
+import json, os, re, shutil, subprocess, sys, time  # noqa: E401
 from typing import Dict, List, Optional, Set, Tuple, Union
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -45,8 +38,7 @@ CODEX_BAR_RE = re.compile(r"^\s*(GPT-[0-9A-Za-z._-]+(?:\s+(?:low|medium|high|xhi
 def _win_flags(detached: bool = False) -> Dict[str, int]:
     if os.name != "nt":
         return {}
-    det = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200) if detached else 0
-    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | det}
+    return {"creationflags": 0x08000000 | (0x00000200 if detached else 0)}
 
 
 def _find_hc_bin() -> Optional[str]:
@@ -88,6 +80,7 @@ def _claude_jsonl_model(alias: str) -> str:
     chome = os.environ.get("OMO_CLAUDE_HOME", "").strip()
     if not chome and os.environ.get("PYTEST_CURRENT_TEST", "").strip():
         return ""
+    import glob  # noqa: PLC0415
     root = chome or os.path.join(os.path.expanduser("~"), ".claude")
     files = sorted(glob.glob(os.path.join(root, "projects", "*", "*.jsonl")), key=os.path.getmtime, reverse=True)[:3]
     for fp in files:
@@ -231,7 +224,7 @@ def probe_live_hc_children(parent_id: str, cache_path: Optional[str] = None) -> 
 
 
 def _spawn_hc_refresh(cpath: str, hc_tid: str, now: float) -> bool:
-    if (os.environ.get("PYTEST_CURRENT_TEST", "").strip() and os.environ.get("OMO_ALLOW_HC_PROBE_IN_TEST", "").strip() != "1") or not _find_hc_bin():
+    if not qc.can_spawn_bg() or (os.environ.get("PYTEST_CURRENT_TEST", "").strip() and os.environ.get("OMO_ALLOW_HC_PROBE_IN_TEST", "").strip() != "1") or not _find_hc_bin():
         return False
     lock_path = cpath + ".lock"
     try:
@@ -240,7 +233,7 @@ def _spawn_hc_refresh(cpath: str, hc_tid: str, now: float) -> bool:
         os.makedirs(os.path.dirname(os.path.abspath(lock_path)), mode=0o700, exist_ok=True)
         with open(lock_path, "w", encoding="utf-8") as f:
             f.write(f"{now:.3f}\n")
-        return qc.spawn_detached([sys.executable, "-X", "utf8", "-I", os.path.abspath(__file__), "--refresh", "--parent", hc_tid, "--cache", cpath])
+        return qc.spawn_detached([sys.executable, "-X", "utf8", "-I", "-S", os.path.abspath(__file__), "--refresh", "--parent", hc_tid, "--cache", cpath])
     except OSError:
         return False
 

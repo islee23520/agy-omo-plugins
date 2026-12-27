@@ -6,7 +6,6 @@ import json
 import math
 import os
 import re
-import tempfile
 import time
 from typing import Dict, List, Mapping, Optional, Tuple, Union
 
@@ -167,7 +166,7 @@ def prepare_state_section(
     """Advance smooth phase if active and build official state/VCS chips for `statusline.render`."""
     anim_style = str(prefs.get("anim_style") or "smooth")
     conv_id = next((str(data[k]).strip() for k in ("conversation_id", "conversationId", "session_id", "sessionId") if isinstance(data.get(k), str) and str(data[k]).strip()), "")
-    base = os.environ.get("OMO_SURFACE_BASE", "").strip() or os.path.join(tempfile.gettempdir(), "omo-native-surface")
+    base = statusline_anim.surface_base()
     if smooth_phase is None and is_active_state(data):
         smooth_phase, spin_idx, _ = statusline_anim.advance_all(base, conv_id, time.time(), need_phase=True, need_spin=True, anim_style=anim_style, spin_mod=len(spinners))
     spin = "▶" if anim_style == "off" else spinners[(spin_idx if spin_idx is not None else (smooth_phase or 0)) % len(spinners)]

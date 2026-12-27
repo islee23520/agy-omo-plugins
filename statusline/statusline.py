@@ -2,23 +2,28 @@
 """Cross-platform 1:1 port of statusline.sh for Antigravity CLI."""
 from __future__ import annotations
 
-import hashlib, json, math, os, sys, tempfile, time  # noqa: E401
+import hashlib, json, math, os, sys, time  # noqa: E401
 from typing import Dict, List, Optional, Tuple, Union
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
+
+def _log_sl_event(event: str, message: str, *, level: str = "error", exc: Optional[BaseException] = None, elapsed_ms: Optional[float] = None, lock_timeout: float = 0.4) -> None:
+    try:
+        import statusline_error_log as _sel  # noqa: PLC0415
+        _sel.log_statusline_event(event, message, level=level, exc=exc, elapsed_ms=elapsed_ms, lock_timeout=lock_timeout)
+    except Exception:  # noqa: BROAD_EXCEPT_OK
+        return
+
+
 try:
-    import statusline_agents, statusline_dynamic, statusline_error_log, statusline_native_dedupe, statusline_omo, statusline_prefs, statusline_quota_fleet  # noqa: E401, E402
+    import statusline_agents, statusline_anim, statusline_dynamic, statusline_native_dedupe, statusline_omo, statusline_prefs, statusline_quota_fleet  # noqa: E401, E402
     from statusline_prefs import CYAN, DIM, ESC, GREEN, RED, RESET, YELLOW  # noqa: E402
 except Exception as _imp_exc:  # noqa: BROAD_EXCEPT_OK
     if __name__ == "__main__":
-        try:
-            import statusline_error_log as _sel  # noqa: PLC0415
-            _sel.log_statusline_event("import_error", str(_imp_exc), exc=_imp_exc)
-        except Exception:  # noqa: BROAD_EXCEPT_OK
-            sys.exit(0)
+        _log_sl_event("import_error", str(_imp_exc), exc=_imp_exc, lock_timeout=0.05)
         sys.exit(0)
     raise
 
@@ -185,8 +190,7 @@ def _read_kw_file(path: str, now: float) -> Tuple[float, List[str]]:
 
 
 def _load_active_keywords(data: PayloadMap, max_items: int = 2) -> List[str]:
-    base = os.environ.get("OMO_SURFACE_BASE", "").strip() or os.path.join(tempfile.gettempdir(), "omo-native-surface")
-    now = time.time()
+    base, now = statusline_anim.surface_base(), time.time()
     conv_cands: List[str] = []
     for k in ("conversation_id", "conversationId", "session_id", "sessionId"):
         v = data.get(k)
@@ -284,12 +288,12 @@ def main() -> int:
         payload = sys.stdin.read(); data = json.loads(payload) if payload.strip() else None; out = render(data) if data is not None else ""
         if out:
             try: sys.stdout.write(out + "\n"); sys.stdout.flush()
-            except (BrokenPipeError, OSError): statusline_error_log.silence_broken_stdout(); return 0
-        if (elapsed_ms := (time.monotonic() - t0) * 1000.0) >= 1200.0: statusline_error_log.log_statusline_event("slow_render", f"statusline render took {elapsed_ms:.0f}ms", level="slow", elapsed_ms=elapsed_ms)
-    except BrokenPipeError: statusline_error_log.silence_broken_stdout()
+            except (BrokenPipeError, OSError): statusline_anim.silence_broken_stdout(); return 0
+        if (elapsed_ms := (time.monotonic() - t0) * 1000.0) >= 1200.0: _log_sl_event("slow_render", f"statusline render took {elapsed_ms:.0f}ms", level="slow", elapsed_ms=elapsed_ms, lock_timeout=0.05)
+    except BrokenPipeError: statusline_anim.silence_broken_stdout()
     except Exception as exc:  # noqa: BROAD_EXCEPT_OK
-        if isinstance(exc, OSError) and getattr(exc, "errno", None) in (22, 32): statusline_error_log.silence_broken_stdout()
-        else: statusline_error_log.log_statusline_event("render_error", str(exc), exc=exc, elapsed_ms=(time.monotonic() - t0) * 1000.0)
+        if isinstance(exc, OSError) and getattr(exc, "errno", None) in (22, 32): statusline_anim.silence_broken_stdout()
+        else: _log_sl_event("render_error", str(exc), exc=exc, elapsed_ms=(time.monotonic() - t0) * 1000.0, lock_timeout=0.1)
     return 0
 
 

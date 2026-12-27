@@ -2,7 +2,7 @@
 """Native Antigravity CLI settings reader, statusline deduplicator, fleet sync, and GUI bridge chip."""
 from __future__ import annotations
 
-import json, os, subprocess, sys, time  # noqa: E401
+import json, os, sys, time  # noqa: E401
 from typing import Dict, Final, FrozenSet, List, Mapping, Optional, Sequence, Tuple, Union
 
 if sys.version_info >= (3, 8):
@@ -215,10 +215,11 @@ def sync_statusline_to_fleet(include_native_settings: bool = False) -> List[Dict
     """Sync `statusline-prefs.json` (and optional native `usageIndicators`/`stack_with_default`) across connected `hc` hosts."""
     _ensure_plugin_scripts_path()
     try:
+        import subprocess  # noqa: PLC0415
         import hc_fleet_config, hc_fleet_transport  # noqa: E401, PLC0415
 
         machines = hc_fleet_transport.list_machines()
-    except (ImportError, OSError, ValueError, subprocess.SubprocessError):
+    except (ImportError, OSError, ValueError):
         return []
     nat_src = settings_path()
     sync_native, out = bool(include_native_settings and os.path.isfile(nat_src)), []

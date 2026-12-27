@@ -105,13 +105,13 @@ def _write_all(fd: int, raw: bytes) -> bool:
     return True
 
 
-def _append(path: str, line: str) -> bool:
+def _append(path: str, line: str, lock_timeout: float = 0.4) -> bool:
     try:
         os.makedirs(os.path.dirname(os.path.abspath(path)), mode=0o700, exist_ok=True)
     except OSError:
         return False
     lock_dir = path + ".lock"
-    if not _acquire_lock(lock_dir):
+    if not _acquire_lock(lock_dir, timeout=lock_timeout):
         return False
     rotated, wrote, unlocked = True, False, True
     try:
@@ -147,6 +147,7 @@ def log_statusline_event(
     elapsed_ms: Optional[float] = None,
     extra: Optional[Mapping[str, JsonVal]] = None,
     log_path: Optional[str] = None,
+    lock_timeout: float = 0.4,
 ) -> bool:
     """Append one redacted JSONL event to `~/.omo/logs/agy-omo-errors.jsonl` without raising."""
     try:
@@ -178,6 +179,6 @@ def log_statusline_event(
         san = _red.sanitize_val(extra, 0) if (isinstance(extra, Mapping) and extra) else None
         if isinstance(san, dict) and san:
             rec["extra"] = san
-        return _append(target, json.dumps(rec, ensure_ascii=False))
+        return _append(target, json.dumps(rec, ensure_ascii=False), lock_timeout=lock_timeout)
     except Exception:  # noqa: BROAD_EXCEPT_OK
         return False

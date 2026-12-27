@@ -2,14 +2,7 @@
 """Fast read-only quota cache readers, timestamp normalization, and non-blocking refresh trigger."""
 from __future__ import annotations
 
-import datetime
-import json
-import math
-import os
-import re
-import shutil
-import subprocess
-import sys
+import json, math, os, re, shutil, subprocess, sys  # noqa: E401
 from typing import Dict, List, Optional, Tuple, Union
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -28,8 +21,8 @@ AGY_TTL_SEC = 300.0
 AGY_COOLDOWN_SEC = 120.0
 AGY_MAX_AGE_SEC = 900.0
 STALE_FUTURE_RESET_MAX_AGE_SEC = 21600.0
-_ISO_FRAC_RE = re.compile(r"\.\d+")
-_NUM_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
+_ISO_FRAC_RE, _NUM_RE = re.compile(r"\.\d+"), re.compile(r"^[+-]?\d+(?:\.\d+)?$")
+_WIN_SPAWN_BUDGET, _WIN_SPAWN_USED, _WIN_IN_JOB_CACHE = 1, 0, None  # type: Optional[bool]
 
 
 def _is_finite_num(val: JsonVal) -> bool:
@@ -48,6 +41,7 @@ def parse_epoch(val: JsonVal) -> Optional[float]:
         num = float(text)
         return ((num / 1000.0) if num > 1e12 else (num if num > 0 else None)) if math.isfinite(num) else None
     try:
+        import datetime  # noqa: PLC0415
         dt = datetime.datetime.fromisoformat(_ISO_FRAC_RE.sub("", text[:-1] + "+00:00" if text[-1] in ("Z", "z") else text))
         ts = (dt.replace(tzinfo=datetime.timezone.utc) if dt.tzinfo is None else dt).timestamp()
         return ts if (math.isfinite(ts) and ts > 0) else None
@@ -190,16 +184,41 @@ def load_cached_codex_rate_limits(now: float, max_age: float = CODEX_MAX_AGE_SEC
     return (rl, ts) if age <= eff_max else (None, 0.0)
 
 
+def _in_windows_job() -> bool:
+    global _WIN_IN_JOB_CACHE
+    if _WIN_IN_JOB_CACHE is not None: return _WIN_IN_JOB_CACHE
+    if sys.platform != "win32": return True
+    try:
+        import ctypes  # noqa: PLC0415
+        k32, res = ctypes.windll.kernel32, ctypes.c_int(0)
+        _WIN_IN_JOB_CACHE = bool(k32.IsProcessInJob(k32.GetCurrentProcess(), None, ctypes.byref(res)) and res.value)
+    except (AttributeError, OSError): _WIN_IN_JOB_CACHE = False
+    return _WIN_IN_JOB_CACHE
+
+
+def can_spawn_bg() -> bool:
+    """Return False when the per-render Windows background spawn budget is exhausted."""
+    return not (os.name == "nt" and (not os.environ.get("PYTEST_CURRENT_TEST", "").strip() or os.environ.get("OMO_ENFORCE_WIN_SPAWN_BUDGET", "").strip() == "1") and _WIN_SPAWN_USED >= _WIN_SPAWN_BUDGET)
+
+
+def reset_win_spawn_budget() -> None:
+    """Reset the per-render Windows background probe spawn counter."""
+    global _WIN_SPAWN_USED
+    _WIN_SPAWN_USED = 0
+
+
 def spawn_detached(cmd: List[str]) -> bool:
-    """Spawn a detached background child process, trying `CREATE_BREAKAWAY_FROM_JOB` first on Windows."""
+    """Spawn a detached background child process, avoiding unnecessary `WinError 5` breakaway retries."""
+    global _WIN_SPAWN_USED
+    if not can_spawn_bg(): return False
     base = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
-    attempts: Tuple[Dict[str, Union[bool, int]], ...] = ({"creationflags": base | 0x01000000}, {"creationflags": base}) if os.name == "nt" else ({"start_new_session": True},)
+    attempts: Tuple[Dict[str, Union[bool, int]], ...] = (({"creationflags": base | 0x01000000}, {"creationflags": base}) if _in_windows_job() else ({"creationflags": base},)) if os.name == "nt" else ({"start_new_session": True},)
     for kw in attempts:
         try:
             subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **kw)
+            if os.name == "nt": _WIN_SPAWN_USED += 1
             return True
-        except OSError:
-            continue
+        except OSError: continue
     return False
 
 
@@ -210,23 +229,19 @@ def _has_hc_bin() -> bool:
 
 
 def _maybe_spawn_refresh(cpath: Optional[str], flag: str, now: float, ttl: float, cooldown: float, require_hc: bool = False) -> bool:
-    if not cpath or (os.environ.get("PYTEST_CURRENT_TEST", "").strip() and os.environ.get("OMO_ALLOW_BG_PROBE_IN_TEST", "").strip() != "1"):
+    if not cpath or not can_spawn_bg() or (os.environ.get("PYTEST_CURRENT_TEST", "").strip() and os.environ.get("OMO_ALLOW_BG_PROBE_IN_TEST", "").strip() != "1"):
         return False
     obj = read_json(cpath)
     ts_raw = obj.get("ts") if obj else None
-    if _is_finite_num(ts_raw) and (now - float(ts_raw)) < ttl:
-        return False
+    if _is_finite_num(ts_raw) and (now - float(ts_raw)) < ttl: return False
     lock_path = cpath + ".lock"
     try:
-        if (os.path.isfile(lock_path) and (now - os.path.getmtime(lock_path)) < cooldown) or (require_hc and not _has_hc_bin()):
-            return False
+        if (os.path.isfile(lock_path) and (now - os.path.getmtime(lock_path)) < cooldown) or (require_hc and not _has_hc_bin()): return False
         os.makedirs(os.path.dirname(os.path.abspath(lock_path)), mode=0o700, exist_ok=True)
-        with open(lock_path, "w", encoding="utf-8") as f:
-            f.write(f"{now:.3f}\n")
-    except OSError:
-        return False
+        with open(lock_path, "w", encoding="utf-8") as f: f.write(f"{now:.3f}\n")
+    except OSError: return False
     probe_script = os.path.join(_THIS_DIR, "statusline_quota_probes.py")
-    return os.path.isfile(probe_script) and spawn_detached([sys.executable, "-X", "utf8", "-I", probe_script, flag])
+    return os.path.isfile(probe_script) and spawn_detached([sys.executable, "-X", "utf8", "-I", "-S", probe_script, flag])
 
 
 def maybe_spawn_codex_refresh(now: float, ttl: float = CODEX_TTL_SEC, cooldown: float = CODEX_COOLDOWN_SEC) -> bool: return _maybe_spawn_refresh(codex_rate_limits_path(), "--codex", now, ttl, cooldown)

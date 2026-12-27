@@ -2,13 +2,34 @@
 """Perceptual 24-bit cosine-eased animation engine for Antigravity CLI statusline."""
 from __future__ import annotations
 
-import hashlib
-import json
-import math
-import os
-import tempfile
-import time
+import hashlib, json, math, os, sys, time  # noqa: E401
 from typing import Dict, List, Optional, Tuple, Union
+
+
+def surface_base() -> str:
+    """Resolve `omo-native-surface` temp dir without importing `tempfile` on the hot path."""
+    b = os.environ.get("OMO_SURFACE_BASE", "").strip()
+    if b:
+        return b
+    tdir = next((os.environ.get(k, "").strip() for k in ("TMPDIR", "TEMP", "TMP") if os.environ.get(k, "").strip()), "")
+    if not tdir:
+        import tempfile  # noqa: PLC0415
+        tdir = tempfile.gettempdir()
+    return os.path.join(tdir, "omo-native-surface")
+
+
+def silence_broken_stdout() -> None:
+    """Redirect a broken non-TTY stdout fd to devnull without importing log redactors."""
+    try:
+        fd = sys.stdout.fileno()
+        if isinstance(fd, int) and fd >= 0 and not os.isatty(fd):
+            dn = os.open(os.devnull, os.O_WRONLY)
+            try:
+                os.dup2(dn, fd)
+            finally:
+                os.close(dn)
+    except (AttributeError, OSError, ValueError):
+        return
 
 ESC = "\u001b["
 RESET = ESC + "0m"
@@ -69,6 +90,7 @@ def atomic_replace(tmp: str, dst: str, retries: int = 6) -> None:
 
 
 def _atomic_write_json(path: str, payload: JsonMap, retries: int = 6) -> None:
+    import tempfile  # noqa: PLC0415
     parent = os.path.dirname(os.path.abspath(path))
     os.makedirs(parent, mode=0o700, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=parent)

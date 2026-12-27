@@ -2,12 +2,7 @@
 """Preferences store, display-width packer, and quota bar renderer for statusline."""
 from __future__ import annotations
 
-import json
-import os
-import re
-import sys
-import time
-import unicodedata
+import json, os, re, sys, time, unicodedata  # noqa: E401
 from typing import Dict, List, Mapping, Optional, Tuple, Union
 
 import statusline_anim  # noqa: E402
@@ -86,6 +81,8 @@ def strip_ansi(text: str) -> str:
 
 
 def _char_width(ch: str) -> int:
+    if ch < "\x7f":
+        return 1
     if unicodedata.combining(ch) or unicodedata.category(ch) in ("Mn", "Me", "Cf"):
         return 0
     return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
@@ -189,7 +186,7 @@ def focus_path() -> str:
     return override or os.path.join(os.path.dirname(prefs_path()), "statusline-focus.json")
 
 
-def _atomic_write_json(path: str, payload: Mapping[str, JsonVal]) -> None:
+def _atomic_write_json(path: str, payload: Mapping[str, JsonVal], retries: int = 6) -> None:
     parent = os.path.dirname(os.path.abspath(path))
     os.makedirs(parent, mode=0o700, exist_ok=True)
     tmp = f"{path}.tmp-{os.getpid()}"
@@ -197,7 +194,7 @@ def _atomic_write_json(path: str, payload: Mapping[str, JsonVal]) -> None:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(dict(payload), f, indent=2, ensure_ascii=False)
             f.write("\n")
-        statusline_anim.atomic_replace(tmp, path)
+        statusline_anim.atomic_replace(tmp, path, retries=retries)
     except OSError as exc:
         if os.path.exists(tmp):
             try:
@@ -264,10 +261,9 @@ def maybe_save_snapshot(data: Mapping[str, JsonVal]) -> None:
     has_ctx = bool((isinstance(data.get("conversation_id"), str) and data.get("conversation_id")) or isinstance(data.get("agent_state"), str))
     if not (has_q or has_ctx):
         return
-    sp = snapshot_path()
-    now = time.time()
+    sp, now, min_iv = snapshot_path(), time.time(), (30.0 if os.name == "nt" else 15.0)
     try:
-        if os.path.isfile(sp) and (now - os.path.getmtime(sp)) < 15.0:
+        if os.path.isfile(sp) and (now - os.path.getmtime(sp)) < min_iv:
             return
         cw = data.get("context_window")
         snap: JsonMap = {"ts": now}
@@ -280,7 +276,7 @@ def maybe_save_snapshot(data: Mapping[str, JsonVal]) -> None:
                 snap[fk] = data[fk]
         if isinstance(data.get("subagents"), list):
             snap["subagents"] = [{k: s[k] for k in ("name", "role", "status", "model") if k in s} for s in data["subagents"][:16] if isinstance(s, dict)]
-        _atomic_write_json(sp, snap)
+        _atomic_write_json(sp, snap, retries=1)
     except OSError:
         return
 

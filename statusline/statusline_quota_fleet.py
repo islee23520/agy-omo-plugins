@@ -2,11 +2,9 @@
 """Cross-host quota fleet sync, live AGY quota persistence, and OS binary lookup dirs."""
 from __future__ import annotations
 
-import glob
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 from typing import Callable, List, Optional, Tuple
@@ -21,6 +19,7 @@ from statusline_quota_cache import JsonMap, JsonVal  # noqa: E402
 
 LIVE_AGY_PERSIST_INTERVAL_SEC = 60.0
 AGY_ACCOUNT_TTL_SEC = 120.0
+AGY_ACCOUNT_NEG_TTL_SEC = 600.0
 AGY_ACCOUNT_COOLDOWN_SEC = 60.0
 AGY_ACCOUNT_MAX_AGE_SEC = 3600.0
 _AGY_ACCOUNT_RE = re.compile(r"(?i)signed\s+in\s+as\s+([^\s()]+)(?:\s*\(([^)]+)\))?")
@@ -38,6 +37,7 @@ def extra_bin_dirs(is_win: bool, home: str) -> List[str]:
             os.path.join(localapp, "Programs", "OpenAI", "Codex", "bin"),
             os.path.join(localapp, "Microsoft", "WinGet", "Links"),
         ]
+        import glob  # noqa: PLC0415
         dirs.extend(sorted(glob.glob(os.path.join(localapp, "Microsoft", "WinGet", "Packages", "Google.AntigravityCLI_*"))))
         return dirs
     return [
@@ -57,10 +57,11 @@ def _pull_freshest_fleet_cache(rel_path: str, validator_fn: Callable[[JsonMap], 
         if os.path.isfile(os.path.join(sdir, "hc_fleet_transport.py")) and sdir not in sys.path:
             sys.path.insert(0, sdir)
     try:
+        import subprocess  # noqa: PLC0415
         import hc_fleet_transport  # noqa: PLC0415
 
         machines = hc_fleet_transport.list_machines()
-    except (ImportError, OSError, ValueError, subprocess.SubprocessError):
+    except (ImportError, OSError, ValueError, Exception):  # noqa: BROAD_EXCEPT_OK
         return None
     best_obj: Optional[JsonMap] = None
     for m in machines:
@@ -145,7 +146,7 @@ def persist_live_agy_quota(quota_obj: JsonVal, now: float) -> bool:
     if cur_ts > 0.0 and (now - cur_ts) < LIVE_AGY_PERSIST_INTERVAL_SEC:
         return False
     try:
-        statusline_prefs._atomic_write_json(cpath, {"ts": now, "source": "agy-statusline-payload", "quota": quota_obj})
+        statusline_prefs._atomic_write_json(cpath, {"ts": now, "source": "agy-statusline-payload", "quota": quota_obj}, retries=1)
         return True
     except OSError:
         return False
@@ -181,9 +182,10 @@ def parse_agy_account_output(stdout: str, stderr: str = "") -> Optional[Tuple[st
 def load_cached_agy_account(now: float, trigger_refresh: bool = False) -> Optional[str]:
     """Load cached active `agy` account email, optionally spawning a detached background refresh."""
     cpath = agy_account_cache_path()
-    if trigger_refresh and cpath:
-        qc._maybe_spawn_refresh(cpath, "--agy-account", now, AGY_ACCOUNT_TTL_SEC, AGY_ACCOUNT_COOLDOWN_SEC)
     obj = qc.read_json(cpath)
+    if trigger_refresh and cpath:
+        eff_ttl = AGY_ACCOUNT_NEG_TTL_SEC if (isinstance(obj, dict) and obj.get("signed_in") is False) else (300.0 if os.name == "nt" else AGY_ACCOUNT_TTL_SEC)
+        qc._maybe_spawn_refresh(cpath, "--agy-account", now, eff_ttl, AGY_ACCOUNT_COOLDOWN_SEC)
     ts_raw = obj.get("ts") if obj else None
     ts = float(ts_raw) if qc._is_finite_num(ts_raw) else 0.0
     if not obj or ts <= 0.0 or (now - ts) > AGY_ACCOUNT_MAX_AGE_SEC:
