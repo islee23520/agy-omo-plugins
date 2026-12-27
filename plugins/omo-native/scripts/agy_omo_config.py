@@ -182,10 +182,12 @@ def get_codex_service_tier(path: Optional[str] = None, cwd: Optional[str] = None
 
 def get_disabled_harnesses(path: Optional[str] = None, cwd: Optional[str] = None) -> frozenset[str]:
     """Return normalized lowercase harness names disabled under `cross_harness.disabled_harnesses`."""
+    import harness_registry as hr
+
     cfg, _ = load_agy_omo_config(path, cwd=cwd)
     ch = cfg.get("cross_harness")
     raw = ch.get("disabled_harnesses") if isinstance(ch, dict) else None
-    return frozenset(str(x).strip().lower() for x in raw if isinstance(x, str) and str(x).strip().lower() in ("claude", "codex", "agy")) if isinstance(raw, list) else frozenset()
+    return frozenset(str(x).strip().lower() for x in raw if isinstance(x, str) and str(x).strip().lower() in hr.SUPPORTED_DISABLE_HARNESSES) if isinstance(raw, list) else frozenset()
 
 
 def get_native_agy_route(

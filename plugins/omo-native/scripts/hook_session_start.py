@@ -118,7 +118,7 @@ def _build_agent_matrix_message() -> str:
             hc_default_line = "\n[omo-native hc-default] Use interactive hc lanes for external routes."
     else:
         hc_desc = "unavailable (direct CLI fallback)"
-    omo_desc = f"installed ({omo.get('version')})" if omo.get("usable") else ("not installed (lite profile)" if _is_lite_profile() else "MISSING (omo.dev required)")
+    omo_desc = f"installed ({omo.get('version')})" if omo.get("installed") else ("not installed (lite profile)" if _is_lite_profile() else "MISSING (omo.dev required)")
 
     policy_line = ""
     try:

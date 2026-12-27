@@ -166,8 +166,8 @@ def _probe_one_agent(agent_id: str, binary: str, home: str, now: float, deadline
         s5, s7, trunc = _count_with_fallback(os.path.join(base, "session-state"), os.path.join(base, "logs"), cut_5h, cut_7d, "", deadline, ".log")
     elif agent_id == "gemini_cli":
         base = os.path.join(home, ".gemini")
-        configured = any(os.path.exists(os.path.join(base, p)) for p in ("settings.json", "oauth_creds.json", "google_accounts.json", "tmp")) or bool(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"))
-        t5, s5, t7, s7, trunc = _scan_gemini_cli_windows(home, cut_5h, cut_7d, deadline=deadline)
+        configured = any(os.path.isfile(os.path.join(base, p)) for p in ("settings.json", "oauth_creds.json", "google_accounts.json")) or bool(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or os.environ.get("GOOGLE_GENAI_USE_VERTEXAI") or os.environ.get("GOOGLE_GENAI_USE_GCA"))
+        t5, s5, t7, s7, trunc = _scan_gemini_cli_windows(home, cut_5h, cut_7d, deadline=deadline) if configured else (0, 0, 0, 0, False)
     elif agent_id == "cursor":
         base = os.path.join(home, ".cursor")
         configured = any(os.path.exists(os.path.join(base, p)) for p in ("agent-cli-state.json", "cli-config.json", "projects")) or bool(os.environ.get("CURSOR_API_KEY"))

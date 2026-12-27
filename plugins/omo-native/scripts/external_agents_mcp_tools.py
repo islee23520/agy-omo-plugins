@@ -11,7 +11,7 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
         {
             "name": "discover",
             "description": (
-                "Check installed coding CLIs (codex, claude, agy, hc, omo), live `hc templates --json` details, "
+                "Check installed coding CLIs (codex, claude, agy, gemini, hc, omo), live `hc templates --json` details, "
                 "`hc_lane_mode`, and optionally connected remote hc machines."
             ),
             "inputSchema": {
@@ -45,16 +45,17 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
         {
             "name": "run",
             "description": (
-                "Run a scoped external Codex/Claude (or explicit `harness='agy'`) lane. Under `agy-native-first`, prefer native "
+                "Run a scoped external Codex/Claude (or explicit `harness='agy'`/`'gemini'`) lane. Under `agy-native-first`, prefer native "
                 "`invoke_subagent` for default categories; use `run` for configured cross-model/remote routes. Whenever `hc` is "
-                "installed (`executionMode='auto'|'hc'`), Codex/Claude run as persistent interactive `hc` child lanes (`hc run --bg`). "
+                "installed (`executionMode='auto'|'hc'`), Codex/Claude run as persistent interactive `hc` child lanes (`hc run --bg`), "
+                "while explicit `harness='gemini'` runs as bounded one-shot headless JSON via stdin (`hc exec --stdin` remotely). "
                 "MCP waits are safely sliced to <=150s (default 120s) — returning `pending: true` + `laneAddress` while still running."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "category": {"type": "string", "enum": categories},
-                    "harness": {"type": "string", "enum": ["auto", "codex", "claude", "agy"]},
+                    "harness": {"type": "string", "enum": ["auto", "codex", "claude", "agy", "gemini"]},
                     "role": {"type": "string", "enum": ["implementer", "reviewer", "architect", "researcher", "quick"]},
                     "prompt": {"type": "string"},
                     "cwd": {"type": "string"},

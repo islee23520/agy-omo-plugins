@@ -32,7 +32,7 @@ from hc_fleet_transport import (  # noqa: E402
 
 __all__ = [
     "LEGACY_BUNDLE_DUPES", "OMO_BUNDLE_SYNC_FILES", "TEMPLATE_NAMES",
-    "collect_plugin_files", "deploy_machine", "main", "pick_codex_slug", "render_template_for_host",
+    "collect_plugin_files", "collect_template_names", "deploy_machine", "main", "pick_codex_slug", "render_template_for_host",
 ]
 
 TEMPLATES_ROOT: Final[str] = (
@@ -59,13 +59,23 @@ OMO_BUNDLE_SYNC_FILES: Final[Tuple[str, ...]] = (
     "scripts/omo_paths.py", "scripts/omowright_run.mjs", "skills/browser/SKILL.md", "rules/AGENTS.md",
 )
 
-TEMPLATE_NAMES: Final[List[str]] = [
+_DEFAULT_TEMPLATE_NAMES: Final[Tuple[str, ...]] = (
     "agy.md", "agy-orch.md", "agy-carbon.md", "agy-neon.md",
     "codex-sol.md", "codex-sol-fast.md", "codex-astra.md",
     "codex-reviewer.md", "codex-quick.md", "codex-quick-fast.md",
     "claude.md", "claude-worker.md", "claude-opus.md", "claude-fable.md",
     "claude-architect.md", "claude-reviewer.md", "claude-quick.md",
-]
+)
+
+
+def collect_template_names(templates_root: str = TEMPLATES_ROOT) -> List[str]:
+    """Dynamically list `.md` `hc` template filenames from `templates_root`."""
+    if not os.path.isdir(templates_root):
+        return []
+    return sorted(f for f in os.listdir(templates_root) if f.endswith(".md") and os.path.isfile(os.path.join(templates_root, f)))
+
+
+TEMPLATE_NAMES: Final[List[str]] = collect_template_names() or list(_DEFAULT_TEMPLATE_NAMES)
 
 
 class MachineDeployResult(TypedDict, total=False):
@@ -217,7 +227,8 @@ def deploy_machine(
     dori_cfg_synced = sync_dori_config_remote(name)
     tmpl_prefix = "AppData/Roaming/herdr-core/templates" if os_kind == "windows" else ".config/herdr-core/templates"
     remote_codex = probe_remote_codex_models(name)
-    for tmpl in TEMPLATE_NAMES:
+    active_templates = collect_template_names(TEMPLATES_ROOT) or list(TEMPLATE_NAMES)
+    for tmpl in active_templates:
         with open(os.path.join(TEMPLATES_ROOT, tmpl), "rb") as f:
             remote_write(name, f"{tmpl_prefix}/{tmpl}", render_template_for_host(tmpl, f.read(), remote_codex))
 
@@ -227,7 +238,7 @@ def deploy_machine(
         raise FleetDeployError(f"Post-sync audit failed on {name}: {audit_obj.get('status')}")
     result: MachineDeployResult = {
         "machine": name, "status": "deployed", "os": os_kind,
-        "plugin_files_count": len(files_synced), "templates_deployed": list(TEMPLATE_NAMES),
+        "plugin_files_count": len(files_synced), "templates_deployed": list(active_templates),
         "engine_busy": bool(omo_sync_res.get("engine_busy")),
         "engine_restart_required": bool(omo_sync_res.get("engine_restart_required")),
         "omo_config_synced": omo_cfg_synced, "agy_omo_config_synced": agy_cfg_synced, "dori_config_synced": dori_cfg_synced,

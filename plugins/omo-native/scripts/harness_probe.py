@@ -14,6 +14,7 @@ from typing import Final
 
 import agent_cache
 import agy_omo_config
+import harness_registry as hr
 import omo_paths
 from agent_cache import (
     CLAUDE_COOLDOWN_SECONDS,
@@ -186,24 +187,28 @@ def _probe_agy_claude3p_models(agy_bin: str) -> list[str]:
 
 
 def probe_harnesses(live_check: bool = False) -> dict[str, dict[str, object]]:  # noqa: OBJECT_OK
-    """Probe usability of `omo`, `codex`, `claude`, `agy`, and `hc` on this machine."""
+    """Probe usability of `omo`, `codex`, `claude`, `agy`, `gemini`, and `hc` on this machine."""
     omo_root = omo_paths.resolve_omo_root()
     omo_ver = omo_paths.resolve_omo_version()
     omo_ok = bool(omo_ver and os.path.isdir(os.path.join(omo_root, "plugin", "skills")))
 
     disabled = set(agy_omo_config.get_disabled_harnesses())
-    codex_bin, claude_bin, agy_bin, hc_bin = (find_binary(n) for n in ("codex", "claude", "agy", "hc"))
+    codex_bin, claude_bin, agy_bin, gemini_bin, omo_bin, hc_bin = (find_binary(n) for n in ("codex", "claude", "agy", "gemini", "omo", "hc"))
     codex_auth = _codex_auth_ready() if (codex_bin and "codex" not in disabled) else False
     claude_auth = _claude_auth_ready() if (claude_bin and "claude" not in disabled) else False
     claude_cd = get_active_cooldown("claude") if "claude" not in disabled else None
     agy_auth = _agy_auth_ready() if (agy_bin and "agy" not in disabled) else False
+    gemini_auth = hr.is_gemini_auth_ready(home=HOME) if (gemini_bin and "gemini" not in disabled) else False
+    omo_auth = hr.is_omo_auth_ready(home=HOME) if (omo_bin and "omo" not in disabled) else False
+    omo_cli_usable = bool(omo_bin and omo_ok and omo_auth)
     agy_models = _probe_agy_claude3p_models(agy_bin) if (live_check and agy_bin and "agy" not in disabled) else list(DEFAULT_AGY_CLAUDE_3P_MODELS)
 
     harnesses: dict[str, dict[str, object]] = {  # noqa: OBJECT_OK
-        "omo": {"installed": omo_ok, "usable": omo_ok, "version": omo_ver, "path": find_binary("omo"), "reason": "ready" if omo_ok else "omo-ai missing (install via omo.dev)"},
+        "omo": {"installed": omo_ok, "cliInstalled": bool(omo_bin), "authReady": omo_auth, "usable": omo_cli_usable, "version": omo_ver, "path": omo_bin, "reason": "ready" if omo_cli_usable else ("omo-ai missing (install via omo.dev)" if not omo_ok else ("omo binary missing" if not omo_bin else "auth marker missing"))},
         "codex": {"installed": bool(codex_bin), "usable": bool(codex_bin and codex_auth), "path": codex_bin, "authReady": codex_auth, "models": {t: resolve_codex_model(t) for t in ("astra", "sol", "luna")} if codex_bin else {}, "reason": "ready" if (codex_bin and codex_auth) else ("not installed" if not codex_bin else "auth marker missing")},
         "claude": {"installed": bool(claude_bin), "usable": bool(claude_bin and claude_auth and not claude_cd), "path": claude_bin, "authReady": claude_auth, "cooldown": claude_cd, "reason": f"cooldown ({claude_cd['remainingSeconds']}s left)" if claude_cd else ("ready" if (claude_bin and claude_auth) else ("not installed" if not claude_bin else "auth marker missing"))},
         "agy": {"installed": bool(agy_bin), "usable": bool(agy_bin and agy_auth and agy_models), "path": agy_bin, "authReady": agy_auth, "claude3pModels": agy_models if (agy_bin and agy_auth) else [], "reason": "ready (3P Claude quota)" if (agy_bin and agy_auth and agy_models) else ("not installed" if not agy_bin else "auth marker missing")},
+        "gemini": {"installed": bool(gemini_bin), "usable": bool(gemini_bin and gemini_auth), "path": gemini_bin, "authReady": gemini_auth, "transport": "headless-json", "reason": "ready (headless JSON)" if (gemini_bin and gemini_auth) else ("not installed" if not gemini_bin else "auth marker missing")},
         "hc": {"installed": bool(hc_bin), "usable": bool(hc_bin), "path": hc_bin, "templates": list_hc_templates(), "reason": "ready" if hc_bin else "not installed"},
     }
     for d_name in disabled:
@@ -214,12 +219,12 @@ def probe_harnesses(live_check: bool = False) -> dict[str, dict[str, object]]:  
     cache_data = agent_cache.load_readiness_cache()
     prev_h = cache_data.get("harnesses") if isinstance(cache_data.get("harnesses"), dict) else {}
     if live_check:
-        for k in ("codex", "claude", "agy", "hc"):
+        for k in ("codex", "claude", "agy", "gemini", "hc"):
             p = harnesses[k].get("path")
             if isinstance(p, str):
                 harnesses[k]["version"] = _probe_version(p)
     else:
-        for k in ("codex", "claude", "agy", "hc"):
+        for k in ("codex", "claude", "agy", "gemini", "hc"):
             old_ent = prev_h.get(k)
             if isinstance(old_ent, dict) and isinstance(old_ent.get("version"), str):
                 harnesses[k]["version"] = old_ent["version"]

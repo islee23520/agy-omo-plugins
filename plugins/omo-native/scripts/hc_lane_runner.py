@@ -10,20 +10,20 @@ import subprocess
 import sys
 import time
 import uuid
-from typing import Dict, Final, List, Optional, Tuple, TypedDict
+from typing import Callable, Dict, Final, List, Optional, Tuple, TypedDict
 
 from harness_probe import HOME, IS_WIN, _extended_env, normalize_codex_model_and_tier
+import harness_registry as hr
 import hook_state
 
 AGY_ORCH_TMPLS: Final[frozenset[str]] = frozenset({"agy", "agy-orch", "agy-carbon", "agy-neon", "agy-lane"})
-_CODEX_UNSAFE: Final[frozenset[str]] = frozenset({"--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto"})
-_SHELL_META_RE: Final[re.Pattern[str]] = re.compile(r"(?:[&;|`\n\r]|\$\()")
 _ANSI_RE: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _NOT_FOUND_MARKERS: Final[Tuple[str, ...]] = ("not_found", "not found", "no terminal", "no such terminal", "unknown terminal", "does not exist")
 _CODEX_BOOT_MARKERS: Final[Tuple[str, ...]] = ("ask codex to do anything", "context 0% used", "0% context used", "100% context left")
 _CODEX_CHROME_PREF: Final[Tuple[str, ...]] = (">_", "openai codex", "codex ", "model:", "directory:", "workdir:", "tip:", "approval:", "sandbox:", "type /", "press ")
 _CODEX_CHROME_SUB: Final[Tuple[str, ...]] = (*_CODEX_BOOT_MARKERS, "? for shortcuts", "for shortcuts", "ctrl+c", "tab to queue", "/model to change", "enter to send", "update available")
 _BOX_CHARS: Final[str] = "╭╰│─┌└├┤┐┘═║"
+_parse_template_command = hr.parse_template_command
 
 
 class HcLaneError(Exception):
@@ -32,46 +32,6 @@ class HcLaneError(Exception):
 
 class HcTemplateInfo(TypedDict, total=False):
     name: str; description: str; command: str; harness: str; model: str; effort: str; serviceTier: str; readOnly: bool
-
-
-def _parse_template_command(cmd_text: str) -> Tuple[str, str, str, str, bool]:
-    raw, fail = (cmd_text or "").strip(), ("", "", "", "", False)
-    if not raw or _SHELL_META_RE.search(raw):
-        return fail
-    try:
-        lx = shlex.shlex(raw, posix=True)
-        lx.whitespace_split, lx.commenters = True, ""
-        toks = list(lx)
-    except ValueError:
-        return fail
-    head = os.path.basename(toks[0]).lower() if toks else ""
-    harness = next((h for h in ("codex", "claude", "agy") if head == h or head.startswith(f"{h}.")), "") if (toks and head not in ("sh", "bash", "zsh") and not any(t.startswith("#") for t in toks)) else ""
-    if not harness:
-        return fail
-    model, effort, tier, has_ro, has_unsafe, i = "", "", "", False, False, 1
-    while i < len(toks) and toks[i] != "--":
-        tok, nxt = toks[i], (toks[i + 1] if i + 1 < len(toks) else "")
-        opt, eq_val = (tok.split("=", 1) if "=" in tok else (tok, ""))
-        low, val, step = opt.lower(), (eq_val if "=" in tok else nxt), (1 if ("=" in tok or not nxt) else 2)
-        bad_val = not val or not val.strip() or val.strip().startswith("-")
-        if low in _CODEX_UNSAFE: has_unsafe, step = True, 1
-        elif low == "--sandbox" and harness == "codex" and not bad_val:
-            has_ro, has_unsafe = (has_ro or val.lower() == "read-only"), (has_unsafe or val.lower() != "read-only")
-        elif low in ("--permission-mode", "--mode") and harness == "claude" and not bad_val:
-            has_ro, has_unsafe = (has_ro or val.lower() == "plan"), (has_unsafe or val.lower() != "plan")
-        elif low in ("--sandbox", "--permission-mode", "--mode"): return fail
-        elif low in ("-m", "--model", "--effort", "--service-tier"):
-            if bad_val: return fail
-            sv = val.strip().strip("\"'")
-            model, effort, tier = (sv if low in ("-m", "--model") else model), (sv.lower() if low == "--effort" else effort), (sv.lower() if low == "--service-tier" else tier)
-        elif low in ("-c", "--config"):
-            ck, cv = (tuple(p.strip().strip("\"'").lower() for p in val.split("=", 1)) if (not bad_val and "=" in val) else ("", ""))
-            if not ck or not cv or ck.startswith("-") or not re.fullmatch(r"[a-z0-9_.-]+", ck) or ck in ("sandbox_mode", "approval_policy", "ask_for_approval"): return fail
-            effort, tier = (cv if ck == "model_reasoning_effort" else effort), (cv if ck == "service_tier" else tier)
-        elif low in ("-a", "--ask-for-approval", "-p", "--profile") or (low.startswith(("-c", "-a", "-p")) and not low.startswith("--") and len(low) > 2): return fail
-        else: step = 1
-        i += step
-    return harness, model, effort, tier, bool(has_ro and not has_unsafe)
 
 
 def _enrich_template(name: str, desc: str, cmd: str) -> HcTemplateInfo:
@@ -148,8 +108,7 @@ def hc_send(hc_bin: str, address: str, text: str, wait: bool = False, timeout_se
 
 
 def _is_hc_not_found(data: Dict[str, object], raw: str) -> bool:  # noqa: OBJECT_OK
-    blob = f"{json.dumps(data, ensure_ascii=False) if data else ''} {raw}".lower()
-    return any(m in blob for m in _NOT_FOUND_MARKERS)
+    return any(m in f"{json.dumps(data, ensure_ascii=False) if data else ''} {raw}".lower() for m in _NOT_FOUND_MARKERS)
 
 
 def hc_kill(hc_bin: str, address: str, remove: bool = True) -> Dict[str, object]:  # noqa: OBJECT_OK
@@ -158,18 +117,15 @@ def hc_kill(hc_bin: str, address: str, remove: bool = True) -> Dict[str, object]
     r_rc, r_data, r_raw = _run_hc_json(hc_bin, ["rm", "--json", address], timeout=15) if remove else (0, {}, "")
     k_ok, r_ok = (k_rc == 0 and k_data.get("ok") is not False), (not remove or (r_rc == 0 and r_data.get("ok") is not False))
     k_gone, r_gone = (not k_ok and _is_hc_not_found(k_data, k_raw)), (remove and not r_ok and _is_hc_not_found(r_data, r_raw))
-    already_gone, state_cleared = (k_gone or r_gone), bool(address and (k_ok or k_gone or r_gone))
-    if state_cleared: hook_state.update_hc_lane_state(address, status="killed")
-    return {"ok": (k_ok or k_gone) and (r_ok or r_gone), "address": address, "killed": k_ok, "removed": bool(remove and r_ok), "alreadyGone": already_gone, "stateCleared": state_cleared, "detail": k_data or k_raw or r_data or r_raw}
+    if address and (k_ok or k_gone or r_gone): hook_state.update_hc_lane_state(address, status="killed")
+    return {"ok": (k_ok or k_gone) and (r_ok or r_gone), "address": address, "killed": k_ok, "removed": bool(remove and r_ok), "alreadyGone": k_gone or r_gone, "stateCleared": bool(address and (k_ok or k_gone or r_gone)), "detail": k_data or k_raw or r_data or r_raw}
 
 
 def _hc_read_screen(hc_bin: str, address: str, lines: int = 200) -> str:
     rc, data, raw = _run_hc_json(hc_bin, ["read", "--json", "--lines", str(int(lines)), address], timeout=15)
     hit = next((v.strip() for k in ("text", "screen", "content", "output") for v in (data.get(k),) if isinstance(v, str) and v.strip()), "") if data else ""
     if hit: return hit
-    if rc == 0 or raw:
-        return (subprocess.run([hc_bin, "read", "--lines", str(int(lines)), address], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, env=_extended_env()).stdout or raw).strip()
-    return ""
+    return (subprocess.run([hc_bin, "read", "--lines", str(int(lines)), address], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, env=_extended_env()).stdout or raw).strip() if (rc == 0 or raw) else ""
 
 
 def _is_codex_empty_boot_screen(screen: str) -> bool:
@@ -186,11 +142,13 @@ def _is_codex_empty_boot_screen(screen: str) -> bool:
     return True
 
 
-def _wait_ignoring_messages(hc_bin: str, addr: str, deadline: float) -> Dict[str, object]:  # noqa: OBJECT_OK
+def _wait_ignoring_messages(hc_bin: str, addr: str, deadline: float, cancel_check: Optional[Callable[[], bool]] = None) -> Dict[str, object]:  # noqa: OBJECT_OK
     while True:
+        if cancel_check is not None and cancel_check(): return {"ok": False, "reason": "cancelled", "status": "running"}
         rem = deadline - time.monotonic()
         if rem <= 0: return {"ok": False, "reason": "timeout", "status": "running"}
         w_res = hc_wait(hc_bin, address=addr, timeout_seconds=max(1, int(round(rem))))
+        if cancel_check is not None and cancel_check(): return {"ok": False, "reason": "cancelled", "status": "running"}
         if str(w_res.get("reason") or "").strip().lower() != "message": return w_res
         left = deadline - time.monotonic()
         if left <= 0: return {"ok": False, "reason": "timeout", "status": "running"}
@@ -199,8 +157,7 @@ def _wait_ignoring_messages(hc_bin: str, addr: str, deadline: float) -> Dict[str
 
 def _get_lane_status(hc_bin: str, addr: str, fallback: str = "") -> str:
     _, g_data, _ = _run_hc_json(hc_bin, ["get", "--json", addr], timeout=10)
-    term_obj = g_data.get("terminal") if isinstance(g_data.get("terminal"), dict) else g_data
-    return str((term_obj or {}).get("status") or fallback or "")
+    return str(((g_data.get("terminal") if isinstance(g_data.get("terminal"), dict) else g_data) or {}).get("status") or fallback or "")
 
 
 def _tmpl_compatible(t: HcTemplateInfo, selected: str, read_only: bool, model: Optional[str], effort: Optional[str], req_tier: str) -> bool:
@@ -225,7 +182,7 @@ def _pick_template(catalog: List[HcTemplateInfo], selected: str, read_only: bool
     return hit_name or (str(matches[0]["name"]) if (has_explicit or model or not eff_rec) else None)
 
 
-def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Optional[str], model: Optional[str], effort: Optional[str], read_only: bool, unsafe: bool, recommended_template: Optional[str], machine: Optional[str] = None, resume_id: Optional[str] = None, timeout_seconds: int = 300, keep_lane: bool = True, explicit_override: bool = False, conv_id: Optional[str] = None, category: Optional[str] = None, service_tier: Optional[str] = None) -> Dict[str, object]:  # noqa: OBJECT_OK
+def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Optional[str], model: Optional[str], effort: Optional[str], read_only: bool, unsafe: bool, recommended_template: Optional[str], machine: Optional[str] = None, resume_id: Optional[str] = None, timeout_seconds: int = 300, keep_lane: bool = True, explicit_override: bool = False, conv_id: Optional[str] = None, category: Optional[str] = None, service_tier: Optional[str] = None, kill_on_timeout: bool = False, cancel_check: Optional[Callable[[], bool]] = None) -> Dict[str, object]:  # noqa: OBJECT_OK
     """Launch or resume a persistent interactive `hc` child lane and return screen output + lane address."""
     t0, target_machine, eff_cat = time.monotonic(), machine if (machine and machine != "local") else None, (category or role or "").strip()
     eff_conv = str(conv_id or os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()
@@ -234,7 +191,7 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
         deadline = time.monotonic() + max(1, int(timeout_seconds))
         s_res = hc_send(hc_bin, resume_id, prompt, wait=True, timeout_seconds=timeout_seconds)
         if str(s_res.get("reason") or "").strip().lower() == "message":
-            s_res = _wait_ignoring_messages(hc_bin, resume_id, deadline)
+            s_res = _wait_ignoring_messages(hc_bin, resume_id, deadline, cancel_check=cancel_check)
         is_to, st_raw = str(s_res.get("reason") or "").strip().lower() == "timeout", str(s_res.get("status") or "").strip().lower()
         sent_ok = s_res.get("sent") is not False and not s_res.get("rejected")
         res_st = "running" if is_to else ((st_raw if st_raw in ("done", "completed", "failed", "blocked", "idle") else ("done" if s_res.get("ok") else "")) if (sent_ok and (s_res.get("ok") or s_res.get("ended") is True)) else "")
@@ -255,40 +212,50 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
     first_msg = l_data.get("first_message")
     blocked = bool(l_data.get("blocked")) or (isinstance(first_msg, dict) and first_msg.get("sent") is False)
     if l_rc != 0 or blocked or l_data.get("ok") is False or l_data.get("error"):
-        return {"ok": False, **({"blocked": True} if blocked else {}), **({"firstMessage": first_msg} if isinstance(first_msg, dict) else {}), "executionMode": "hc-lane", "harness": selected, "template": chosen_tmpl, "laneAddress": addr, "error": l_data.get("error") or l_raw or f"hc run exit {l_rc}", "output": _hc_read_screen(hc_bin, addr, lines=60) if blocked else "", "elapsedMs": int((time.monotonic() - t0) * 1000)}
+        scr = _hc_read_screen(hc_bin, addr, lines=60) if blocked else ""
+        spawned = bool(blocked or l_data.get("address") or l_data.get("id"))
+        k_res = hc_kill(hc_bin, addr, remove=True) if spawned else {}
+        return {"ok": False, **({"blocked": True} if blocked else {}), **({"firstMessage": first_msg} if isinstance(first_msg, dict) else {}), **({"killed": bool(k_res.get("ok"))} if spawned else {}), "executionMode": "hc-lane", "harness": selected, "template": chosen_tmpl, "laneAddress": addr, "error": l_data.get("error") or l_raw or f"hc run exit {l_rc}", "output": scr, "elapsedMs": int((time.monotonic() - t0) * 1000)}
     cat_item = next((t for t in catalog if t.get("name") == chosen_tmpl), {}) if chosen_tmpl else {}
     eff_tier, dm, de = service_tier or str(cat_item.get("serviceTier") or "") or None, model or str(cat_item.get("model") or ""), effort or str(cat_item.get("effort") or "")
     tier_tag = f"{de}, {eff_tier}" if (de and eff_tier in ("fast", "priority")) else (de or (eff_tier if eff_tier in ("fast", "priority") else ""))
     exact_mdl = f"{dm} ({tier_tag})" if (dm and tier_tag and tier_tag.lower() not in dm.lower()) else (dm or chosen_tmpl or selected)
     hook_state.update_hc_lane_state(addr, template=chosen_tmpl or selected, machine=target_machine or "local", status="running", cwd=work_dir or "", conv_id=eff_conv, model=exact_mdl, task=" ".join(str(prompt or "").split())[:56], category=eff_cat)
-    deadline = time.monotonic() + max(1, int(timeout_seconds))
-    if not chosen_tmpl and not inline_codex_prompt:
-        _wait_ignoring_messages(hc_bin, addr, min(deadline, time.monotonic() + 45))
-        s_res = hc_send(hc_bin, addr, prompt, wait=False)
-        if not s_res.get("ok"):
-            hook_state.update_hc_lane_state(addr, status="done")
-            return {"ok": False, "executionMode": "hc-lane", "harness": selected, "laneAddress": addr, "error": s_res.get("error") or "Failed initial hc send", "output": _hc_read_screen(hc_bin, addr, lines=60), "elapsedMs": int((time.monotonic() - t0) * 1000)}
-
-    w_res, status, wait_reason, screen, boot_sent, boot_retries = {}, "", "", "", False, 0
-    while True:
-        w_res = _wait_ignoring_messages(hc_bin, addr, deadline)
-        wait_reason = str(w_res.get("reason") or "")
-        status, screen = _get_lane_status(hc_bin, addr, str(w_res.get("status") or "")), _hc_read_screen(hc_bin, addr, lines=200)
-        rem = deadline - time.monotonic()
-        if selected == "codex" and status.lower() == "idle" and wait_reason.lower() != "timeout" and (time.monotonic() - t0) < 20.0 and _is_codex_empty_boot_screen(screen) and boot_retries < 2 and rem > 0.5:
-            boot_retries += 1
-            time.sleep(min(1.0, rem * 0.25))
-            st2, scr2 = _get_lane_status(hc_bin, addr), _hc_read_screen(hc_bin, addr, lines=200)
-            if st2.lower() in ("working", "running", "busy") or not scr2.strip(): continue
-            if not _is_codex_empty_boot_screen(scr2):
-                status, screen = st2 or status, scr2; break
-            if not boot_sent and prompt and prompt.strip() and st2.lower() in ("", "idle"):
-                boot_sent = True
-                hc_send(hc_bin, addr, prompt, wait=False, if_status="idle")
-                left = deadline - time.monotonic()
-                if left > 0: time.sleep(min(0.2, left))
-            continue
-        break
-    ok = (status not in ("blocked", "error")) and (wait_reason != "timeout") and (bool(w_res.get("ok")) or status in ("idle", "done", "finished"))
-    hc_kill(hc_bin, addr, remove=True) if not keep_lane else hook_state.update_hc_lane_state(addr, status=("done" if ok else "failed"))
-    return {"ok": ok, "executionMode": "hc-lane", "harness": selected, "role": role, "template": chosen_tmpl, "resolvedModel": model, "resolvedEffort": effort, "serviceTier": eff_tier, "laneAddress": addr, "sessionId": addr, "machine": target_machine or "local", "cwd": work_dir, "status": status or "unknown", "waitReason": wait_reason, "output": screen, "keepLane": keep_lane, "cleanupHint": f"hc kill {addr} && hc rm {addr}", "elapsedMs": int((time.monotonic() - t0) * 1000), "rawCommand": None if chosen_tmpl else shlex.join(build_interactive_argv(selected, model, effort, read_only, unsafe, service_tier=service_tier))}
+    deadline, wait_done = time.monotonic() + max(1, int(timeout_seconds)), False
+    try:
+        if not chosen_tmpl and not inline_codex_prompt:
+            _wait_ignoring_messages(hc_bin, addr, min(deadline, time.monotonic() + 45), cancel_check=cancel_check)
+            s_res = hc_send(hc_bin, addr, prompt, wait=False)
+            if not s_res.get("ok"):
+                scr, k_res = _hc_read_screen(hc_bin, addr, lines=60), hc_kill(hc_bin, addr, remove=True)
+                wait_done = True
+                return {"ok": False, "killed": bool(k_res.get("ok")), "executionMode": "hc-lane", "harness": selected, "laneAddress": addr, "error": s_res.get("error") or "Failed initial hc send", "output": scr, "elapsedMs": int((time.monotonic() - t0) * 1000)}
+        w_res, status, wait_reason, screen, boot_sent, boot_retries = {}, "", "", "", False, 0
+        while True:
+            w_res = _wait_ignoring_messages(hc_bin, addr, deadline, cancel_check=cancel_check)
+            wait_reason = str(w_res.get("reason") or "")
+            status, screen = _get_lane_status(hc_bin, addr, str(w_res.get("status") or "")), _hc_read_screen(hc_bin, addr, lines=200)
+            rem = deadline - time.monotonic()
+            if selected == "codex" and status.lower() == "idle" and wait_reason.lower() not in ("timeout", "cancelled") and (time.monotonic() - t0) < 20.0 and _is_codex_empty_boot_screen(screen) and boot_retries < 2 and rem > 0.5:
+                boot_retries += 1
+                time.sleep(min(1.0, rem * 0.25))
+                st2, scr2 = _get_lane_status(hc_bin, addr), _hc_read_screen(hc_bin, addr, lines=200)
+                if st2.lower() in ("working", "running", "busy") or not scr2.strip(): continue
+                if not _is_codex_empty_boot_screen(scr2):
+                    status, screen = st2 or status, scr2; break
+                if not boot_sent and prompt and prompt.strip() and st2.lower() in ("", "idle"):
+                    boot_sent = True
+                    hc_send(hc_bin, addr, prompt, wait=False, if_status="idle")
+                    left = deadline - time.monotonic()
+                    if left > 0: time.sleep(min(0.2, left))
+                continue
+            break
+        wait_done = True
+    finally:
+        if not wait_done:
+            hc_kill(hc_bin, addr, remove=True)
+    ok = (status not in ("blocked", "error")) and (wait_reason not in ("timeout", "cancelled")) and (bool(w_res.get("ok")) or status in ("idle", "done", "finished"))
+    should_kill = (wait_reason == "cancelled") or (not keep_lane) or (kill_on_timeout and wait_reason == "timeout")
+    if should_kill: hc_kill(hc_bin, addr, remove=True)
+    else: hook_state.update_hc_lane_state(addr, status=hr.resolve_lane_final_status(ok, wait_reason, status))
+    return {"ok": ok, **({"killed": True} if should_kill else {}), "executionMode": "hc-lane", "harness": selected, "role": role, "template": chosen_tmpl, "resolvedModel": model, "resolvedEffort": effort, "serviceTier": eff_tier, "laneAddress": addr, "sessionId": addr, "machine": target_machine or "local", "cwd": work_dir, "status": status or "unknown", "waitReason": wait_reason, "output": screen, "keepLane": keep_lane and not should_kill, "cleanupHint": f"hc kill {addr} && hc rm {addr}", "elapsedMs": int((time.monotonic() - t0) * 1000), "rawCommand": None if chosen_tmpl else shlex.join(build_interactive_argv(selected, model, effort, read_only, unsafe, service_tier=service_tier))}

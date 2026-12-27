@@ -10,6 +10,7 @@ import time
 from typing import Final, Optional
 
 import agy_omo_config
+import harness_registry as hr
 import hc_lane_runner
 import hook_state
 import omo_model_policy as mp
@@ -36,33 +37,12 @@ def _is_remote_unix(hc_bin: str, machine: str) -> bool:
 
 
 def _probe_remote_harnesses(hc_bin: str, machine: str) -> tuple[str, dict[str, str | None]]:
-    if _is_remote_unix(hc_bin, machine):
-        p = subprocess.run(
-            [
-                hc_bin, "exec", "--on", machine, "--timeout", "10", "sh", "-lc",
-                'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; '
-                'echo "codex=$(command -v codex || true)|claude=$(command -v claude || true)|agy=$(command -v agy || true)"',
-            ],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=12,
-        )
-        parsed: dict[str, str | None] = {}
-        for part in (p.stdout or "").strip().split("|"):
-            if "=" in part:
-                k, v = part.split("=", 1)
-                parsed[k] = v or None
-        return "unix", parsed
-
+    os_kind = "unix" if _is_remote_unix(hc_bin, machine) else "windows"
     p = subprocess.run(
-        [hc_bin, "exec", "--on", machine, "--timeout", "10", "cmd", "/c", "where codex 2>nul & echo --- & where claude 2>nul & echo --- & where agy 2>nul"],
+        [hc_bin, "exec", "--on", machine, "--timeout", "10", *hr.remote_probe_command(os_kind)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=12,
     )
-    secs = (p.stdout or "").split("---")
-    parsed_win: dict[str, str | None] = {}
-    for idx, key in enumerate(("codex", "claude", "agy")):
-        chunk = secs[idx] if idx < len(secs) else ""
-        lines = [ln.strip() for ln in chunk.splitlines() if ln.strip()]
-        parsed_win[key] = lines[0] if lines else None
-    return "windows", parsed_win
+    return os_kind, hr.parse_remote_probe_output(os_kind, p.stdout or "")
 
 
 def _probe_remote_machines(hc_bin: str) -> list[dict[str, object]]:  # noqa: OBJECT_OK
@@ -220,6 +200,8 @@ def hc_launch(
                 parsed["blocked"] = True
                 if isinstance(first_msg, dict):
                     parsed["firstMessage"] = first_msg
+                if addr:
+                    parsed.setdefault("cleanupHint", f"hc kill {addr} && hc rm {addr}")
             else:
                 parsed["ok"] = (res.returncode == 0) and (parsed.get("ok") is not False) and not parsed.get("error")
             if addr and parsed.get("ok") is True and not blocked:

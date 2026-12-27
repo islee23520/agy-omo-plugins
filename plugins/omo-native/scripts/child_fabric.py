@@ -16,6 +16,7 @@ if SCRIPT_DIR not in sys.path:
 
 import agy_omo_config  # noqa: E402
 import fap_installer  # noqa: E402
+import harness_registry as hr  # noqa: E402
 import omo_model_policy as mp  # noqa: E402
 import omo_paths  # noqa: E402
 import omo_skills_installer  # noqa: E402
@@ -62,13 +63,7 @@ _FAP_RUN_JS: Final[str] = (
 
 
 def _disabled_check(selected: str, template: Optional[str], cwd: Optional[str]) -> Optional[Dict[str, object]]:  # noqa: OBJECT_OK
-    disabled = agy_omo_config.get_disabled_harnesses(cwd=cwd)
-    tmpl, sel = (template or "").strip().lower(), (selected or "").strip().lower()
-    if (sel == "claude" or tmpl == "claude" or tmpl.startswith("claude-")) and "claude" in disabled:
-        return {"ok": False, "blocked": True, "policy": "harness-disabled-in-agy-omo-config", "error": f"Target '{template or selected}' requires direct `claude` CLI, which is disabled in `agy-omo.jsonc` (`cross_harness.disabled_harnesses`). Use active `codex-*` templates or native `agy` 3P Claude instead."}
-    if (sel == "codex" or tmpl.startswith("codex")) and "codex" in disabled:
-        return {"ok": False, "blocked": True, "policy": "harness-disabled-in-agy-omo-config", "error": f"Target '{template or selected}' requires `codex` CLI, which is disabled in `agy-omo.jsonc` (`cross_harness.disabled_harnesses`)."}
-    return None
+    return hr.disabled_check(selected, template, agy_omo_config.get_disabled_harnesses(cwd=cwd))
 
 
 def check_child_policy(selected: str, template: Optional[str] = None, model: Optional[str] = None, cwd: Optional[str] = None, allow_agy_orchestrator: bool = False, orchestrator_reason: Optional[str] = None, hc_bin: Optional[str] = None, auto_overflow_astra: bool = False) -> Dict[str, object]:  # noqa: OBJECT_OK
@@ -87,16 +82,11 @@ def check_child_policy(selected: str, template: Optional[str] = None, model: Opt
 
 
 def _harness_from_token(raw: str) -> Optional[str]:
-    low = (raw or "").strip().lower()
-    if low in ("codex", "codex.exe") or low.startswith(("codex-", "gpt-")):
-        return "codex"
-    if low in ("claude", "claude.exe", "claude-code") or low.startswith("claude-"):
-        return "claude"
-    return "agy" if (low in ("agy", "agy.exe", "antigravity") or low.startswith(("agy-", "gemini-"))) else None
+    return hr.harness_from_token(raw)
 
 
 _SHELL_BINS: Final[frozenset[str]] = frozenset({"sh", "bash", "zsh", "dash", "fish", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe"})
-_HARNESS_EXES: Final[Dict[str, str]] = {"codex": "codex", "codex.exe": "codex", "codex.cmd": "codex", "claude": "claude", "claude.exe": "claude", "claude.cmd": "claude", "agy": "agy", "agy.exe": "agy", "agy.cmd": "agy", "antigravity": "agy"}
+_HARNESS_EXES: Final[Dict[str, str]] = hr.HARNESS_EXES
 
 
 def _exe_basename(raw: str) -> str:
