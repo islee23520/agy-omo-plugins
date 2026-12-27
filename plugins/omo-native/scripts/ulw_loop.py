@@ -62,7 +62,7 @@ def _build_parser() -> argparse.ArgumentParser:
     for flag in ("--session", "--goal-id", "--criterion-id", "--evidence"):
         p_re.add_argument(flag, required=True)
     p_re.add_argument("--status", required=True, choices=["pass", "fail", "blocked"])
-    p_re.add_argument("--artifacts", default="")
+    p_re.add_argument("--artifacts", action="append", default=None)
     p_re.add_argument("--notes", default=None)
     p_re.add_argument("--cwd", default=None)
 

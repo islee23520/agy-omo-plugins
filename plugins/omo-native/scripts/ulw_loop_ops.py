@@ -133,7 +133,7 @@ def cmd_record_evidence(args):
     crit = next((c for c in store.goal_criteria(goal) if isinstance(c, dict) and c.get("id") == args.criterion_id), None)
     if not crit:
         return store.envelope(False, "record-evidence", code="ULW_LOOP_CRITERION_NOT_FOUND", message=f"Criterion '{args.criterion_id}' not found in '{args.goal_id}'"), 1
-    resolved_artifacts, missing = store.resolve_artifacts(cwd, args.artifacts or "")
+    resolved_artifacts, missing = store.resolve_artifacts(cwd, args.artifacts)
     if missing is not None or resolved_artifacts is None:
         return store.envelope(False, "record-evidence", code="ULW_LOOP_EVIDENCE_ARTIFACT_MISSING", message=f"Evidence artifact does not exist: {missing}"), 1
     now, prev_status = store.utc_now(), crit.get("status")

@@ -167,18 +167,30 @@ def active_goal_id(doc: dict) -> str | None:
     return None
 
 
-def resolve_artifacts(cwd: str, raw_csv: str) -> tuple[list | None, str | None]:
-    items = [a.strip() for a in (raw_csv or "").split(",") if a.strip()]
-    resolved = []
+def resolve_artifacts(
+    cwd: str, raw_csv: str | list[str] | tuple[str, ...] | None
+) -> tuple[list[str] | None, str | None]:
+    chunks = raw_csv if isinstance(raw_csv, (list, tuple)) else [raw_csv or ""]
+    items: list[str] = []
+    for chunk in chunks:
+        for part in str(chunk or "").split(","):
+            trimmed = part.strip()
+            if trimmed:
+                items.append(trimmed)
+    resolved: list[str] = []
+    seen: set[str] = set()
     for art in items:
         cand = art if os.path.isabs(art) else os.path.join(cwd, art)
         if not os.path.exists(cand):
             return None, cand
         try:
             rel = os.path.relpath(cand, cwd)
-            resolved.append(art if os.path.isabs(art) and rel.startswith("..") else rel.replace("\\", "/"))
+            norm = art if os.path.isabs(art) and rel.startswith("..") else rel.replace("\\", "/")
         except ValueError:
-            resolved.append(cand)
+            norm = cand
+        if norm not in seen:
+            seen.add(norm)
+            resolved.append(norm)
     return resolved, None
 
 
