@@ -7,11 +7,14 @@ use crate::statusline_fmt::{
     pack_sections, read_json_file, vis_trunc,
 };
 use serde_json::Value;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 const KEYWORD_TTL_SECS: f64 = 1800.0;
+const TODO_TTL_SECS: f64 = 21_600.0;
+const SPINNERS: [&str; 4] = ["⠋", "⠸", "⠴", "⠇"];
 
 pub fn read_git_branch(cwd: &str) -> Option<String> {
     if cwd.trim().is_empty() {
@@ -83,6 +86,26 @@ pub fn conv_id_from(data: &Value) -> String {
     String::new()
 }
 
+fn sid_matches(raw: Option<&Value>, conv_id: &str) -> bool {
+    if conv_id.is_empty() {
+        return false;
+    }
+    let Some(val) = raw else {
+        return false;
+    };
+    let check_one = |s: &str| {
+        let t = s.trim();
+        t == conv_id
+            || t.strip_prefix("agy:").is_some_and(|r| r == conv_id)
+            || t.strip_prefix("senpi:").is_some_and(|r| r == conv_id)
+    };
+    match val {
+        Value::String(s) => check_one(s),
+        Value::Array(arr) => arr.iter().any(|x| x.as_str().is_some_and(check_one)),
+        _ => false,
+    }
+}
+
 fn find_roots(data: &Value) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     let mut seeds = Vec::new();
@@ -103,7 +126,10 @@ fn find_roots(data: &Value) -> Vec<PathBuf> {
     for seed in seeds {
         let mut cur = seed;
         for _ in 0..8 {
-            if cur.is_dir() && !roots.contains(&cur) && (cur.join(".omo").is_dir() || cur.join(".git").exists() || roots.is_empty()) {
+            if cur.is_dir()
+                && !roots.contains(&cur)
+                && (cur.join(".omo").is_dir() || cur.join(".git").exists() || roots.is_empty())
+            {
                 roots.push(cur.clone());
             }
             if !cur.pop() {
@@ -114,30 +140,43 @@ fn find_roots(data: &Value) -> Vec<PathBuf> {
     roots
 }
 
+fn fmt_exact_dur(sec: f64) -> String {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let s = sec.max(0.0) as u64;
+    if s < 60 {
+        format!("{s}s")
+    } else {
+        format!("{}m {}s", s / 60, s % 60)
+    }
+}
+
 fn load_active_keywords(conv_id: &str, now: f64) -> Vec<String> {
     if conv_id.is_empty() {
         return Vec::new();
     }
-    let p = surface_base()
-        .join(sha256_prefix(conv_id, 24))
-        .join("active_keyword.json");
-    let Some(doc) = read_json_file(&p) else {
-        return Vec::new();
-    };
-    let ts = doc.get("ts").and_then(Value::as_f64).unwrap_or(0.0);
-    if ts <= 0.0 || (now - ts) > KEYWORD_TTL_SECS {
-        return Vec::new();
-    }
+    let dir = surface_base().join(sha256_prefix(conv_id, 24));
     let mut out = Vec::new();
-    if let Some(arr) = doc.get("keywords").and_then(Value::as_array) {
-        for v in arr.iter().take(3) {
-            if let Some(s) = v.as_str() {
-                let up = s.trim().to_ascii_uppercase();
-                if !up.is_empty() {
-                    out.push(up);
+    if let Some(doc) = read_json_file(&dir.join("active_keyword.json")) {
+        let ts = doc.get("ts").and_then(Value::as_f64).unwrap_or(0.0);
+        if ts > 0.0
+            && (now - ts) <= KEYWORD_TTL_SECS
+            && let Some(arr) = doc.get("keywords").and_then(Value::as_array)
+        {
+            for v in arr.iter().take(3) {
+                if let Some(s) = v.as_str() {
+                    let up = s.trim().to_ascii_uppercase();
+                    if !up.is_empty() && !out.contains(&up) {
+                        out.push(up);
+                    }
                 }
             }
         }
+    }
+    if let Some(doc) = read_json_file(&dir.join("ultrawork_armed.json"))
+        && doc.get("armed").and_then(Value::as_bool) == Some(true)
+        && !out.iter().any(|k| k == "ULW" || k == "ULTRAWORK")
+    {
+        out.push("ULW".to_owned());
     }
     out
 }
@@ -218,8 +257,17 @@ fn memfs_chip(roots: &[PathBuf], conv_id: &str, now: f64) -> Option<String> {
         .rsplit_once('-')
         .map_or(found_id.as_str(), |(lhs, _)| lhs);
     let display = vis_trunc(short_name, 16);
-    let mut kib_txt = String::new();
+    let mut extra = String::new();
     if !conv_id.is_empty() {
+        let rs_path = surface_base()
+            .join(sha256_prefix(conv_id, 24))
+            .join("resume_state.json");
+        if let Some(rs) = read_json_file(&rs_path)
+            && let Some(steps) = rs.get("memStepsSinceReflection").and_then(Value::as_u64)
+            && steps >= 15
+        {
+            let _ok = write!(extra, " (+{steps})").is_ok();
+        }
         let safe: String = conv_id
             .chars()
             .map(|c| {
@@ -242,39 +290,117 @@ fn memfs_chip(roots: &[PathBuf], conv_id: &str, now: f64) -> Option<String> {
             && let Some(surf) = doc.get("surfaced").and_then(Value::as_object)
             && !surf.is_empty()
         {
-            kib_txt = format!(" {DIM}kibitz:{}{RESET}", surf.len());
+            let _ok = write!(extra, " kibitz:{}", surf.len()).is_ok();
         }
     }
-    Some(format!("{MAGENTA}mem:{display}{RESET} {DIM}{age}{RESET}{kib_txt}"))
+    let extra_fmt = if extra.is_empty() {
+        String::new()
+    } else {
+        format!("{DIM}{extra}{RESET}")
+    };
+    Some(format!("{MAGENTA}mem:{display}{RESET} {age}{extra_fmt}"))
 }
 
-fn todo_chip(conv_id: &str, suppress_native_tasks: bool) -> Option<String> {
-    if conv_id.is_empty() || suppress_native_tasks {
+fn load_active_todos(conv_id: &str, now: f64) -> Option<(u64, u64, String)> {
+    if conv_id.is_empty() {
         return None;
     }
     let p = surface_base()
         .join(sha256_prefix(conv_id, 24))
-        .join("todos.json");
+        .join("active_todos.json");
     let doc = read_json_file(&p)?;
-    let steps = doc.get("steps").and_then(Value::as_array)?;
-    if steps.is_empty() {
+    let ts = doc.get("ts").and_then(Value::as_f64).unwrap_or(0.0);
+    if (now - ts) > TODO_TTL_SECS {
         return None;
     }
-    let done = steps
-        .iter()
-        .filter(|s| s.get("status").and_then(Value::as_str) == Some("done"))
-        .count();
-    let total = steps.len();
-    let active = steps
-        .iter()
-        .find(|s| s.get("status").and_then(Value::as_str) == Some("in_progress"))
-        .and_then(|s| s.get("title").and_then(Value::as_str))
-        .map(|t| format!(" {DIM}▸ {}{RESET}", vis_trunc(t, 28)))
+    let inc = doc.get("incomplete_count").and_then(Value::as_u64).unwrap_or(0);
+    let tot = doc.get("total").and_then(Value::as_u64).unwrap_or(0);
+    if inc == 0 {
+        return None;
+    }
+    let items: Vec<Value> = doc
+        .get("incomplete_json")
+        .and_then(Value::as_str)
+        .and_then(|raw| serde_json::from_str::<Vec<Value>>(raw).ok())
         .unwrap_or_default();
-    Some(format!("{CYAN}todo{RESET} {done}/{total}{active}"))
+    let active_title = items
+        .iter()
+        .find(|x| x.get("status").and_then(Value::as_str) == Some("in_progress"))
+        .or_else(|| items.first())
+        .and_then(|x| x.get("title").and_then(Value::as_str))
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    Some((tot.saturating_sub(inc), tot.max(inc), active_title))
 }
 
-fn active_dag_lines(roots: &[PathBuf], conv_id: &str, avail: usize, pipeline_style: &str) -> Vec<String> {
+fn active_loop(roots: &[PathBuf], conv_id: &str) -> Option<(String, usize, usize, String, usize)> {
+    let scid: String = conv_id
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(120)
+        .collect();
+    let scid = scid.trim_matches(|c| matches!(c, '.' | '_'));
+    if scid.is_empty() {
+        return None;
+    }
+    for r in roots {
+        let p = r.join(".omo").join("ulw-loop").join(scid).join("goals.json");
+        let Some(doc) = read_json_file(&p) else {
+            continue;
+        };
+        let Some(goals) = doc.get("goals").and_then(Value::as_array) else {
+            continue;
+        };
+        if goals.is_empty() {
+            continue;
+        }
+        let ds = doc
+            .get("driverStatus")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let comp = goals
+            .iter()
+            .filter(|g| g.get("status").and_then(Value::as_str) == Some("complete"))
+            .count();
+        if matches!(ds.as_str(), "completed" | "paused" | "stopped") || comp >= goals.len() {
+            continue;
+        }
+        let act = goals
+            .iter()
+            .find(|g| g.get("status").and_then(Value::as_str) != Some("complete"))
+            .unwrap_or(&goals[0]);
+        let gid = act.get("id").and_then(Value::as_str).unwrap_or("G001").to_owned();
+        let title = act.get("title").and_then(Value::as_str).unwrap_or("").to_owned();
+        let stale = act
+            .get("successCriteria")
+            .and_then(Value::as_array)
+            .map_or(0, |arr| {
+                arr.iter()
+                    .filter(|c| c.get("stale").and_then(Value::as_bool) == Some(true))
+                    .count()
+            });
+        return Some((gid, comp, goals.len(), title, stale));
+    }
+    None
+}
+
+fn active_dag_lines(
+    roots: &[PathBuf],
+    conv_id: &str,
+    now: f64,
+    avail: usize,
+    pipeline_style: &str,
+) -> Vec<String> {
     if conv_id.is_empty() || pipeline_style == "off" {
         return Vec::new();
     }
@@ -284,9 +410,20 @@ fn active_dag_lines(roots: &[PathBuf], conv_id: &str, avail: usize, pipeline_sty
         let Ok(entries) = fs::read_dir(&rdir) else {
             continue;
         };
-        for entry in entries.flatten().take(12) {
+        for entry in entries.flatten().take(24) {
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let Ok(meta) = fs::metadata(&path) else {
+                continue;
+            };
+            let mt = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map_or(0.0, |d| d.as_secs_f64());
+            if (now - mt) > 1800.0 {
                 continue;
             }
             let Some(doc) = read_json_file(&path) else {
@@ -295,19 +432,20 @@ fn active_dag_lines(roots: &[PathBuf], conv_id: &str, avail: usize, pipeline_sty
             let owner = doc
                 .get("conv_id")
                 .or_else(|| doc.get("conversation_id"))
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim();
-            if !owner.is_empty() && owner != conv_id {
+                .or_else(|| doc.get("session_id"));
+            if !sid_matches(owner, conv_id) {
                 continue;
             }
             let status = doc.get("status").and_then(Value::as_str).unwrap_or("running");
-            if matches!(status, "completed" | "cancelled") {
+            if matches!(status, "completed" | "cancelled" | "canceled") {
                 continue;
             }
             let Some(nodes) = doc.get("nodes").and_then(Value::as_object) else {
                 continue;
             };
+            if nodes.is_empty() {
+                continue;
+            }
             let name = doc.get("name").and_then(Value::as_str).unwrap_or("dag");
             let done = nodes
                 .values()
@@ -321,6 +459,9 @@ fn active_dag_lines(roots: &[PathBuf], conv_id: &str, avail: usize, pipeline_sty
                 .values()
                 .filter(|v| v.get("status").and_then(Value::as_str) == Some("failed"))
                 .count();
+            if done >= nodes.len() && fail == 0 {
+                continue;
+            }
             let col = if fail > 0 { RED } else if run > 0 { YELLOW } else { CYAN };
             let glyph = if fail > 0 { "✗" } else if run > 0 { "▶" } else { "◌" };
             let line = format!(
@@ -337,43 +478,110 @@ fn active_dag_lines(roots: &[PathBuf], conv_id: &str, avail: usize, pipeline_sty
     out
 }
 
-fn active_hc_lane_lines(conv_id: &str, now: f64, avail: usize, show_topology: bool) -> Vec<String> {
+#[allow(clippy::too_many_lines)]
+fn load_hc_lanes(conv_id: &str, now: f64, avail: usize, show_topology: bool) -> (Option<String>, Vec<String>) {
     if conv_id.is_empty() || !show_topology {
-        return Vec::new();
+        return (None, Vec::new());
     }
     let p = surface_base().join("_hc_lanes.json");
     let Some(doc) = read_json_file(&p) else {
-        return Vec::new();
+        return (None, Vec::new());
     };
     let Some(lanes) = doc.get("lanes").and_then(Value::as_object) else {
-        return Vec::new();
+        return (None, Vec::new());
     };
-    let mut out = Vec::new();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let spin = SPINNERS[((now * 4.0) as usize) % SPINNERS.len()];
+    let mut act_cnt: usize = 0;
+    let mut any_fail = false;
+    let mut matched: Vec<(&str, &serde_json::Map<String, Value>)> = Vec::new();
     for (lid, v) in lanes {
-        let owner = v.get("conv_id").and_then(Value::as_str).unwrap_or("");
-        if owner != conv_id {
+        let Some(obj) = v.as_object() else {
+            continue;
+        };
+        if !sid_matches(obj.get("conv_id"), conv_id) {
             continue;
         }
-        let ts = v.get("ts").and_then(Value::as_f64).unwrap_or(0.0);
-        if (now - ts) > 1800.0 {
-            continue;
-        }
-        let st = v.get("status").and_then(Value::as_str).unwrap_or("running");
-        if matches!(st, "completed" | "done" | "killed") {
-            continue;
-        }
-        let mdl = v
-            .get("model")
-            .or_else(|| v.get("template"))
+        let st = obj
+            .get("status")
             .and_then(Value::as_str)
-            .unwrap_or("lane");
-        let line = format!("{GREEN}▸{RESET} {CYAN}{lid}{RESET} {DIM}{mdl} · {st}{RESET}");
-        out.push(vis_trunc(&line, avail));
-        if out.len() >= 3 {
-            break;
+            .unwrap_or("running")
+            .to_ascii_lowercase();
+        let is_term = matches!(st.as_str(), "done" | "completed" | "failed" | "blocked");
+        let ts = obj.get("ts").and_then(Value::as_f64).unwrap_or(0.0);
+        let ttl = if is_term { 120.0 } else { 1800.0 };
+        if ts <= 0.0 || (now - ts) > ttl {
+            continue;
         }
+        if !is_term && st != "idle" {
+            act_cnt += 1;
+        }
+        if matches!(st.as_str(), "failed" | "blocked") {
+            any_fail = true;
+        }
+        matched.push((lid.as_str(), obj));
     }
-    out
+    if matched.is_empty() {
+        return (None, Vec::new());
+    }
+    let chip = if act_cnt > 0 {
+        format!("hc {YELLOW}{act_cnt}{RESET}")
+    } else if any_fail {
+        format!("hc {RED}{}{RESET}", matched.len())
+    } else {
+        format!("hc {GREEN}{}{RESET}", matched.len())
+    };
+    let mut rows = Vec::new();
+    for (lid, obj) in matched.into_iter().take(3) {
+        let raw_st = obj
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("running")
+            .to_ascii_lowercase();
+        let st_lbl = if raw_st == "completed" { "done" } else { raw_st.as_str() };
+        let (col, icon) = match st_lbl {
+            "done" => (GREEN, "✓"),
+            "failed" => (RED, "✗"),
+            "blocked" => (RED, "⊟"),
+            "idle" => (DIM, "·"),
+            _ => (YELLOW, spin),
+        };
+        let mdl = obj
+            .get("model")
+            .or_else(|| obj.get("template"))
+            .and_then(Value::as_str)
+            .unwrap_or("hc");
+        let desc = obj
+            .get("activity")
+            .or_else(|| obj.get("task"))
+            .or_else(|| obj.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let started = obj.get("started_at").and_then(Value::as_f64).unwrap_or(now);
+        let end_ts = if matches!(st_lbl, "done" | "failed" | "blocked") {
+            obj.get("completed_at").and_then(Value::as_f64).unwrap_or(now)
+        } else {
+            now
+        };
+        let dur = fmt_exact_dur(end_ts - started);
+        let head = if desc.is_empty() {
+            format!("{col}{icon}{RESET} {CYAN}{}{RESET}", vis_trunc(mdl, 32))
+        } else {
+            format!(
+                "{col}{icon}{RESET} {}{DOT_SEP}{CYAN}{}{RESET}",
+                vis_trunc(desc, 48),
+                vis_trunc(mdl, 24)
+            )
+        };
+        let lane_id = obj.get("lane_id").and_then(Value::as_str).unwrap_or(lid);
+        let row = format!(
+            "{head}{DOT_SEP}{col}{st_lbl}{RESET}{DOT_SEP}{DIM}{}{RESET}{DOT_SEP}{DIM}{dur}{RESET}",
+            vis_trunc(lane_id, 20)
+        );
+        rows.push(vis_trunc(&row, avail));
+    }
+    (Some(chip), rows)
 }
 
 pub fn render_omo_extra(
@@ -383,7 +591,7 @@ pub fn render_omo_extra(
     show_mem: bool,
     pipeline_style: &str,
     show_topology: bool,
-    suppress_native_tasks: bool,
+    _suppress_native_tasks: bool,
 ) -> Vec<String> {
     let cid = conv_id_from(data);
     let roots = find_roots(data);
@@ -392,8 +600,22 @@ pub fn render_omo_extra(
     if !kws.is_empty() {
         chips.push(format!("{YELLOW}⚡ {}{RESET}", kws.join("·")));
     }
-    if let Some(t) = todo_chip(&cid, suppress_native_tasks) {
-        chips.push(t);
+    let loop_info = active_loop(&roots, &cid);
+    if let Some((ref gid, comp, total, _, stale)) = loop_info {
+        let stale_s = if stale > 0 {
+            format!(" {YELLOW}stale {stale}{RESET}")
+        } else {
+            String::new()
+        };
+        chips.push(format!("{CYAN}goal{RESET} {gid} {GREEN}{comp}/{total}{RESET}{stale_s}"));
+    }
+    let todos = load_active_todos(&cid, now);
+    if let Some((done, tot, _)) = &todos {
+        chips.push(format!("todo {CYAN}{done}/{tot}{RESET}"));
+    }
+    let (hc_chip, hc_rows) = load_hc_lanes(&cid, now, avail, show_topology);
+    if let Some(hc) = hc_chip {
+        chips.push(hc);
     }
     if show_mem
         && let Some(m) = memfs_chip(&roots, &cid, now)
@@ -405,8 +627,16 @@ pub fn render_omo_extra(
     } else {
         pack_sections(&[(chips, PIPE_SEP)], avail)
     };
-    lines.extend(active_dag_lines(&roots, &cid, avail, pipeline_style));
-    lines.extend(active_hc_lane_lines(&cid, now, avail, show_topology));
-    let _ = DOT_SEP;
+    lines.extend(active_dag_lines(&roots, &cid, now, avail, pipeline_style));
+    lines.extend(hc_rows);
+    if let Some((_, _, title)) = todos
+        && !title.is_empty()
+    {
+        lines.push(vis_trunc(&format!("{CYAN}▸{RESET} {title}"), avail));
+    } else if let Some((gid, _, _, title, _)) = loop_info
+        && !title.is_empty()
+    {
+        lines.push(vis_trunc(&format!("{YELLOW}▸ goal {gid}:{RESET} {title}"), avail));
+    }
     lines
 }

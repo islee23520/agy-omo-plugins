@@ -2,7 +2,7 @@
 
 use crate::state::{atomic_write_bytes, now_unix_secs_f64};
 use crate::statusline_fmt::{
-    CYAN, DIM, DOT_SEP, GREEN, PIPE_SEP, RED, RESET, YELLOW, bar_width_for, cache_path,
+    CYAN, DIM, DOT_SEP, GREEN, MAGENTA, PIPE_SEP, RED, RESET, YELLOW, bar_width_for, cache_path,
     disabled_harnesses, fmt_dur, fmt_tok, fmt_usd, jround, no_color, pack_sections, pct_rem_color,
     pct_used_color, prefs_path, read_json_file, render_bar, render_fine_bar, settings_path,
     snapshot_path, spawn_probe_detached, strip_ansi, vis_trunc,
@@ -263,15 +263,24 @@ fn render_state_chips(data: &Value, prefs: &Prefs, dedupe: &DedupePlan, now: f64
     if prefs.show_state {
         if let Some(st) = data.get("agent_state").and_then(Value::as_str) {
             let low = st.trim().to_ascii_lowercase();
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let idx = ((now * 4.0) as usize) % SPINNERS.len();
+            let glyph = if prefs.anim_style == "off" { "▶" } else { SPINNERS[idx] };
             match low.as_str() {
+                "idle" | "ready" => chips.push(format!("{GREEN}● READY{RESET}")),
+                "reviewing" => chips.push(format!("{CYAN}◎ REVIEW{RESET}")),
+                "error" => chips.push(format!("{RED}✗ ERROR{RESET}")),
                 "working" | "running" | "thinking" => {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let idx = ((now * 4.0) as usize) % SPINNERS.len();
-                    let glyph = if prefs.anim_style == "off" { "▶" } else { SPINNERS[idx] };
-                    chips.push(format!("{YELLOW}{glyph} WORKING{RESET}"));
+                    chips.push(format!("{CYAN}{glyph} WORKING{RESET}"));
                 }
+                "tool_use" => chips.push(format!("{MAGENTA}{glyph} TOOL{RESET}")),
+                "initializing" => chips.push(format!("{YELLOW}{glyph} INIT{RESET}")),
+                "authenticating" => chips.push(format!("{YELLOW}{glyph} AUTH{RESET}")),
                 "waiting" | "waiting_for_input" => {
                     chips.push(format!("{CYAN}● WAITING{RESET}"));
+                }
+                _ if !low.is_empty() => {
+                    chips.push(format!("{CYAN}{}{RESET}", low.to_ascii_uppercase()));
                 }
                 _ => {}
             }
