@@ -89,8 +89,11 @@ def test_qa8_single_writer_isolation_tos_and_fail_closed_version_check(
     cfg = json.loads((iso_dir / "omo.jsonc").read_text(encoding="utf-8"))
     assert cfg["memory"]["enabled"] is False
     assert cfg["telemetry"]["enabled"] is False
-    for banned_skill in ("ultimate-browsing", "ultimate-browser", "ulw-plan", "ulw-execute", "ulw-loop", "ultrawork"):
-        assert banned_skill in cfg["disabled_skills"]
+    assert cfg["disabled_skills"] == ["ultimate-browsing", "ultimate-browser"]
+    for allowed_skill in ("ulw-plan", "ulw-execute", "ulw-loop", "ultrawork"):
+        assert allowed_skill not in cfg["disabled_skills"]
+    cfg_strict = ocg.build_isolated_omo_config(disabled_harnesses=["claude"], host_allowed=["chatgpt-subscription"], block_ulw=True)
+    assert set(ocg.LEDGER_CONTENDING_SKILLS).issubset(set(cfg_strict["disabled_skills"]))
     assert cfg["task"]["allowedProviders"] == ["chatgpt-subscription", "openai"]
     assert not (iso_dir / "agent" / "auth.json").exists()
     assert not (iso_dir / "memory").exists()

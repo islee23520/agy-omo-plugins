@@ -19,9 +19,9 @@ import harness_registry as hr  # noqa: E402
 import hook_state  # noqa: E402
 import omo_model_policy as mp  # noqa: E402
 
-BLOCKED_OMO_SKILLS: Final[Tuple[str, ...]] = (
-    "ultimate-browsing", "ultimate-browser", "ulw-plan", "ulw-execute", "ulw-loop", "ultrawork",
-)
+TOS_BLOCKED_OMO_SKILLS: Final[Tuple[str, ...]] = ("ultimate-browsing", "ultimate-browser")
+LEDGER_CONTENDING_SKILLS: Final[Tuple[str, ...]] = ("ulw-plan", "ulw-execute", "ulw-loop", "ultrawork")
+BLOCKED_OMO_SKILLS: Final[Tuple[str, ...]] = TOS_BLOCKED_OMO_SKILLS
 BLOCKED_OMO_TOOLS: Final[Tuple[str, ...]] = ("schedule_prompt",)
 READ_ONLY_OMO_TOOLS: Final[str] = "read,grep,find,ls"
 MAX_CHILD_DEPTH: Final[int] = 1
@@ -76,13 +76,15 @@ def build_isolated_omo_config(
     cwd: Optional[str] = None,
     disabled_harnesses: Optional[Iterable[str]] = None,
     host_allowed: Optional[Sequence[str]] = None,
+    block_ulw: bool = False,
 ) -> Dict[str, object]:  # noqa: OBJECT_OK
-    """Build mechanically contained `omo.jsonc` payload (memfs off, ToS/ulw skills off, providers pinned)."""
+    """Build mechanically contained `omo.jsonc` payload (memfs off, ToS skills off, providers pinned)."""
     allowed = effective_allowed_providers(cwd=cwd, disabled_harnesses=disabled_harnesses, host_allowed=host_allowed)
+    disabled_skills = list(TOS_BLOCKED_OMO_SKILLS) + (list(LEDGER_CONTENDING_SKILLS) if block_ulw else [])
     return {
         "memory": {"enabled": False},
         "telemetry": {"enabled": False},
-        "disabled_skills": list(BLOCKED_OMO_SKILLS),
+        "disabled_skills": disabled_skills,
         "task": {"allowedProviders": allowed},
     }
 
@@ -102,6 +104,7 @@ def prepare_isolated_omo_home(
     home: Optional[str] = None,
     disabled_harnesses: Optional[Iterable[str]] = None,
     host_allowed: Optional[Sequence[str]] = None,
+    block_ulw: bool = False,
 ) -> str:
     """Create or refresh isolated `OMO_HOME` containing only contained `omo.jsonc` (zero credential copy)."""
     user_home = home or os.path.expanduser("~")
@@ -110,7 +113,7 @@ def prepare_isolated_omo_home(
     if os.name != "nt":
         for sub in ("binary-runtime", "engines"):
             _link_runtime_dir(os.path.join(user_home, ".omo", sub), os.path.join(target, sub))
-    cfg = build_isolated_omo_config(cwd=cwd, disabled_harnesses=disabled_harnesses, host_allowed=host_allowed)
+    cfg = build_isolated_omo_config(cwd=cwd, disabled_harnesses=disabled_harnesses, host_allowed=host_allowed, block_ulw=block_ulw)
     hook_state.atomic_write_json(os.path.join(target, "omo.jsonc"), cfg)
     return target
 
@@ -191,13 +194,14 @@ def launch_isolated_omo(
     cwd: Optional[str] = None,
     extra_args: Sequence[str] = (),
     base_dir: Optional[str] = None,
+    block_ulw: bool = False,
 ) -> int:
     """Validate all 6 containment invariants and launch isolated `omo` (POSIX `execvpe` / Windows process group)."""
     omo_bin = harness_probe.find_binary("omo")
     if not omo_bin:
         raise OmoContainmentError("`omo` CLI binary not found on PATH.")
     env = harness_probe._extended_env()
-    iso_home = prepare_isolated_omo_home(base_dir=base_dir, cwd=cwd or os.getcwd())
+    iso_home = prepare_isolated_omo_home(base_dir=base_dir, cwd=cwd or os.getcwd(), block_ulw=block_ulw)
     child_env = build_isolated_omo_env(env, iso_home)
     if not verify_omo_containment_support(omo_bin, env=child_env):
         raise OmoContainmentError("Installed `omo` binary failed containment flag verification (`--no-session --exclude-tools`).")
@@ -222,6 +226,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         raw_args = raw_args[1:]
     parser = argparse.ArgumentParser(description="Launch mechanically isolated OmO/Senpi child lane.")
     parser.add_argument("--read-only", action="store_true")
+    parser.add_argument("--no-ulw", action="store_true")
     parser.add_argument("--model", default=None)
     parser.add_argument("--effort", default=None)
     parser.add_argument("--cwd", default=None)
@@ -230,7 +235,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         return launch_isolated_omo(
             read_only=args.read_only, model=args.model, effort=args.effort,
-            cwd=args.cwd, extra_args=extra, base_dir=args.isolated_home,
+            cwd=args.cwd, extra_args=extra, base_dir=args.isolated_home, block_ulw=args.no_ulw,
         )
     except OmoContainmentError as exc:
         sys.stderr.write(f"[omo-child-guard] BLOCKED: {exc}\n")
