@@ -27,7 +27,7 @@ SUBSYSTEM_OWNERS: Final[Dict[str, Tuple[str, ...]]] = {
     ),
     "fabric": (
         "agent_cache.py", "agent_routing.py", "agent_routing_data.py", "agy_omo_config.py",
-        "agy_omo_config_defaults.py", "ast_grep_mcp.py", "bsk_mcp.py", "bundle_mcp_stdio.py",
+        "agy_omo_config_defaults.py", "agy_print_runner.py", "ast_grep_mcp.py", "bsk_mcp.py", "bundle_mcp_stdio.py",
         "child_fabric.py", "computer_use_mcp.py", "dag_orchestration.py", "dag_run.py", "dag_store.py",
         "external_agents.py", "external_agents_mcp.py", "external_agents_mcp_tools.py",
         "fap_installer.py", "fap_mcp.py", "harness_probe.py", "hc_lane_runner.py",

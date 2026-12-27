@@ -7,6 +7,7 @@ import os
 import time
 from typing import Dict, Final, Optional, Tuple, Union
 
+import agy_print_runner
 import hook_state
 import transcript_scan
 
@@ -71,12 +72,15 @@ def detect_stale_server_restart(
     fresh_session_start: bool = False,
     now: Optional[float] = None,
     min_gap_sec: Optional[float] = None,
+    conv_id: str = "",
 ) -> Optional[GuardHit]:
     """Detect a stale server-restart recovery wakeup with no newer explicit user input."""
     if not transcript_path or not os.path.isfile(transcript_path):
         return None
     gap_lim = stale_gap_sec() if min_gap_sec is None else float(min_gap_sec)
     cur_now = time.time() if now is None else float(now)
+    aborted_rec = agy_print_runner.get_aborted_conversation(conv_id, now=cur_now) if conv_id else None
+    aborted_ts = float(aborted_rec.get("ts") or 0.0) if isinstance(aborted_rec, dict) and isinstance(aborted_rec.get("ts"), (int, float)) else 0.0
     try:
         _, objs = _read_tail_dicts(transcript_path)
     except OSError:
@@ -88,6 +92,11 @@ def detect_stale_server_restart(
     for idx, obj in enumerate(objs):
         if _is_user_record(obj):
             u_ts = _parse_iso_epoch(obj.get("created_at"))
+            if aborted_ts > 0.0 and u_ts is not None and u_ts > (aborted_ts + 2.0):
+                agy_print_runner.clear_aborted_conversation(conv_id)
+                return None
+            if aborted_ts > 0.0 and fresh_session_start:
+                break
             if not fresh_session_start or (u_ts is not None and (cur_now - u_ts) < gap_lim):
                 return None
             break
@@ -103,11 +112,11 @@ def detect_stale_server_restart(
             return None
         anchor_ts = cur_now
         start_scan = 0
-        reason = "stale-session-restart"
+        reason = "aborted-print-restart" if aborted_ts > 0.0 else "stale-session-restart"
     else:
         anchor_ts = restart_ts
         start_scan = restart_idx + 1
-        reason = "stale-server-restart"
+        reason = "aborted-print-restart" if aborted_ts > 0.0 else "stale-server-restart"
 
     prior_ts: Optional[float] = None
     prior_step = -1
@@ -125,8 +134,8 @@ def detect_stale_server_restart(
 
     if prior_ts is None:
         return None
-    gap = anchor_ts - prior_ts
-    if gap < gap_lim:
+    gap = max(0.0, anchor_ts - prior_ts)
+    if aborted_ts <= 0.0 and gap < gap_lim:
         return None
     return {
         "reason": reason,
@@ -166,7 +175,7 @@ def is_guard_active(conv_id: str, transcript_path: str = "", now: Optional[float
             except OSError:
                 return True
         return True
-    return bool(transcript_path and detect_stale_server_restart(transcript_path, now=now))
+    return bool(transcript_path and detect_stale_server_restart(transcript_path, now=now, conv_id=conv_id))
 
 
 def activate_guard(conv_id: str, hit: GuardHit) -> None:
@@ -189,6 +198,7 @@ def activate_guard(conv_id: str, hit: GuardHit) -> None:
 def clear_guard(conv_id: str) -> None:
     """Clear any stale-restart guard state when explicit user input resumes the session."""
     hook_state.write_turn_state(conv_id, "stale_restart_guard", {})
+    agy_print_runner.clear_aborted_conversation(conv_id)
 
 
 def format_guard_message(hit: GuardHit) -> str:

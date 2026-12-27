@@ -124,7 +124,7 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
     if transcript_path and not omo_config.is_hook_disabled("stale-restart-guard", cwd=mem_cwd):
         import stale_restart_guard as srg, time as _t  # noqa: E401, PLC0415
         fresh_ss = bool(initial_steps and initial_steps > 0 and state.get("freshSessionStartTs") and (_t.time() - float(state.get("freshSessionStartTs") or 0)) <= 120.0)
-        stale_hit = srg.detect_stale_server_restart(transcript_path, fresh_session_start=fresh_ss)
+        stale_hit = srg.detect_stale_server_restart(transcript_path, fresh_session_start=fresh_ss, conv_id=conv_id)
         if stale_hit is not None or srg.is_guard_active(conv_id, transcript_path):
             if stale_hit is not None: srg.activate_guard(conv_id, stale_hit)
             eff_hit = stale_hit or (hook_state.read_turn_state(conv_id, "stale_restart_guard") or {"gap_sec": int(srg.DEFAULT_STALE_GAP_SEC)})

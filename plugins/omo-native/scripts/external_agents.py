@@ -6,13 +6,7 @@ is installed, falling back to direct `codex exec` / `claude -p` / `agy` on non-`
 """
 from __future__ import annotations
 
-import argparse
-import json
-import os
-import subprocess
-import sys
-import tempfile
-import time
+import argparse, json, os, subprocess, sys, tempfile, time  # noqa: E401
 from pathlib import Path
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -22,6 +16,7 @@ if SCRIPT_DIR not in sys.path:
 import agent_cache  # noqa: E402
 import agent_routing  # noqa: E402
 import agy_omo_config  # noqa: E402
+import agy_print_runner  # noqa: E402
 import full_permissions as fp  # noqa: E402
 import harness_probe  # noqa: E402
 import hc_lane_runner  # noqa: E402
@@ -109,9 +104,11 @@ def _exec_harness(selected: str, bin_path: str, work_dir: str, prompt: str, read
         cmd, stdin_text = [bin_path, "-p", "--output-format", "json", "--add-dir", work_dir, *cmd[1:]], prompt
     else:
         mode_flags = ["--sandbox", "--mode", "plan"] if read_only else (["--dangerously-skip-permissions"] if unsafe else ["--mode", "accept-edits"])
-        cmd = [bin_path, "--input-format", "stream-json", "--output-format", "stream-json", "--add-dir", work_dir, *mode_flags, *(["--json-schema", json_schema] if json_schema else [])]
+        cmd = [bin_path, "--input-format", "stream-json", "--output-format", "stream-json", *mode_flags, *(["--json-schema", json_schema] if json_schema else [])]
         stdin_text = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
     cmd.extend([*(["--model", model] if model else []), *(["--effort", effort] if (effort and not (selected == "agy" and model and str(model).startswith("claude-"))) else []), *(["--resume", resume_id] if resume_id else [])])
+    if selected == "agy":
+        return agy_print_runner.run_agy_print(cmd, stdin_text, work_dir, timeout_seconds, env, resume_id=resume_id, subprocess_mod=subprocess)
     proc = subprocess.run(cmd, input=stdin_text, cwd=work_dir, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=int(timeout_seconds), env=env)
     sid, output_text = _parse_json_result(proc.stdout)
     return proc.returncode, sid, output_text or (proc.stderr or "").strip(), (proc.stderr or "").strip()
@@ -216,6 +213,8 @@ def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = ""
             "sessionId": sid, "exitCode": rc, "output": out_txt, "stderr": err_txt[:1000] if rc != 0 else "",
             "elapsedMs": int((time.monotonic() - t0) * 1000),
         }
+    except agy_print_runner.AgyPrintAbort as exc:
+        return {"ok": False, "harness": selected, "machine": "local", "sessionId": exc.conversation_id, "cleanedUp": exc.cleaned_up, "cancelled": exc.cancelled, "error": exc.message, "elapsedMs": int((time.monotonic() - t0) * 1000)}
     except subprocess.TimeoutExpired:
         return {"ok": False, "harness": selected, "machine": "local", "error": f"Timed out after {timeout_seconds}s", "elapsedMs": int((time.monotonic() - t0) * 1000)}
 
