@@ -15,6 +15,12 @@ pub fn surface_base() -> PathBuf {
             return PathBuf::from(trimmed);
         }
     }
+    if let Ok(val) = std::env::var("TMPDIR") {
+        let trimmed = val.trim();
+        if !trimmed.is_empty() && Path::new(trimmed).is_dir() {
+            return PathBuf::from(trimmed).join("omo-native-surface");
+        }
+    }
     std::env::temp_dir().join("omo-native-surface")
 }
 
