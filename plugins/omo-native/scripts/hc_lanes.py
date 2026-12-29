@@ -12,6 +12,7 @@ from typing import Final, Optional
 import agy_omo_config
 import harness_registry as hr
 import hc_lane_runner
+import hc_lifecycle
 import hook_state
 import omo_model_policy as mp
 from harness_probe import _extended_env, find_binary
@@ -174,6 +175,8 @@ def hc_launch(
     )
     if cap_pol.get("blocked"):
         return cap_pol
+    eff_conv = str(conv_id or os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()
+    spawn_flags, parent_addr = hc_lifecycle.build_spawn_flags(hc_bin, cwd=cwd or os.getcwd(), target_machine=machine, outlive_parent=bool(allow_agy_orchestrator), conv_id=eff_conv)
     cmd = [hc_bin, "run", "--bg", "--json"]
     if name:
         cmd.extend(["--name", name])
@@ -183,16 +186,21 @@ def hc_launch(
         cmd.extend(["--on", machine])
     if category:
         cmd.extend(["--label", f"category={category}"])
+    cmd.extend(spawn_flags)
     cmd.extend([template, prompt])
     res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, env=_extended_env())
     raw = (res.stdout or "").strip()
     try:
         parsed = json.loads(raw)
         if isinstance(parsed, dict):
-            raw_id = str(parsed.get("address") or parsed.get("id") or name or "")
+            confirmed_id = str(parsed.get("address") or parsed.get("id") or "").strip()
+            raw_id = confirmed_id or str(name or "")
             addr = f"{machine}/{raw_id}" if (machine and machine != "local" and raw_id and "/" not in raw_id) else raw_id
+            confirmed_addr = f"{machine}/{confirmed_id}" if (machine and machine != "local" and confirmed_id and "/" not in confirmed_id) else confirmed_id
             if addr:
                 parsed.setdefault("laneAddress", addr)
+            if parent_addr:
+                parsed.setdefault("parentTerminal", parent_addr)
             first_msg = parsed.get("first_message")
             blocked = bool(parsed.get("blocked")) or (isinstance(first_msg, dict) and first_msg.get("sent") is False)
             if blocked:
@@ -200,12 +208,14 @@ def hc_launch(
                 parsed["blocked"] = True
                 if isinstance(first_msg, dict):
                     parsed["firstMessage"] = first_msg
-                if addr:
-                    parsed.setdefault("cleanupHint", f"hc kill {addr} && hc rm {addr}")
+                if confirmed_addr:
+                    parsed.setdefault("cleanupHint", f"hc kill {confirmed_addr} && hc rm {confirmed_addr}")
+                    hc_lifecycle.register_owned_lane(confirmed_addr, outlive=bool(allow_agy_orchestrator))
             else:
                 parsed["ok"] = (res.returncode == 0) and (parsed.get("ok") is not False) and not parsed.get("error")
             if addr and parsed.get("ok") is True and not blocked:
-                eff_conv = str(conv_id or os.environ.get("AGY_CONVERSATION_ID") or os.environ.get("OMO_CONVERSATION_ID") or "").strip()
+                if confirmed_addr:
+                    hc_lifecycle.register_owned_lane(confirmed_addr, outlive=bool(allow_agy_orchestrator))
                 hook_state.update_hc_lane_state(addr, template=template, machine=machine or "local", status="running", cwd=os.path.abspath(cwd or os.getcwd()), conv_id=eff_conv, model=_template_model_label(template, hc_bin), task=_task_summary(name, prompt), category=category or "")
             return parsed
     except json.JSONDecodeError:

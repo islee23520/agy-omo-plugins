@@ -237,6 +237,7 @@ def test_updates_auto_deploy_to_hc_fleet_and_respect_recursion_guard(
     monkeypatch.setattr(installer.fp, "apply_local_default_agent", lambda: {})
     monkeypatch.setattr(installer.subprocess, "run", lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, "{}", ""))
     monkeypatch.setattr(installer.install_tree, "run_auto_fleet_deploy", lambda _s, **kw: fleet_calls.append(dict(kw)) or {"ran": True, "returncode": 0})
+    monkeypatch.setattr(installer, "HOME", str(tmp_path))
     monkeypatch.setattr(installer, "PLUGINS_DIR", str(tmp_path / "plugins"))
     monkeypatch.setattr(installer.native_core_bin, "install_local_native_core", lambda *_a, **_kw: None)
 

@@ -193,6 +193,10 @@ def _run_session_start(t0: float) -> None:
     is_sub = _is_subagent(payload)
     if IS_WIN: dori_handshake.maybe_refresh_win_statusline_caches()
     interactive, messages = bool(surface["isInteractive"]) and not is_sub, []
+    if interactive and not omo_config.is_hook_disabled("hc-orphan-prune", cwd=first_root):
+        import hc_lifecycle  # noqa: PLC0415
+
+        hc_lifecycle.spawn_background_orphan_prune()
     if surface["isDoriLane"] and not is_sub:
         messages.append(
             f"[omo-native dori-lane] Managed Dori lane `{surface['doriLaneKey']}` active (`host={surface['hostId']}`): "

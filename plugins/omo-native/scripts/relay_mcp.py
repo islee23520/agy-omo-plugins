@@ -9,6 +9,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import hc_lifecycle  # noqa: E402
 import hook_state  # noqa: E402
 import mcp_jsonrpc_server as rpc  # noqa: E402
 import relay_core as relay  # noqa: E402
@@ -132,6 +133,7 @@ def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple
 
 def main() -> None:
     """Serve JSON-RPC 2.0 MCP requests over stdio with non-blocking waits."""
+    hc_lifecycle.install_shutdown_handlers()
     rpc.serve_stdio(
         "omo-native-relay",
         "1.1.0",
@@ -139,6 +141,7 @@ def main() -> None:
         _handle_call,
         is_async_tool=lambda n, a: n == "relay_thread_send" and bool(a.get("wait", False)),
         extract_conv_id=hook_state.extract_mcp_conv_id,
+        on_shutdown=hc_lifecycle.cleanup_owned_lanes,
     )
 
 

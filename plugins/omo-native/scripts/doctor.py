@@ -27,7 +27,7 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "dag_store", "ulw_loop", "omo_ledger", "omo_state_resume", "agent_cache", "harness_probe", "agent_routing",
     "agy_omo_config_defaults", "agy_omo_config", "omo_hybrid_policy", "omo_session_sync", "orchestrator_ctl",
     "gui_bridge", "gui_handoff", "gui_hub_ctl", "gui_hub_proc", "omo_model_policy", "child_fabric",
-    "dori_handshake", "fabric_subsystems", "omo_installer", "omo_skills_installer", "hc_lanes", "harness_registry",
+    "dori_handshake", "fabric_subsystems", "omo_installer", "omo_skills_installer", "hc_lanes", "hc_lifecycle", "harness_registry",
     "headless_cli_runner", "external_agents", "external_agents_mcp", "agy_omo", "agy_omo_shortcuts",
     "omo_paths", "plugin_self_update", "engine_installer", "lsp_installer", "gh_shortcut", "query_shortcut",
     "sessions_reader", "sessions_cli", "auto_goal_enforcer", "nested_agents_md", "mcp_stdio_proxy",

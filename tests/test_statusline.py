@@ -782,7 +782,9 @@ def test_exact_model_category_extraction_subagents_and_hc_launch(
     monkeypatch.setattr(hc_lanes.subprocess, "run", _fake_launch_run)
     res = hc_lanes.hc_launch(template="codex-sol", prompt="Implement feature X", cwd=str(tmp_path), category="deep-low", conv_id="conv-exact")
     assert res["ok"] is True
-    assert "--label" in seen_cmds[0] and "category=deep-low" in seen_cmds[0]
+    run_cmds = [c for c in seen_cmds if len(c) > 1 and c[1] == "run"]
+    assert run_cmds and "--label" in run_cmds[0] and "category=deep-low" in run_cmds[0]
+    assert "omo_owner=agy-omo" in run_cmds[0]
     lanes_doc = json.loads((surf / "_hc_lanes.json").read_text(encoding="utf-8"))
     assert lanes_doc["lanes"]["t99"]["category"] == "deep-low"
     assert lanes_doc["lanes"]["t99"]["model"] == "gpt-6.2-sol (medium)"

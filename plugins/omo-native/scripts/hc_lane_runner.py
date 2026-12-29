@@ -14,11 +14,11 @@ from typing import Callable, Dict, Final, List, Optional, Tuple, TypedDict
 
 from harness_probe import HOME, IS_WIN, _extended_env, normalize_codex_model_and_tier
 import harness_registry as hr
+import hc_lifecycle
 import hook_state
 
 AGY_ORCH_TMPLS: Final[frozenset[str]] = frozenset({"agy", "agy-orch", "agy-carbon", "agy-neon", "agy-lane"})
 _ANSI_RE: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
-_NOT_FOUND_MARKERS: Final[Tuple[str, ...]] = ("not_found", "not found", "no terminal", "no such terminal", "unknown terminal", "does not exist")
 _CODEX_BOOT_MARKERS: Final[Tuple[str, ...]] = ("ask codex to do anything", "context 0% used", "0% context used", "100% context left")
 _CODEX_CHROME_PREF: Final[Tuple[str, ...]] = (">_", "openai codex", "codex ", "model:", "directory:", "workdir:", "tip:", "approval:", "sandbox:", "type /", "press ")
 _CODEX_CHROME_SUB: Final[Tuple[str, ...]] = (*_CODEX_BOOT_MARKERS, "? for shortcuts", "for shortcuts", "ctrl+c", "tab to queue", "/model to change", "enter to send", "update available")
@@ -110,7 +110,7 @@ def hc_send(hc_bin: str, address: str, text: str, wait: bool = False, timeout_se
 
 
 def _is_hc_not_found(data: Dict[str, object], raw: str) -> bool:  # noqa: OBJECT_OK
-    return any(m in f"{json.dumps(data, ensure_ascii=False) if data else ''} {raw}".lower() for m in _NOT_FOUND_MARKERS)
+    return hc_lifecycle._is_not_found(data, raw)
 
 
 def hc_kill(hc_bin: str, address: str, remove: bool = True) -> Dict[str, object]:  # noqa: OBJECT_OK
@@ -119,8 +119,13 @@ def hc_kill(hc_bin: str, address: str, remove: bool = True) -> Dict[str, object]
     r_rc, r_data, r_raw = _run_hc_json(hc_bin, ["rm", "--json", address], timeout=15) if remove else (0, {}, "")
     k_ok, r_ok = (k_rc == 0 and k_data.get("ok") is not False), (not remove or (r_rc == 0 and r_data.get("ok") is not False))
     k_gone, r_gone = (not k_ok and _is_hc_not_found(k_data, k_raw)), (remove and not r_ok and _is_hc_not_found(r_data, r_raw))
-    if address and (k_ok or k_gone or r_gone): hook_state.update_hc_lane_state(address, status="killed")
-    return {"ok": (k_ok or k_gone) and (r_ok or r_gone), "address": address, "killed": k_ok, "removed": bool(remove and r_ok), "alreadyGone": k_gone or r_gone, "stateCleared": bool(address and (k_ok or k_gone or r_gone)), "detail": k_data or k_raw or r_data or r_raw}
+    k_eff, r_eff = (k_ok or k_gone), (r_ok or r_gone)
+    if address and (k_ok or k_gone or r_gone):
+        hook_state.update_hc_lane_state(address, status="killed")
+        if k_eff and r_eff:
+            hc_lifecycle.unregister_owned_lane(address)
+    detail = (k_data or k_raw) if not k_eff else ((r_data or r_raw) if not r_eff else (k_data or k_raw or r_data or r_raw))
+    return {"ok": k_eff and r_eff, "address": address, "killed": k_ok, "removed": bool(remove and r_ok), "alreadyGone": k_gone or r_gone, "stateCleared": bool(address and (k_ok or k_gone or r_gone)), "detail": detail}
 
 
 def _hc_read_screen(hc_bin: str, address: str, lines: int = 200) -> str:
@@ -205,19 +210,22 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
     catalog = hc_templates_catalog(hc_bin, machine=target_machine) if target_machine else hc_templates_catalog(hc_bin)
     chosen_tmpl = _pick_template(catalog, selected, read_only, recommended_template, model, effort, target_machine, explicit_override, service_tier=service_tier)
     lane_name = re.sub(r"[^a-z0-9_-]", "-", f"{selected[:6]}-{role[:5]}-{uuid.uuid4().hex[:6]}".lower())[:32]
-    cmd = ["run", "--bg", "--json", "--name", lane_name, *(["--cwd", work_dir] if work_dir else []), *(["--on", target_machine] if target_machine else []), *(["--label", f"category={eff_cat}"] if eff_cat else [])]
+    spawn_flags, parent_addr = hc_lifecycle.build_spawn_flags(hc_bin, cwd=work_dir or os.getcwd(), target_machine=target_machine, outlive_parent=False, conv_id=eff_conv)
+    cmd = ["run", "--bg", "--json", "--name", lane_name, *(["--cwd", work_dir] if work_dir else []), *(["--on", target_machine] if target_machine else []), *(["--label", f"category={eff_cat}"] if eff_cat else []), *spawn_flags]
     inline_codex_prompt = bool(not chosen_tmpl and selected == "codex" and prompt and prompt.strip())
     cmd.extend([chosen_tmpl, prompt] if chosen_tmpl else ["--", *build_interactive_argv(selected, model, effort, read_only, unsafe, service_tier=service_tier, initial_prompt=(prompt if inline_codex_prompt else None))])
     l_rc, l_data, l_raw = _run_hc_json(hc_bin, cmd, timeout=30)
-    raw_id = str(l_data.get("address") or l_data.get("id") or lane_name)
+    confirmed_id = str(l_data.get("address") or l_data.get("id") or "").strip()
+    raw_id = confirmed_id or lane_name
     addr = f"{target_machine}/{raw_id}" if (target_machine and "/" not in raw_id) else raw_id
     first_msg = l_data.get("first_message")
     blocked = bool(l_data.get("blocked")) or (isinstance(first_msg, dict) and first_msg.get("sent") is False)
     if l_rc != 0 or blocked or l_data.get("ok") is False or l_data.get("error"):
-        scr = _hc_read_screen(hc_bin, addr, lines=60) if blocked else ""
-        spawned = bool(blocked or l_data.get("address") or l_data.get("id"))
+        scr = _hc_read_screen(hc_bin, addr, lines=60) if (blocked and confirmed_id) else ""
+        spawned = bool(confirmed_id)
         k_res = hc_kill(hc_bin, addr, remove=True) if spawned else {}
         return {"ok": False, **({"blocked": True} if blocked else {}), **({"firstMessage": first_msg} if isinstance(first_msg, dict) else {}), **({"killed": bool(k_res.get("ok"))} if spawned else {}), "executionMode": "hc-lane", "harness": selected, "template": chosen_tmpl, "laneAddress": addr, "error": l_data.get("error") or l_raw or f"hc run exit {l_rc}", "output": scr, "elapsedMs": int((time.monotonic() - t0) * 1000)}
+    if confirmed_id: hc_lifecycle.register_owned_lane(addr, outlive=False)
     cat_item = next((t for t in catalog if t.get("name") == chosen_tmpl), {}) if chosen_tmpl else {}
     eff_tier, dm, de = service_tier or str(cat_item.get("serviceTier") or "") or None, model or str(cat_item.get("model") or ""), effort or str(cat_item.get("effort") or "")
     tier_tag = f"{de}, {eff_tier}" if (de and eff_tier in ("fast", "priority")) else (de or (eff_tier if eff_tier in ("fast", "priority") else ""))
@@ -258,6 +266,8 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
             hc_kill(hc_bin, addr, remove=True)
     ok = (status not in ("blocked", "error")) and (wait_reason not in ("timeout", "cancelled")) and (bool(w_res.get("ok")) or status in ("idle", "done", "finished"))
     should_kill = (wait_reason == "cancelled") or (not keep_lane) or (kill_on_timeout and wait_reason == "timeout")
-    if should_kill: hc_kill(hc_bin, addr, remove=True)
+    kill_res: Optional[Dict[str, object]] = None  # noqa: OBJECT_OK
+    if should_kill: kill_res = hc_kill(hc_bin, addr, remove=True)
     else: hook_state.update_hc_lane_state(addr, status=hr.resolve_lane_final_status(ok, wait_reason, status))
-    return {"ok": ok, **({"killed": True} if should_kill else {}), "executionMode": "hc-lane", "harness": selected, "role": role, "template": chosen_tmpl, "resolvedModel": model, "resolvedEffort": effort, "serviceTier": eff_tier, "laneAddress": addr, "sessionId": addr, "machine": target_machine or "local", "cwd": work_dir, "status": status or "unknown", "waitReason": wait_reason, "output": screen, "keepLane": keep_lane and not should_kill, "cleanupHint": f"hc kill {addr} && hc rm {addr}", "elapsedMs": int((time.monotonic() - t0) * 1000), "rawCommand": None if chosen_tmpl else shlex.join(build_interactive_argv(selected, model, effort, read_only, unsafe, service_tier=service_tier))}
+    killed_ok = bool(kill_res.get("ok")) if kill_res is not None else False
+    return {"ok": ok, **({"killed": killed_ok} if should_kill else {}), **({"killError": kill_res.get("detail")} if (should_kill and not killed_ok and kill_res is not None) else {}), **({"parentTerminal": parent_addr} if parent_addr else {}), "executionMode": "hc-lane", "harness": selected, "role": role, "template": chosen_tmpl, "resolvedModel": model, "resolvedEffort": effort, "serviceTier": eff_tier, "laneAddress": addr, "sessionId": addr, "machine": target_machine or "local", "cwd": work_dir, "status": status or "unknown", "waitReason": wait_reason, "output": screen, "keepLane": keep_lane and not should_kill, "cleanupHint": f"hc kill {addr} && hc rm {addr}", "elapsedMs": int((time.monotonic() - t0) * 1000), "rawCommand": None if chosen_tmpl else shlex.join(build_interactive_argv(selected, model, effort, read_only, unsafe, service_tier=service_tier))}

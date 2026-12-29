@@ -263,7 +263,7 @@ def main() -> int:
     if scripts_dir not in sys.path: sys.path.append(scripts_dir)
     import agy_omo_config, fap_installer, macos_permissions, omo_installer, omo_skills_installer  # noqa: E401
 
-    cfg_path, cfg_created = agy_omo_config.ensure_default_agy_omo_config(path=os.path.join(omo_h, "agy-omo.jsonc") if isolated else None)
+    cfg_path, cfg_created = agy_omo_config.ensure_default_agy_omo_config(path=os.path.join(omo_h, "agy-omo.jsonc"))
     extras["agy_omo_config"] = {"path": cfg_path, "created": cfg_created}
     want_omo = omo_installer.resolve_setup_omo_policy(with_omo=args.with_omo, no_omo=args.no_omo, cfg_path=cfg_path)
     extras["omo"] = omo_installer.maybe_install_during_setup(with_omo=want_omo, no_omo=not want_omo, cfg_path=cfg_path, home=t_home, isolated=isolated)

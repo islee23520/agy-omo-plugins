@@ -1,8 +1,8 @@
 {
   "name": "omo-native",
   "displayName": "OmO Native",
-  "description": "Standalone v4.1.2 MIT Thin Native Fabric for Antigravity (agy) — zero external omo-ai dependency: Rust native multicall hot-path binary (`agy-omo-core`, macOS/Linux/Windows, `model.quota_bucket` parity), MIT `agent-lsp` / `cua-driver` / `bsk` / `ast-grep` / `gh` integrations, optional `omo` status check & opt-in installer, pure-Python git-backed `omo-memory` & `sessions`, unified Stop arbiter, Organic Auto-Goal enforcer, Hierarchical Nested `AGENTS.md` injector, `doom_loop_guard` & `post_edit_syntax` advisories, zero-nag subagent diet, slimmed customization budget, 31 clean-room MIT subagents, 40 native skills, 9 MCP servers, SubagentModelTierGuard, claim-receipt gate, durable Goal Loop, DagCache, cross-OS `hc` fleet deploy, and live /reload.",
-  "version": "4.1.2",
+  "description": "Standalone v4.1.3 MIT Thin Native Fabric for Antigravity (agy) — zero external omo-ai dependency: Rust native multicall hot-path binary (`agy-omo-core`, macOS/Linux/Windows, `model.quota_bucket` parity), MIT `agent-lsp` / `cua-driver` / `bsk` / `ast-grep` / `gh` integrations, optional `omo` status check & opt-in installer, 3-layer `hc` zombie/orphan lane guard (`hc_lifecycle`), pure-Python git-backed `omo-memory` & `sessions`, unified Stop arbiter, Organic Auto-Goal enforcer, Hierarchical Nested `AGENTS.md` injector, `doom_loop_guard` & `post_edit_syntax` advisories, zero-nag subagent diet, slimmed customization budget, 31 clean-room MIT subagents, 40 native skills, 9 MCP servers, SubagentModelTierGuard, claim-receipt gate, durable Goal Loop, DagCache, cross-OS `hc` fleet deploy, and live /reload.",
+  "version": "4.1.3",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "/ulw-plan then /ulw-execute: plan and implement a verified multi-file feature",

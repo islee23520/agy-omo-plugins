@@ -159,44 +159,62 @@ def test_external_agents_mcp_clamps_timeout_and_preserves_running_lane_state(
         {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "hc_wait", "arguments": {"address": "t42", "timeoutSeconds": 600}}},
         {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run", "arguments": {"harness": "codex", "category": "deep-low", "prompt": "check", "cwd": str(tmp_path), "timeoutSeconds": 600}}},
     ]
-    proc = subprocess.run(
+    proc = subprocess.Popen(
         [sys.executable, "-X", "utf8", "-I", str(SCRIPTS_DIR / "external_agents_mcp.py")],
-        input="\n".join(json.dumps(r) for r in reqs) + "\n",
-        env=env,
-        capture_output=True,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=15,
+        env=env,
     )
-    assert proc.returncode == 0, proc.stderr
-    replies = {r["id"]: r for r in (json.loads(ln) for ln in proc.stdout.strip().splitlines() if ln.strip())}
+    replies = {}
+    try:
+        for req in reqs:
+            _send(proc, req)
+        for _ in reqs:
+            r = _recv(proc)
+            replies[r["id"]] = r
 
-    wait_res = replies[2]["result"]
-    assert wait_res["isError"] is False
-    wait_body = json.loads(wait_res["content"][0]["text"])
-    assert wait_body["ok"] is True
-    assert wait_body["pending"] is True
-    assert wait_body["stillRunning"] is True
-    assert wait_body["status"] == "running"
-    assert wait_body["waitedSeconds"] == 2
-    assert wait_body["requestedTimeoutSeconds"] == 600
+        wait_res = replies[2]["result"]
+        assert wait_res["isError"] is False
+        wait_body = json.loads(wait_res["content"][0]["text"])
+        assert wait_body["ok"] is True
+        assert wait_body["pending"] is True
+        assert wait_body["stillRunning"] is True
+        assert wait_body["status"] == "running"
+        assert wait_body["waitedSeconds"] == 2
+        assert wait_body["requestedTimeoutSeconds"] == 600
 
-    run_res = replies[3]["result"]
-    assert run_res["isError"] is False
-    run_body = json.loads(run_res["content"][0]["text"])
-    assert run_body["ok"] is True
-    assert run_body["pending"] is True
-    assert run_body["stillRunning"] is True
-    assert run_body["laneAddress"] == "t42"
-    assert run_body["waitedSeconds"] == 2
+        run_res = replies[3]["result"]
+        assert run_res["isError"] is False
+        run_body = json.loads(run_res["content"][0]["text"])
+        assert run_body["ok"] is True
+        assert run_body["pending"] is True
+        assert run_body["stillRunning"] is True
+        assert run_body["laneAddress"] == "t42"
+        assert run_body["waitedSeconds"] == 2
 
-    hc_calls = [json.loads(ln) for ln in log_path.read_text(encoding="utf-8").splitlines()]
-    wait_calls = [c for c in hc_calls if c and c[0] == "wait"]
-    assert wait_calls and all(c[c.index("--timeout") + 1] == "2" for c in wait_calls)
+        hc_calls = [json.loads(ln) for ln in log_path.read_text(encoding="utf-8").splitlines()]
+        wait_calls = [c for c in hc_calls if c and c[0] == "wait"]
+        assert wait_calls and all(c[c.index("--timeout") + 1] == "2" for c in wait_calls)
 
-    lanes_file = tmp_path / "surface" / "_hc_lanes.json"
-    assert lanes_file.is_file()
-    saved = json.loads(lanes_file.read_text(encoding="utf-8"))
-    assert saved["lanes"]["t42"]["status"] == "running"
+        # While the parent MCP server is still alive, t42 remains running in _hc_lanes.json
+        lanes_file = tmp_path / "surface" / "_hc_lanes.json"
+        assert lanes_file.is_file()
+        saved = json.loads(lanes_file.read_text(encoding="utf-8"))
+        assert saved["lanes"]["t42"]["status"] == "running"
+
+        # Closing stdin (parent agy exit) automatically kills & removes owned child lane t42
+        assert proc.stdin is not None
+        proc.stdin.close()
+        assert proc.wait(timeout=10) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+    hc_calls_after = [json.loads(ln) for ln in log_path.read_text(encoding="utf-8").splitlines()]
+    assert any(c[:1] == ["kill"] and "t42" in c for c in hc_calls_after)
+    assert any(c[:1] == ["rm"] and "t42" in c for c in hc_calls_after)
 
 
 def test_mcp_cancelled_notification_and_crash_isolation(tmp_path: Path) -> None:

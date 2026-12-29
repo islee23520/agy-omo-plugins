@@ -14,6 +14,7 @@ import agent_frontmatter  # noqa: E402
 import external_agents as ea  # noqa: E402
 import external_agents_mcp_tools as mcp_tools  # noqa: E402
 import hc_lane_runner  # noqa: E402
+import hc_lifecycle  # noqa: E402
 import hook_state  # noqa: E402
 import mcp_jsonrpc_server as rpc  # noqa: E402
 import omo_harness_catalog  # noqa: E402
@@ -220,6 +221,7 @@ def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple
 
 def main() -> None:
     """Serve JSON-RPC 2.0 MCP requests over stdio with non-blocking async waits."""
+    hc_lifecycle.install_shutdown_handlers()
     rpc.serve_stdio(
         "omo-native-external-agents",
         "1.2.0",
@@ -227,6 +229,7 @@ def main() -> None:
         _handle_call,
         is_async_tool=_is_async_tool,
         extract_conv_id=hook_state.extract_mcp_conv_id,
+        on_shutdown=hc_lifecycle.cleanup_owned_lanes,
     )
 
 
