@@ -616,6 +616,51 @@ fn fmt_rate_win(
     format!("{label} {}{rem}%{RESET}{bar}{rst}", pct_rem_color(rem))
 }
 
+fn format_other_window_val(win_lbl: &str, tok: f64, sess: u64) -> Option<String> {
+    if tok > 0.0 {
+        Some(format!("{win_lbl} {GREEN}{}{RESET}", fmt_tok(tok)))
+    } else if sess > 0 {
+        Some(format!("{win_lbl} {GREEN}{sess}s{RESET}"))
+    } else {
+        None
+    }
+}
+
+fn format_other_agent_chip(lbl: &str, agent: &Map<String, Value>, window: &str) -> Option<String> {
+    if agent.get("installed").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    if agent.get("configured").and_then(Value::as_bool) != Some(true) {
+        return Some(format!("{CYAN}{lbl}{RESET} {DIM}setup{RESET}"));
+    }
+    let s5 = agent.get("s5").and_then(Value::as_u64).unwrap_or(0);
+    let s7 = agent.get("s7").and_then(Value::as_u64).unwrap_or(0);
+    let t5 = agent.get("t5").and_then(Value::as_f64).unwrap_or(0.0);
+    let t7 = agent.get("t7").and_then(Value::as_f64).unwrap_or(0.0);
+    let part = match window {
+        "5h" => format_other_window_val("5h", t5, s5),
+        "all" => {
+            let parts: Vec<String> = [
+                format_other_window_val("5h", t5, s5),
+                format_other_window_val("7d", t7, s7),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            if parts.is_empty() {
+                None
+            } else {
+                Some(parts.join(" "))
+            }
+        }
+        _ => format_other_window_val("7d", t7, s7),
+    };
+    Some(match part {
+        Some(p_str) => format!("{CYAN}{lbl}{RESET} {p_str}"),
+        None => format!("{CYAN}{lbl}{RESET} {GREEN}ready{RESET}"),
+    })
+}
+
 #[allow(clippy::too_many_lines)]
 fn render_agent_chips(
     prefs: &Prefs,
@@ -710,20 +755,9 @@ fn render_agent_chips(
                     continue;
                 }
                 if let Some(a) = agents.get(k).and_then(Value::as_object)
-                    && a.get("installed").and_then(Value::as_bool) == Some(true)
+                    && let Some(chip) = format_other_agent_chip(lbl, a, &prefs.quota_window)
                 {
-                    let s7 = a.get("s7").and_then(Value::as_u64).unwrap_or(0);
-                    let t7 = a.get("t7").and_then(Value::as_f64).unwrap_or(0.0);
-                    if s7 > 0 {
-                        let tok = if t7 > 0.0 {
-                            format!(" {}", fmt_tok(t7))
-                        } else {
-                            String::new()
-                        };
-                        other_chips.push(format!("{DIM}{lbl} {s7}s{tok}{RESET}"));
-                    } else if a.get("configured").and_then(Value::as_bool) == Some(true) {
-                        other_chips.push(format!("{DIM}{lbl} ready{RESET}"));
-                    }
+                    other_chips.push(chip);
                 }
             }
         }
@@ -1004,5 +1038,36 @@ mod tests {
             );
         }
         assert_eq!(resolve_model_quota_bucket(None), "gemini");
+    }
+
+    #[test]
+    fn formats_other_agent_chips_matching_python() {
+        let uncfg = serde_json::json!({"installed": true, "configured": false, "s7": 0, "t7": 0});
+        if let Some(m) = uncfg.as_object() {
+            assert_eq!(
+                format_other_agent_chip("amp", m, "weekly"),
+                Some(format!("{CYAN}amp{RESET} {DIM}setup{RESET}"))
+            );
+        }
+        let ready = serde_json::json!({"installed": true, "configured": true, "s7": 0, "t7": 0});
+        if let Some(m) = ready.as_object() {
+            assert_eq!(
+                format_other_agent_chip("copilot", m, "weekly"),
+                Some(format!("{CYAN}copilot{RESET} {GREEN}ready{RESET}"))
+            );
+        }
+        let active = serde_json::json!({"installed": true, "configured": true, "s5": 1, "s7": 4, "t5": 0, "t7": 45000});
+        if let Some(m) = active.as_object() {
+            assert_eq!(
+                format_other_agent_chip("gcli", m, "weekly"),
+                Some(format!("{CYAN}gcli{RESET} 7d {GREEN}45k{RESET}"))
+            );
+            assert_eq!(
+                format_other_agent_chip("gcli", m, "all"),
+                Some(format!(
+                    "{CYAN}gcli{RESET} 5h {GREEN}1s{RESET} 7d {GREEN}45k{RESET}"
+                ))
+            );
+        }
     }
 }

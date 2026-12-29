@@ -352,3 +352,131 @@ def test_python_and_rust_stack_with_default_false_context_suppression_parity(
         assert "Ctx 28%" in py_out and "Ctx 28%" in rs_out
     for expected in ("G7d 86%", "3d12h", "3P7d 92%", "2d19h", "mode:plan"):
         assert expected in py_out and expected in rs_out
+
+
+@pytest.mark.skipif(not RUST_BIN.is_file(), reason="Release agy-omo-core binary not built")
+def test_python_and_rust_half_up_bar_rounding_parity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert statusline_prefs.render_bar(50, 5) == "███░░"
+    assert statusline_prefs.render_bar(90, 5) == "█████"
+
+    env, payload = _build_isolated_env(
+        tmp_path,
+        settings_doc=None,
+        prefs_overrides={"show_ctx": False, "show_meta": False, "show_account": False, "show_agents": False},
+    )
+    payload["model"] = {"id": "gemini-4-carbon-high", "display_name": "Gemini Carbon (High)"}
+    payload["quota"] = {
+        "gemini-weekly": {"remaining_fraction": 0.50, "reset_in_seconds": 302400},
+        "3p-weekly": {"remaining_fraction": 0.90, "reset_in_seconds": 241200},
+    }
+
+    py_out, rs_out = _run_both(payload, env)
+    assert py_out == rs_out, f"Python/Rust bar rounding mismatch:\nPY: {py_out}\nRS: {rs_out}"
+    assert "G7d 50% ███░░" in py_out
+    assert "3P7d 90% █████" in py_out
+
+
+@pytest.mark.skipif(not RUST_BIN.is_file(), reason="Release agy-omo-core binary not built")
+def test_python_and_rust_other_agents_setup_chip_parity(tmp_path: Path) -> None:
+    env, payload = _build_isolated_env(
+        tmp_path,
+        settings_doc=None,
+        prefs_overrides={
+            "show_ctx": False,
+            "show_meta": False,
+            "show_account": False,
+            "show_other_agents": True,
+            "show_amp": True,
+            "show_copilot": True,
+            "show_gemini_cli": True,
+        },
+    )
+    other_cache = Path(env["OMO_OTHER_AGENTS_CACHE_PATH"])
+    other_cache.write_text(
+        json.dumps({
+            "ts": time.time(),
+            "partial": False,
+            "next_idx": 0,
+            "home": str(tmp_path),
+            "agents": {
+                "amp": {"installed": True, "configured": False, "s5": 0, "s7": 0, "t5": 0, "t7": 0},
+                "copilot": {"installed": True, "configured": True, "s5": 0, "s7": 0, "t5": 0, "t7": 0},
+                "gemini_cli": {"installed": True, "configured": True, "s5": 1, "s7": 4, "t5": 0, "t7": 45000},
+            },
+        }),
+        encoding="utf-8",
+    )
+    payload["model"] = {"id": "gemini-4-carbon-high", "display_name": "Gemini Carbon (High)"}
+
+    py_out, rs_out = _run_both(payload, env)
+    assert py_out == rs_out, f"Python/Rust other_agents mismatch:\nPY: {py_out}\nRS: {rs_out}"
+    assert "amp setup" in py_out
+    assert "copilot ready" in py_out
+    assert "gcli 7d 45k" in py_out
+
+    # Also verify exact ANSI color sequence parity for other_agents chips with color enabled.
+    color_env = dict(env)
+    color_env["NO_COLOR"] = ""
+    color_env["TERM"] = "xterm-256color"
+    prefs_file = Path(color_env["OMO_STATUSLINE_PREFS_PATH"])
+    prefs_doc = json.loads(prefs_file.read_text(encoding="utf-8"))
+    prefs_doc.update({"show_gemini": False, "show_3p": False, "show_codex": False, "show_claude": False})
+    prefs_file.write_text(json.dumps(prefs_doc), encoding="utf-8")
+
+    py_col, rs_col = _run_both(payload, color_env)
+    assert py_col == rs_col, f"Python/Rust ANSI other_agents mismatch:\nPY: {py_col!r}\nRS: {rs_col!r}"
+    assert "\x1b[36mamp\x1b[0m \x1b[2msetup\x1b[0m" in py_col
+    assert "\x1b[36mcopilot\x1b[0m \x1b[32mready\x1b[0m" in py_col
+    assert "\x1b[36mgcli\x1b[0m 7d \x1b[32m45k\x1b[0m" in py_col
+
+
+@pytest.mark.skipif(not RUST_BIN.is_file(), reason="Release agy-omo-core binary not built")
+@pytest.mark.parametrize(
+    ("window", "expected_plain", "expected_ansi"),
+    [
+        ("5h", "gcli 5h 3k", "\x1b[36mgcli\x1b[0m 5h \x1b[32m3k\x1b[0m"),
+        ("weekly", "gcli 7d 1.1M", "\x1b[36mgcli\x1b[0m 7d \x1b[32m1.1M\x1b[0m"),
+        ("all", "gcli 5h 3k 7d 1.1M", "\x1b[36mgcli\x1b[0m 5h \x1b[32m3k\x1b[0m 7d \x1b[32m1.1M\x1b[0m"),
+    ],
+)
+def test_python_and_rust_other_agents_token_half_up_rounding_parity(
+    tmp_path: Path, window: str, expected_plain: str, expected_ansi: str
+) -> None:
+    env, payload = _build_isolated_env(
+        tmp_path,
+        settings_doc=None,
+        prefs_overrides={
+            "quota_window": window,
+            "show_ctx": False,
+            "show_meta": False,
+            "show_account": False,
+            "show_gemini": False,
+            "show_3p": False,
+            "show_codex": False,
+            "show_claude": False,
+            "show_other_agents": True,
+            "show_gemini_cli": True,
+        },
+    )
+    other_cache = Path(env["OMO_OTHER_AGENTS_CACHE_PATH"])
+    other_cache.write_text(
+        json.dumps({
+            "ts": time.time(),
+            "partial": False,
+            "next_idx": 0,
+            "home": str(tmp_path),
+            "agents": {
+                "gemini_cli": {"installed": True, "configured": True, "s5": 1, "s7": 4, "t5": 2500, "t7": 1050000},
+            },
+        }),
+        encoding="utf-8",
+    )
+    payload["model"] = {"id": "gemini-4-carbon-high", "display_name": "Gemini Carbon (High)"}
+
+    py_plain, rs_plain = _run_both(payload, env)
+    assert py_plain == rs_plain and expected_plain in py_plain
+
+    color_env = dict(env, NO_COLOR="", TERM="xterm-256color")
+    py_col, rs_col = _run_both(payload, color_env)
+    assert py_col == rs_col and expected_ansi in py_col

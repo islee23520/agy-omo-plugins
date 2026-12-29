@@ -332,19 +332,47 @@ def test_resolution_order_and_platform_doctor_hints(
     monkeypatch.setattr(engine_installer, "IS_WIN", False)
     monkeypatch.setattr(engine_installer, "detect_host", lambda: "linux-x64")
 
-    senpi_bin = tmp_path / "manual-senpi"
-    senpi_bin.write_text("#!/bin/sh\n", encoding="utf-8")
-    senpi_bin.chmod(0o755)
-    monkeypatch.setenv("SENPI_DESKTOP_ENGINE", str(senpi_bin))
+    # Tier 0: none installed
     monkeypatch.setattr(engine_installer.shutil, "which", lambda _name, path=None: None)
-    assert engine_installer.resolve_desktop_command() == ([str(senpi_bin), "--enable-daemon", "--mcp"], "manual-senpi")
+    assert engine_installer.resolve_desktop_command() is None
 
+    # Tier 5: cua-driver on PATH
+    path_cua = tmp_path / "path-bin" / "cua-driver"
+    path_cua.parent.mkdir(parents=True)
+    path_cua.write_text("#!/bin/sh\n", encoding="utf-8")
+    path_cua.chmod(0o755)
+    monkeypatch.setattr(
+        engine_installer.shutil,
+        "which",
+        lambda name, path=None: str(path_cua) if name == "cua-driver" else None,
+    )
+    assert engine_installer.resolve_desktop_command() == ([str(path_cua), "mcp"], "cua-driver-path")
+
+    # Tier 4: managed MIT cua-driver beats PATH cua-driver
     managed = tmp_path / ".omo" / "engines" / "cua-driver" / "linux-x64" / "cua-driver"
     managed.parent.mkdir(parents=True)
     managed.write_text("#!/bin/sh\n", encoding="utf-8")
     managed.chmod(0o755)
     assert engine_installer.resolve_desktop_command() == ([str(managed), "mcp"], "cua-driver")
 
+    # Tier 3: local senpi-desktop-engine beats managed cua-driver
+    local_senpi = tmp_path / ".omo" / "engines" / "senpi-desktop-engine" / "linux-x64" / "senpi-desktop-engine"
+    local_senpi.parent.mkdir(parents=True)
+    local_senpi.write_text("#!/bin/sh\n", encoding="utf-8")
+    local_senpi.chmod(0o755)
+    assert engine_installer.senpi_desktop_dir() == str(local_senpi.parent)
+    assert engine_installer.senpi_desktop_bin() == str(local_senpi)
+    assert engine_installer.resolve_desktop_command() == ([str(local_senpi), "--enable-daemon", "--mcp"], "senpi-desktop-engine")
+    assert engine_installer.find_engine() == str(local_senpi)
+
+    # Tier 2: SENPI_DESKTOP_ENGINE env var beats local senpi-desktop-engine
+    senpi_bin = tmp_path / "manual-senpi"
+    senpi_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    senpi_bin.chmod(0o755)
+    monkeypatch.setenv("SENPI_DESKTOP_ENGINE", str(senpi_bin))
+    assert engine_installer.resolve_desktop_command() == ([str(senpi_bin), "--enable-daemon", "--mcp"], "manual-senpi")
+
+    # Tier 1: AGY_DESKTOP_MCP_BIN env var beats all
     custom = tmp_path / "custom-desktop-mcp"
     custom.write_text("#!/bin/sh\n", encoding="utf-8")
     custom.chmod(0o755)
@@ -363,6 +391,114 @@ def test_resolution_order_and_platform_doctor_hints(
 
     monkeypatch.setattr(engine_installer, "detect_host", lambda: "win32-x64")
     assert "UIA" in engine_installer.doctor_status()["platform_hint"]
+
+
+def test_senpi_auto_detect_doctor_status_release_json_and_win_exe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OMO_HOME", str(tmp_path / ".omo"))
+    monkeypatch.delenv("AGY_DESKTOP_MCP_BIN", raising=False)
+    monkeypatch.delenv("AGY_DESKTOP_MCP_ARGS", raising=False)
+    monkeypatch.delenv("SENPI_DESKTOP_ENGINE", raising=False)
+    monkeypatch.setattr(engine_installer, "IS_WIN", False)
+    monkeypatch.setattr(engine_installer, "detect_host", lambda: "darwin-arm64")
+    monkeypatch.setattr(engine_installer, "MACOS_APP_PATH", str(tmp_path / "MissingCuaDriver.app"))
+    monkeypatch.setattr(engine_installer.shutil, "which", lambda _name, path=None: None)
+
+    # Managed cua-driver with its own release.json should NOT leak version when senpi is active
+    cua_dir = tmp_path / ".omo" / "engines" / "cua-driver" / "darwin-arm64"
+    cua_dir.mkdir(parents=True)
+    cua_bin = cua_dir / "cua-driver"
+    cua_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    cua_bin.chmod(0o755)
+    (cua_dir / "release.json").write_text(json.dumps({"version": "0.88.0"}), encoding="utf-8")
+
+    senpi_dir = tmp_path / ".omo" / "engines" / "senpi-desktop-engine" / "darwin-arm64"
+    senpi_dir.mkdir(parents=True)
+    senpi_bin = senpi_dir / "senpi-desktop-engine"
+    senpi_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    senpi_bin.chmod(0o755)
+
+    # Without release.json: ready=True, version=None, no false CuaDriver.app requirement
+    doc_no_meta = engine_installer.doctor_status()
+    assert doc_no_meta["ready"] is True
+    assert doc_no_meta["kind"] == "senpi-desktop-engine"
+    assert doc_no_meta["binary"] == str(senpi_bin)
+    assert doc_no_meta["command"] == [str(senpi_bin), "--enable-daemon", "--mcp"]
+    assert doc_no_meta["version"] is None
+    assert "CuaDriver.app" not in doc_no_meta["platform_hint"]
+    assert "Accessibility" in doc_no_meta["platform_hint"]
+    assert "Screen Recording" in doc_no_meta["platform_hint"]
+
+    # Non-dict JSON in release.json is ignored gracefully
+    (senpi_dir / "release.json").write_text('["not-a-dict"]', encoding="utf-8")
+    assert engine_installer.doctor_status()["version"] is None
+
+    # Valid release.json populates version
+    (senpi_dir / "release.json").write_text(json.dumps({"version": "5.1.195"}), encoding="utf-8")
+    doc_with_meta = engine_installer.doctor_status()
+    assert doc_with_meta["ready"] is True
+    assert doc_with_meta["kind"] == "senpi-desktop-engine"
+    assert doc_with_meta["version"] == "5.1.195"
+
+    # manual-senpi reads sibling release.json and reports ready=True without CuaDriver.app
+    manual_dir = tmp_path / "manual-senpi-dir"
+    manual_dir.mkdir()
+    manual_bin = manual_dir / "senpi-desktop-engine"
+    manual_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    manual_bin.chmod(0o755)
+    (manual_dir / "release.json").write_text(json.dumps({"version": "5.1.200"}), encoding="utf-8")
+    monkeypatch.setenv("SENPI_DESKTOP_ENGINE", str(manual_bin))
+    doc_manual = engine_installer.doctor_status()
+    assert doc_manual["ready"] is True
+    assert doc_manual["kind"] == "manual-senpi"
+    assert doc_manual["version"] == "5.1.200"
+    assert "CuaDriver.app" not in doc_manual["platform_hint"]
+
+    # Windows .exe detection under <omo_home>/engines/senpi-desktop-engine/win32-x64/
+    monkeypatch.delenv("SENPI_DESKTOP_ENGINE", raising=False)
+    monkeypatch.setattr(engine_installer, "IS_WIN", True)
+    monkeypatch.setattr(engine_installer, "detect_host", lambda: "win32-x64")
+    win_senpi = tmp_path / ".omo" / "engines" / "senpi-desktop-engine" / "win32-x64" / "senpi-desktop-engine.exe"
+    win_senpi.parent.mkdir(parents=True)
+    win_senpi.write_bytes(b"MZ-stub")
+    assert engine_installer.senpi_desktop_bin() == str(win_senpi)
+    assert engine_installer.resolve_desktop_command() == ([str(win_senpi), "--enable-daemon", "--mcp"], "senpi-desktop-engine")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX executable bit check only applies on non-Windows hosts")
+def test_non_executable_senpi_on_posix_skipped_and_falls_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OMO_HOME", str(tmp_path / ".omo"))
+    monkeypatch.delenv("AGY_DESKTOP_MCP_BIN", raising=False)
+    monkeypatch.delenv("AGY_DESKTOP_MCP_ARGS", raising=False)
+    monkeypatch.delenv("SENPI_DESKTOP_ENGINE", raising=False)
+    monkeypatch.setattr(engine_installer, "IS_WIN", False)
+    monkeypatch.setattr(engine_installer, "detect_host", lambda: "darwin-arm64")
+    monkeypatch.setattr(engine_installer.shutil, "which", lambda _name, path=None: None)
+
+    # Non-executable local senpi-desktop-engine must be skipped cleanly
+    non_exec_local = tmp_path / ".omo" / "engines" / "senpi-desktop-engine" / "darwin-arm64" / "senpi-desktop-engine"
+    non_exec_local.parent.mkdir(parents=True)
+    non_exec_local.write_text("#!/bin/sh\n", encoding="utf-8")
+    non_exec_local.chmod(0o644)
+
+    # Non-executable SENPI_DESKTOP_ENGINE must also be skipped cleanly
+    non_exec_env = tmp_path / "non-exec-senpi"
+    non_exec_env.write_text("#!/bin/sh\n", encoding="utf-8")
+    non_exec_env.chmod(0o644)
+    monkeypatch.setenv("SENPI_DESKTOP_ENGINE", str(non_exec_env))
+
+    assert engine_installer.senpi_desktop_bin() is None
+    assert engine_installer.resolve_desktop_command() is None
+
+    # Falls through cleanly to managed MIT cua-driver
+    managed = tmp_path / ".omo" / "engines" / "cua-driver" / "darwin-arm64" / "cua-driver"
+    managed.parent.mkdir(parents=True)
+    managed.write_text("#!/bin/sh\n", encoding="utf-8")
+    managed.chmod(0o755)
+    assert engine_installer.resolve_desktop_command() == ([str(managed), "mcp"], "cua-driver")
 
 
 def test_cli_doctor_and_install_error_json(
@@ -384,3 +520,61 @@ def test_cli_doctor_and_install_error_json(
     err_out = json.loads(capsys.readouterr().out)
     assert err_out["installed"] is False
     assert "Unpinned" in err_out["error"]
+
+
+def test_corrupt_utf8_release_json_and_custom_override_no_version_leak(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OMO_HOME", str(tmp_path / ".omo"))
+    monkeypatch.delenv("AGY_DESKTOP_MCP_BIN", raising=False)
+    monkeypatch.delenv("AGY_DESKTOP_MCP_ARGS", raising=False)
+    monkeypatch.delenv("SENPI_DESKTOP_ENGINE", raising=False)
+    monkeypatch.setattr(engine_installer, "IS_WIN", False)
+    monkeypatch.setattr(engine_installer, "detect_host", lambda: "darwin-arm64")
+    monkeypatch.setattr(engine_installer.shutil, "which", lambda _name, path=None: None)
+
+    # Seed managed cua-driver release.json so any accidental leak is detected immediately.
+    managed_dir = tmp_path / ".omo" / "engines" / "cua-driver" / "darwin-arm64"
+    managed_dir.mkdir(parents=True)
+    (managed_dir / "release.json").write_text(json.dumps({"version": "0.88.0"}), encoding="utf-8")
+
+    # 1. Invalid UTF-8 in release.json returns None instead of raising UnicodeDecodeError.
+    senpi_dir = tmp_path / ".omo" / "engines" / "senpi-desktop-engine" / "darwin-arm64"
+    senpi_dir.mkdir(parents=True)
+    senpi_bin = senpi_dir / "senpi-desktop-engine"
+    senpi_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    senpi_bin.chmod(0o755)
+    (senpi_dir / "release.json").write_bytes(b"\xff\xfe\x80\x81")
+    doc_bad_utf8 = engine_installer.doctor_status()
+    assert doc_bad_utf8["kind"] == "senpi-desktop-engine"
+    assert doc_bad_utf8["ready"] is True
+    assert doc_bad_utf8["version"] is None
+
+    # 2. Custom AGY_DESKTOP_MCP_BIN without sibling release.json returns None (never leaks managed 0.88.0).
+    custom_dir = tmp_path / "custom-engine"
+    custom_dir.mkdir()
+    custom_bin = custom_dir / "my-desktop-mcp"
+    custom_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    custom_bin.chmod(0o755)
+    monkeypatch.setenv("AGY_DESKTOP_MCP_BIN", str(custom_bin))
+    doc_custom_none = engine_installer.doctor_status()
+    assert doc_custom_none["kind"] == "custom"
+    assert doc_custom_none["ready"] is True
+    assert doc_custom_none["version"] is None
+
+    # 3. Custom AGY_DESKTOP_MCP_BIN with sibling release.json reads its own version.
+    (custom_dir / "release.json").write_text(json.dumps({"version": "5.2.0"}), encoding="utf-8")
+    doc_custom_ver = engine_installer.doctor_status()
+    assert doc_custom_ver["version"] == "5.2.0"
+
+    # 4. PATH cua-driver does not leak managed cua-driver release.json version.
+    monkeypatch.delenv("AGY_DESKTOP_MCP_BIN", raising=False)
+    senpi_bin.unlink()
+    path_bin = tmp_path / "usr-bin" / "cua-driver"
+    path_bin.parent.mkdir()
+    path_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    path_bin.chmod(0o755)
+    monkeypatch.setattr(engine_installer.shutil, "which", lambda name, path=None: str(path_bin) if name == "cua-driver" else None)
+    doc_path = engine_installer.doctor_status()
+    assert doc_path["kind"] == "cua-driver-path"
+    assert doc_path["version"] is None

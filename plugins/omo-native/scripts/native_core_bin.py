@@ -8,7 +8,7 @@ from typing import Final, Optional
 import hc_fleet_transport
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
-CORE_VERSION: Final[str] = "4.1.0"
+CORE_VERSION: Final[str] = "4.1.1"
 _CARGO_VER_RE: Final[re.Pattern[str]] = re.compile(r'^\s*version\s*=\s*"([^"]+)"\s*$', re.MULTILINE)
 CACHE_ROOT: Final[str] = os.path.join(os.path.expanduser("~"), ".omo", "cache", "native-core")
 _PRE_HOOK_RE: Final[re.Pattern[str]] = re.compile(
@@ -117,6 +117,26 @@ def _remove_stale_file(path: str) -> None:
         return
 
 
+def _cache_version_path(bin_path: str) -> str:
+    return os.path.join(os.path.dirname(bin_path), "version.txt")
+
+
+def _write_cache_version(bin_path: str, version: str) -> None:
+    try:
+        with open(_cache_version_path(bin_path), "w", encoding="utf-8") as fh:
+            fh.write(f"{version}\n")
+    except OSError:
+        return
+
+
+def _cached_version_matches(bin_path: str, expected_ver: str) -> bool:
+    ver_file = _cache_version_path(bin_path)
+    if not os.path.isfile(ver_file): return True
+    try:
+        with open(ver_file, encoding="utf-8") as fh: return fh.read().strip() == expected_ver
+    except (OSError, UnicodeDecodeError): return False
+
+
 def ensure_local_binary(repo_root: str, cache_root: str = CACHE_ROOT) -> Optional[str]:
     """Build (when `cargo` is available and stale) or locate a version-verified local binary."""
     tag = local_target_tag()
@@ -139,17 +159,21 @@ def ensure_local_binary(repo_root: str, cache_root: str = CACHE_ROOT) -> Optiona
                 res = subprocess.run([cargo, "build", "--release"], cwd=crate_dir, capture_output=True, timeout=180)
             except (OSError, subprocess.SubprocessError):
                 _remove_stale_file(cached)
+                _remove_stale_file(_cache_version_path(cached))
                 return None
             if res.returncode != 0:
                 _remove_stale_file(cached)
+                _remove_stale_file(_cache_version_path(cached))
                 return None
         if _verify_local_binary(rel_bin, exp_ver):
             os.makedirs(os.path.dirname(cached), exist_ok=True)
             shutil.copy2(rel_bin, cached)
             if os_kind != "windows":
                 os.chmod(cached, os.stat(cached).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            _write_cache_version(cached, exp_ver)
             return cached
         _remove_stale_file(cached)
+        _remove_stale_file(_cache_version_path(cached))
         return None
     if _verify_local_binary(rel_bin, exp_ver):
         return rel_bin
@@ -190,38 +214,58 @@ def detect_remote_target_tag(machine: str, os_kind: str) -> Optional[str]:
         return None
 
 
+def _cleanup_remote_new(machine: str, os_kind: str, rel_dst: str) -> None:
+    try:
+        if os_kind == "windows":
+            rm_py = "import os; n=os.path.expanduser('~/.gemini/config/plugins/omo-native/bin/agy-omo-core.exe.new'); os.path.isfile(n) and os.remove(n)"
+            hc_fleet_transport.run_hc(["exec", "--on", machine, f'python -c "{rm_py}"'], timeout=10)
+        else:
+            hc_fleet_transport.run_hc(["exec", "--on", machine, "--", "sh", "-c", f'rm -f "$HOME/{rel_dst}.new"'], timeout=10)
+    except (OSError, subprocess.SubprocessError, hc_fleet_transport.FleetDeployError): return
+
+
+def _win_swap_script(exp_ver: str) -> str:
+    return (
+        "import os,subprocess,sys; "
+        "d=os.path.expanduser('~/.gemini/config/plugins/omo-native/bin/agy-omo-core.exe'); "
+        f"n,o,a,e=d+'.new',d+'.old','--version','agy-omo-core {exp_ver}'; "
+        "exec('v=chr(0)[:0]\\ntry:\\n r=subprocess.run([n,a],capture_output=True,text=True,timeout=8)\\n v=(r.stdout or v).strip() if r.returncode==0 else v\\nexcept Exception:\\n pass\\nok=(v==e)\\nif ok:\\n mv=False\\n try:\\n  os.path.isfile(o) and os.remove(o)\\n  if os.path.isfile(d): os.replace(d,o); mv=True\\n  os.replace(n,d)\\n except Exception:\\n  if mv and os.path.isfile(o) and not os.path.isfile(d):\\n   try: os.replace(o,d)\\n   except Exception: pass\\n  ok=False\\nif not ok and os.path.isfile(n):\\n try: os.remove(n)\\n except Exception: pass\\nprint(v); sys.exit(0 if ok else 1)')"
+    )
+
+
 def deploy_remote_binary(machine: str, os_kind: str, cache_root: str = CACHE_ROOT) -> bool:
     """Upload and version-verify cached native binary for `machine`; return True only if runnable."""
     exp_ver = expected_core_version()
-    if not exp_ver:
-        return False
+    if not exp_ver: return False
     tag = detect_remote_target_tag(machine, os_kind)
-    if not tag:
-        return False
+    if not tag: return False
     local_bin = cached_binary_path(tag, cache_root=cache_root)
-    if not os.path.isfile(local_bin):
-        return False
+    if not os.path.isfile(local_bin) or not _cached_version_matches(local_bin, exp_ver): return False
+    if tag == local_target_tag() and not _verify_local_binary(local_bin, exp_ver): return False
     rel_dst = f".gemini/config/plugins/omo-native/bin/{binary_filename(os_kind)}"
+    uploaded, ok = False, False
     try:
-        with open(local_bin, "rb") as fh:
-            blob = fh.read()
-        if os_kind == "windows":
-            hc_fleet_transport.remote_write(machine, f"{rel_dst}.new", blob)
-            swap_py = (
-                "import os, subprocess; d=os.path.expanduser('~/.gemini/config/plugins/omo-native/bin/agy-omo-core.exe'); "
-                "n,o=d+'.new',d+'.old'; (os.path.isfile(o) and os.remove(o)); (os.path.isfile(d) and os.replace(d,o)); "
-                "os.replace(n,d); print(subprocess.check_output([d,'--version'],text=True).strip())"
-            )
-            ver_res = hc_fleet_transport.run_hc(["exec", "--on", machine, f'python -c "{swap_py}"'], timeout=15)
-            return ver_res.returncode == 0 and _version_matches(_decode_out(ver_res.stdout), exp_ver)
+        with open(local_bin, "rb") as fh: blob = fh.read()
+        uploaded = True
         hc_fleet_transport.remote_write(machine, f"{rel_dst}.new", blob)
-        ch_res = hc_fleet_transport.run_hc(
-            ["exec", "--on", machine, "--", "sh", "-c", f'chmod +x "$HOME/{rel_dst}.new" && mv -f "$HOME/{rel_dst}.new" "$HOME/{rel_dst}" && "$HOME/{rel_dst}" --version'],
-            timeout=15,
-        )
-        return ch_res.returncode == 0 and _version_matches(_decode_out(ch_res.stdout), exp_ver)
-    except (OSError, subprocess.SubprocessError, hc_fleet_transport.FleetDeployError):
-        return False
+        if os_kind == "windows":
+            ver_res = hc_fleet_transport.run_hc(["exec", "--on", machine, f'python -c "{_win_swap_script(exp_ver)}"'], timeout=15)
+            ok = ver_res.returncode == 0 and _version_matches(_decode_out(ver_res.stdout), exp_ver)
+        else:
+            sh_cmd = (
+                f'chmod +x "$HOME/{rel_dst}.new" '
+                f'&& v=$("$HOME/{rel_dst}.new" --version 2>/dev/null) '
+                f'&& [ "$v" = "agy-omo-core {exp_ver}" ] '
+                f'&& mv -f "$HOME/{rel_dst}.new" "$HOME/{rel_dst}" '
+                f'&& printf "%s\\n" "$v" '
+                f'|| {{ rm -f "$HOME/{rel_dst}.new"; exit 1; }}'
+            )
+            ch_res = hc_fleet_transport.run_hc(["exec", "--on", machine, "--", "sh", "-c", sh_cmd], timeout=15)
+            ok = ch_res.returncode == 0 and _version_matches(_decode_out(ch_res.stdout), exp_ver)
+        return ok
+    except (OSError, subprocess.SubprocessError, hc_fleet_transport.FleetDeployError): return False
+    finally:
+        if uploaded and not ok: _cleanup_remote_new(machine, os_kind, rel_dst)
 
 
 def install_local_native_core(repo_root: str, plugin_dst_dir: str, is_win: bool) -> Optional[str]:

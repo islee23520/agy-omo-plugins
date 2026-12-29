@@ -24,10 +24,10 @@ def _fmt_dur(sec: float) -> str:
 
 def _fmt_tok(val: int) -> str:
     if val >= 1000000:
-        n = round(val / 100000.0) / 10.0
+        n = int(val / 100000.0 + 0.5) / 10.0
         return f"{int(n) if n == int(n) else n}M"
     if val >= 1000:
-        return f"{int(round(val / 1000.0))}k"
+        return f"{int(val / 1000.0 + 0.5)}k"
     return str(val)
 
 

@@ -89,7 +89,7 @@ def test_statusline_modes_toggles_cli_and_live_reload(
     assert "G5h" not in out_bars
     assert "G7d 46% ██░░░" in out_bars
     assert "3P7d 88% ████░" in out_bars
-    assert "codex 7d 90% ████░" in out_bars and "codex 5h" not in out_bars and "claude ready" in out_bars
+    assert "codex 7d 90% █████" in out_bars and "codex 5h" not in out_bars and "claude ready" in out_bars
     assert "Ctx" not in out_bars and "Tok" not in out_bars
     assert (tmp_path / "statusline-last.json").is_file()
 

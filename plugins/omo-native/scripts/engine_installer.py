@@ -55,6 +55,25 @@ def engine_filename() -> str:
     return "cua-driver.exe" if IS_WIN else "cua-driver"
 
 
+def senpi_desktop_filename() -> str:
+    return "senpi-desktop-engine.exe" if IS_WIN else "senpi-desktop-engine"
+
+
+def senpi_desktop_dir(host: Optional[str] = None) -> Optional[str]:
+    h = host or detect_host()
+    return os.path.join(omo_paths.omo_home(), "engines", "senpi-desktop-engine", h) if h else None
+
+
+def senpi_desktop_bin(host: Optional[str] = None) -> Optional[str]:
+    h = host or detect_host()
+    if not h: return None
+    fname = senpi_desktop_filename()
+    for base in ("engines", "cache"):
+        cand = os.path.join(omo_paths.omo_home(), base, "senpi-desktop-engine", h, fname)
+        if _is_exec(cand): return cand
+    return None
+
+
 def _is_exec(path: str) -> bool:
     return os.path.isfile(path) and (IS_WIN or os.access(path, os.X_OK))
 
@@ -73,16 +92,21 @@ def _parse_mcp_args(raw: str) -> List[str]:
 def resolve_desktop_command() -> Optional[Tuple[List[str], str]]:
     custom_bin = os.environ.get("AGY_DESKTOP_MCP_BIN", "").strip()
     if custom_bin:
-        found = custom_bin if _is_exec(custom_bin) else shutil.which(custom_bin, path=omo_paths.extended_env()["PATH"])
+        expanded = os.path.expanduser(custom_bin)
+        found = expanded if _is_exec(expanded) else shutil.which(custom_bin, path=omo_paths.extended_env()["PATH"])
         if found: return [found] + _parse_mcp_args(os.environ.get("AGY_DESKTOP_MCP_ARGS", "")), "custom"
+    manual_senpi = os.environ.get("SENPI_DESKTOP_ENGINE", "").strip()
+    if manual_senpi:
+        expanded_senpi = os.path.expanduser(manual_senpi)
+        if _is_exec(expanded_senpi): return [expanded_senpi, "--enable-daemon", "--mcp"], "manual-senpi"
     host = detect_host()
+    local_senpi = senpi_desktop_bin(host) if host else None
+    if local_senpi: return [local_senpi, "--enable-daemon", "--mcp"], "senpi-desktop-engine"
     if host:
         managed = os.path.join(omo_paths.omo_home(), "engines", "cua-driver", host, engine_filename())
         if _is_exec(managed): return [managed, "mcp"], "cua-driver"
     path_bin = shutil.which("cua-driver", path=omo_paths.extended_env()["PATH"])
     if path_bin: return [path_bin, "mcp"], "cua-driver-path"
-    manual_senpi = os.environ.get("SENPI_DESKTOP_ENGINE", "").strip()
-    if manual_senpi and _is_exec(manual_senpi): return [manual_senpi, "--enable-daemon", "--mcp"], "manual-senpi"
     return None
 
 
@@ -91,17 +115,20 @@ def find_engine() -> Optional[str]:
     return resolved[0][0] if resolved else None
 
 
-def installed_engine_version() -> Optional[str]:
-    host = detect_host()
-    if not host: return None
-    meta_path = os.path.join(omo_paths.omo_home(), "engines", "cua-driver", host, "release.json")
+def _read_release_version(meta_path: str) -> Optional[str]:
     if not os.path.isfile(meta_path): return None
     try:
-        with open(meta_path, encoding="utf-8") as f: ver = json.load(f).get("version")
+        with open(meta_path, encoding="utf-8") as f: data = json.load(f)
+        ver = data.get("version") if isinstance(data, dict) else None
         return ver.strip() if isinstance(ver, str) and ver.strip() else None
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         print(f"warning: unreadable {meta_path}: {exc}", file=sys.stderr)
         return None
+
+
+def installed_engine_version() -> Optional[str]:
+    host = detect_host()
+    return _read_release_version(os.path.join(omo_paths.omo_home(), "engines", "cua-driver", host, "release.json")) if host else None
 
 
 def release_asset_url(asset_name: str) -> str:
@@ -230,7 +257,10 @@ def doctor_status() -> DoctorReport:
     binary = cmd[0] if cmd else None
     app_present, app_hint = _macos_app_status(host)
     if host and host.startswith("darwin-"):
-        hint = app_hint if not app_present else "macOS CuaDriver.app present; ensure Screen Recording & Accessibility via `cua-driver permissions grant`."
+        if kind in ("senpi-desktop-engine", "manual-senpi", "custom"):
+            hint = f"macOS {kind} backend active; ensure Accessibility & Screen Recording permissions in System Settings (or `agy-omo desktop permissions`)."
+        else:
+            hint = app_hint if not app_present else "macOS CuaDriver.app present; ensure Screen Recording & Accessibility via `cua-driver permissions grant`."
     elif host and host.startswith("linux-"):
         xdg = os.environ.get("XDG_SESSION_TYPE", "").strip().lower()
         if xdg == "wayland" or os.environ.get("WAYLAND_DISPLAY"): hint = "Linux Wayland session detected; ensure AT-SPI (`at-spi2-core`) and xdg-desktop-portal RemoteDesktop permissions."
@@ -239,9 +269,15 @@ def doctor_status() -> DoctorReport:
     elif host and host.startswith("win32-"): hint = "Windows UI Automation (UIA) built in; elevated windows require matching privilege level."
     else: hint = f"Unsupported host {sys.platform}/{platform.machine()}; set AGY_DESKTOP_MCP_BIN for custom stdio MCP."
     needs_macos_app = bool(kind in ("cua-driver", "cua-driver-path") and host and host.startswith("darwin-") and not app_present)
+    if kind == "cua-driver":
+        version = installed_engine_version()
+    elif binary and kind in ("senpi-desktop-engine", "manual-senpi", "custom"):
+        version = _read_release_version(os.path.join(os.path.dirname(binary), "release.json"))
+    else:
+        version = None
     return {
         "ready": bool(binary) and not needs_macos_app, "binary": binary, "kind": kind, "command": cmd,
-        "host": host, "version": installed_engine_version(), "pinned_version": CUA_DRIVER_VERSION,
+        "host": host, "version": version, "pinned_version": CUA_DRIVER_VERSION,
         "pinned_tag": CUA_DRIVER_TAG, "repo": CUA_DRIVER_REPO, "license": "MIT",
         "macos_app_present": app_present, "macos_app_path": MACOS_APP_PATH,
         "platform_hint": hint, "install_hint": "agy-omo desktop install (or set AGY_DESKTOP_MCP_BIN)",

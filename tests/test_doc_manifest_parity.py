@@ -35,7 +35,7 @@ def test_plugin_manifest_versions_match() -> None:
     bundle_ver = _load_json(BUNDLE_ROOT / "plugin.json").get("version")
     assert isinstance(native_ver, str) and native_ver
     assert native_ver == bundle_ver, f"omo-native ({native_ver}) != omo-bundle ({bundle_ver})"
-    assert native_ver == "4.1.0", f"Expected v4.1.0 manifest version, got {native_ver!r}"
+    assert native_ver == "4.1.1", f"Expected v4.1.1 manifest version, got {native_ver!r}"
 
 
 def test_mcp_counts_match_manifests_and_docs() -> None:

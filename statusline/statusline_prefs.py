@@ -132,7 +132,7 @@ def render_bar(rem_pct: int, width: int = 5) -> str:
     if width <= 0:
         return ""
     clamped = max(0, min(100, int(rem_pct)))
-    filled = max(0, min(width, int(round(clamped * width / 100.0))))
+    filled = max(0, min(width, int(clamped * width / 100.0 + 0.5)))
     f_str, e_str = "█" * filled, "░" * (width - filled)
     if no_color():
         return f_str + e_str

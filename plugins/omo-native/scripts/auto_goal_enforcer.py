@@ -32,7 +32,7 @@ _SEMANTIC_FIELDS: Final[Tuple[str, ...]] = (
 )
 _CLAUSE_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"(?:[\n.!?。;]+|,\s*(?:but|however)\b)", re.IGNORECASE)
 _NEGATED_APPROVAL_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:no|without|not|never|doesn't|does\s+not|don't|do\s+not)\s+(?:(?:human|manual|your|further|additional)\s+)?(?:approval|confirmation|captcha|intervention|handoff|verification|login)\b(?:\s+(?:is\s+)?(?:required|needed))?|\b(?:approval|confirmation|captcha)\s+(?:is\s+)?not\s+(?:required|needed)\b|승인(?:이)?\s*(?:필요하지\s*않|불필요)",
+    r"\b(?:no|without|not|never|doesn't|does\s+not|don't|do\s+not)\s+(?:(?:human|manual|your|explicit|user|further|additional)\s+)?(?:approval|confirmation|captcha|intervention|handoff|verification|login)\b(?:\s+(?:is\s+)?(?:required|needed))?|\b(?:(?:human|manual|your|explicit|user)\s+)?(?:approval|confirmation|captcha)\s+(?:is\s+)?not\s+(?:required|needed)\b|승인(?:이)?\s*(?:필요하지\s*않|불필요)",
     re.IGNORECASE,
 )
 _RESOLVED_PAST_RE: Final[re.Pattern[str]] = re.compile(
@@ -40,11 +40,11 @@ _RESOLVED_PAST_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _REFUSAL_BLOCK_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:\b(?:cannot|can't)\s+(?:bypass|circumvent|assist|help|proceed|continue|complete|perform|fulfill)\b|\b(?:refuse\s+to|unable\s+to\s+(?:proceed|continue))\b|\b(?:awaiting\s+(?:your\s+|human\s+|manual\s+)?approval|(?:please\s+)?confirm\s+before\b|please\s+(?:approve|confirm)\b|(?:need|require)s?\s+(?:your\s+|human\s+|manual\s+)?(?:approval|confirmation)\b|(?:need|ask(?:ing)?)\s+you\s+to\s+(?:approve|confirm)\b|\bapprove\b[^.!?]{0,60}\bbefore\s+(?:I\s+(?:can\s+)?)?(?:proceed|continu|deploy))|우회할\s*수\s*없|수동\s*(?:로그인|인증|확인|개입|승인)|승인을\s*기다|(?:진행|계속|도와드릴)\s*할?\s*수\s*없)",
+    r"(?:\b(?:cannot|can't)\s+(?:bypass|circumvent|assist|help|proceed|continue|complete|perform|fulfill)\b|\b(?:refuse\s+to|unable\s+to\s+(?:proceed|continue))\b|\b(?:awaiting\s+(?:your\s+|human\s+|manual\s+)?(?:approval|confirmation)|(?:please\s+)?confirm\s+before\b|please\s+(?:approve|confirm)\b|(?:do|would|could|can|will)\s+you\s+(?:approve|confirm)\b|(?:need|require)s?\s+(?:your\s+|human\s+|manual\s+)?(?:approval|confirmation)\b|(?:need|ask(?:ing)?)\s+you\s+to\s+(?:approve|confirm)\b|\bapprove\b[^.!?]{0,60}\bbefore\s+(?:I\s+(?:can\s+)?)?(?:proceed|continu|deploy))|우회할\s*수\s*없|수동\s*(?:로그인|인증|확인|개입|승인)|승인을\s*기다|승인(?:해\s*주(?:세요|십시오|실|시겠|시기|시면|시길)|하시겠)|(?:진행|계속|도와드릴)\s*할?\s*수\s*없)",
     re.IGNORECASE,
 )
 _ERROR_BLOCK_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:\b(?:blocked|gated|stopped|challenged)\s+by\s+(?:policy|security|waf|captcha|cloudflare|turnstile|auth|permission|access)\b|\b(?:(?:human|manual)\s+(?:intervention|handoff|verification|login|approval)|approval|captcha)\s+(?:is\s+)?(?:required|needed)\b|\b(?:terms\s+of\s+service|tos|access\s+denied|permission\s+denied|403\s+forbidden|unauthorized|(?:cloudflare|turnstile)\s+(?:captcha|challenge|waf|block\w*|gate|protection|403))\b|이용\s*약관|정책\s*위반|권한이\s*없|접근이?\s*(?:거부|차단)|승인(?:이)?\s*필요|캡차)",
+    r"(?:\b(?:blocked|gated|stopped|challenged)\s+by\s+(?:policy|security|waf|captcha|cloudflare|turnstile|auth|permission|access)\b|\b(?:(?:human|manual|your|explicit|user)\s+(?:intervention|handoff|verification|login|approval|confirmation)|approval|confirmation|captcha)\s+(?:is\s+)?(?:required|needed)\b|\b(?:terms\s+of\s+service|tos|access\s+denied|permission\s+denied|403\s+forbidden|unauthorized|(?:cloudflare|turnstile)\s+(?:captcha|challenge|waf|block\w*|gate|protection|403))\b|이용\s*약관|정책\s*위반|권한이\s*없|접근이?\s*(?:거부|차단)|승인(?:이)?\s*필요|캡차)",
     re.IGNORECASE,
 )
 _WORK_SIG_RE: Final[re.Pattern[str]] = re.compile(r"^(?:p:\d+:s:(-?\d+):o:(-?\d+):r:\d+|(-?\d+):(-?\d+))$")
@@ -162,9 +162,8 @@ def is_genuine_refusal_or_approval(text: str) -> bool:
     return False
 
 
-def _has_blocker_or_refusal(prose: str) -> bool:
+def _has_defer_suppressor(prose: str) -> bool:
     if not prose: return False
-    if is_genuine_refusal_or_approval(prose): return True
     unwrapped = _FENCE_RE.sub(" ", re.sub(r"\\\r?\n", "", prose)).translate(_APOSTROPHE_TRANS)
     return bool(stop_drivers._DEFER_BLOCK_RE.search(unwrapped))
 
@@ -277,11 +276,11 @@ def evaluate_auto_goal(
     code_edit, last_ver = _int_val(ev, "code_edit_step"), _int_val(ev, "last_verified_step")
     has_unverified_edit, edited_paths = (code_edit > 0 and code_edit > last_ver), _str_list(ev.get("edited_paths"))
     prose = transcript_scan.extract_assistant_prose(payload)
-    has_deferral, has_blocker = _has_routine_deferral(prose), _has_blocker_or_refusal(prose)
-
-    if has_blocker:
+    has_genuine_blocker = is_genuine_refusal_or_approval(prose)
+    if has_genuine_blocker:
         if is_active and doc is not None: _pause_doc(gp, doc, "blocked_or_refusal")
         return None
+    has_deferral = _has_routine_deferral(prose) and not _has_defer_suppressor(prose)
 
     if is_active and doc is not None:
         trig = str(doc.get("trigger") or "unverified_edit")

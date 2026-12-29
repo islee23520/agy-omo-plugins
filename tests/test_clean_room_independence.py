@@ -49,6 +49,7 @@ LEGACY_TOKEN_ALLOWLIST: Final[Dict[str, Set[str]]] = {
     "plugins/omo-native/scripts/hc_fleet_config.py": {"link_omo_skills", "omowright_run.mjs"},
     "plugins/omo-native/scripts/omo_catalog_data.py": {"omo-task.js"},
     "plugins/omo-native/scripts/install_profile.py": {"senpi-desktop-engine"},
+    "plugins/omo-native/scripts/engine_installer.py": {"senpi-desktop-engine"},
 }
 
 SYNTHETIC_PRIVATE_INFRA_RES: Final[Tuple[Tuple[str, re.Pattern[str]], ...]] = (

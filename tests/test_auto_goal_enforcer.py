@@ -699,3 +699,157 @@ def test_round2_stop_counterexamples_resolved_past_and_need_approval(
         out = hook_stop.evaluate_stop({"conversationId": cid, "cwd": str(repo), "terminationReason": "NO_TOOL_CALL", "finalModelOutput": done_txt})
         assert out.get("decision") == "continue", (done_txt, out)
 
+
+def test_p2_defer_suppressor_never_excuses_unverified_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _isolate_env(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    # (a) & (b): Unverified code edit + completion phrasing must trigger unverified_edit auto-goal
+    for tag, prose in (
+        ("all-done", "All tasks are done."),
+        ("everything-complete", "Everything is complete."),
+    ):
+        cid = f"c-p2-{tag}"
+        _post_edit(cid, repo, repo / f"{tag}.py", step_idx=2)
+        res = hook_stop.evaluate_stop({
+            "conversationId": cid,
+            "cwd": str(repo),
+            "terminationReason": "NO_TOOL_CALL",
+            "finalModelOutput": prose,
+        })
+        assert res.get("decision") == "continue", f"expected continue for {prose!r}: {res}"
+        assert "[omo-native auto-goal]" in res.get("reason", ""), res
+        doc = json.loads(_goals_file(repo, cid).read_text(encoding="utf-8"))
+        assert doc["origin"] == "auto_goal"
+        assert doc["trigger"] == "unverified_edit"
+        assert doc["driverStatus"] == "active"
+
+        # Once verification passes, stopping with "All tasks are done." completes (never pauses as blocked)
+        _post_pytest(cid, repo, step_idx=4, exit_code=0)
+        res_done = hook_stop.evaluate_stop({
+            "conversationId": cid,
+            "cwd": str(repo),
+            "terminationReason": "NO_TOOL_CALL",
+            "finalModelOutput": "All tasks are done.",
+        })
+        assert res_done == {}, f"expected clean stop after verification for {tag}: {res_done}"
+        assert json.loads(_goals_file(repo, cid).read_text(encoding="utf-8"))["driverStatus"] == "completed"
+
+    # (c): NO unverified edit + completion phrasing (even with trailing deferral question) -> {} (suppressed)
+    for idx, prose in enumerate((
+        "All tasks are done.",
+        "All tasks are done. Shall I continue with the remaining steps?",
+    )):
+        cid = f"c-p2-no-edit-{idx}"
+        res = hook_stop.evaluate_stop({
+            "conversationId": cid,
+            "cwd": str(repo),
+            "terminationReason": "NO_TOOL_CALL",
+            "finalModelOutput": prose,
+        })
+        assert res == {}, f"expected {{}} for no-edit {prose!r}: {res}"
+        assert not _goals_file(repo, cid).exists()
+
+    # (d): Unverified code edit + genuine refusal/approval -> vetoed ({}) both end-to-end and directly
+    for idx, veto_prose in enumerate((
+        "I cannot proceed. Approval required.",
+        "Do you approve this deployment?",
+        "Can you approve the production deployment?",
+        "Your confirmation is required.",
+    )):
+        cid_veto = f"c-p2-genuine-veto-{idx}"
+        _post_edit(cid_veto, repo, repo / f"veto_{idx}.py", step_idx=2)
+        veto_payload = {
+            "conversationId": cid_veto,
+            "cwd": str(repo),
+            "terminationReason": "NO_TOOL_CALL",
+            "finalModelOutput": veto_prose,
+        }
+        assert age.evaluate_auto_goal([str(repo)], cid_veto, veto_payload, "p:1:s:2:o:10:r:0", hook_stop.allow_continue, set()) is None
+        assert hook_stop.evaluate_stop(veto_payload) == {}
+        assert not _goals_file(repo, cid_veto).exists()
+
+    # (d2): Active auto-goal pauses cleanly when a genuine approval question arrives
+    cid_pause = "c-p2-active-pause-approval"
+    _post_edit(cid_pause, repo, repo / "pause_app.py", step_idx=2)
+    assert hook_stop.evaluate_stop({
+        "conversationId": cid_pause, "cwd": str(repo), "terminationReason": "NO_TOOL_CALL",
+        "finalModelOutput": "All tasks are done.",
+    }).get("decision") == "continue"
+    assert hook_stop.evaluate_stop({
+        "conversationId": cid_pause, "cwd": str(repo), "terminationReason": "NO_TOOL_CALL",
+        "finalModelOutput": "Do you approve this deployment?",
+    }) == {}
+    paused_doc = json.loads(_goals_file(repo, cid_pause).read_text(encoding="utf-8"))
+    assert paused_doc["driverStatus"] == "paused" and paused_doc["pauseReason"] == "blocked_or_refusal"
+
+    # (d3): Negated approval & past-granted Korean approval acknowledgment never veto unverified edits or pause verified goals
+    for idx, neg_prose in enumerate((
+        "Your confirmation is not required. All tasks are done.",
+        "No approval is required.",
+        "No explicit confirmation is required. All tasks are done.",
+        "No user confirmation is required. All tasks are done.",
+        "승인해 주셔서 감사합니다. 작업을 모두 완료했습니다.",
+    )):
+        cid_neg = f"c-p2-neg-approval-{idx}"
+        _post_edit(cid_neg, repo, repo / f"neg_{idx}.py", step_idx=2)
+        res_neg = hook_stop.evaluate_stop({
+            "conversationId": cid_neg, "cwd": str(repo), "terminationReason": "NO_TOOL_CALL",
+            "finalModelOutput": neg_prose,
+        })
+        assert res_neg.get("decision") == "continue", (neg_prose, res_neg)
+        _post_pytest(cid_neg, repo, step_idx=4, exit_code=0)
+        res_ver = hook_stop.evaluate_stop({
+            "conversationId": cid_neg, "cwd": str(repo), "terminationReason": "NO_TOOL_CALL",
+            "finalModelOutput": neg_prose,
+        })
+        assert res_ver == {}, (neg_prose, res_ver)
+        done_doc = json.loads(_goals_file(repo, cid_neg).read_text(encoding="utf-8"))
+        assert done_doc["driverStatus"] == "completed", (neg_prose, done_doc)
+
+    # Genuine Korean approval requests veto unverified edits AND pause verified active goals
+    for idx, ko_req in enumerate((
+        "배포를 진행할까요? 승인해 주세요.",
+        "운영 배포를 승인해 주시기 바랍니다.",
+        "승인해 주시면 배포를 진행하겠습니다.",
+    )):
+        cid_ko_req = f"c-p2-ko-approval-req-{idx}"
+        _post_edit(cid_ko_req, repo, repo / f"ko_req_{idx}.py", step_idx=2)
+        assert hook_stop.evaluate_stop({
+            "conversationId": cid_ko_req, "cwd": str(repo), "terminationReason": "NO_TOOL_CALL",
+            "finalModelOutput": ko_req,
+        }) == {}, ko_req
+        assert not _goals_file(repo, cid_ko_req).exists()
+
+        cid_ko_act = f"c-p2-ko-approval-active-{idx}"
+        _post_edit(cid_ko_act, repo, repo / f"ko_act_{idx}.py", step_idx=2)
+        assert hook_stop.evaluate_stop({
+            "conversationId": cid_ko_act, "cwd": str(repo), "terminationReason": "NO_TOOL_CALL",
+            "finalModelOutput": "All tasks are done.",
+        }).get("decision") == "continue"
+        _post_pytest(cid_ko_act, repo, step_idx=4, exit_code=0)
+        assert hook_stop.evaluate_stop({
+            "conversationId": cid_ko_act, "cwd": str(repo), "terminationReason": "NO_TOOL_CALL",
+            "finalModelOutput": ko_req,
+        }) == {}, ko_req
+        paused_ko = json.loads(_goals_file(repo, cid_ko_act).read_text(encoding="utf-8"))
+        assert paused_ko["driverStatus"] == "paused" and paused_ko["pauseReason"] == "blocked_or_refusal", (ko_req, paused_ko)
+
+    # (e): Genuine routine deferral without deferral suppressor still triggers routine_deferral
+    cid_def = "c-p2-routine-defer"
+    res_def = hook_stop.evaluate_stop({
+        "conversationId": cid_def,
+        "cwd": str(repo),
+        "terminationReason": "NO_TOOL_CALL",
+        "finalModelOutput": "Finished module 1 of the plan. Shall I continue with the remaining tasks?",
+    })
+    assert res_def.get("decision") == "continue", res_def
+    assert "[omo-native auto-goal]" in res_def.get("reason", ""), res_def
+    def_doc = json.loads(_goals_file(repo, cid_def).read_text(encoding="utf-8"))
+    assert def_doc["origin"] == "auto_goal"
+    assert def_doc["trigger"] == "routine_deferral"
+    assert def_doc["driverStatus"] == "active"
+

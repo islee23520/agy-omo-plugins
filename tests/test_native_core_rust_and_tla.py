@@ -68,10 +68,10 @@ def test_native_core_bin_fails_closed_on_build_timeout_stale_version_and_probe(
     assert native_core_bin.detect_remote_target_tag("win-box", "windows") is None
     assert native_core_bin.detect_remote_target_tag("nix-box", "unix") is None
 
-    assert native_core_bin.CORE_VERSION == "4.1.0"
-    assert native_core_bin._version_matches("agy-omo-core 3.10.3\n", "4.1.0") is False
+    assert native_core_bin.CORE_VERSION == "4.1.1"
+    assert native_core_bin._version_matches("agy-omo-core 3.10.3\n", "4.1.1") is False
     assert native_core_bin._version_matches("agy-omo-core 3.5.7\n", None) is False
-    assert native_core_bin._version_matches("agy-omo-core 4.1.0\n", "4.1.0") is True
+    assert native_core_bin._version_matches("agy-omo-core 4.1.1\n", "4.1.1") is True
 
     # Stale 3.10.3 binary is rejected and install_local_native_core falls back cleanly to Python hooks.json
     dst_plug = tmp_path / "stale-plug"
@@ -437,6 +437,7 @@ def test_native_core_statusline_subcommand_and_windows_atomic_swap(
     win_bin.write_bytes(b"MZ-test")
     writes: list[str] = []
     execs: list[list[str]] = []
+    monkeypatch.setattr(native_core_bin, "local_target_tag", lambda: "darwin-arm64")
     monkeypatch.setattr(native_core_bin, "detect_remote_target_tag", lambda _m, _o: "windows-x86_64")
     monkeypatch.setattr(native_core_bin.hc_fleet_transport, "remote_write", lambda _m, rel, _b: writes.append(rel))
     monkeypatch.setattr(
@@ -447,3 +448,175 @@ def test_native_core_statusline_subcommand_and_windows_atomic_swap(
     assert native_core_bin.deploy_remote_binary("win-box", "windows", cache_root=str(cache_root)) is True
     assert writes == [".gemini/config/plugins/omo-native/bin/agy-omo-core.exe.new"]
     assert len(execs) == 1 and "os.replace(n,d)" in " ".join(execs[0])
+
+
+def test_deploy_remote_binary_stale_cache_guard_never_clobbers_remote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache_root = tmp_path / "stale-cache"
+    local_tag = native_core_bin.local_target_tag() or "darwin-arm64"
+    local_os = "windows" if local_tag.startswith("windows-") else "unix"
+
+    # 1. Same-arch stale cached binary fails local verification BEFORE any remote upload.
+    same_bin = Path(native_core_bin.cached_binary_path(local_tag, cache_root=str(cache_root)))
+    same_bin.parent.mkdir(parents=True, exist_ok=True)
+    same_bin.write_text("#!/bin/sh\necho 'agy-omo-core 4.1.0'\n", encoding="utf-8")
+    if os.name != "nt":
+        same_bin.chmod(0o755)
+    writes: list[str] = []
+    execs: list[list[str]] = []
+    monkeypatch.setattr(native_core_bin, "detect_remote_target_tag", lambda _m, _o: local_tag)
+    monkeypatch.setattr(native_core_bin.hc_fleet_transport, "remote_write", lambda _m, rel, _b: writes.append(rel))
+    monkeypatch.setattr(
+        native_core_bin.hc_fleet_transport,
+        "run_hc",
+        lambda args, **_kw: (execs.append(list(args)) or SimpleNamespace(returncode=0, stdout=b"")),
+    )
+    assert native_core_bin.deploy_remote_binary("same-box", local_os, cache_root=str(cache_root)) is False
+    assert writes == [] and execs == []
+
+    # 2. Cross-arch sibling version.txt mismatch skips upload before touching remote host.
+    cross_tag = "linux-x86_64" if local_tag != "linux-x86_64" else "darwin-arm64"
+    cross_bin = Path(native_core_bin.cached_binary_path(cross_tag, cache_root=str(cache_root)))
+    cross_bin.parent.mkdir(parents=True, exist_ok=True)
+    cross_bin.write_bytes(b"ELF-stale")
+    (cross_bin.parent / "version.txt").write_text("4.1.0\n", encoding="utf-8")
+    monkeypatch.setattr(native_core_bin, "detect_remote_target_tag", lambda _m, _o: cross_tag)
+    assert native_core_bin.deploy_remote_binary("cross-box", "unix", cache_root=str(cache_root)) is False
+    assert writes == [] and execs == []
+
+    # 3. Cross-arch without version.txt: remote --version mismatch removes `.new` and preserves live binary.
+    (cross_bin.parent / "version.txt").unlink()
+    if os.name != "nt":
+        fake_remote_home = tmp_path / "remote-home"
+        live_bin = fake_remote_home / ".gemini" / "config" / "plugins" / "omo-native" / "bin" / "agy-omo-core"
+        live_bin.parent.mkdir(parents=True, exist_ok=True)
+        live_bin.write_text("#!/bin/sh\necho 'LIVE-GOOD-BINARY'\n", encoding="utf-8")
+        live_bin.chmod(0o755)
+        cross_bin.write_text("#!/bin/sh\necho 'agy-omo-core 4.1.0'\n", encoding="utf-8")
+
+        def real_sim_write(_m: str, rel: str, blob: bytes) -> None:
+            writes.append(rel)
+            dst = fake_remote_home / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(blob)
+
+        def real_sim_hc(args: list[str], **_kw: object) -> subprocess.CompletedProcess[bytes]:  # noqa: OBJECT_OK
+            execs.append(list(args))
+            sh_idx = args.index("-c") + 1
+            env = dict(os.environ, HOME=str(fake_remote_home))
+            return subprocess.run(["sh", "-c", args[sh_idx]], capture_output=True, env=env, timeout=10)
+
+        monkeypatch.setattr(native_core_bin.hc_fleet_transport, "remote_write", real_sim_write)
+        monkeypatch.setattr(native_core_bin.hc_fleet_transport, "run_hc", real_sim_hc)
+        assert native_core_bin.deploy_remote_binary("cross-box", "unix", cache_root=str(cache_root)) is False
+        assert not (live_bin.parent / "agy-omo-core.new").exists()
+        assert "LIVE-GOOD-BINARY" in live_bin.read_text(encoding="utf-8")
+
+    # 4. Cross-arch Windows remote command verifies `.new` before swapping and removes `.new` on mismatch.
+    win_tag = "windows-x86_64"
+    win_bin = Path(native_core_bin.cached_binary_path(win_tag, cache_root=str(cache_root)))
+    win_bin.parent.mkdir(parents=True, exist_ok=True)
+    win_bin.write_bytes(b"MZ-stale")
+    win_execs: list[list[str]] = []
+    monkeypatch.setattr(native_core_bin, "local_target_tag", lambda: "darwin-arm64")
+    monkeypatch.setattr(native_core_bin, "detect_remote_target_tag", lambda _m, _o: win_tag)
+    monkeypatch.setattr(native_core_bin.hc_fleet_transport, "remote_write", lambda _m, _r, _b: None)
+    monkeypatch.setattr(
+        native_core_bin.hc_fleet_transport,
+        "run_hc",
+        lambda args, **_kw: (win_execs.append(list(args)) or SimpleNamespace(returncode=1, stdout=b"agy-omo-core 4.1.0\n", stderr=b"")),
+    )
+    assert native_core_bin.deploy_remote_binary("win-stale", "windows", cache_root=str(cache_root)) is False
+    assert len(win_execs) == 2  # swap command + unconditional best-effort .new cleanup
+    cmd_str = " ".join(win_execs[0])
+    assert cmd_str.index("--version") < cmd_str.index("os.replace(n,d)")
+    assert "os.remove(n)" in cmd_str
+    assert "os.replace(o,d)" in cmd_str
+
+    # 5. Invalid UTF-8 in sibling version.txt safely rejects cache instead of raising UnicodeDecodeError.
+    bad_utf8_bin = Path(native_core_bin.cached_binary_path("linux-x86_64", cache_root=str(cache_root)))
+    bad_utf8_bin.parent.mkdir(parents=True, exist_ok=True)
+    bad_utf8_bin.write_bytes(b"ELF-bytes")
+    (bad_utf8_bin.parent / "version.txt").write_bytes(b"\xff\xfe\x80\x81")
+    monkeypatch.setattr(native_core_bin, "local_target_tag", lambda: "darwin-arm64")
+    monkeypatch.setattr(native_core_bin, "detect_remote_target_tag", lambda _m, _o: "linux-x86_64")
+    assert native_core_bin.deploy_remote_binary("bad-utf8", "unix", cache_root=str(cache_root)) is False
+
+    # 6. Transport failure & timeout trigger unconditional `.new` cleanup on both Windows and Unix.
+    (bad_utf8_bin.parent / "version.txt").unlink()
+    for os_kind, tag in (("windows", "windows-x86_64"), ("unix", "linux-x86_64")):
+        for exc_factory in (
+            lambda: subprocess.TimeoutExpired(cmd=["hc"], timeout=15),
+            lambda: native_core_bin.hc_fleet_transport.FleetDeployError("transport reset"),
+        ):
+            calls: list[list[str]] = []
+
+            def fail_then_cleanup(args: list[str], **_kw: object) -> SimpleNamespace:  # noqa: OBJECT_OK
+                calls.append(list(args))
+                if len(calls) == 1:
+                    raise exc_factory()
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+            monkeypatch.setattr(native_core_bin, "detect_remote_target_tag", lambda _m, _o, t=tag: t)
+            monkeypatch.setattr(native_core_bin.hc_fleet_transport, "remote_write", lambda _m, _r, _b: None)
+            monkeypatch.setattr(native_core_bin.hc_fleet_transport, "run_hc", fail_then_cleanup)
+            assert native_core_bin.deploy_remote_binary("err-box", os_kind, cache_root=str(cache_root)) is False
+            assert len(calls) == 2 and ".new" in " ".join(calls[1])
+
+        # 6b. If remote_write creates `.new` and then raises TimeoutExpired or FleetDeployError on ack, cleanup still runs.
+        for exc_factory in (
+            lambda: subprocess.TimeoutExpired(cmd=["hc", "file", "write"], timeout=15),
+            lambda: native_core_bin.hc_fleet_transport.FleetDeployError("ack lost"),
+        ):
+            rw_calls: list[list[str]] = []
+            sim_home = tmp_path / f"rw-fail-{os_kind}-{len(rw_calls)}"
+            rel_created: list[Path] = []
+
+            def partial_remote_write(_m: str, rel: str, blob: bytes) -> None:
+                p = sim_home / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(blob)
+                rel_created.append(p)
+                raise exc_factory()
+
+            def cleanup_hc(args: list[str], **_kw: object) -> SimpleNamespace:  # noqa: OBJECT_OK
+                rw_calls.append(list(args))
+                for p in rel_created:
+                    if p.exists():
+                        p.unlink()
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+            monkeypatch.setattr(native_core_bin, "detect_remote_target_tag", lambda _m, _o, t=tag: t)
+            monkeypatch.setattr(native_core_bin.hc_fleet_transport, "remote_write", partial_remote_write)
+            monkeypatch.setattr(native_core_bin.hc_fleet_transport, "run_hc", cleanup_hc)
+            assert native_core_bin.deploy_remote_binary("rw-err-box", os_kind, cache_root=str(cache_root)) is False
+            assert len(rw_calls) == 1 and ".new" in " ".join(rw_calls[0])
+            assert rel_created and not rel_created[0].exists()
+
+    # 7. Real execution of Windows swap script verifies rollback restores `.old` -> live when `os.replace(n, d)` fails.
+    exp_ver = native_core_bin.CORE_VERSION
+    swap_code = native_core_bin._win_swap_script(exp_ver)
+    win_home = tmp_path / "win-sim-home"
+    bin_dir = win_home / ".gemini" / "config" / "plugins" / "omo-native" / "bin"
+    bin_dir.mkdir(parents=True)
+    live_exe = bin_dir / "agy-omo-core.exe"
+    new_exe = bin_dir / "agy-omo-core.exe.new"
+    live_exe.write_bytes(b"LIVE-V1")
+    new_exe.write_bytes(b"CANDIDATE-V2")
+    harness = (
+        "import os, subprocess, types\n"
+        f"os.environ['HOME'] = {str(win_home)!r}\n"
+        f"os.environ['USERPROFILE'] = {str(win_home)!r}\n"
+        f"subprocess.run = lambda *a, **kw: types.SimpleNamespace(returncode=0, stdout='agy-omo-core {exp_ver}\\n')\n"
+        "_real_replace = os.replace\n"
+        "def _flaky_replace(src, dst):\n"
+        "    if src.endswith('.new'): raise PermissionError('locked')\n"
+        "    return _real_replace(src, dst)\n"
+        "os.replace = _flaky_replace\n"
+        + swap_code
+    )
+    rb = subprocess.run([sys.executable, "-c", harness], capture_output=True, text=True, timeout=10)
+    assert rb.returncode == 1
+    assert live_exe.is_file() and live_exe.read_bytes() == b"LIVE-V1"
+    assert not new_exe.exists()
