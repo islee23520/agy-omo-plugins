@@ -545,9 +545,8 @@ def test_session_start_surfaces_config_startup_warning(
     bad_cfg.write_text("{ invalid jsonc !!!", encoding="utf-8")
     monkeypatch.setenv("OMO_CONFIG_PATH", str(bad_cfg))
     monkeypatch.setattr(hook_session_start, "_build_agent_matrix_message", lambda: "")
-    monkeypatch.setattr(hook_session_start, "_run_tool_updates_check", lambda: ("", False))
+    monkeypatch.setattr(hook_session_start, "_run_tool_updates_check", lambda: "")
     monkeypatch.setattr(hook_session_start, "_run_plugin_self_update_check", lambda: "")
-    monkeypatch.setattr(hook_session_start, "_run_omo_startup_check", lambda skip_omo_upgrade_prompt=False: "")
 
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"conversationId": "c-cfg", "cwd": str(tmp_path)})))
     out = io.StringIO()

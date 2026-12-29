@@ -93,12 +93,12 @@ def test_omo_jsonc_routing_follows_guide_and_never_blocks_astra(
     wr = agent_routing.resolve_route(category="writing", probe=probe)
     assert wr["harness"] == "agy"
     assert wr["resolvedModel"] == "gemini-4-hydrogen-high"
-    assert wr["modelSource"] == "agy-guide-first"
+    assert wr["modelSource"] == "omo-default"
 
     mm = agent_routing.resolve_route(category="multimodal-looker", probe=probe)
     assert mm["harness"] == "agy"
     assert mm["resolvedModel"] == "gemini-4-neon-medium"
-    assert mm["modelSource"] == "agy-guide-first"
+    assert mm["modelSource"] == "omo-default"
 
     # Explicit harness override on visual-engineering still obeys caller + omo.jsonc
     vis_codex = agent_routing.resolve_route(category="visual-engineering", harness="codex", probe=probe)
@@ -276,3 +276,69 @@ def test_astra_concurrency_cap_counts_only_active_lanes_and_blocks_excess(
     assert alloc_agy["counts"] == {"agy": 4}
     assert alloc_agy["slots"][0]["harness"] == "agy"  # type: ignore[index]
     assert alloc_agy["slots"][0]["model"] == "gemini-4-carbon-high"  # type: ignore[index]
+
+
+def test_od3_explicit_path_and_project_precedence_beat_global_agy_omo_jsonc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import omo_config  # noqa: PLC0415
+
+    omo_home = tmp_path / "global_omo"
+    omo_home.mkdir()
+    global_omo = omo_home / "omo.jsonc"
+    global_agy = omo_home / "agy-omo.jsonc"
+    explicit_cfg = tmp_path / "explicit.jsonc"
+
+    global_omo.write_text(json.dumps({"task": {"model_concurrency": {"chatgpt-subscription/gpt-6.3-astra": 5}}}), encoding="utf-8")
+    global_agy.write_text(json.dumps({"task": {"model_concurrency": {"gpt-6.3-astra": 9}}}), encoding="utf-8")
+    explicit_cfg.write_text(json.dumps({"task": {"model_concurrency": {"gpt-6.3-astra": 2}}}), encoding="utf-8")
+
+    monkeypatch.setenv("OMO_HOME", str(omo_home))
+    monkeypatch.delenv("OMO_CONFIG_PATH", raising=False)
+    monkeypatch.delenv("AGY_OMO_CONFIG_PATH", raising=False)
+    omo_config._SINGLE_CONFIG_CACHE.clear()
+
+    # Explicit path (2) beats global ~/.omo/agy-omo.jsonc (9)
+    assert mp.get_astra_concurrency_cap(path=str(explicit_cfg)) == 2
+    assert mp.get_model_concurrency_map(path=str(explicit_cfg)) == {"gpt-6.3-astra": 2}
+    assert mp.summarize_model_policy(path=str(explicit_cfg))["astraMaxConcurrency"] == 2
+
+    # Explicit path (2) still beats AGY_OMO_CONFIG_PATH env pointing to global agy-omo.jsonc (9)
+    monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(global_agy))
+    assert mp.get_astra_concurrency_cap(path=str(explicit_cfg)) == 2
+    monkeypatch.delenv("AGY_OMO_CONFIG_PATH", raising=False)
+
+    # Without explicit path, OD-3 precedence applies: project agy-omo > project omo > global agy-omo > global omo
+    assert mp.get_astra_concurrency_cap() == 9
+
+    proj = tmp_path / "proj"
+    (proj / ".omo").mkdir(parents=True)
+    (proj / ".omo" / "omo.jsonc").write_text(json.dumps({"task": {"model_concurrency": {"gpt-6.3-astra": 3}}}), encoding="utf-8")
+    assert mp.get_astra_concurrency_cap(cwd=str(proj)) == 3
+
+    (proj / ".omo" / "agy-omo.jsonc").write_text(json.dumps({"task": {"model_concurrency": {"gpt-6.3-astra": 0}}}), encoding="utf-8")
+    assert mp.get_astra_concurrency_cap(cwd=str(proj)) is None
+
+
+def test_omo_config_path_and_agy_omo_config_path_both_set_match_omo_config_precedence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import omo_config  # noqa: PLC0415
+
+    explicit_omo = tmp_path / "explicit-omo.jsonc"
+    agy_override = tmp_path / "agy-override.jsonc"
+    explicit_omo.write_text(json.dumps({"task": {"model_concurrency": {"gpt-6.3-astra": 2}}}), encoding="utf-8")
+    agy_override.write_text(json.dumps({"task": {"model_concurrency": {"gpt-6.3-astra": 9}}}), encoding="utf-8")
+
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(explicit_omo))
+    monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(agy_override))
+    omo_config._SINGLE_CONFIG_CACHE.clear()
+
+    loaded_cfg, warn = omo_config.load_omo_config()
+    assert warn is None
+    expected_mc = loaded_cfg["task"]["model_concurrency"]  # type: ignore[index]
+    assert expected_mc == {"gpt-6.3-astra": 2}
+    assert mp.get_model_concurrency_map() == expected_mc
+    assert mp.get_astra_concurrency_cap() == 2
+    assert mp.summarize_model_policy()["astraMaxConcurrency"] == 2
+    assert mp.summarize_model_policy()["modelConcurrency"] == expected_mc

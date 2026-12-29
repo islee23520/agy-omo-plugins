@@ -321,14 +321,19 @@ def test_h07_local_and_remote_stale_cleanup_and_full_defaults(
     seeded = json.loads((fake_cli / "statusline-prefs.json").read_text(encoding="utf-8"))
     assert set(seeded.keys()) == set(statusline_prefs.DEFAULTS.keys())
 
-    hc_calls: List[List[str]] = []
-    monkeypatch.setattr(hc_fleet_config, "run_hc", lambda args, **_kw: hc_calls.append(list(args)) or types.SimpleNamespace(returncode=0, stdout=b"", stderr=b""))
+    hc_calls: List[tuple[List[str], bytes | None]] = []
+    monkeypatch.setattr(
+        hc_fleet_config,
+        "run_hc",
+        lambda args, input_bytes=None, **_kw: hc_calls.append((list(args), input_bytes))
+        or types.SimpleNamespace(returncode=0, stdout=b'{"ok": true}', stderr=b""),
+    )
     monkeypatch.setattr(hc_fleet_config, "merge_json_remote", lambda *_a, **_k: None)
-    hc_fleet_config.cleanup_legacy_bundle("peer-a", "windows")
+    receipt = hc_fleet_config.cleanup_legacy_bundle("peer-a", "windows")
+    assert receipt["ok"] is True
     assert len(hc_calls) == 1
-    cmd_str = " ".join(hc_calls[0])
-    for rel in install_tree.STALE_STATUSLINE_FILES:
-        assert rel in cmd_str
+    stdin_py = (hc_calls[0][1] or b"").decode("utf-8")
+    assert "cleanup_local_legacy_bundle" in stdin_py and "agy_cli_dir" in stdin_py
 
 
 def test_h08_sl_instant_flags_stripped_and_missing_launcher_guarded(

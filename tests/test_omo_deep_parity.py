@@ -174,18 +174,20 @@ def test_ultrawork_arming_todo_fanout_and_omo_jsonc_keyword_gh_toggles(
     assert hook_state.drain_advisories("c-ulw2") == []
 
 
-def test_deploy_hc_fleet_remote_upgrade_passes_no_fleet_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_deploy_hc_fleet_remote_doctor_handles_windows_and_unix(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[list[str]] = []
 
     def fake_hc(args: list[str], input_bytes: bytes | None = None, timeout: int = 30) -> subprocess.CompletedProcess[bytes]:
         seen.append(args)
-        return subprocess.CompletedProcess(args, 0, b'{"ok":true}', b"")
+        return subprocess.CompletedProcess(args, 0, b'{"ok":true,"plugin_version":"4.0.0"}', b"")
 
     monkeypatch.setattr(deploy_hc_fleet, "run_hc", fake_hc)
-    deploy_hc_fleet._run_remote_checks("win-box", "windows", upgrade_omo=True)
-    deploy_hc_fleet._run_remote_checks("linux-box", "unix", upgrade_omo=True)
-    assert any("--upgrade --no-fleet" in " ".join(c) for c in seen if "win-box" in c)
-    assert any("--upgrade --no-fleet" in " ".join(c) for c in seen if "linux-box" in c)
+    ok_w, doc_w = deploy_hc_fleet._run_remote_doctor("win-box", "windows")
+    ok_u, doc_u = deploy_hc_fleet._run_remote_doctor("linux-box", "unix")
+    assert ok_w is True and doc_w and doc_w["plugin_version"] == "4.0.0"
+    assert ok_u is True and doc_u and doc_u["plugin_version"] == "4.0.0"
+    assert any("doctor.py" in " ".join(c) and "python -X utf8 -I" in " ".join(c) for c in seen if "win-box" in c)
+    assert any("doctor.py" in " ".join(c) and "python3 -X utf8 -I" in " ".join(c) for c in seen if "linux-box" in c)
 
 
 def test_stop_no_ping_pong_between_boulder_and_todos_and_in_progress_boulder_continues(
@@ -257,27 +259,26 @@ def test_claim_receipt_contractions_negations_structural_cmd_and_lsp_errors(
 def test_tool_updates_single_pass_omo_fleet_agy_omo_defaults_and_os_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import install_tree
-
-    # 1. tool_updates --upgrade omo-ai claude --only win: claude via upgrade_fleet, omo-ai via single deploy_hc_fleet pass
-    fleet_tools_seen: list[list[str]] = []
-    deploy_seen: list[tuple[bool, list[str] | None]] = []
+    # 1. tool_updates --upgrade claude --only win propagates fleet errors cleanly
+    fleet_tools_seen: list[tuple[list[str], list[str] | None]] = []
     monkeypatch.setattr(tool_updates.harness_probe, "find_binary", lambda _n: "/usr/local/bin/hc")
-    monkeypatch.setattr(tool_updates_fleet, "upgrade_fleet", lambda tools, include_local=True, only=None: fleet_tools_seen.append(list(tools)) or {"tools_requested": tools, "local": {}, "fleet": [], "errors": []})
-    monkeypatch.setattr(tool_updates_fleet, "upgrade_local_tool", lambda t: {"tool": t, "status": "upgraded"})
-    monkeypatch.setattr(install_tree, "run_auto_fleet_deploy", lambda _s, upgrade_omo=False, sync_omo_config=False, only=None: deploy_seen.append((upgrade_omo, only)) or {"ran": True, "returncode": 1})
-    monkeypatch.setattr(sys, "argv", ["tool_updates.py", "--upgrade", "omo-ai", "claude", "--only", "win"])
+    monkeypatch.setattr(
+        tool_updates_fleet,
+        "run_fleet_upgrade_orchestrated",
+        lambda tools, only=None: (fleet_tools_seen.append((list(tools), only)) or ({"tools_requested": tools, "local": {}, "fleet": [], "errors": ["win failed"]}, 1)),
+    )
+    monkeypatch.setattr(sys, "argv", ["tool_updates.py", "--upgrade", "claude", "--only", "win"])
     assert tool_updates.main() == 1
-    assert fleet_tools_seen == [["claude"]]
-    assert deploy_seen == [(True, ["win"])]
+    assert fleet_tools_seen == [(["claude"], ["win"])]
 
     # 2. agy_omo update defaults to auto-fleet when hc present, respects --no-fleet
-    upd_deploys: list[bool] = []
+    upd_deploys: list[str] = []
     monkeypatch.setattr(agy_omo.ea, "find_binary", lambda _n: "/usr/local/bin/hc")
-    monkeypatch.setattr(agy_omo.omo_sync, "run_upgrade", lambda: {"mode": "upgrade"})
-    monkeypatch.setattr(agy_omo.install_tree, "run_auto_fleet_deploy", lambda _s, upgrade_omo=False: upd_deploys.append(upgrade_omo) or {"ran": True, "returncode": 0})
-    assert agy_omo.cmd_update(fleet=None) == 0 and upd_deploys == [True]
-    assert agy_omo.cmd_update(fleet=False) == 0 and upd_deploys == [True]
+    monkeypatch.setattr(agy_omo.agent_frontmatter, "audit_agents_dir", lambda: {"ok": True})
+    monkeypatch.setattr(agy_omo.tool_updates, "check_all", lambda **_kw: {"outdated": []})
+    monkeypatch.setattr(agy_omo.install_tree, "run_auto_fleet_deploy", lambda script, **_kw: upd_deploys.append(script) or {"ran": True, "returncode": 0})
+    assert agy_omo.cmd_update(fleet=None) == 0 and len(upd_deploys) == 1
+    assert agy_omo.cmd_update(fleet=False) == 0 and len(upd_deploys) == 1
 
     # 3. hc_fleet_transport.detect_os caches repeated probes & prompt_router uses safe_name
     hc_fleet_transport._REMOTE_OS_CACHE.clear()

@@ -59,7 +59,7 @@ HARNESS_SPECS: Final[Dict[str, HarnessSpec]] = {
     "omo": {
         "name": "omo",
         "exes": ("omo", "omo.exe", "omo.cmd"),
-        "transport": "hc-tui-isolated",
+        "transport": "hc-tui",
         "explicitOnly": True,
         "envScrubPrefixes": ("PI_", "SENPI_", "OMO_"),
     },
@@ -73,7 +73,7 @@ HARNESS_EXES: Final[Dict[str, str]] = {
 }
 _AGY_GEMINI_PREFIXES: Final[Tuple[str, ...]] = ("gemini-4-", "gemini-helium-", "gemini-pro-orchestrator")
 _GEMINI_CLI_PREFIXES: Final[Tuple[str, ...]] = ("gemini-cli", "gemini-2.", "gemini-3.", "gemini-researcher", "gemini-worker")
-_OMO_EXACT_TOKENS: Final[frozenset[str]] = frozenset({"omo", "omo.exe", "omo.cmd", "omo-isolated", "omo-worker", "omo-researcher"})
+_OMO_EXACT_TOKENS: Final[frozenset[str]] = frozenset({"omo", "omo.exe", "omo.cmd", "omo-worker", "omo-researcher"})
 _GEMINI_AUTH_ENV: Final[Tuple[str, ...]] = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_GCA")
 _OMO_AUTH_ENV: Final[Tuple[str, ...]] = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY")
 _TERMINAL_WAIT_STATES: Final[frozenset[str]] = frozenset({"blocked", "error", "done", "completed", "exited"})
@@ -93,11 +93,10 @@ def parse_template_command(cmd_text: str) -> Tuple[str, str, str, str, bool]:
     except ValueError:
         return fail
     head = os.path.basename(toks[0]).lower() if toks else ""
-    is_iso_omo = (head in ("agy-omo", "agy-omo.cmd", "agy-omo.exe") and len(toks) >= 2 and toks[1].lower() == "omo-isolated") or any(os.path.basename(t).lower() == "omo_child_guard.py" for t in toks[:4])
-    harness = "omo" if is_iso_omo else (next((h for h in TEMPLATE_COMMAND_HARNESSES if head == h or head.startswith(f"{h}.")), "") if (toks and head not in ("sh", "bash", "zsh") and not any(t.startswith("#") for t in toks)) else "")
+    harness = next((h for h in TEMPLATE_COMMAND_HARNESSES if head == h or head.startswith(f"{h}.")), "") if (toks and head not in ("sh", "bash", "zsh") and not any(t.startswith("#") for t in toks)) else ""
     if not harness:
         return fail
-    model, effort, tier, has_ro, has_unsafe, i = "", "", "", False, False, (2 if (is_iso_omo and head.startswith("agy-omo")) else 1)
+    model, effort, tier, has_ro, has_unsafe, i = "", "", "", False, False, 1
     while i < len(toks) and toks[i] != "--":
         tok, nxt = toks[i], (toks[i + 1] if i + 1 < len(toks) else "")
         opt, eq_val = (tok.split("=", 1) if "=" in tok else (tok, ""))

@@ -1,7 +1,9 @@
 param(
-    [switch]$InstallOmo,
-    [switch]$UpgradeOmo,
     [switch]$Check,
+    [string]$Profile = "",
+    [switch]$Lite,
+    [string]$TargetHome = "",
+    [switch]$NoFleet,
     [switch]$NoFullPermissions,
     [switch]$NoDefaultAgent
 )
@@ -12,30 +14,21 @@ $Repo = if ($env:AGY_OMO_REPO) { $env:AGY_OMO_REPO } else { "islee23520/agy-omo-
 $Branch = if ($env:AGY_OMO_BRANCH) { $env:AGY_OMO_BRANCH } else { "main" }
 $InstallDir = if ($env:AGY_OMO_DIR) { $env:AGY_OMO_DIR } else { Join-Path $env:USERPROFILE ".agy-omo" }
 
-$OmoRoot = if ($env:OMO_AI_ROOT) { $env:OMO_AI_ROOT } else { Join-Path $env:USERPROFILE ".bun\install\global\node_modules\omo-ai" }
-$OmoPkg = Join-Path $OmoRoot "package.json"
-
-function Ensure-Bun {
-    $bunCmd = Get-Command bun -ErrorAction SilentlyContinue
-    if ($bunCmd) { return $bunCmd.Source }
-    $localBun = Join-Path $env:USERPROFILE ".bun\bin\bun.exe"
-    if (Test-Path $localBun) { return $localBun }
-    Write-Host "[agy-omo install] Bun not found; installing Bun..."
-    Invoke-RestMethod https://bun.sh/install.ps1 | Invoke-Expression
-    $env:PATH = "$(Join-Path $env:USERPROFILE '.bun\bin');$env:PATH"
-    return (Join-Path $env:USERPROFILE ".bun\bin\bun.exe")
-}
-
-if (-not (Test-Path $OmoPkg)) {
-    if ($InstallOmo -or $UpgradeOmo) {
-        $bunBin = Ensure-Bun
-        Write-Host "[agy-omo install] Installing omo.dev (omo-ai) globally via bun..."
-        & $bunBin add -g omo-ai@latest
-        if ($LASTEXITCODE -ne 0) { throw "bun add -g omo-ai@latest failed" }
-    } elseif (-not $Check) {
-        Write-Error "[agy-omo install] omo.dev (omo-ai) is required at $OmoPkg. Install via `irm https://omo.dev/install.ps1 | iex` or re-run with -InstallOmo."
-        exit 2
+if ($Check) {
+    $localInstaller = if ($PSScriptRoot) { Join-Path $PSScriptRoot "install.py" } else { "" }
+    $checkArgs = @("--check")
+    if ($TargetHome) { $checkArgs += @("--target-home", $TargetHome) }
+    if ($localInstaller -and (Test-Path $localInstaller)) {
+        python $localInstaller @checkArgs
+        exit $LASTEXITCODE
     }
+    $cachedInstaller = Join-Path $InstallDir "install.py"
+    if (Test-Path $cachedInstaller) {
+        python $cachedInstaller @checkArgs
+        exit $LASTEXITCODE
+    }
+    python -c "import json, platform, shutil, sys; ok = sys.version_info >= (3, 8); print(json.dumps({'ok': ok, 'standalone': True, 'python_version': platform.python_version(), 'agy': bool(shutil.which('agy')), 'codex': bool(shutil.which('codex')), 'claude': bool(shutil.which('claude')), 'hc': bool(shutil.which('hc'))}, indent=2)); sys.exit(0 if ok else 1)"
+    exit $LASTEXITCODE
 }
 
 if (Test-Path (Join-Path $InstallDir ".git")) {
@@ -61,9 +54,10 @@ if (Test-Path (Join-Path $InstallDir ".git")) {
 $pyArgs = @((Join-Path $InstallDir "install.py"), "--with-hc-templates", "--with-statusline", "--install-cli")
 if (-not $NoFullPermissions) { $pyArgs += "--with-full-permissions" }
 if ($NoDefaultAgent) { $pyArgs += "--no-default-agent" }
-if ($Check) { $pyArgs += "--check" }
-if ($InstallOmo) { $pyArgs += "--install-omo" }
-if ($UpgradeOmo) { $pyArgs += "--upgrade-omo" }
+if ($NoFleet) { $pyArgs += "--no-fleet" }
+if ($Lite) { $pyArgs += "--lite" }
+if ($Profile) { $pyArgs += @("--profile", $Profile) }
+if ($TargetHome) { $pyArgs += @("--target-home", $TargetHome) }
 
 python @pyArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

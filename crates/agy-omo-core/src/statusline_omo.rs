@@ -75,7 +75,12 @@ pub fn format_gui_bridge_chip(show_gui: bool, now: f64) -> Option<String> {
 }
 
 pub fn conv_id_from(data: &Value) -> String {
-    for k in ["conversation_id", "conversationId", "session_id", "sessionId"] {
+    for k in [
+        "conversation_id",
+        "conversationId",
+        "session_id",
+        "sessionId",
+    ] {
         if let Some(s) = data.get(k).and_then(Value::as_str) {
             let t = s.trim();
             if !t.is_empty() {
@@ -313,7 +318,10 @@ fn load_active_todos(conv_id: &str, now: f64) -> Option<(u64, u64, String)> {
     if (now - ts) > TODO_TTL_SECS {
         return None;
     }
-    let inc = doc.get("incomplete_count").and_then(Value::as_u64).unwrap_or(0);
+    let inc = doc
+        .get("incomplete_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
     let tot = doc.get("total").and_then(Value::as_u64).unwrap_or(0);
     if inc == 0 {
         return None;
@@ -352,7 +360,11 @@ fn active_loop(roots: &[PathBuf], conv_id: &str) -> Option<(String, usize, usize
         return None;
     }
     for r in roots {
-        let p = r.join(".omo").join("ulw-loop").join(scid).join("goals.json");
+        let p = r
+            .join(".omo")
+            .join("ulw-loop")
+            .join(scid)
+            .join("goals.json");
         let Some(doc) = read_json_file(&p) else {
             continue;
         };
@@ -379,8 +391,16 @@ fn active_loop(roots: &[PathBuf], conv_id: &str) -> Option<(String, usize, usize
             .iter()
             .find(|g| g.get("status").and_then(Value::as_str) != Some("complete"))
             .unwrap_or(&goals[0]);
-        let gid = act.get("id").and_then(Value::as_str).unwrap_or("G001").to_owned();
-        let title = act.get("title").and_then(Value::as_str).unwrap_or("").to_owned();
+        let gid = act
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("G001")
+            .to_owned();
+        let title = act
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
         let stale = act
             .get("successCriteria")
             .and_then(Value::as_array)
@@ -436,7 +456,10 @@ fn active_dag_lines(
             if !sid_matches(owner, conv_id) {
                 continue;
             }
-            let status = doc.get("status").and_then(Value::as_str).unwrap_or("running");
+            let status = doc
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("running");
             if matches!(status, "completed" | "cancelled" | "canceled") {
                 continue;
             }
@@ -462,8 +485,20 @@ fn active_dag_lines(
             if done >= nodes.len() && fail == 0 {
                 continue;
             }
-            let col = if fail > 0 { RED } else if run > 0 { YELLOW } else { CYAN };
-            let glyph = if fail > 0 { "✗" } else if run > 0 { "▶" } else { "◌" };
+            let col = if fail > 0 {
+                RED
+            } else if run > 0 {
+                YELLOW
+            } else {
+                CYAN
+            };
+            let glyph = if fail > 0 {
+                "✗"
+            } else if run > 0 {
+                "▶"
+            } else {
+                "◌"
+            };
             let line = format!(
                 "{col}{glyph}{RESET} {} {DIM}{done}/{} ({status}){RESET}",
                 vis_trunc(name, 22),
@@ -479,7 +514,12 @@ fn active_dag_lines(
 }
 
 #[allow(clippy::too_many_lines)]
-fn load_hc_lanes(conv_id: &str, now: f64, avail: usize, show_topology: bool) -> (Option<String>, Vec<String>) {
+fn load_hc_lanes(
+    conv_id: &str,
+    now: f64,
+    avail: usize,
+    show_topology: bool,
+) -> (Option<String>, Vec<String>) {
     if conv_id.is_empty() || !show_topology {
         return (None, Vec::new());
     }
@@ -538,7 +578,11 @@ fn load_hc_lanes(conv_id: &str, now: f64, avail: usize, show_topology: bool) -> 
             .and_then(Value::as_str)
             .unwrap_or("running")
             .to_ascii_lowercase();
-        let st_lbl = if raw_st == "completed" { "done" } else { raw_st.as_str() };
+        let st_lbl = if raw_st == "completed" {
+            "done"
+        } else {
+            raw_st.as_str()
+        };
         let (col, icon) = match st_lbl {
             "done" => (GREEN, "✓"),
             "failed" => (RED, "✗"),
@@ -560,7 +604,9 @@ fn load_hc_lanes(conv_id: &str, now: f64, avail: usize, show_topology: bool) -> 
             .trim();
         let started = obj.get("started_at").and_then(Value::as_f64).unwrap_or(now);
         let end_ts = if matches!(st_lbl, "done" | "failed" | "blocked") {
-            obj.get("completed_at").and_then(Value::as_f64).unwrap_or(now)
+            obj.get("completed_at")
+                .and_then(Value::as_f64)
+                .unwrap_or(now)
         } else {
             now
         };
@@ -607,7 +653,9 @@ pub fn render_omo_extra(
         } else {
             String::new()
         };
-        chips.push(format!("{CYAN}goal{RESET} {gid} {GREEN}{comp}/{total}{RESET}{stale_s}"));
+        chips.push(format!(
+            "{CYAN}goal{RESET} {gid} {GREEN}{comp}/{total}{RESET}{stale_s}"
+        ));
     }
     let todos = load_active_todos(&cid, now);
     if let Some((done, tot, _)) = &todos {
@@ -617,9 +665,7 @@ pub fn render_omo_extra(
     if let Some(hc) = hc_chip {
         chips.push(hc);
     }
-    if show_mem
-        && let Some(m) = memfs_chip(&roots, &cid, now)
-    {
+    if show_mem && let Some(m) = memfs_chip(&roots, &cid, now) {
         chips.push(m);
     }
     let mut lines = if chips.is_empty() {
@@ -636,7 +682,10 @@ pub fn render_omo_extra(
     } else if let Some((gid, _, _, title, _)) = loop_info
         && !title.is_empty()
     {
-        lines.push(vis_trunc(&format!("{YELLOW}▸ goal {gid}:{RESET} {title}"), avail));
+        lines.push(vis_trunc(
+            &format!("{YELLOW}▸ goal {gid}:{RESET} {title}"),
+            avail,
+        ));
     }
     lines
 }

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import importlib.util
-import io
+import json
 import sys
 from pathlib import Path
 
@@ -9,7 +8,6 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 NATIVE_SCRIPTS = REPO_ROOT / "plugins" / "omo-native" / "scripts"
-BUNDLE_SCRIPTS = REPO_ROOT / "plugins" / "omo-bundle" / "scripts"
 if str(NATIVE_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(NATIVE_SCRIPTS))
 
@@ -17,40 +15,25 @@ import agy_omo  # noqa: E402
 import agy_omo_shortcuts  # noqa: E402
 
 
-def _load_bundle_compiler():
-    spec = importlib.util.spec_from_file_location(
-        "bundle_skill_compiler_shortcuts_test", str(BUNDLE_SCRIPTS / "skill_compiler.py")
-    )
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+def test_shortcuts_have_zero_omo_ai_or_omowright_coupling() -> None:
+    src = (NATIVE_SCRIPTS / "agy_omo_shortcuts.py").read_text(encoding="utf-8")
+    assert "OMO_AI_ROOT" not in src
+    assert "omo-ai" not in src
+    assert "omowright" not in src
+    for removed in ("_GH_EVAL_RUNNER", "_find_omo_ai_root", "_find_omowright_run"):
+        assert not hasattr(agy_omo_shortcuts, removed)
+    for dropped in ("sync", "omo-isolated"):
+        assert dropped not in agy_omo_shortcuts.SHORTCUT_NAMES
+        assert dropped not in agy_omo_shortcuts.PY_SCRIPT_MAP
+    for expected in ("gh", "github", "query", "sessions", "lsp", "desktop", "browser", "bsk"):
+        assert expected in agy_omo_shortcuts.SHORTCUT_NAMES
 
 
-def _make_fake_omo(tmp_path: Path) -> Path:
-    omo_root = tmp_path / "omo-ai"
-    gh_scripts = omo_root / "plugin" / "skills" / "github" / "scripts"
-    sess_scripts = omo_root / "plugin" / "skills" / "coding-agent-sessions" / "scripts"
-    ds_scripts = omo_root / "plugin" / "skills" / "data-scientist" / "scripts"
-    for d in (gh_scripts, sess_scripts, ds_scripts):
-        d.mkdir(parents=True, exist_ok=True)
-    (gh_scripts / "cli.ts").write_text("// cli\n", encoding="utf-8")
-    (gh_scripts / "sdk.ts").write_text("// sdk\n", encoding="utf-8")
-    (sess_scripts / "cli.ts").write_text("// sessions\n", encoding="utf-8")
-    (ds_scripts / "quick-query.py").write_text("# query\n", encoding="utf-8")
-    return omo_root
-
-
-def test_shortcut_dispatch_for_all_aliases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    omo_root = _make_fake_omo(tmp_path)
-    bun_bin = tmp_path / "bun"
-    bun_bin.write_text("#!/bin/sh\n", encoding="utf-8")
-    omowright = tmp_path / "omowright_run.mjs"
-    omowright.write_text("// browser\n", encoding="utf-8")
-
-    monkeypatch.setenv("OMO_AI_ROOT", str(omo_root))
-    monkeypatch.setattr(agy_omo_shortcuts, "_find_bun", lambda: str(bun_bin))
-    monkeypatch.setattr(agy_omo_shortcuts, "_find_omowright_run", lambda _sd: str(omowright))
+def test_standalone_shortcut_dispatch_without_bun_or_omo_ai(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OMO_AI_ROOT", "/nonexistent")
+    monkeypatch.setattr(agy_omo_shortcuts, "_find_bun", lambda: None)
 
     calls: list[tuple[list[str], dict[str, str] | None]] = []
 
@@ -61,94 +44,77 @@ def test_shortcut_dispatch_for_all_aliases(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(agy_omo_shortcuts.subprocess, "call", fake_call)
 
     cases = [
-        ("gh", ["pr", "view"], [str(bun_bin), str(omo_root / "plugin/skills/github/scripts/cli.ts"), "pr", "view"]),
-        ("github", ["issue", "list"], [str(bun_bin), str(omo_root / "plugin/skills/github/scripts/cli.ts"), "issue", "list"]),
-        ("browser", ["doctor"], [str(bun_bin), str(omowright), "doctor"]),
-        ("bsk", ["install"], [str(bun_bin), str(omowright), "install"]),
-        ("sessions", ["list"], [str(bun_bin), str(omo_root / "plugin/skills/coding-agent-sessions/scripts/cli.ts"), "list"]),
+        ("gh", ["pr", "view"], [sys.executable, "-X", "utf8", "-I", str(NATIVE_SCRIPTS / "gh_shortcut.py"), "pr", "view"]),
+        ("github", ["issue", "list"], [sys.executable, "-X", "utf8", "-I", str(NATIVE_SCRIPTS / "gh_shortcut.py"), "issue", "list"]),
+        ("query", ["--doctor"], [sys.executable, "-X", "utf8", "-I", str(NATIVE_SCRIPTS / "query_shortcut.py"), "--doctor"]),
+        ("sessions", ["list"], [sys.executable, "-X", "utf8", "-I", str(NATIVE_SCRIPTS / "sessions_cli.py"), "list"]),
+        ("lsp", ["doctor"], [sys.executable, "-X", "utf8", "-I", str(NATIVE_SCRIPTS / "lsp_installer.py"), "doctor"]),
+        ("desktop", ["doctor"], [sys.executable, "-X", "utf8", "-I", str(NATIVE_SCRIPTS / "engine_installer.py"), "doctor"]),
         ("loop", ["status"], [sys.executable, "-X", "utf8", "-I", str(NATIVE_SCRIPTS / "ulw_loop.py"), "status"]),
         ("ulw", ["status"], [sys.executable, "-X", "utf8", "-I", str(NATIVE_SCRIPTS / "ulw_loop.py"), "status"]),
         ("ledger", ["boulder-status"], [sys.executable, "-X", "utf8", "-I", str(NATIVE_SCRIPTS / "omo_ledger.py"), "boulder-status"]),
         ("dag", ["list"], [sys.executable, "-X", "utf8", "-I", str(NATIVE_SCRIPTS / "dag_store.py"), "list"]),
         ("palace", ["--mode", "diff"], [sys.executable, "-X", "utf8", "-I", str(NATIVE_SCRIPTS / "palace_diff_render.py"), "--mode", "diff"]),
-        ("sync", ["--check"], [sys.executable, "-X", "utf8", "-I", str(NATIVE_SCRIPTS / "omo_sync.py"), "--check"]),
         ("reload", [], [sys.executable, "-X", "utf8", "-I", str(NATIVE_SCRIPTS / "hot_reload_lanes.py")]),
         ("fleet", ["--dry-run"], [sys.executable, "-X", "utf8", "-I", str(NATIVE_SCRIPTS / "deploy_hc_fleet.py"), "--dry-run"]),
         ("unpublished", ["--cwd", "."], [sys.executable, "-X", "utf8", "-I", str(REPO_ROOT / "plugins/omo-native/skills/get-unpublished-changes/scripts/unpublished_changes.py"), "--cwd", "."]),
-        ("query", ["a.csv"], [sys.executable, "-X", "utf8", "-I", str(omo_root / "plugin/skills/data-scientist/scripts/quick-query.py"), "a.csv"]),
     ]
 
     for alias, args, expected in cases:
         calls.clear()
         monkeypatch.setattr(sys, "argv", ["agy-omo", alias, *args])
         rc = agy_omo.main()
-        assert rc == 7
+        assert rc == 7, f"alias={alias}"
         assert len(calls) == 1
         assert calls[0][0] == expected
 
 
-def test_gh_eval_modes_and_empty_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    omo_root = _make_fake_omo(tmp_path)
-    bun_bin = tmp_path / "bun"
-    bun_bin.write_text("#!/bin/sh\n", encoding="utf-8")
-    monkeypatch.setenv("OMO_AI_ROOT", str(omo_root))
-    monkeypatch.setattr(agy_omo_shortcuts, "_find_bun", lambda: str(bun_bin))
-
-    calls: list[tuple[list[str], dict[str, str]]] = []
-
-    def fake_call(cmd: list[str], env: dict[str, str] | None = None) -> int:
-        assert env is not None
-        calls.append((list(cmd), dict(env)))
-        return 0
-
-    monkeypatch.setattr(agy_omo_shortcuts.subprocess, "call", fake_call)
-
-    script_file = tmp_path / "check.ts"
-    script_file.write_text("return typeof client.pr.view;", encoding="utf-8")
-
-    # 1. -f <file>
-    monkeypatch.setattr(sys, "argv", ["agy-omo", "gh", "eval", "-f", str(script_file)])
-    assert agy_omo.main() == 0
-    assert calls[-1][0][:2] == [str(bun_bin), "-e"]
-    assert calls[-1][1]["OMO_GH_SDK"] == (omo_root / "plugin/skills/github/scripts/sdk.ts").resolve().as_uri()
-    assert calls[-1][1]["OMO_GH_CODE"] == "return typeof client.pr.view;"
-
-    # 2. Inline code
-    monkeypatch.setattr(sys, "argv", ["agy-omo", "gh", "eval", "return 42"])
-    assert agy_omo.main() == 0
-    assert calls[-1][1]["OMO_GH_CODE"] == "return 42"
-
-    # 3. Stdin with '-'
-    monkeypatch.setattr(sys, "stdin", io.StringIO("return 'ok'\n"))
-    monkeypatch.setattr(sys, "argv", ["agy-omo", "gh", "eval", "-"])
-    assert agy_omo.main() == 0
-    assert calls[-1][1]["OMO_GH_CODE"] == "return 'ok'\n"
-
-    # 4. Empty code returns rc=2
-    monkeypatch.setattr(sys, "stdin", io.StringIO("   \n"))
-    monkeypatch.setattr(sys, "argv", ["agy-omo", "gh", "eval"])
-    assert agy_omo.main() == 2
-    assert "Usage: agy-omo gh eval" in capsys.readouterr().err
-
-
-def test_shortcut_missing_bun_or_omo_returns_rc1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    omo_root = _make_fake_omo(tmp_path)
-    monkeypatch.setenv("OMO_AI_ROOT", str(omo_root))
+def test_browser_and_bsk_standalone_helper_doctor_install_eval_and_passthrough(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("OMO_AI_ROOT", "/nonexistent")
     monkeypatch.setattr(agy_omo_shortcuts, "_find_bun", lambda: None)
 
-    monkeypatch.setattr(sys, "argv", ["agy-omo", "gh", "pr", "list"])
+    fake_bsk = tmp_path / "bsk"
+    fake_bsk.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_bsk.chmod(0o755)
+
+    monkeypatch.setattr(agy_omo_shortcuts, "_find_bsk", lambda: str(fake_bsk))
+    monkeypatch.setattr(sys, "argv", ["agy-omo", "browser", "doctor"])
+    assert agy_omo.main() == 0
+    doc_ok = json.loads(capsys.readouterr().out)
+    assert doc_ok["ok"] is True
+    assert doc_ok["binary"] == str(fake_bsk)
+    assert doc_ok["repo"] == "Tencent/BrowserSkill"
+    assert doc_ok["license"] == "MIT"
+
+    monkeypatch.setattr(agy_omo_shortcuts, "_find_bsk", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["agy-omo", "bsk", "doctor"])
+    assert agy_omo.main() == 0
+    doc_missing = json.loads(capsys.readouterr().out)
+    assert doc_missing["ok"] is False
+    assert doc_missing["binary"] is None
+
+    monkeypatch.setattr(sys, "argv", ["agy-omo", "browser", "install"])
+    assert agy_omo.main() == 0
+    install_out = capsys.readouterr().out
+    assert "Tencent/BrowserSkill/main/install.sh" in install_out
+    assert "Tencent/BrowserSkill/main/install.ps1" in install_out
+    assert "chrome://extensions" in install_out
+
+    monkeypatch.setattr(sys, "argv", ["agy-omo", "browser", "eval", "return 1"])
+    assert agy_omo.main() == 2
+    eval_err = capsys.readouterr().err
+    assert "omo-bundle_bsk" in eval_err
+    assert "/browser" in eval_err
+
+    monkeypatch.setattr(sys, "argv", ["agy-omo", "bsk", "tabs"])
     assert agy_omo.main() == 1
-    assert "`bun` binary not found" in capsys.readouterr().err
+    assert "BrowserSkill CLI" in capsys.readouterr().err
 
-    monkeypatch.setattr(agy_omo_shortcuts, "_find_omo_ai_root", lambda: None)
-    monkeypatch.setattr(sys, "argv", ["agy-omo", "gh", "pr", "list"])
-    assert agy_omo.main() == 1
-    assert "`omo-ai` installation not found" in capsys.readouterr().err
-
-
-def test_skill_compiler_github_uses_short_agy_omo_cli() -> None:
-    sc = _load_bundle_compiler()
-    compiled, _ = sc.compile_skill_markdown("github", "---\nname: github\ndescription: g\n---\n# GitHub\n", "5.1.99")
-    assert "agy-omo gh" in compiled
-    assert "agy-omo gh eval" in compiled
-    assert "~/.bun/bin/bun -e" not in compiled
+    calls: list[list[str]] = []
+    monkeypatch.setattr(agy_omo_shortcuts, "_find_bsk", lambda: str(fake_bsk))
+    monkeypatch.setattr(agy_omo_shortcuts.subprocess, "call", lambda cmd, env=None: calls.append(list(cmd)) or 0)
+    monkeypatch.setattr(sys, "argv", ["agy-omo", "bsk", "tabs", "--json"])
+    assert agy_omo.main() == 0
+    assert calls == [[str(fake_bsk), "tabs", "--json"]]

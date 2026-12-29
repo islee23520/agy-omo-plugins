@@ -14,4 +14,7 @@ import omo_effective_models  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def _isolate_omo_builtin_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(omo_effective_models, "task_js_path", lambda: str(tmp_path / "missing-omo-task.js"))
+    monkeypatch.setenv("OMO_AI_ROOT", str(tmp_path / "missing-omo-ai"))
+    cache = getattr(omo_effective_models, "_CACHE", None)
+    if isinstance(cache, dict):
+        cache.clear()

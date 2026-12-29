@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Static category/role routing tables and 3P Claude fallback patterns.
 
-Models normally come from OmO's effective chain (`omo.jsonc` over omo-ai's `omo-task.js` defaults, see
-`omo_effective_models.py`). `CATEGORY_ROUTING` supplies role, template, and cross-harness fallback defaults,
-and its primary models apply only when `omo-task.js` cannot be read or yields no locally runnable entry.
+Models normally come from the effective chain (`agy-omo.jsonc` / read-only `omo.jsonc` over tracked
+`default_model_chains.json`, see `omo_effective_models.py`). `CATEGORY_ROUTING` supplies role, template,
+and cross-harness fallback defaults, and its primary models apply only when `default_model_chains.json`
+cannot be read or yields no locally runnable entry.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ VALID_SERVICE_TIERS: Final[frozenset[str]] = frozenset({"default", "fast", "prio
 
 RouteTuple = Tuple[str, str, str, str, str, str, str, str, str]
 
-# AGY-first Gemini alignment for `visual-engineering` & `writing` matching omo-task.js;
+# AGY-first Gemini alignment for `visual-engineering` & `writing` matching `default_model_chains.json`;
 # remaining categories coordinate Codex + Claude auxiliary specialists alongside native agy tiers.
 CATEGORY_ROUTING: Final[Dict[str, RouteTuple]] = {
     "ultrabrain": ("codex", "astra", "max", "claude", "fable", "max", "implementer", "codex-astra", "claude-fable"),

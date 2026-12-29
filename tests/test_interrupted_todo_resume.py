@@ -82,8 +82,8 @@ def test_interrupted_session_todo_recovery_across_restart_and_agy_omo_resume(
     }))
     monkeypatch.setattr(hss.resume, "candidate_roots", lambda _p: [str(repo)])
     monkeypatch.setattr(hss, "_build_agent_matrix_message", lambda: "")
-    monkeypatch.setattr(hss, "_run_tool_updates_check", lambda: ("", False))
-    monkeypatch.setattr(hss, "_run_omo_startup_check", lambda **_kw: "")
+    monkeypatch.setattr(hss, "_run_tool_updates_check", lambda: "")
+    monkeypatch.setattr(hss, "_run_plugin_self_update_check", lambda: "")
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"conversationId": "brand-new-conv", "cwd": str(repo)})))
     hss.main()
     ss_out = json.loads(capsys.readouterr().out)["injectSteps"][0]["systemMessage"]["systemMessage"]

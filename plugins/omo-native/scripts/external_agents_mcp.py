@@ -10,12 +10,12 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import agent_frontmatter  # noqa: E402
 import external_agents as ea  # noqa: E402
 import external_agents_mcp_tools as mcp_tools  # noqa: E402
 import hc_lane_runner  # noqa: E402
 import hook_state  # noqa: E402
 import mcp_jsonrpc_server as rpc  # noqa: E402
-import omo_agents_sync  # noqa: E402
 import omo_harness_catalog  # noqa: E402
 import quota_allocator as qa  # noqa: E402
 
@@ -212,7 +212,7 @@ def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple
         return _handle_hc_lifecycle(name, args, conv_id=conv_id)
     if name == "harness_catalog":
         catalog = omo_harness_catalog.build_catalog()
-        agents_audit = omo_agents_sync.audit_agents()
+        agents_audit = agent_frontmatter.audit_agents_dir()
         payload = {"ok": bool(catalog.get("ok") and agents_audit.get("ok")), "catalog": catalog, "agents_audit": agents_audit}
         return not bool(payload["ok"]), payload
     raise UnknownToolError(f"Unknown tool: {name}")

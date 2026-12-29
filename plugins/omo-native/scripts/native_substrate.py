@@ -95,14 +95,14 @@ NATIVE_SUBSTRATE_MAP: Final[Dict[str, NativeSubstrate]] = {
         "Attach hierarchical `AGENTS.md` generation to native `run_workflow` + `agy-customizations` discovery rules and layer OmO `init-deep` conventions + `DagCache` on top.",
     ),
     "browser": NativeSubstrate(
-        "native `/browser` (App built-in / CLI Chrome DevTools MCP) + `omo-bundle_bsk` / `omowright`",
+        "native `/browser` (App built-in / CLI Chrome DevTools MCP) + MIT `omo-bundle_bsk`",
         (),
-        "Use native `/browser` freely for DevTools traces, Lighthouse, and quick checks; pair with attached `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff) and `omowright_run.mjs` for signed-in Chrome tabs (no cloak/CAPTCHA bypass).",
+        "Use native `/browser` freely for DevTools traces, Lighthouse, and quick checks; pair with standalone MIT `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff) for signed-in browser tabs (no cloak/CAPTCHA bypass or cookie extraction).",
     ),
     "visual-qa": NativeSubstrate(
-        "native `/browser` (DevTools) + `omo-bundle_bsk` / `omowright` + `multimodal-looker`",
+        "native `/browser` (DevTools) + MIT `omo-bundle_bsk` + `multimodal-looker`",
         (),
-        "Pair native `/browser` DevTools screenshots/traces with attached `omo-bundle_bsk` (`focused: false`, `bsk_assist`), `omowright_run.mjs`, `omo-native_computer`, and `multimodal-looker`.",
+        "Pair native `/browser` DevTools screenshots/traces with standalone MIT `omo-bundle_bsk` (`focused: false`, `bsk_assist`), `omo-native_computer`, and `multimodal-looker`.",
     ),
     "review-work": NativeSubstrate(
         "native CLI `/diff` & `/browser` manual QA + single `gate-reviewer` / `hc` reviewer lane (`pro`)",

@@ -7,7 +7,7 @@ import json
 import os
 import subprocess
 import sys
-from typing import Dict, Final, List, Optional, Tuple
+from typing import Dict, Final, List, Optional, Set, Tuple
 
 if sys.version_info >= (3, 8):
     from typing import TypedDict
@@ -77,30 +77,47 @@ def _norm_mc_key(key: str) -> str:
     return key.split("/", 1)[-1].strip().lower()
 
 
-def _load_mc_merged_and_agy(path: Optional[str] = None, cwd: Optional[str] = None) -> Tuple[Dict[str, int], Dict[str, int]]:
-    import agy_omo_config
-
-    o_cfg, _ = omo_config.load_omo_config(path, cwd=cwd)
-    a_cfg, _ = agy_omo_config.load_agy_omo_config(cwd=cwd)
-    merged, a_mc = _extract_mc(o_cfg), _extract_mc(a_cfg)
-    for k, v in a_mc.items():
+def _merge_mc_layer(merged: Dict[str, int], layer_mc: Dict[str, int]) -> None:
+    if any(_norm_mc_key(k) == "astra" and v == 0 for k, v in layer_mc.items()) and not any("astra" in _norm_mc_key(k) and v > 0 for k, v in layer_mc.items()):
+        for old in [ok for ok in merged if "astra" in _norm_mc_key(ok)]: merged.pop(old, None)
+    for k, v in layer_mc.items():
         nk = _norm_mc_key(k)
-        for old in [ok for ok in merged if _norm_mc_key(ok) == nk and ok != k]:
-            merged.pop(old, None)
+        for old in [ok for ok in merged if _norm_mc_key(ok) == nk and ok != k]: merged.pop(old, None)
         merged[k] = v
-    return merged, a_mc
+
+
+def _mc_layer_paths(path: Optional[str] = None, cwd: Optional[str] = None) -> List[Optional[str]]:
+    if (path and path.strip()) or os.environ.get("OMO_CONFIG_PATH", "").strip():
+        return [omo_config.config_path(path)]
+    return [
+        omo_config._resolve_global_file("omo.jsonc", "omo.json"),
+        omo_config._resolve_global_file("agy-omo.jsonc", "agy-omo.json", env_key="AGY_OMO_CONFIG_PATH"),
+        omo_config._find_project_file(cwd, ("omo.jsonc", "omo.json")),
+        omo_config._find_project_file(cwd, ("agy-omo.jsonc", "agy-omo.json")),
+    ]
+
+
+def _load_mc_merged(path: Optional[str] = None, cwd: Optional[str] = None) -> Dict[str, int]:
+    merged: Dict[str, int] = {}; seen: Set[str] = set()
+    for target in _mc_layer_paths(path=path, cwd=cwd):
+        if not target: continue
+        try: key = os.path.normcase(os.path.realpath(target))
+        except (OSError, ValueError): key = target
+        if key in seen: continue
+        seen.add(key)
+        layer_mc = _extract_mc(omo_config._load_single_config(target)[0])
+        if layer_mc: _merge_mc_layer(merged, layer_mc)
+    return merged
 
 
 def get_model_concurrency_map(path: Optional[str] = None, cwd: Optional[str] = None) -> Dict[str, int]:
-    """Return merged `task.model_concurrency` map from `omo.jsonc` overlaid with `agy-omo.jsonc`."""
-    return _load_mc_merged_and_agy(path=path, cwd=cwd)[0]
+    """Return unified OD-3 `task.model_concurrency` map."""
+    return _load_mc_merged(path=path, cwd=cwd)
 
 
 def get_astra_concurrency_cap(path: Optional[str] = None, cwd: Optional[str] = None) -> Optional[int]:
     """Return strictest positive Astra concurrency cap from `task.model_concurrency`, or `None` if uncapped."""
-    mc, a_mc = _load_mc_merged_and_agy(path=path, cwd=cwd)
-    if any(_norm_mc_key(k) == "astra" and v == 0 for k, v in a_mc.items()) and not any("astra" in _norm_mc_key(k) and v > 0 for k, v in a_mc.items()):
-        return None
+    mc = _load_mc_merged(path=path, cwd=cwd)
     caps = [v for k, v in mc.items() if "astra" in _norm_mc_key(k) and v > 0]
     return min(caps) if caps else None
 
@@ -199,13 +216,13 @@ def cap_astra_slots(
 
 
 def summarize_model_policy(path: Optional[str] = None, cwd: Optional[str] = None) -> ModelPolicySummary:
-    """Summarize `~/.omo/omo.jsonc` model profile, Astra targets, and concurrency caps."""
-    cfg_file = omo_config.config_path(path)
-    cfg, _ = omo_config.load_omo_config(cfg_file, cwd=cwd)
+    """Summarize unified OD-3 config model profile, Astra targets, and concurrency caps."""
+    cfg, _ = omo_config.load_omo_config(path, cwd=cwd)
     prof = cfg.get("model_profile")
+    has_targets = isinstance(cfg.get("categories"), dict) or isinstance(cfg.get("agents"), dict) or os.path.isfile(omo_config.config_path(path))
     return {
         "modelProfile": prof.strip() if isinstance(prof, str) and prof.strip() else None,
-        "astraTargets": _declared_astra_targets(cfg) if os.path.isfile(cfg_file) else sorted(DEFAULT_ASTRA_TARGETS),
+        "astraTargets": _declared_astra_targets(cfg) if has_targets else sorted(DEFAULT_ASTRA_TARGETS),
         "astraMaxConcurrency": get_astra_concurrency_cap(path=path, cwd=cwd),
         "modelConcurrency": get_model_concurrency_map(path=path, cwd=cwd),
     }

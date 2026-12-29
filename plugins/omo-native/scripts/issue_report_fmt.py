@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Secret redaction, fingerprinting, formatting, and OmO GitHub CLI helper for issue reporting."""
+"""Secret redaction, fingerprinting, formatting, and standalone GitHub CLI helper for issue reporting."""
 from __future__ import annotations
 
 import hashlib
@@ -10,14 +10,13 @@ import re
 import socket
 import subprocess
 import sys
-import tempfile
 from typing import Dict, Final, List, Mapping, Optional, Tuple, Union
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-import omo_paths  # noqa: E402
+import gh_shortcut  # noqa: E402
 import plugin_error_log as pel  # noqa: E402
 
 DEFAULT_REPO: Final[str] = "islee23520/agy-omo-plugins"
@@ -110,7 +109,9 @@ def collect_host_context(cwd: Optional[str] = None, with_doctor: bool = False, i
     else:
         host = anonymize_host(raw_host); machine, term_id, cwd_val = host, "redacted", _safe_anon_cwd(abs_cwd)
     ctx: Dict[str, str] = {"host": host, "os": platform.system(), "os_release": platform.release(), "python": platform.python_version(), "plugin_version": _read_plugin_version(),
-        "omo_ai_version": omo_paths.resolve_omo_version() or "missing",
+        "runtime_mode": "standalone",
+        "gh_cli": "available" if gh_shortcut.find_gh() else "missing",
+        "omo_ai_version": "standalone",
         "hc_terminal_id": term_id,
         "hc_machine": machine,
         "cwd": cwd_val,
@@ -140,7 +141,7 @@ def render_issue_body(
         f"os={_sanitize_meta_val(ctx.get('os', 'unknown'))}",
         f"terminal={_sanitize_meta_val(ctx.get('hc_terminal_id', 'none'))}",
         f"plugin={_sanitize_meta_val(ctx.get('plugin_version', 'unknown'))}",
-        f"omo={_sanitize_meta_val(ctx.get('omo_ai_version', 'missing'))}",
+        f"omo={_sanitize_meta_val(ctx.get('omo_ai_version', ctx.get('runtime_mode', 'standalone')))}",
         f"component={_sanitize_meta_val(component)}",
     ])
     trimmed_logs = redact_secrets(logs or "").strip()[:MAX_LOG_CHARS]
@@ -158,7 +159,7 @@ def render_issue_body(
         f"| OS | `{ctx.get('os', 'unknown')} {ctx.get('os_release', '')}` |",
         f"| Python | `{ctx.get('python', 'unknown')}` |",
         f"| Plugin Version | `{ctx.get('plugin_version', 'unknown')}` |",
-        f"| omo-ai Version | `{ctx.get('omo_ai_version', 'missing')}` |",
+        f"| Runtime / gh CLI | `{ctx.get('runtime_mode', 'standalone')}` / `{ctx.get('gh_cli', 'unknown')}` |",
         f"| HC Terminal | `{ctx.get('hc_terminal_id', 'none')}` |",
         f"| Component | `{component}` |",
         f"| CWD | `{redact_secrets(ctx.get('cwd', 'unknown'))}` |",
@@ -192,7 +193,7 @@ def render_duplicate_comment(summary: str, logs: str, ctx: Mapping[str, str]) ->
         "### Additional occurrence reported",
         f"- **Host**: `{ctx.get('hc_machine', 'unknown')}` (`{ctx.get('os', 'unknown')}`)",
         f"- **HC Terminal**: `{ctx.get('hc_terminal_id', 'none')}`",
-        f"- **Plugin / omo-ai**: `{ctx.get('plugin_version', 'unknown')}` / `{ctx.get('omo_ai_version', 'missing')}`",
+        f"- **Plugin / Runtime**: `{ctx.get('plugin_version', 'unknown')}` / `{ctx.get('runtime_mode', 'standalone')}`",
         "",
         redact_secrets(summary or "(same issue reproduced)").strip(),
     ]
@@ -216,40 +217,11 @@ def parse_channel_metadata(body: str) -> Dict[str, str]:
     return {m.group(1): m.group(2) for m in _KV_RE.finditer(match.group(1))}
 
 
-def find_gh_cli() -> Tuple[Optional[str], Optional[str], Optional[str]]:
-    """Return `(bun_bin, cli_ts, omo_root)` for OmO's typed GitHub CLI."""
-    bun = omo_paths.find_bun()
-    root, method = omo_paths.resolve_omo_install()
-    if not bun or not root or method == "missing":
-        return bun, None, None
-    cli_ts = os.path.join(root, "plugin", "skills", "github", "scripts", "cli.ts")
-    return (bun, cli_ts if os.path.isfile(cli_ts) else None, root)
+def find_gh_cli() -> Optional[str]:
+    """Return path to host `gh` CLI binary if available."""
+    return gh_shortcut.find_gh()
 
 
 def run_gh_cli(args: List[str], payload: Optional[JsonPayload] = None, timeout: int = 30) -> GhResult:
-    """Invoke OmO's typed GitHub CLI passing optional JSON payload via temp `--input` file."""
-    bun, cli_ts, omo_root = find_gh_cli()
-    if not bun or not cli_ts or not omo_root:
-        return 127, "", "OmO GitHub CLI or bun is unavailable on this host."
-    env = omo_paths.extended_env()
-    env["OMO_AI_ROOT"] = omo_root
-    tmp_path: Optional[str] = None
-    cmd = [bun, cli_ts, *args]
-    try:
-        if payload is not None:
-            fd, tmp_path = tempfile.mkstemp(prefix="agy-omo-gh-", suffix=".json")
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(payload, fh, ensure_ascii=False)
-            cmd.extend(["--input", tmp_path])
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=timeout,
-        )
-        return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
-    except (OSError, subprocess.SubprocessError) as exc:
-        return 1, "", str(exc)
-    finally:
-        if tmp_path and os.path.isfile(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError as exc:
-                sys.stderr.write(f"warning: failed to remove temp gh input {tmp_path}: {exc}\n")
+    """Invoke standalone `gh` CLI via `gh_shortcut` for typed or raw GitHub operations."""
+    return gh_shortcut.run_typed_gh(args, payload=payload, timeout=timeout)

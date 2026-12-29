@@ -175,14 +175,9 @@ def test_session_start_budget_guard_and_lite_profile_suppression(
     fake_plugin = _make_fake_plugin(tmp_path / "plugin-lite")
     monkeypatch.setattr(hss, "PLUGIN_ROOT", str(fake_plugin))
 
-    # 1. Lite profile suppresses [omo-native omo-required] and softens agent-matrix label
     (fake_plugin / ".install-profile.json").write_text(json.dumps({"profile": "lite"}), encoding="utf-8")
-    import omo_sync
-
-    monkeypatch.setattr(omo_sync, "audit_adapters", lambda latest_version=None: {"installed_version": None, "engine_matches_omo": False, "status": "missing"})
-    monkeypatch.setattr(omo_sync, "write_cache", lambda *_a, **_kw: {})
     assert hss._is_lite_profile() is True
-    assert hss._run_omo_startup_check() == ""
+    assert not hasattr(hss, "_run_omo_startup_check")
 
     import external_agents as ea
 
@@ -196,16 +191,15 @@ def test_session_start_budget_guard_and_lite_profile_suppression(
     mat_lite = hss._build_agent_matrix_message()
     assert "not installed (lite profile)" in mat_lite and "MISSING (omo.dev required)" not in mat_lite
 
-    (fake_plugin / ".install-profile.json").write_text(json.dumps({"profile": "full"}), encoding="utf-8")
+    (fake_plugin / ".install-profile.json").write_text(json.dumps({"profile": "standalone"}), encoding="utf-8")
     assert hss._is_lite_profile() is False
-    assert "[omo-native omo-required]" in hss._run_omo_startup_check()
+    mat_standalone = hss._build_agent_matrix_message()
+    assert "not installed (optional, standalone)" in mat_standalone and "MISSING (omo.dev required)" not in mat_standalone
 
-    # 2. Low SessionStart budget gracefully skips non-critical startup checks
     monkeypatch.setattr(hss, "_budget_left", lambda _t0: 0.2)
     monkeypatch.setattr(hss, "_build_agent_matrix_message", lambda: (_ for _ in ()).throw(AssertionError("agent-matrix should be skipped under low budget")))
     monkeypatch.setattr(hss, "_run_tool_updates_check", lambda: (_ for _ in ()).throw(AssertionError("tool-updates should be skipped under low budget")))
     monkeypatch.setattr(hss, "_run_plugin_self_update_check", lambda: (_ for _ in ()).throw(AssertionError("plugin-auto-update should be skipped under low budget")))
-    monkeypatch.setattr(hss, "_run_omo_startup_check", lambda **_kw: (_ for _ in ()).throw(AssertionError("omo-update-check should be skipped under low budget")))
     monkeypatch.setattr(hss.resume, "candidate_roots", lambda _p: [])
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"conversationId": "c-low-budget"})))
     hss.main()

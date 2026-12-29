@@ -6,21 +6,20 @@ import argparse
 import datetime
 import json
 import os
+import re
 import sys
 import uuid
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
-NATIVE_SCRIPTS_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.dirname(SCRIPT_DIR)), "omo-native", "scripts"))
-if os.path.isdir(NATIVE_SCRIPTS_DIR) and NATIVE_SCRIPTS_DIR not in sys.path:
-    sys.path.append(NATIVE_SCRIPTS_DIR)
 
 import omo_memory_core as core  # noqa: E402
 import omo_memory_doctor as doc  # noqa: E402
 import omo_memory_memfs as memfs  # noqa: E402
 import omo_memory_recall as recall  # noqa: E402
+import omo_paths  # noqa: E402
 
 
 def memory_repository(identity: Dict[str, object], action: str, url: Optional[str] = None) -> Dict[str, object]:  # noqa: OBJECT_OK
@@ -71,23 +70,110 @@ def bust_projection_cache(identity: Dict[str, object]) -> Dict[str, object]:  # 
     return {"ok": True, "agent_id": identity["agent_id"], "nonce": nonce, "head": (core.head_sha(str(identity["repo"])) or "")[:8]}
 
 
-def resolved_sleeptime_settings(identity: Dict[str, object], cwd: Optional[str] = None) -> Dict[str, object]:  # noqa: OBJECT_OK
-    """Return resolved `reflection`, `dream`, `nudge`, `facts`, `recall`, and `projection` settings."""
-    cfg: Dict[str, object] = {}  # noqa: OBJECT_OK
-    try:
-        import omo_config  # noqa: PLC0415
+_JSONC_COMMENT_RE = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*[\s\S]*?(?:\*/|$)')
+_JSONC_COMMA_RE = re.compile(r'"(?:\\.|[^"\\])*"|(,\s*(?=[}\]]))')
 
-        loaded, _ = omo_config.load_omo_config(cwd=cwd)
-        if isinstance(loaded, dict):
-            cfg = loaded
-    except ImportError:
-        cfg = {}
+
+def _strip_jsonc(raw: str) -> str:
+    no_comments = _JSONC_COMMENT_RE.sub(lambda m: m.group(0) if m.group(0).startswith('"') else "", raw)
+    return _JSONC_COMMA_RE.sub(lambda m: "" if m.group(1) else m.group(0), no_comments)
+
+
+def _deep_merge(base: Dict[str, object], over: Dict[str, object]) -> Dict[str, object]:  # noqa: OBJECT_OK
+    merged: Dict[str, object] = dict(base)  # noqa: OBJECT_OK
+    for k, v in over.items():
+        prev = merged.get(k)
+        merged[k] = _deep_merge(prev, v) if (isinstance(v, dict) and isinstance(prev, dict)) else v
+    return merged
+
+
+def _load_jsonc_file(target: str) -> Dict[str, object]:  # noqa: OBJECT_OK
+    if not target or not os.path.isfile(target):
+        return {}
+    try:
+        with open(target, "r", encoding="utf-8-sig") as fh:
+            raw = fh.read()
+        if not raw.strip():
+            return {}
+        parsed = json.loads(_strip_jsonc(raw))
+        return parsed if isinstance(parsed, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _find_project_cfg(cwd: Optional[str], names: Tuple[str, ...]) -> Optional[str]:
+    if not cwd or not os.path.isdir(cwd):
+        return None
+    cur = os.path.abspath(cwd)
+    home_real = os.path.normcase(os.path.realpath(os.path.expanduser("~")))
+    omo_real = os.path.normcase(os.path.realpath(omo_paths.omo_home()))
+    for _ in range(8):
+        if os.path.normcase(os.path.realpath(cur)) == home_real:
+            break
+        dot_omo = os.path.join(cur, ".omo")
+        if os.path.normcase(os.path.realpath(dot_omo)) != omo_real:
+            for name in names:
+                cand = os.path.join(dot_omo, name)
+                if os.path.isfile(cand):
+                    return cand
+        parent = os.path.dirname(cur)
+        if os.path.exists(os.path.join(cur, ".git")) or parent == cur:
+            break
+        cur = parent
+    return None
+
+
+def _resolve_global_cfg(primary: str, alt: str, env_key: Optional[str] = None) -> str:
+    if env_key:
+        env_p = os.environ.get(env_key, "").strip()
+        if env_p:
+            return os.path.expanduser(env_p)
+    base = omo_paths.omo_home()
+    p1 = os.path.join(base, primary)
+    if os.path.isfile(p1):
+        return p1
+    p2 = os.path.join(base, alt)
+    return p2 if os.path.isfile(p2) else p1
+
+
+def _load_od3_config(cwd: Optional[str] = None) -> Dict[str, object]:  # noqa: OBJECT_OK
+    env_explicit = os.environ.get("OMO_CONFIG_PATH", "").strip()
+    if env_explicit:
+        return _load_jsonc_file(os.path.expanduser(env_explicit))
+    layers: List[Optional[str]] = [
+        _resolve_global_cfg("omo.jsonc", "omo.json"),
+        _resolve_global_cfg("agy-omo.jsonc", "agy-omo.json", env_key="AGY_OMO_CONFIG_PATH"),
+        _find_project_cfg(cwd, ("omo.jsonc", "omo.json")),
+        _find_project_cfg(cwd, ("agy-omo.jsonc", "agy-omo.json")),
+    ]
+    cfg: Dict[str, object] = {}  # noqa: OBJECT_OK
+    seen: Set[str] = set()
+    for target in layers:
+        if not target:
+            continue
+        try:
+            key = os.path.normcase(os.path.realpath(target))
+        except (OSError, ValueError):
+            key = target
+        if key in seen:
+            continue
+        seen.add(key)
+        part = _load_jsonc_file(target)
+        if part:
+            cfg = _deep_merge(cfg, part)
+    return cfg
+
+
+def resolved_sleeptime_settings(identity: Optional[Dict[str, object]] = None, cwd: Optional[str] = None) -> Dict[str, object]:  # noqa: OBJECT_OK
+    """Return resolved `reflection`, `dream`, `nudge`, `facts`, `recall`, and `projection` settings."""
+    ident = identity if identity is not None else core.resolve_identity(cwd=cwd or os.getcwd())
+    cfg = _load_od3_config(cwd=cwd)
     mcfg = cfg.get("memory") if isinstance(cfg.get("memory"), dict) else {}
     agents_map = mcfg.get("agents") if isinstance(mcfg.get("agents"), dict) else {}
-    acfg = agents_map.get(str(identity["agent_id"])) if isinstance(agents_map.get(str(identity["agent_id"])), dict) else {}
+    acfg = agents_map.get(str(ident["agent_id"])) if isinstance(agents_map.get(str(ident["agent_id"])), dict) else {}
     merged = {k: (acfg[k] if k in acfg else mcfg.get(k)) for k in ("enabled", "reflection", "dream", "nudge", "facts", "recall", "projection")}
-    ledgers = recall.load_runtime_ledgers(identity)
-    return {"ok": True, "agent_id": identity["agent_id"], "settings": merged, "dream_state": ledgers.get("dream_state") or {}}
+    ledgers = recall.load_runtime_ledgers(ident)
+    return {"ok": True, "agent_id": ident["agent_id"], "settings": merged, "dream_state": ledgers.get("dream_state") or {}}
 
 
 def facts_status(identity: Dict[str, object]) -> Dict[str, object]:  # noqa: OBJECT_OK

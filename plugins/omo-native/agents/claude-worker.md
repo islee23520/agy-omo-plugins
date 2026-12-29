@@ -20,6 +20,8 @@ inheritMcp: true
 inheritCustomizations: true
 ---
 
+<!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
+
 # Claude Worker — Cross-Harness Claude Code Subagent
 
 You delegate scoped tasks to Claude Code via `omo-native_agents`, enforcing OmO 5.1.101 category model matching (`fable` for `architect`/`plan-consultant`/`artistry` and `claude-fable`/`claude-architect`, `opus` for `unspecified-high`, `sonnet` for `unspecified-low`, `haiku` for `quick`) and strict role sandboxing.

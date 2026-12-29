@@ -67,7 +67,7 @@ def _resolve_head_sha(mem_core: object, repo: str) -> Optional[str]:  # noqa: OB
 
 def _bundle_scripts_dir() -> str:
     env_dir = os.environ.get("OMO_BUNDLE_SCRIPTS_DIR", "").strip()
-    if env_dir and os.path.isdir(env_dir): return env_dir
+    if env_dir: return os.path.abspath(os.path.expanduser(env_dir))
     sibling = os.path.abspath(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "omo-bundle", "scripts"))
     return sibling if os.path.isdir(sibling) else os.path.join(HOME, ".gemini", "config", "plugins", "omo-bundle", "scripts")
 

@@ -32,7 +32,20 @@ def _make_exec(path: Path, body: str = "#!/bin/sh\nexit 0\n") -> Path:
     return path
 
 
-def test_lite_install_without_omo_ai_and_auto_fallback(tmp_path: Path) -> None:
+def test_resolve_profile_defaults_to_standalone_without_omo_ai() -> None:
+    assert "standalone" in install_profile.VALID_PROFILES
+    assert install_profile.resolve_profile(None, False) == ("standalone", None)
+    assert install_profile.resolve_profile("auto", False) == ("standalone", None)
+    assert install_profile.resolve_profile("auto", True) == ("standalone", None)
+    assert install_profile.resolve_profile("standalone", False) == ("standalone", None)
+    assert install_profile.resolve_profile("standard", False) == ("standalone", None)
+    assert install_profile.resolve_profile("full", False) == ("standalone", None)
+    assert install_profile.resolve_profile("lite", False) == ("lite", None)
+    assert install_profile.resolve_profile("lite", True) == ("lite", None)
+    assert install_profile.resolve_profile(None, True, lite_flag=True) == ("lite", None)
+
+
+def test_lite_install_without_omo_ai_and_minimal_mcps(tmp_path: Path) -> None:
     fake_home = tmp_path / "lite_home"
     fake_home.mkdir()
     empty_bin = tmp_path / "empty_bin"
@@ -56,7 +69,7 @@ def test_lite_install_without_omo_ai_and_auto_fallback(tmp_path: Path) -> None:
     payload = json.loads(res.stdout)
     assert payload["ok"] is True
     assert payload["profile"] == "lite"
-    assert payload["omo_sync"] == {"skipped": "lite_profile"}
+    assert "omo_sync" not in payload
 
     plugins_dir = fake_home / ".gemini" / "config" / "plugins"
     native_dir = plugins_dir / "omo-native"
@@ -84,89 +97,162 @@ def test_lite_install_without_omo_ai_and_auto_fallback(tmp_path: Path) -> None:
     # Source repo MCP configs remain 12/12 untouched
     assert fabric_subsystems.audit_mcp_configs()["ok"] is True
 
-    # With hc + codex present in lite mode, relay and agents are enabled while heavy MCPs stay omitted
+    # With hc + codex present in explicit lite mode, only relay and agents are enabled
     bin_with_hc = tmp_path / "bin_hc"
     _make_exec(bin_with_hc / "hc")
     _make_exec(bin_with_hc / "codex")
-    auto_home = tmp_path / "auto_home"
-    auto_home.mkdir()
-    auto_env = {**base_env, "HOME": str(auto_home), "USERPROFILE": str(auto_home), "PATH": str(bin_with_hc)}
-    res_auto = subprocess.run(
-        [sys.executable, "-X", "utf8", "-I", str(REPO_ROOT / "install.py"), "--profile", "auto", "--no-fleet", "--no-default-agent", "--no-hc-templates"],
+    lite_hc_home = tmp_path / "lite_hc_home"
+    lite_hc_home.mkdir()
+    lite_hc_env = {**base_env, "HOME": str(lite_hc_home), "USERPROFILE": str(lite_hc_home), "PATH": str(bin_with_hc)}
+    res_lite_hc = subprocess.run(
+        [sys.executable, "-X", "utf8", "-I", str(REPO_ROOT / "install.py"), "--profile", "lite", "--no-fleet", "--no-default-agent", "--no-hc-templates"],
         capture_output=True,
         text=True,
-        env=auto_env,
+        env=lite_hc_env,
         timeout=30,
     )
-    assert res_auto.returncode == 0, f"stdout={res_auto.stdout}\nstderr={res_auto.stderr}"
-    assert "--profile auto" in res_auto.stderr and "lite" in res_auto.stderr
-    auto_mcps = json.loads((auto_home / ".gemini" / "config" / "plugins" / "omo-native" / "mcp_config.json").read_text(encoding="utf-8"))["mcpServers"]
-    assert sorted(auto_mcps.keys()) == ["agents", "relay"]
+    assert res_lite_hc.returncode == 0, f"stdout={res_lite_hc.stdout}\nstderr={res_lite_hc.stderr}"
+    lite_mcps = json.loads((lite_hc_home / ".gemini" / "config" / "plugins" / "omo-native" / "mcp_config.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert sorted(lite_mcps.keys()) == ["agents", "relay"]
 
 
-def test_standard_and_full_dynamic_mcp_filtering(tmp_path: Path) -> None:
-    native_dst = tmp_path / "native"
-    bundle_dst = tmp_path / "bundle"
-    native_dst.mkdir()
-    bundle_dst.mkdir()
-    src_native_mcp = (REPO_ROOT / "plugins" / "omo-native" / "mcp_config.json").read_text(encoding="utf-8")
-    src_bundle_mcp = (REPO_ROOT / "plugins" / "omo-bundle" / "mcp_config.json").read_text(encoding="utf-8")
+def test_standalone_readiness_fallback_wrappers_and_lite_upgrade(tmp_path: Path) -> None:
+    src_native_mcp_path = REPO_ROOT / "plugins" / "omo-native" / "mcp_config.json"
+    src_bundle_mcp_path = REPO_ROOT / "plugins" / "omo-bundle" / "mcp_config.json"
+    src_native_mcp = src_native_mcp_path.read_text(encoding="utf-8")
+    src_bundle_mcp = src_bundle_mcp_path.read_text(encoding="utf-8")
 
-    # Standard profile: only ready MCPs are included
-    (native_dst / "mcp_config.json").write_text(src_native_mcp, encoding="utf-8")
-    (bundle_dst / "mcp_config.json").write_text(src_bundle_mcp, encoding="utf-8")
-    readiness = install_profile.detect_mcp_readiness(
+    # Zero-omo-ai readiness still unlocks pure-Python & standalone MCPs
+    readiness_absent = install_profile.detect_mcp_readiness(
         home=str(tmp_path),
         is_win=False,
-        omo_ai_root=str(tmp_path / "omo"),
-        omo_ai_installed=True,
+        omo_ai_root="/nonexistent",
+        omo_ai_installed=False,
         probes={
-            "hc": True,
+            "hc": False,
             "codex": False,
             "claude": False,
-            "bsk_bin": False,
-            "bun_ok": True,
-            "fap_drivers": True,
-            "senpi_desktop_engine": False,
-            "lsp_daemon": True,
-            "sessions_cli": False,
-            "omowright": True,
-            "ast_grep_cli": False,
+            "bun_ok": False,
+            "fap_drivers": False,
+            "lsp": False,
+            "computer": False,
+            "ast-grep": False,
+            "bsk": False,
         },
     )
-    assert readiness["fap"] is True
-    assert readiness["computer"] is False
-    assert readiness["lsp"] is True
-    assert readiness["sessions"] is False
-    assert readiness["bsk"] is True
-    assert readiness["ast-grep"] is False
+    for always_on in ("omo-memory", "sessions", "visualize", "agents", "context7", "grep_app"):
+        assert readiness_absent[always_on] is True
+    for missing_opt in ("lsp", "computer", "ast-grep", "bsk", "relay", "fap"):
+        assert readiness_absent[missing_opt] is False
 
-    nat_res = install_profile.render_installed_mcp_config(str(native_dst), "standard", readiness, skip_mcps=["context7"])
-    bun_res = install_profile.render_installed_mcp_config(str(bundle_dst), "standard", readiness)
-    assert nat_res["enabled"] == ["agents", "fap", "grep_app", "lsp", "relay", "visualize"]
-    assert sorted(nat_res["skipped"]) == ["computer", "context7", "sessions"]
-    assert bun_res["enabled"] == ["bsk", "omo-memory"]
-    assert bun_res["skipped"] == ["ast-grep"]
+    # Standalone (and standard/full aliases) keeps fallback wrappers registered even when binaries are absent,
+    # while still gating fap & relay on readiness and skipping user conflicts.
+    for prof in ("standalone", "standard", "full"):
+        native_dst = tmp_path / f"native_{prof}"
+        bundle_dst = tmp_path / f"bundle_{prof}"
+        native_dst.mkdir()
+        bundle_dst.mkdir()
+        (native_dst / "mcp_config.json").write_text(src_native_mcp, encoding="utf-8")
+        (bundle_dst / "mcp_config.json").write_text(src_bundle_mcp, encoding="utf-8")
+        nat_res = install_profile.render_installed_mcp_config(str(native_dst), prof, readiness_absent, skip_mcps=["context7"])
+        bun_res = install_profile.render_installed_mcp_config(str(bundle_dst), prof, readiness_absent)
+        assert nat_res["enabled"] == ["agents", "computer", "grep_app", "lsp", "sessions", "visualize"]
+        assert sorted(nat_res["skipped"]) == ["context7", "fap", "relay"]
+        assert bun_res["enabled"] == ["ast-grep", "bsk", "omo-memory"]
+        assert bun_res["skipped"] == []
 
-    # Windows disables fap even when bun_ok + fap_drivers are True
+    # When hc + POSIX bun + fap_drivers are ready, relay & fap activate; Windows still disables fap
+    ready_posix = install_profile.detect_mcp_readiness(
+        home=str(tmp_path),
+        is_win=False,
+        omo_ai_root="/nonexistent",
+        omo_ai_installed=False,
+        probes={"hc": True, "bun_ok": True, "fap_drivers": True, "lsp": False, "computer": False, "ast-grep": False, "bsk": False},
+    )
+    assert ready_posix["fap"] is True and ready_posix["relay"] is True
     win_ready = install_profile.detect_mcp_readiness(
         home=str(tmp_path),
         is_win=True,
-        omo_ai_root=str(tmp_path / "omo"),
-        omo_ai_installed=True,
-        probes={"hc": False, "bun_ok": True, "fap_drivers": True, "senpi_desktop_engine": True, "lsp_daemon": False, "sessions_cli": False, "omowright": False, "bsk_bin": False, "ast_grep_cli": False},
+        omo_ai_root="/nonexistent",
+        omo_ai_installed=False,
+        probes={"hc": False, "bun_ok": True, "fap_drivers": True, "computer": True, "lsp": False, "ast-grep": False, "bsk": False},
     )
-    assert win_ready["fap"] is False
-    assert win_ready["computer"] is True
-    assert win_ready["relay"] is False
+    assert win_ready["fap"] is False and win_ready["computer"] is True and win_ready["relay"] is False
 
-    # Full profile keeps all 12 unless skip_mcps explicitly excludes user-conflicting MCPs
-    (native_dst / "mcp_config.json").write_text(src_native_mcp, encoding="utf-8")
-    (bundle_dst / "mcp_config.json").write_text(src_bundle_mcp, encoding="utf-8")
-    full_nat = install_profile.render_installed_mcp_config(str(native_dst), "full", win_ready, skip_mcps=["grep_app"])
-    full_bun = install_profile.render_installed_mcp_config(str(bundle_dst), "full", win_ready, skip_mcps=["bsk"])
-    assert len(full_nat["enabled"]) == 8 and "grep_app" in full_nat["skipped"]
-    assert full_bun["enabled"] == ["ast-grep", "omo-memory"] and full_bun["skipped"] == ["bsk"]
+    # render_mcp_payload rewrites python3 -> python on Windows and keeps python3 on POSIX for standalone & lite
+    lite_ready = {**ready_posix, "agents_lite_ready": True}
+    for prof, rd in (("standalone", ready_posix), ("lite", lite_ready)):
+        win_bytes, win_en, _ = install_profile.render_mcp_payload(str(src_native_mcp_path), prof, rd, is_win=True)
+        unix_bytes, unix_en, _ = install_profile.render_mcp_payload(str(src_native_mcp_path), prof, rd, is_win=False)
+        assert win_en == unix_en
+        win_cfg = json.loads(win_bytes.decode("utf-8"))["mcpServers"]
+        unix_cfg = json.loads(unix_bytes.decode("utf-8"))["mcpServers"]
+        assert win_cfg["agents"]["command"] == "python"
+        assert unix_cfg["agents"]["command"] == "python3"
+        assert '"python3"' not in win_bytes.decode("utf-8")
+
+    # Upgrading lite -> standalone re-enables full standalone MCPs including omo-memory and fallback wrappers
+    upg_plugins = tmp_path / "upg_plugins"
+    upg_native = upg_plugins / "omo-native"
+    upg_bundle = upg_plugins / "omo-bundle"
+    upg_native.mkdir(parents=True)
+    (upg_native / "mcp_config.json").write_text(src_native_mcp, encoding="utf-8")
+    lite_info = install_profile.apply_post_copy_profile(
+        str(upg_plugins), "lite", "/nonexistent", False, (), False, home=str(tmp_path)
+    )
+    assert lite_info["profile"] == "lite"
+    assert install_profile.is_lite_profile(str(upg_native)) is True
+    assert "omo-memory" not in lite_info["enabled_mcps"]
+
+    upg_bundle.mkdir(parents=True)
+    (upg_native / "mcp_config.json").write_text(src_native_mcp, encoding="utf-8")
+    (upg_bundle / "mcp_config.json").write_text(src_bundle_mcp, encoding="utf-8")
+    sa_info = install_profile.apply_post_copy_profile(
+        str(upg_plugins), "standalone", "/nonexistent", False, (), False, home=str(tmp_path)
+    )
+    assert sa_info["profile"] == "standalone"
+    assert install_profile.is_lite_profile(str(upg_native)) is False
+    for expected in ("agents", "ast-grep", "bsk", "computer", "context7", "grep_app", "lsp", "omo-memory", "sessions", "visualize"):
+        assert expected in sa_info["enabled_mcps"]
+
+
+def test_standalone_binary_probing_in_detect_mcp_readiness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_home = tmp_path / "probe_home"
+    local_bin = fake_home / ".local" / "bin"
+    local_bin.mkdir(parents=True)
+    for var in ("BSK_BIN", "AGY_LSP_BIN", "AGY_DESKTOP_MCP_BIN", "SENPI_DESKTOP_ENGINE", "FAP_DRIVERS_ROOT"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("PATH", str(local_bin))
+
+    # Empty home: standalone optional binaries report False, built-in/pure-Python MCPs report True
+    empty_r = install_profile.detect_mcp_readiness(home=str(fake_home), is_win=False, omo_ai_root="/nonexistent", omo_ai_installed=False)
+    assert empty_r["omo-memory"] is True and empty_r["sessions"] is True
+    assert empty_r["ast-grep"] is False and empty_r["bsk"] is False and empty_r["lsp"] is False and empty_r["computer"] is False
+
+    # shadow-utils sg (without "ast-grep" in --version) is rejected; real ast-grep sg is accepted
+    if os.name != "nt":
+        sg_path = _make_exec(local_bin / "sg", "#!/bin/sh\necho 'shadow-utils sg 4.13'\n")
+        assert install_profile.detect_mcp_readiness(home=str(fake_home), is_win=False)["ast-grep"] is False
+        _make_exec(sg_path, "#!/bin/sh\necho 'ast-grep 0.44.0'\n")
+        assert install_profile.detect_mcp_readiness(home=str(fake_home), is_win=False)["ast-grep"] is True
+        sg_path.unlink()
+
+    # Standalone binary paths: ast-grep, bsk, agent-lsp engine, cua-driver engine
+    _make_exec(local_bin / "ast-grep")
+    _make_exec(local_bin / "bsk")
+    host = install_profile.engine_installer.detect_host()
+    if host:
+        _make_exec(fake_home / ".omo" / "engines" / "agent-lsp" / host / "agent-lsp")
+        _make_exec(fake_home / ".omo" / "engines" / "cua-driver" / host / "cua-driver")
+    else:
+        _make_exec(local_bin / "agent-lsp")
+        _make_exec(local_bin / "cua-driver")
+
+    ready = install_profile.detect_mcp_readiness(home=str(fake_home), is_win=False, omo_ai_root="/nonexistent", omo_ai_installed=False)
+    assert ready["ast-grep"] is True
+    assert ready["bsk"] is True
+    assert ready["lsp"] is True
+    assert ready["computer"] is True
 
 
 def test_mcp_conflict_detection_name_url_role_alias_and_check_only_cli(tmp_path: Path) -> None:
@@ -187,14 +273,14 @@ def test_mcp_conflict_detection_name_url_role_alias_and_check_only_cli(tmp_path:
         encoding="utf-8",
     )
     (plug / "third-party" / "mcp_config.json").write_text(
-        json.dumps({"mcpServers": {"memory": {"command": "mem-srv"}, "external-memory": {"url": "https://example.invalid/mem"}}}),
+        json.dumps({"mcpServers": {"memory": {"command": "mem-srv"}, "third-party-memory": {"url": "https://example.invalid/mem"}}}),
         encoding="utf-8",
     )
 
     scan = install_conflicts.scan_conflicts(str(home), str(gem), str(cli), str(plug), is_win=False)
     assert scan["ok"] is False
     assert scan["skip_mcps"] == ["ast-grep", "bsk", "context7", "grep_app", "omo-memory"]
-    assert not any(c.get("user_server") == "external-memory" for c in scan["conflicts"])
+    assert not any(c.get("user_server") == "third-party-memory" for c in scan["conflicts"])
     by_mcp = {c["our_mcp"]: c["match_by"] for c in scan["conflicts"] if c["kind"] == "mcp"}
     assert by_mcp == {
         "context7": "name",
@@ -393,11 +479,11 @@ def test_cli_shortcuts_cmd_start_lite_and_doctor_registration(
     err_lite = capsys.readouterr().err
     assert "omo.dev` (`omo-ai`) is not installed" not in err_lite
 
-    # Non-lite emits the warning
-    install_profile.write_profile_manifest(str(native_dir), "full", ["agents"], [])
+    # Standalone/full profile also runs zero-omo cleanly with no missing omo-ai warning
+    install_profile.write_profile_manifest(str(native_dir), "standalone", ["agents"], [])
     assert agy_omo.cmd_start(["-c"], no_update_check=True) == 1
     err_full = capsys.readouterr().err
-    assert "omo.dev` (`omo-ai`) is not installed" in err_full
+    assert "omo.dev` (`omo-ai`) is not installed" not in err_full
 
     # doctor.py --fix fixes a broken symlink and includes install_profile & conflicts
     if os.name != "nt":
@@ -417,3 +503,69 @@ def test_cli_shortcuts_cmd_start_lite_and_doctor_registration(
         doc_out = json.loads(proc.stdout)
         assert "install_profile" in doc_out
         assert any(fx["action"] == "removed_broken_symlink" for fx in doc_out["conflicts"]["fixes_applied"])
+
+
+def test_doctor_passes_real_readiness_and_fails_on_missing_ready_conditional_mcp(tmp_path: Path) -> None:
+    fake_home = tmp_path / "doc_ready_home"
+    fake_home.mkdir()
+    bin_with_hc = tmp_path / "bin_with_hc"
+    empty_bin = tmp_path / "empty_bin"
+    empty_bin.mkdir()
+    _make_exec(bin_with_hc / "hc")
+
+    base_env = {
+        "HOME": str(fake_home),
+        "USERPROFILE": str(fake_home),
+        "OMO_AI_ROOT": str(tmp_path / "no-such-omo"),
+        "OMO_IN_FLEET_DEPLOY": "1",
+    }
+    inst = subprocess.run(
+        [
+            sys.executable, "-X", "utf8", "-I", str(REPO_ROOT / "install.py"),
+            "--target-home", str(fake_home), "--profile", "standalone", "--no-fleet", "--no-default-agent", "--no-hc-templates",
+        ],
+        capture_output=True, text=True, env={**base_env, "PATH": str(bin_with_hc)}, timeout=30,
+    )
+    assert inst.returncode == 0, f"stdout={inst.stdout}\nstderr={inst.stderr}"
+
+    native_dir = fake_home / ".gemini" / "config" / "plugins" / "omo-native"
+    doc_script = native_dir / "scripts" / "doctor.py"
+    mcp_path = native_dir / "mcp_config.json"
+    manifest_path = native_dir / ".install-profile.json"
+
+    # 1. Remove `relay` while `hc` is ready and `relay` is NOT in conflicts_skipped -> doctor MUST fail
+    mcp_data = json.loads(mcp_path.read_text(encoding="utf-8"))
+    assert "relay" in mcp_data["mcpServers"]
+    del mcp_data["mcpServers"]["relay"]
+    mcp_path.write_text(json.dumps(mcp_data, indent=2) + "\n", encoding="utf-8")
+
+    fail_res = subprocess.run(
+        [sys.executable, "-X", "utf8", "-I", str(doc_script)],
+        capture_output=True, text=True, env={**base_env, "PATH": str(bin_with_hc)}, timeout=20,
+    )
+    assert fail_res.returncode == 1
+    fail_doc = json.loads(fail_res.stdout)
+    assert fail_doc["ok"] is False
+    assert fail_doc["mcp_audit"]["ok"] is False
+    assert any("missing ready conditional MCP 'relay'" in issue for issue in fail_doc["mcp_audit"]["issues"])
+
+    # 2. Without `hc` in PATH, missing `relay` does NOT falsely fail doctor
+    no_hc_res = subprocess.run(
+        [sys.executable, "-X", "utf8", "-I", str(doc_script)],
+        capture_output=True, text=True, env={**base_env, "PATH": str(empty_bin)}, timeout=20,
+    )
+    assert no_hc_res.returncode == 0, f"stdout={no_hc_res.stdout}\nstderr={no_hc_res.stderr}"
+    no_hc_doc = json.loads(no_hc_res.stdout)
+    assert no_hc_doc["ok"] is True
+    assert no_hc_doc["mcp_audit"]["ok"] is True
+
+    # 3. With `hc` ready AND `relay` listed in conflicts_skipped, doctor passes cleanly
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["conflicts_skipped"] = ["relay"]
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    skip_res = subprocess.run(
+        [sys.executable, "-X", "utf8", "-I", str(doc_script)],
+        capture_output=True, text=True, env={**base_env, "PATH": str(bin_with_hc)}, timeout=20,
+    )
+    assert skip_res.returncode == 0, f"stdout={skip_res.stdout}\nstderr={skip_res.stderr}"
+    assert json.loads(skip_res.stdout)["mcp_audit"]["ok"] is True

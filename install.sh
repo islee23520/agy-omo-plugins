@@ -14,7 +14,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-export PATH="$HOME/.bun/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 log() {
   printf '[agy-omo install] %s\n' "$*" >&2
@@ -32,75 +32,30 @@ has_arg() {
   return 1
 }
 
-has_omo_ai() {
-  local root="${OMO_AI_ROOT:-$HOME/.bun/install/global/node_modules/omo-ai}"
-  [ -f "$root/package.json" ] && [ -d "$root/plugin/skills" ]
-}
-
 check_prereqs_readonly() {
   if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/install.py" ]; then
-    python3 "$SCRIPT_DIR/install.py" --check
+    python3 "$SCRIPT_DIR/install.py" "$@"
     return $?
   fi
   if [ -f "$INSTALL_DIR/install.py" ]; then
-    python3 "$INSTALL_DIR/install.py" --check
+    python3 "$INSTALL_DIR/install.py" "$@"
     return $?
   fi
   python3 - << 'PY'
-import json, os, shutil, sys
+import json, os, platform, shutil, sys
 home = os.path.expanduser("~")
-root = os.environ.get("OMO_AI_ROOT", "").strip() or os.path.join(home, ".bun", "install", "global", "node_modules", "omo-ai")
-ver = None
-try:
-    with open(os.path.join(root, "package.json"), encoding="utf-8") as f:
-        v = json.load(f).get("version")
-        if isinstance(v, str) and v.strip():
-            ver = v.strip()
-except (OSError, json.JSONDecodeError):
-    ver = None
-ok = bool(ver and os.path.isdir(os.path.join(root, "plugin", "skills")))
+ok = sys.version_info >= (3, 8)
 print(json.dumps({
-    "omo_ai_installed": ok, "omo_ai_version": ver, "omo_ai_root": root,
-    "bun": shutil.which("bun"), "agy": shutil.which("agy"),
-    "codex": bool(shutil.which("codex")), "claude": bool(shutil.which("claude")), "hc": bool(shutil.which("hc")),
+    "ok": ok,
+    "standalone": True,
+    "python_version": platform.python_version(),
+    "agy": shutil.which("agy") or os.path.isfile(os.path.join(home, ".local", "bin", "agy")),
+    "codex": bool(shutil.which("codex")),
+    "claude": bool(shutil.which("claude")),
+    "hc": bool(shutil.which("hc")),
 }, indent=2, ensure_ascii=False))
-sys.exit(0 if ok else 2)
+sys.exit(0 if ok else 1)
 PY
-}
-
-ensure_bun() {
-  if command -v bun >/dev/null 2>&1; then
-    return 0
-  fi
-  log "Bun not found; installing Bun..."
-  curl -fsSL https://bun.sh/install | bash
-  export PATH="$HOME/.bun/bin:$PATH"
-}
-
-ensure_omo_ai() {
-  if has_omo_ai; then
-    return 0
-  fi
-  local want_install="0"
-  if has_arg "--install-omo" "$@" || has_arg "--upgrade-omo" "$@"; then
-    want_install="1"
-  fi
-  if [ "$want_install" = "0" ] && [ -r /dev/tty ]; then
-    printf '[agy-omo install] `omo.dev` (`omo-ai`) is required and not installed yet. Install now? [Y/n]: ' >/dev/tty
-    local ans=""
-    read -r ans </dev/tty || ans=""
-    case "${ans:-y}" in
-      [yY]|[yY][eE][sS]|"") want_install="1" ;;
-    esac
-  fi
-  if [ "$want_install" = "1" ]; then
-    ensure_bun
-    log "Installing omo.dev (omo-ai) globally via bun..."
-    bun add -g omo-ai@latest
-    return 0
-  fi
-  log "ERROR: omo.dev (omo-ai) is required. Install it via: curl -fsSL https://omo.dev/install.sh | bash (or pass --install-omo)."
-  exit 2
 }
 
 sync_repo() {
@@ -142,12 +97,11 @@ main() {
     exit 1
   fi
   if has_arg "--check" "$@"; then
-    check_prereqs_readonly
+    check_prereqs_readonly "$@"
     return $?
   fi
-  ensure_omo_ai "$@"
   sync_repo
-  log "Installing plugins, hc templates, statusline, agy-omo CLI, and full-permissions..."
+  log "Installing standalone plugins, hc templates, statusline, agy-omo CLI, and full-permissions..."
   python3 "$INSTALL_DIR/install.py" --with-hc-templates --with-statusline --install-cli --with-full-permissions "$@"
   log "Done! Ensure $HOME/.local/bin is in your PATH (reload shell rc), then run: agy-omo status  (or: agy-omo)"
 }

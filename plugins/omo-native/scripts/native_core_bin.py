@@ -8,7 +8,7 @@ from typing import Final, Optional
 import hc_fleet_transport
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
-CORE_VERSION: Final[str] = "3.10.3"
+CORE_VERSION: Final[str] = "4.0.0"
 _CARGO_VER_RE: Final[re.Pattern[str]] = re.compile(r'^\s*version\s*=\s*"([^"]+)"\s*$', re.MULTILINE)
 CACHE_ROOT: Final[str] = os.path.join(os.path.expanduser("~"), ".omo", "cache", "native-core")
 _PRE_HOOK_RE: Final[re.Pattern[str]] = re.compile(

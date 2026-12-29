@@ -1,85 +1,73 @@
 ---
 name: browser
-description: "Drives the user's Chrome browser via BrowserSkill (omowright attached engine & omo-bundle-bsk MCP) and owned Chromium browsers via omowright. Use for signed-in sites, interactive forms/clicks, JS-rendered pages, screenshots, web QA, extension popups, or human handoff (login/OTP/CAPTCHA). Not for plain web search or unblocked static fetches."
+description: "Drives browser automation in Antigravity via native `/browser` and standalone MIT Tencent/BrowserSkill (`omo-bundle_bsk` MCP). Use for signed-in Chrome/Edge/Firefox tabs, interactive forms and clicks, JS-rendered pages, screenshots, web QA, extension popups, or human handoff (login/OTP/CAPTCHA). Not for plain web search or unblocked static fetches."
 ---
+<!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 
-# Browser (`omowright` + Chrome BrowserSkill for `agy`)
+# Browser (`native /browser` + Standalone MIT `Tencent/BrowserSkill`)
 
-This skill adapts OmO's bundled `browser` skill (`$OMO_AI_ROOT/plugin/skills/browser/`) for Antigravity (`agy`).
+This skill pairs Antigravity's native `/browser` subagent with the standalone MIT-licensed `Tencent/BrowserSkill` CLI & MCP server (`omo-bundle_bsk`).
 
-## Access Boundaries
+## Access Boundaries & Non-Negotiable Safety Rules
 
-Use only site-permitted automation within the user's authorization. Stop at explicit access denials, WAF/anti-bot gates, paywalls, and rate-limit responses; use `bsk_assist` for human login/OTP/CAPTCHA handling. Do not use cloak/fingerprint evasion, automated CAPTCHA solving, credential extraction/injection, identity rotation, or the original `ultimate-browsing` engine. Do not delegate those actions to another agent or `hc` lane. An owned browser is for permitted public/local QA, not a fallback around denied access.
+Use only site-permitted automation within the user's authorization:
+- **Stop at access denials, WAF/anti-bot gates, paywalls, and rate limits.** Hand off login, OTP, MFA, CAPTCHA, or payment confirmation to the user via `bsk_assist` (`request_help`).
+- **No WAF/CAPTCHA bypass or cloak/fingerprint evasion.** Never use automated CAPTCHA solving, fingerprint spoofing, identity rotation, or proxy circumvention, and never delegate those actions to another agent or `hc` worker.
+- **No credential, cookie, or token extraction.** Never run script evaluation to read passwords, session cookies, localStorage auth tokens, or recovery codes, and never clear cookies, cache, or site data in the user's browser profile.
+- **Never silently substitute a headless browser** when a task requires the user's signed-in attached browser tabs. If `bsk` is missing or not ready, run `agy-omo browser doctor` and give the user the single next setup step.
 
-## Choose the Engine First
+## Choose the Right Surface
 
-| Need | Engine | How to run in `agy` |
+| Need | Surface | How to invoke in `agy` |
 |---|---|---|
-| Quick interactive check, DevTools trace, Lighthouse audit, or App built-in browser | **Native `/browser`** (App built-in / CLI Chrome DevTools MCP) | Run native `/browser <task>` unobstructed |
-| Site the user is signed into, open tabs, extension popup, cooperation sync, human handoff | **Attached** (Chrome BrowserSkill 0.6.0) | `omo-bundle_bsk` MCP tools (`bsk_session`, `bsk_page`, `bsk_inspect`, `bsk_interact`, `bsk_tabs`, `bsk_assist`) OR `omowright_run.mjs` (`connectBrowserSkill`) |
-| Local/public QA, device screenshots, scraping, network capture, headless runs | **Owned** (throwaway Chromium profile) | `omowright_run.mjs` with `omowright.connectPipe()` |
+| Quick interactive check, DevTools profiling, Lighthouse audit, or App built-in browser | **Native `/browser`** (App built-in / CLI Chrome DevTools MCP) | Run native `/browser <task>` unobstructed |
+| Signed-in Chrome, Edge, or Firefox tabs, open sessions, extension popups, cooperation sync, human handoff | **Attached MIT `Tencent/BrowserSkill`** (`omo-bundle_bsk` MCP) | Call `omo-bundle_bsk` tools (`bsk_session`, `bsk_tabs`, `bsk_page`, `bsk_inspect`, `bsk_interact`, `bsk_assist`, ...) with `focused: false` |
+| Unblocked public articles, JSON/REST APIs, or media | **Layered `web-reader`** | Follow `~/.gemini/config/plugins/omo-native/skills/web-reader/SKILL.md` before escalating to a browser |
 
-**Never substitute a headless browser when the user's signed-in attached browser is required.** If attached BrowserSkill is not ready, run the doctor first and relay the single next step to the user.
+## 1. Cross-OS MIT `bsk` Installation & Health Check
 
-## 1. Quick Health Check / Setup
-
-Run via `run_command`:
+Verify local BrowserSkill readiness:
 
 ```bash
 agy-omo browser doctor
 ```
 
-If `state` is not `ready`, inspect `$OMO_AI_ROOT/plugin/skills/browser/references/install.md` or run:
+If `bsk` is not yet installed, install the official MIT `Tencent/BrowserSkill` CLI directly:
 
-```bash
-agy-omo browser install --browser=chrome --json
-```
+- **macOS / Linux**:
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/Tencent/BrowserSkill/main/install.sh | sh
+  ```
+- **Windows (PowerShell)**:
+  ```powershell
+  irm https://raw.githubusercontent.com/Tencent/BrowserSkill/main/install.ps1 | iex
+  ```
 
-## 2. Attached Chrome via `omo-bundle_bsk` MCP (Preferred in `agy`)
+After installing, pair the browser extension with your Chrome, Edge, or Firefox profile and re-run `agy-omo browser doctor` to confirm `ready`.
 
-The plugin registers the `omo-bundle_bsk` MCP server (`bsk mcp`, BrowserSkill 0.6.0 / protocol 2.0) exposing 11 tools:
-- `bsk_session`: start/status/stop sessions (always pass `focused: false` so you do not steal focus; always stop when finished).
-- `bsk_page`: navigate, back, forward, reload, resize, emulate, wait.
-- `bsk_inspect`: `observe` (keep token budget small, e.g. `maxTokens: 4000`), `snapshot`, `read`, `extract`, `screenshot`.
-- `bsk_interact`: `click`, `fill`, `hover`, `press`, `select`, `scroll`, `drag`, `wheel`, `evaluate`.
-- `bsk_tabs`: list/borrow/return user tabs explicitly (never invent tab IDs or repeat a denied borrow).
-- `bsk_assist`: `request_help` for login, CAPTCHA, OTP, or payment confirmation.
-- `bsk_plan`, `bsk_ledger`, `bsk_debug`, `bsk_video`, `bsk_record`: multi-step plans, console/network diagnostics, and recording.
+## 2. Attached Browser Control via `omo-bundle_bsk` MCP (11 Tools)
 
-### Cooperation & Safety Rules (BrowserSkill 0.6.0)
-1. **Wait for state, never a fixed sleep.** Use wait primitives rather than `sleep`.
-2. **Respect cooperation sync.** Under `strict` policy, sync before gated actions and pass `expect` preconditions when targeting dynamic DOM elements; if the user is interacting (`cooperation_sync_required`), wait and re-observe instead of blindly retrying.
-3. **Read within a token budget.** Prefer `observe` / targeted `read` / `extract` over dumping full HTML or `innerText`.
-4. **Two identical failures mean change approach, not retry.**
-5. **Always stop the session** on both success and failure so borrowed tabs are returned and the debugger detaches cleanly.
+When `bsk` is installed, `omo-bundle` runs `bsk mcp` over stdio as `omo-bundle_bsk`, exposing all 11 BrowserSkill tools:
 
-## 3. Multi-Step `omowright` JS Scripts (Attached or Owned Engine)
+| Tool | Purpose |
+|---|---|
+| `bsk_session` | Start, inspect, and stop attached browser sessions (always pass `focused: false` to avoid stealing window focus; always stop cleanly when done). |
+| `bsk_tabs` | List, borrow, and return user tabs explicitly (never invent tab IDs or retry a denied borrow). |
+| `bsk_page` | Navigate, back/forward, reload, resize viewport, emulate media/device, and wait for page state. |
+| `bsk_inspect` | `observe` (keep token budgets tight, e.g. `maxTokens: 4000`), `snapshot`, `read`, `extract`, and `screenshot`. |
+| `bsk_interact` | `click`, `fill`, `hover`, `press`, `select`, `scroll`, `drag`, `wheel`, and scoped `evaluate` (never for credential/cookie extraction). |
+| `bsk_assist` | `request_help` for human handoff on login, OTP/2FA, CAPTCHA, or irreversible confirmation prompts. |
+| `bsk_debug` | Inspect console logs, page errors, and network diagnostics for web QA. |
+| `bsk_plan` | Execute structured multi-step browser plans with explicit checkpoints. |
+| `bsk_record` | Capture reproducible interaction recordings for debugging or QA evidence. |
+| `bsk_video` | Capture video artifacts of interactive browser flows when visual verification requires motion. |
+| `bsk_ledger` | Inspect session action history and verification ledger entries. |
 
-When you need OmO's full `omowright` v0.3.15 JS API (`connectBrowserSkill`, `connectPipe`, `emulate`, `compactSnapshot`, `createNetworkSnoop`, `collectWhileScrolling`), execute a script with `agy-omo browser`:
+## 3. Attached-Tab Discipline & Cooperation Sync
 
-```bash
-agy-omo browser eval <<'EOF'
-const session = await omowright.connectBrowserSkill({ name: "agy-task", focused: false });
-try {
-  await session.navigate("https://example.com/", { waitUntil: "load" });
-  const vom = await session.observe({ maxTokens: 4000 });
-  console.log(JSON.stringify({ url: vom.url, title: vom.title }));
-} finally {
-  await session.stop();
-}
-EOF
-```
-
-`omowright_run.mjs` automatically resolves and loads OmO's live `scripts/omowright.mjs` (`$OMO_AI_ROOT/plugin/skills/browser/scripts/omowright.mjs`, via `agy-omo browser`) and injects `omowright`, `loadOmowright`, and `browserSkillDir` into the async script scope.
-
-## 4. Non-Negotiable Safety Rules
-- **Never read credentials through the page** (no `evaluate` extracting passwords, tokens, cookies, or recovery codes).
-- **Never clear cookies, cache, or site data** in the user's attached Chrome profile.
-- **Never bypass CAPTCHA / anti-bot gates**; use `bsk_assist` / `requestHelp` for human handoff.
-- **Never use `connectCloakProfile()` or WAF/anti-bot bypasses**; stop and report or hand off to the user via `bsk_assist` when gated.
-
-## 5. Safe Reference & Layered Web Reading
-For public articles, APIs, and media before escalating to a browser, follow the native `web-reader` skill (`~/.gemini/config/plugins/omo-native/skills/web-reader/SKILL.md`).
-Detailed command and installation docs for ToS-compliant attached/owned Chrome flows:
-- `$OMO_AI_ROOT/plugin/skills/browser/references/commands.md`
-- `$OMO_AI_ROOT/plugin/skills/browser/references/install.md`
+1. **Always pass `focused: false`** when starting `bsk_session` so background automation does not hijack the user's active desktop window.
+2. **Wait for observable state, never fixed sleeps.** Use `bsk_page` wait primitives or re-observe DOM state rather than blind timers.
+3. **Honor cooperation sync.** When working alongside the user in signed-in Chrome/Edge/Firefox tabs, pass `expect` preconditions on dynamic controls; if `cooperation_sync_required` occurs, wait and re-observe instead of forcing retries.
+4. **Stay within a tight read budget.** Prefer `bsk_inspect` `observe` / targeted `extract` over dumping full page HTML.
+5. **Change strategy after two identical failures.** Do not loop endlessly on a blocked selector or denied permission.
+6. **Always stop the session** (`bsk_session` stop) on both success and failure so borrowed tabs are returned and the browser debugger detaches cleanly.

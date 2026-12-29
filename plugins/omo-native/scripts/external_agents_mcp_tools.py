@@ -47,7 +47,7 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
             "description": (
                 "Run a scoped external Codex/Claude (or explicit `harness='agy'`/`'gemini'`/`'omo'`) lane. Under `agy-native-first`, prefer native "
                 "`invoke_subagent` for default categories; use `run` for configured cross-model/remote routes. Whenever `hc` is "
-                "installed (`executionMode='auto'|'hc'`), Codex/Claude and explicit mechanically isolated `omo` run as persistent interactive `hc` child lanes (`hc run --bg`), "
+                "installed (`executionMode='auto'|'hc'`), Codex/Claude and explicit `omo` run as persistent interactive `hc` child lanes (`hc run --bg`), "
                 "while explicit `harness='gemini'` runs as bounded one-shot headless JSON via stdin (`hc exec --stdin` remotely). "
                 "MCP waits are safely sliced to <=150s (default 120s) — returning `pending: true` + `laneAddress` while still running."
             ),
@@ -78,7 +78,7 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
             "name": "hc_launch",
             "description": (
                 "Launch a persistent background interactive lane (`hc run --bg`) using an hc worker/reviewer template "
-                "(e.g. codex-sol, codex-sol-fast, codex-quick, codex-quick-fast, codex-astra, codex-reviewer, claude-*, omo-isolated). "
+                "(e.g. codex-sol, codex-sol-fast, codex-quick, codex-quick-fast, codex-astra, codex-reviewer, claude-*). "
                 "`agy-orch`/`agy-neon` are blocked unless allowAgyOrchestrator=true with orchestratorReason."
             ),
             "inputSchema": {
@@ -147,7 +147,7 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
         },
         {
             "name": "harness_catalog",
-            "description": "Inspect full OmO 5.1.100 subsystem classification and native agy agent sync status.",
+            "description": "Inspect standalone v4.0 subsystem classification and native agy agent frontmatter audit.",
             "inputSchema": {"type": "object", "properties": {}},
         },
     ]

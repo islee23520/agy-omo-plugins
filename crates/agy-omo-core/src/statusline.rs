@@ -265,7 +265,11 @@ fn render_state_chips(data: &Value, prefs: &Prefs, dedupe: &DedupePlan, now: f64
             let low = st.trim().to_ascii_lowercase();
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let idx = ((now * 4.0) as usize) % SPINNERS.len();
-            let glyph = if prefs.anim_style == "off" { "▶" } else { SPINNERS[idx] };
+            let glyph = if prefs.anim_style == "off" {
+                "▶"
+            } else {
+                SPINNERS[idx]
+            };
             match low.as_str() {
                 "idle" | "ready" => chips.push(format!("{GREEN}● READY{RESET}")),
                 "reviewing" => chips.push(format!("{CYAN}◎ REVIEW{RESET}")),
@@ -285,7 +289,11 @@ fn render_state_chips(data: &Value, prefs: &Prefs, dedupe: &DedupePlan, now: f64
                 _ => {}
             }
         }
-        if data.get("tool_confirmation_pending").and_then(Value::as_bool) == Some(true) {
+        if data
+            .get("tool_confirmation_pending")
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
             chips.push(format!("{RED}⚠ CONFIRM{RESET}"));
         }
         if let Some(q) = data.get("pending_input_count").and_then(Value::as_u64)
@@ -301,12 +309,19 @@ fn render_state_chips(data: &Value, prefs: &Prefs, dedupe: &DedupePlan, now: f64
         {
             chips.push(format!("{CYAN}mode:{}{RESET}", cm.trim()));
         }
-        if let Some(vm) = data.get("vim").and_then(|v| v.get("mode")).and_then(Value::as_str)
+        if let Some(vm) = data
+            .get("vim")
+            .and_then(|v| v.get("mode"))
+            .and_then(Value::as_str)
             && !vm.trim().is_empty()
         {
             chips.push(format!("{DIM}VIM:{}{RESET}", vm.trim()));
         }
-        if data.get("sandbox").and_then(|s| s.get("enabled")).and_then(Value::as_bool) == Some(true)
+        if data
+            .get("sandbox")
+            .and_then(|s| s.get("enabled"))
+            .and_then(Value::as_bool)
+            == Some(true)
         {
             chips.push(format!("{GREEN}sandbox:ON{RESET}"));
         }
@@ -323,11 +338,8 @@ fn render_state_chips(data: &Value, prefs: &Prefs, dedupe: &DedupePlan, now: f64
         && let Some(vcs) = data.get("vcs").and_then(Value::as_object)
     {
         let cwd = data.get("cwd").and_then(Value::as_str).unwrap_or("");
-        let br = read_git_branch(cwd).or_else(|| {
-            vcs.get("branch")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        });
+        let br = read_git_branch(cwd)
+            .or_else(|| vcs.get("branch").and_then(Value::as_str).map(str::to_owned));
         if let Some(b) = br
             && !b.is_empty()
         {
@@ -342,7 +354,12 @@ fn render_state_chips(data: &Value, prefs: &Prefs, dedupe: &DedupePlan, now: f64
     chips
 }
 
-fn render_account_chip(avail: usize, now: f64, show_account: bool, spawned: &mut bool) -> Option<String> {
+fn render_account_chip(
+    avail: usize,
+    now: f64,
+    show_account: bool,
+    spawned: &mut bool,
+) -> Option<String> {
     if !show_account {
         return None;
     }
@@ -364,7 +381,10 @@ fn render_account_chip(avail: usize, now: f64, show_account: bool, spawned: &mut
         return None;
     }
     let max_len = if avail < 75 { 18 } else { 32 };
-    Some(format!("{DIM}agy{RESET} {CYAN}{}{RESET}", vis_trunc(acct, max_len)))
+    Some(format!(
+        "{DIM}agy{RESET} {CYAN}{}{RESET}",
+        vis_trunc(acct, max_len)
+    ))
 }
 
 fn bucket_label(k: &str) -> &str {
@@ -416,7 +436,11 @@ fn render_agy_quotas(
         ""
     };
     let rst_pfx = if dedupe.suppress_agy_active_reset {
-        if dedupe.active_family == "3p" { "3p-" } else { "gemini-" }
+        if dedupe.active_family == "3p" {
+            "3p-"
+        } else {
+            "gemini-"
+        }
     } else {
         ""
     };
@@ -424,11 +448,7 @@ fn render_agy_quotas(
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
-    let mut extra: Vec<String> = qmap
-        .keys()
-        .filter(|k| !keys.contains(k))
-        .cloned()
-        .collect();
+    let mut extra: Vec<String> = qmap.keys().filter(|k| !keys.contains(k)).cloned().collect();
     extra.sort();
     keys.extend(extra);
 
@@ -462,9 +482,8 @@ fn render_agy_quotas(
             let ris = b.get("reset_in_seconds").and_then(Value::as_f64);
             let sup_q = !q_pfx.is_empty() && k.starts_with(q_pfx);
             let allow_rst = prefs.show_reset && (rst_pfx.is_empty() || !k.starts_with(rst_pfx));
-            let has_rst = allow_rst
-                && ris.is_some_and(|s| s > 0.0)
-                && !reset_time.starts_with("1970");
+            let has_rst =
+                allow_rst && ris.is_some_and(|s| s > 0.0) && !reset_time.starts_with("1970");
             if sup_q {
                 if has_rst && let Some(s) = ris {
                     out.push(format!("{} {DIM}↻{}{RESET}", bucket_label(&k), fmt_dur(s)));
@@ -492,11 +511,22 @@ fn render_agy_quotas(
     out
 }
 
-fn fmt_rate_win(label: &str, used: f64, resets_at: Option<f64>, now: f64, bw: usize, show_reset: bool) -> String {
+fn fmt_rate_win(
+    label: &str,
+    used: f64,
+    resets_at: Option<f64>,
+    now: f64,
+    bw: usize,
+    show_reset: bool,
+) -> String {
     if let Some(rs) = resets_at
         && (!rs.is_finite() || rs <= now)
     {
-        let bar = if bw > 0 { format!(" {}", render_bar(100, bw)) } else { String::new() };
+        let bar = if bw > 0 {
+            format!(" {}", render_bar(100, bw))
+        } else {
+            String::new()
+        };
         return format!("{label} {GREEN}100%{RESET}{bar}");
     }
     let rem = if used.is_finite() {
@@ -504,7 +534,11 @@ fn fmt_rate_win(label: &str, used: f64, resets_at: Option<f64>, now: f64, bw: us
     } else {
         0
     };
-    let bar = if bw > 0 { format!(" {}", render_bar(rem, bw)) } else { String::new() };
+    let bar = if bw > 0 {
+        format!(" {}", render_bar(rem, bw))
+    } else {
+        String::new()
+    };
     let rst = if show_reset
         && let Some(rs) = resets_at
         && rs > now
@@ -587,8 +621,8 @@ fn render_agent_chips(prefs: &Prefs, bw: usize, now: f64, spawned: &mut bool) ->
 
     if prefs.show_other_agents {
         let p = cache_path("OMO_OTHER_AGENTS_CACHE_PATH", "other-agents.json");
-        if let Some(agents) = read_json_file(&p)
-            .and_then(|d| d.get("agents").and_then(Value::as_object).cloned())
+        if let Some(agents) =
+            read_json_file(&p).and_then(|d| d.get("agents").and_then(Value::as_object).cloned())
         {
             for (k, lbl, enabled) in [
                 ("copilot", "copilot", prefs.show_copilot),
@@ -648,13 +682,28 @@ pub fn render_payload(data: &Value, now: f64, persist: bool) -> String {
     if (want_ctx || prefs.show_tok)
         && let Some(cw) = data.get("context_window").and_then(Value::as_object)
     {
-        let in_t = cw.get("total_input_tokens").and_then(Value::as_f64).unwrap_or(0.0);
-        let out_t = cw.get("total_output_tokens").and_then(Value::as_f64).unwrap_or(0.0);
-        let win = cw.get("context_window_size").and_then(Value::as_f64).unwrap_or(0.0);
+        let in_t = cw
+            .get("total_input_tokens")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let out_t = cw
+            .get("total_output_tokens")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let win = cw
+            .get("context_window_size")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
         let pct = cw
             .get("used_percentage")
             .and_then(Value::as_f64)
-            .or_else(|| if win > 0.0 { Some((in_t + out_t) * 100.0 / win) } else { None });
+            .or_else(|| {
+                if win > 0.0 {
+                    Some((in_t + out_t) * 100.0 / win)
+                } else {
+                    None
+                }
+            });
         if want_ctx {
             if let Some(p) = pct {
                 let p10 = jround(p * 10.0);
@@ -669,17 +718,28 @@ pub fn render_payload(data: &Value, now: f64, persist: bool) -> String {
                     String::new()
                 };
                 let cap = if win > 0.0 {
-                    format!(" {DIM}({}/{}){RESET}", fmt_tok(win * p / 100.0), fmt_tok(win))
+                    format!(
+                        " {DIM}({}/{}){RESET}",
+                        fmt_tok(win * p / 100.0),
+                        fmt_tok(win)
+                    )
                 } else {
                     String::new()
                 };
-                ctx_part = Some(format!("{CYAN}Ctx{RESET} {}{ps}%{RESET}{bar}{cap}", pct_used_color(p)));
+                ctx_part = Some(format!(
+                    "{CYAN}Ctx{RESET} {}{ps}%{RESET}{bar}{cap}",
+                    pct_used_color(p)
+                ));
             } else {
                 ctx_part = Some(format!("{CYAN}Ctx{RESET} {DIM}--{RESET}"));
             }
         }
         if prefs.show_tok && eff_w >= 95 && (in_t + out_t) > 0.0 {
-            tok_part = Some(format!("{CYAN}Tok{RESET} {}↑/{}↓", fmt_tok(in_t), fmt_tok(out_t)));
+            tok_part = Some(format!(
+                "{CYAN}Tok{RESET} {}↑/{}↓",
+                fmt_tok(in_t),
+                fmt_tok(out_t)
+            ));
         }
     }
 

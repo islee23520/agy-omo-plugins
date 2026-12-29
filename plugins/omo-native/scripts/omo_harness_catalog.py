@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Canonical OmO 5.1.164 subsystem catalog and native Antigravity (`agy`) audit."""
+"""Canonical standalone v4.0 MIT subsystem catalog and native Antigravity (`agy`) audit."""
 from __future__ import annotations
 
 import json
@@ -159,7 +159,7 @@ def _list_live_files(directory: str) -> List[str]:
 
 
 def build_catalog(omo_root: Optional[str] = None) -> CatalogReport:
-    """Build the full OmO 5.1.164 classification catalog and audit live `omo-ai` files."""
+    """Build the standalone v4.0 MIT classification catalog and audit local plugin subsystems."""
     root = omo_ai_root(omo_root)
     plugin_dir = os.path.join(root, "plugin")
 
@@ -180,7 +180,7 @@ def build_catalog(omo_root: Optional[str] = None) -> CatalogReport:
             skill_entries[sk] = {
                 "tier": "native_direct",
                 "nativeEquivalent": f"omo-bundle/skills/{sk}/SKILL.md",
-                "notes": "Portable OmO bundled skill linked directly into omo-bundle",
+                "notes": "Tracked clean-room MIT skill in omo-bundle",
             }
 
     expected_agents = all_expected_native_agents()
@@ -190,6 +190,7 @@ def build_catalog(omo_root: Optional[str] = None) -> CatalogReport:
     mcp_audit = fabric_subsystems.audit_mcp_configs()
     return {
         "ok": not unclassified_extensions and not unclassified_runtimes and not unclassified_cond and bool(sub_audit.get("ok")) and bool(mcp_audit.get("ok")),
+        "mode": "standalone-v4",
         "omo_root": root,
         "fabric_subsystems": sub_audit,
         "mcp_audit": mcp_audit,

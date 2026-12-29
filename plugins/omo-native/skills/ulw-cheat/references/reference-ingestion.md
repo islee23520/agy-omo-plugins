@@ -7,7 +7,7 @@
 | 제공된 레퍼런스 유형 | 예시 | 수집 방법 | 산출물 |
 |---|---|---|---|
 | **대형 외부 가이드라인 / 웹 문서** | Apple HIG, Material 3, WCAG, 프레임워크/API 대문서 | `mass-ulw`(`run_workflow` / `agy-dag`)로 섹션별 병렬 분할 읽기 (`librarian` + `web-reader` / `context7`); 단일 요약본에 의존 금지 | 토픽별 추출 노트 + 보편 원칙표 |
-| **내부 문서 / KB / 스펙 / 정책** | `external-kb`, `DESIGN.md`, `WORK-POLICY.md`, GDD, ADR, PR/이슈 | `kb_search`/`kb_read` + `explore` 병렬 수집 + `agy-omo gh` | 도메인 제약·기존 결정 근거 |
+| **내부 문서 / KB / 스펙 / 정책** | `omo_memory`, `DESIGN.md`, `WORK-POLICY.md`, GDD, ADR, PR/이슈 | `omo_memory_search` + `explore` 병렬 수집 + `agy-omo gh` | 도메인 제약·기존 결정 근거 |
 | **시각·미디어 자료** | UI 스크린샷, PDF, Figma 시안, 영상/턴어라운드 | `multimodal-looker`로 컨텍스트 격리 분석 | 시각 규격·체크리스트 |
 | **관련 스킬 및 규범** | `frontend`, `visual-qa`, `remove-ai-slops`, `programming`, `debugging`, `eval-integrity`, `AGENTS.md` | 관련 `SKILL.md`와 레퍼런스를 직접 읽고 금지·필수 규칙 추출 | 위반 감사 체크리스트(`V-*`) |
 | **별도 레퍼런스 미제공 (기본)** | 일반 기능·버그 수정·리팩터링 요청 | `explore`(코드·기존 테스트·Git 이력) + `librarian`/`context7`(사용 라이브러리 공식 문서)에서 추출 | 코드베이스/계약 기반 이상적 상태 |

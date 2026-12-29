@@ -21,7 +21,6 @@ import hook_stop  # noqa: E402
 import install as installer  # noqa: E402
 import install_tree  # noqa: E402
 import omo_state_resume  # noqa: E402
-import omo_sync  # noqa: E402
 import prompt_router  # noqa: E402
 import tool_updates  # noqa: E402
 import tool_updates_fleet  # noqa: E402
@@ -224,49 +223,36 @@ def test_updates_auto_deploy_to_hc_fleet_and_respect_recursion_guard(
 
     monkeypatch.setattr(install_tree.shutil, "which", lambda _n, **_kw: "/usr/local/bin/hc")
     monkeypatch.setattr(install_tree.subprocess, "run", fake_subproc)
-    res = install_tree.run_auto_fleet_deploy(str(fake_deploy), upgrade_omo=True)
+    res = install_tree.run_auto_fleet_deploy(str(fake_deploy), sync_omo_config=True)
     assert res["ran"] is True and res["returncode"] == 0
-    assert "--hot-reload-lanes" in seen[0][0] and "--upgrade-omo" in seen[0][0]
+    assert "--hot-reload-lanes" in seen[0][0] and "--sync-omo-config" in seen[0][0]
     assert seen[0][1] == "1"
 
-    # 2. install.py triggers auto fleet deploy by default when hc present, unless --no-fleet
-    fleet_calls: list[bool] = []
-    monkeypatch.setattr(installer, "check_prereqs", lambda: {"omo_ai_installed": True, "omo_ai_version": "5.1.101", "omo_ai_root": "/x", "bun": "/bin/bun", "agy": True, "codex": True, "claude": True, "hc": True})
+    fleet_calls: list[dict[str, object]] = []  # noqa: OBJECT_OK
+    monkeypatch.setattr(installer, "check_prereqs", lambda home=None: {"ok": True, "omo_ai_installed": False, "omo_ai_version": None, "omo_ai_root": "/nonexistent", "bun": None, "agy": True, "codex": True, "claude": False, "hc": True})
     monkeypatch.setattr(installer, "_copy_plugin_tree", lambda *_a, **_kw: None)
-    monkeypatch.setattr(installer, "enable_plugins_in_config", lambda: None)
-    monkeypatch.setattr(installer, "install_hc_templates", lambda: (str(tmp_path), []))
+    monkeypatch.setattr(installer, "enable_plugins_in_config", lambda *_a, **_kw: None)
+    monkeypatch.setattr(installer, "install_hc_templates", lambda *_a, **_kw: (str(tmp_path), []))
     monkeypatch.setattr(installer, "probe_usable_agents", lambda: {})
     monkeypatch.setattr(installer.fp, "apply_local_default_agent", lambda: {})
     monkeypatch.setattr(installer.subprocess, "run", lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, "{}", ""))
-    monkeypatch.setattr(installer.install_tree, "run_auto_fleet_deploy", lambda _s, upgrade_omo=False: fleet_calls.append(upgrade_omo) or {"ran": True, "returncode": 0})
+    monkeypatch.setattr(installer.install_tree, "run_auto_fleet_deploy", lambda _s, **kw: fleet_calls.append(dict(kw)) or {"ran": True, "returncode": 0})
     monkeypatch.setattr(installer, "PLUGINS_DIR", str(tmp_path / "plugins"))
+    monkeypatch.setattr(installer.native_core_bin, "install_local_native_core", lambda *_a, **_kw: None)
 
     monkeypatch.setattr(sys, "argv", ["install.py", "--no-hc-templates"])
     assert installer.main() == 0
-    assert fleet_calls == [False]
+    assert len(fleet_calls) == 1
 
     monkeypatch.setattr(sys, "argv", ["install.py", "--no-hc-templates", "--no-fleet"])
     assert installer.main() == 0
-    assert fleet_calls == [False]
+    assert len(fleet_calls) == 1
 
-    # 3. omo_sync --upgrade triggers auto fleet deploy unless --no-fleet
-    sync_fleet: list[bool] = []
-    monkeypatch.setattr(omo_sync, "run_upgrade", lambda force=False: {"mode": "upgrade", "upgrade_ran": True, "audit": {}})
-    monkeypatch.setattr(omo_sync.shutil, "which", lambda _n: "/usr/local/bin/hc")
-    monkeypatch.setattr(omo_sync.install_tree, "run_auto_fleet_deploy", lambda _s, upgrade_omo=False: sync_fleet.append(upgrade_omo) or {"ran": True, "returncode": 0})
-    monkeypatch.setattr(sys, "argv", ["omo_sync.py", "--upgrade"])
-    assert omo_sync.main() == 0
-    assert sync_fleet == [True]
-    monkeypatch.setattr(sys, "argv", ["omo_sync.py", "--upgrade", "--no-fleet"])
-    assert omo_sync.main() == 0
-    assert sync_fleet == [True]
-
-    # 4. tool_updates --upgrade defaults to fleet when hc present; remote command passes --local-only
     assert "--local-only" in tool_updates_fleet._remote_upgrade_cmd("windows", ["claude"])
     assert "--local-only" in tool_updates_fleet._remote_upgrade_cmd("unix", ["claude"])
     up_modes: list[str] = []
     monkeypatch.setattr(tool_updates.harness_probe, "find_binary", lambda _n: "/usr/local/bin/hc")
-    monkeypatch.setattr(tool_updates_fleet, "upgrade_fleet", lambda tools, include_local=True, only=None: up_modes.append("fleet") or {"tools_requested": tools, "local": {}, "fleet": [], "errors": []})
+    monkeypatch.setattr(tool_updates_fleet, "run_fleet_upgrade_orchestrated", lambda tools, only=None: (up_modes.append("fleet") or ({"tools_requested": tools, "local": {}, "fleet": [], "errors": []}, 0)))
     monkeypatch.setattr(tool_updates_fleet, "upgrade_local_tool", lambda tool: up_modes.append("local") or {"tool": tool, "status": "up_to_date"})
     monkeypatch.setattr(sys, "argv", ["tool_updates.py", "--upgrade", "claude"])
     assert tool_updates.main() == 0
@@ -520,11 +506,20 @@ def test_stop_drivers_dag_runs_hc_lanes_ultrawork_deferral_and_stale_todos(
     external_agents_mcp._handle_hc_lifecycle("hc_wait", {"children": "all"}, conv_id="c-hc")
     assert hook_stop.evaluate_stop({"conversationId": "c-hc", "cwd": str(repo), "terminationReason": "NO_TOOL_CALL"}) == {}
 
-    # 3. Ultrawork deferral guard: irreversible/private-key/bare proceed blocked; affirmative routine deferral allowed.
+    # 3. Routine deferral: organic auto-goal catches it by default; ultrawork-only check requires ultrawork_armed.
     defer_text = "PR 생성 및 배포까지 이어서 반영하겠습니다. 진행할까요?"
-    assert hook_stop.evaluate_stop({
-        "conversationId": "c-ulw-def", "cwd": str(repo), "terminationReason": "NO_TOOL_CALL", "finalModelOutput": defer_text,
-    }) == {}
+    auto_res = hook_stop.evaluate_stop({
+        "conversationId": "c-autogoal-def", "cwd": str(repo), "terminationReason": "NO_TOOL_CALL", "finalModelOutput": defer_text,
+    })
+    assert auto_res.get("decision") == "continue"
+    assert "[omo-native auto-goal]" in auto_res.get("reason", "")
+
+    assert hook_stop.stop_drivers.check_ultrawork_deferral(
+        "c-ulw-def",
+        {"conversationId": "c-ulw-def", "cwd": str(repo), "terminationReason": "NO_TOOL_CALL", "finalModelOutput": defer_text},
+        "sig",
+        lambda *_a: True,
+    ) is None
     hook_state.write_turn_state("c-ulw-def", "ultrawork_armed", {"armed": True})
     for blocked_msg in (
         "Should I deploy to staging or production?",

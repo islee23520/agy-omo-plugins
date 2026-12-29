@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Install profile resolution (`lite` / `standard` / `full`) and dynamic MCP rendering."""
+"""Install profile resolution (`standalone` / `lite`) and dynamic MCP rendering."""
 from __future__ import annotations
 
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 from collections.abc import Iterable
@@ -22,23 +23,39 @@ import install_conflicts  # noqa: E402
 import install_tree  # noqa: E402
 import omo_paths  # noqa: E402
 
-VALID_PROFILES: Final[Tuple[str, ...]] = ("auto", "lite", "standard", "full")
+VALID_PROFILES: Final[Tuple[str, ...]] = ("auto", "standalone", "lite", "standard", "full")
 PROFILE_MANIFEST_NAME: Final[str] = ".install-profile.json"
 LITE_ALLOWED_MCPS: Final[frozenset[str]] = frozenset({"relay", "agents"})
+STANDALONE_FALLBACK_WRAPPER_MCPS: Final[frozenset[str]] = frozenset({"lsp", "computer", "ast-grep", "bsk"})
 
 
-def resolve_profile(requested: Optional[str], omo_ai_installed: bool, lite_flag: bool = False) -> Tuple[str, Optional[str]]:
-    """Resolve effective install profile (`lite`, `standard`, or `full`) and optional fallback notice."""
-    if lite_flag:
-        return "lite", None
-    if requested is None:
-        return "full", None
-    req = requested.strip().lower()
-    if req == "auto":
-        if omo_ai_installed:
-            return "standard", None
-        return "lite", "[agy-omo] `omo-ai` not found; `--profile auto` falling back to `lite` (Zero-OmO) profile.\n"
-    return (req, None) if req in ("lite", "standard", "full") else ("full", None)
+def resolve_profile(requested: Optional[str], omo_ai_installed: bool = False, lite_flag: bool = False) -> Tuple[str, Optional[str]]:
+    """Resolve effective install profile (`standalone` or `lite`) and optional notice."""
+    _ = omo_ai_installed
+    return ("lite", None) if (lite_flag or (requested is not None and requested.strip().lower() == "lite")) else ("standalone", None)
+
+
+def _is_exec_file(path: str, is_win: bool) -> bool:
+    return os.path.isfile(path) and (is_win or os.access(path, os.X_OK))
+
+
+def _which_bin(base: str, path_str: str, is_win: bool) -> Optional[str]:
+    mode = os.F_OK if is_win else (os.F_OK | os.X_OK)
+    names = (f"{base}.exe", base) if is_win else (base,)
+    return next((p for n in names for p in (shutil.which(n, mode=mode, path=path_str),) if p), None)
+
+
+def _env_exec(env_keys: Tuple[str, ...], is_win: bool) -> bool:
+    return any(val and _is_exec_file(os.path.expanduser(val), is_win) for val in (os.environ.get(k, "").strip() for k in env_keys))
+
+
+def _has_engine_bin(home: Optional[str], pkg: str, base: str, is_win: bool, subdirs: Tuple[str, ...] = ("engines",)) -> bool:
+    host = engine_installer.detect_host()
+    if not host:
+        return False
+    base_omo = os.path.join(home, ".omo") if home is not None else omo_paths.omo_home()
+    fname = f"{base}.exe" if is_win else base
+    return any(_is_exec_file(os.path.join(base_omo, sub, pkg, host, fname), is_win) for sub in subdirs)
 
 
 def _has_fap_drivers(home: Optional[str]) -> bool:
@@ -47,28 +64,30 @@ def _has_fap_drivers(home: Optional[str]) -> bool:
         return True
     if home is None:
         return bool(fap_installer.find_fap_drivers_root())
-    roots = (
-        os.path.join(home, ".agents", "skills", "fap-drivers"),
-        os.path.join(home, ".fap-drivers-skill-src"),
-        os.path.join(home, ".claude", "skills", "fap-drivers"),
-        os.path.join(home, ".local", "share", "fap-drivers"),
-    )
-    return any(os.path.isfile(os.path.join(r, "scripts", "cli.ts")) for r in roots)
+    rels = ((".agents", "skills", "fap-drivers"), (".fap-drivers-skill-src",), (".claude", "skills", "fap-drivers"), (".local", "share", "fap-drivers"))
+    return any(os.path.isfile(os.path.join(home, *rel, "scripts", "cli.ts")) for rel in rels)
 
 
-def _has_desktop_engine(home: Optional[str], is_win: bool) -> bool:
-    override = os.environ.get("SENPI_DESKTOP_ENGINE", "").strip()
-    if override and os.path.isfile(override):
+def _has_ast_grep(path_str: str, is_win: bool) -> bool:
+    if _which_bin("ast-grep", path_str, is_win):
         return True
-    if home is None:
-        return bool(engine_installer.find_engine())
-    host = engine_installer.detect_host()
-    if not host:
+    sg = _which_bin("sg", path_str, is_win)
+    if not sg:
         return False
-    fname = engine_installer.engine_filename()
-    return any(
-        os.path.isfile(p) and (is_win or os.access(p, os.X_OK))
-        for p in (os.path.join(home, ".omo", b, "senpi-desktop-engine", host, fname) for b in ("engines", "cache"))
+    try:
+        proc = subprocess.run([sg, "--version"], capture_output=True, text=True, timeout=3, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0 and "ast-grep" in ((proc.stdout or "") + (proc.stderr or "")).lower()
+
+
+def _has_desktop_engine(home: Optional[str], path_str: str, is_win: bool) -> bool:
+    return (
+        _env_exec(("AGY_DESKTOP_MCP_BIN", "SENPI_DESKTOP_ENGINE"), is_win)
+        or _has_engine_bin(home, "cua-driver", "cua-driver", is_win)
+        or _has_engine_bin(home, "senpi-desktop-engine", "senpi-desktop-engine", is_win, ("engines", "cache"))
+        or bool(_which_bin("cua-driver", path_str, is_win))
+        or (home is None and bool(engine_installer.find_engine()))
     )
 
 
@@ -77,37 +96,36 @@ def detect_mcp_readiness(
     omo_ai_root: Optional[str] = None, omo_ai_installed: Optional[bool] = None,
     probes: Optional[Dict[str, bool]] = None,
 ) -> Dict[str, bool]:
-    """Probe runtime prerequisites for each MCP server in `omo-native` and `omo-bundle`."""
-    ov = probes or {}
-    win = (os.name == "nt") if is_win is None else bool(is_win)
-    if home is not None:
-        base_path = os.environ.get("PATH", "")
-        path_str = os.pathsep.join([p for p in (os.path.join(home, ".local", "bin"), os.path.join(home, ".bun", "bin"), base_path) if p])
-    else:
-        path_str = omo_paths.extended_env()["PATH"]
+    """Probe standalone runtime prerequisites for each MCP server in `omo-native` and `omo-bundle`."""
+    _ = (omo_ai_root, omo_ai_installed)
+    ov, win = (probes or {}), ((os.name == "nt") if is_win is None else bool(is_win))
+    path_str = (
+        os.pathsep.join([p for p in (os.path.join(home, ".local", "bin"), os.path.join(home, ".bun", "bin"), os.environ.get("PATH", "")) if p])
+        if home is not None
+        else omo_paths.extended_env()["PATH"]
+    )
 
-    def _p(key: str, default_fn: object) -> bool:  # noqa: OBJECT_OK
-        return bool(ov[key]) if key in ov else (bool(default_fn()) if callable(default_fn) else False)
+    def _p(key: str, default_fn: object, *aliases: str) -> bool:  # noqa: OBJECT_OK
+        for k in (key,) + aliases:
+            if k in ov:
+                return bool(ov[k])
+        return bool(default_fn()) if callable(default_fn) else False
 
-    root = omo_ai_root if omo_ai_root is not None else omo_paths.resolve_omo_root()
-    pdir = os.path.join(root, "plugin") if root else ""
-    omo_ok = bool(omo_ai_installed) if omo_ai_installed is not None else bool(root and os.path.isdir(os.path.join(pdir, "skills")))
-    hc_ok = _p("hc", lambda: bool(shutil.which("hc", path=path_str)))
-    codex_ok = _p("codex", lambda: bool(shutil.which("codex", path=path_str)))
-    claude_ok = _p("claude", lambda: bool(shutil.which("claude", path=path_str)))
-    bsk_bin = _p("bsk_bin", lambda: bool(shutil.which("bsk", path=path_str)))
-    bun_bin = shutil.which("bun", path=path_str) or (None if home is not None else omo_paths.find_bun())
-    bun_ok = _p("bun_ok", lambda: omo_paths.bun_meets_min(omo_paths.read_bun_version(bun_bin), fap_installer.BUN_MIN_VERSION))
-    fap_drv = _p("fap_drivers", lambda: _has_fap_drivers(home))
-    desktop_ok = _p("senpi_desktop_engine", lambda: _has_desktop_engine(home, win))
-    lsp_ok = _p("lsp_daemon", lambda: bool(omo_ok and os.path.isfile(os.path.join(pdir, "runtime", "lsp-daemon", "dist", "cli.js"))))
-    sess_ok = _p("sessions_cli", lambda: bool(omo_ok and os.path.isfile(os.path.join(pdir, "skills", "coding-agent-sessions", "scripts", "cli.ts"))))
-    ow_ok = _p("omowright", lambda: bool(omo_ok and os.path.isfile(os.path.join(pdir, "skills", "browser", "scripts", "omowright.mjs"))))
-    ast_ok = _p("ast_grep_cli", lambda: bool(omo_ok and os.path.isfile(os.path.join(pdir, "runtime", "ast-grep-mcp", "cli.js"))))
+    def _bun_ready() -> bool:
+        bun_bin = _which_bin("bun", path_str, win) or (None if home is not None else omo_paths.find_bun())
+        return omo_paths.bun_meets_min(omo_paths.read_bun_version(bun_bin), fap_installer.BUN_MIN_VERSION)
+
+    hc_ok = _p("hc", lambda: bool(_which_bin("hc", path_str, win)), "relay")
+    codex_ok, claude_ok = _p("codex", lambda: bool(_which_bin("codex", path_str, win))), _p("claude", lambda: bool(_which_bin("claude", path_str, win)))
+    fap_ok = (not win) and (bool(ov["fap"]) if "fap" in ov else (_p("bun_ok", _bun_ready) and _p("fap_drivers", lambda: _has_fap_drivers(home))))
+    ast_ok = _p("ast-grep", lambda: _has_ast_grep(path_str, win), "ast_grep", "ast_grep_cli")
+    bsk_ok = _p("bsk", lambda: _env_exec(("BSK_BIN",), win) or bool(_which_bin("bsk", path_str, win)), "bsk_bin")
+    lsp_ok = _p("lsp", lambda: _env_exec(("AGY_LSP_BIN",), win) or _has_engine_bin(home, "agent-lsp", "agent-lsp", win) or bool(_which_bin("agent-lsp", path_str, win)), "lsp_daemon")
+    comp_ok = _p("computer", lambda: _has_desktop_engine(home, path_str, win), "senpi_desktop_engine")
     return {
-        "fap": (not win) and bun_ok and fap_drv, "relay": hc_ok, "computer": desktop_ok,
-        "lsp": lsp_ok, "sessions": sess_ok, "bsk": ow_ok or bsk_bin, "ast-grep": ast_ok,
-        "omo-memory": omo_ok, "agents": True, "agents_lite_ready": codex_ok or claude_ok or hc_ok,
+        "fap": fap_ok, "relay": hc_ok, "computer": comp_ok,
+        "lsp": lsp_ok, "sessions": True, "bsk": bsk_ok, "ast-grep": ast_ok,
+        "omo-memory": True, "agents": True, "agents_lite_ready": codex_ok or claude_ok or hc_ok,
         "visualize": True, "context7": True, "grep_app": True,
     }
 
@@ -122,15 +140,13 @@ def filter_mcp_servers(
     for name, spec in servers.items():
         if name in skip_set:
             skipped.append(name)
-        elif profile == "full":
-            kept[name] = spec
         elif profile == "lite":
             ready = readiness.get("relay", False) if name == "relay" else readiness.get("agents_lite_ready", False)
             if name in LITE_ALLOWED_MCPS and ready:
                 kept[name] = spec
             else:
                 skipped.append(name)
-        elif readiness.get(name, True):
+        elif readiness.get(name, True) or name in STANDALONE_FALLBACK_WRAPPER_MCPS:
             kept[name] = spec
         else:
             skipped.append(name)
@@ -147,11 +163,8 @@ def render_mcp_payload(
     if not isinstance(servers, dict):
         return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8"), [], []
     kept, skipped = filter_mcp_servers(servers, profile, readiness, skip_mcps=skip_mcps)
-    out_obj = dict(data)
-    out_obj["mcpServers"] = kept
-    raw_text = json.dumps(out_obj, indent=2, ensure_ascii=False) + "\n"
-    raw_bytes = hc_fleet_transport.render_python_commands(raw_text, "windows" if is_win else "unix")
-    return raw_bytes, sorted(kept.keys()), sorted(skipped)
+    raw_text = json.dumps({**data, "mcpServers": kept}, indent=2, ensure_ascii=False) + "\n"
+    return hc_fleet_transport.render_python_commands(raw_text, "windows" if is_win else "unix"), sorted(kept.keys()), sorted(skipped)
 
 
 def render_installed_mcp_config(
@@ -162,9 +175,8 @@ def render_installed_mcp_config(
     if not os.path.isfile(cfg_path):
         return {"enabled": [], "skipped": []}
     raw_bytes, enabled, skipped = render_mcp_payload(cfg_path, profile, readiness, skip_mcps=skip_mcps, is_win=is_win)
-    if not enabled and not skipped:
-        return {"enabled": [], "skipped": []}
-    install_tree.atomic_write_bytes(cfg_path, raw_bytes)
+    if enabled or skipped:
+        install_tree.atomic_write_bytes(cfg_path, raw_bytes)
     return {"enabled": enabled, "skipped": skipped}
 
 
@@ -174,8 +186,7 @@ def build_profile_manifest_bytes(
     """Serialize `.install-profile.json` payload bytes."""
     payload: Dict[str, object] = {  # noqa: OBJECT_OK
         "profile": profile, "enabled_mcps": sorted(set(enabled_mcps)),
-        "skipped_mcps": sorted(set(skipped_mcps)), "conflicts_skipped": sorted(set(conflicts_skipped or ())),
-        "ts": int(time.time()),
+        "skipped_mcps": sorted(set(skipped_mcps)), "conflicts_skipped": sorted(set(conflicts_skipped or ())), "ts": int(time.time()),
     }
     return (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
@@ -215,14 +226,11 @@ def is_lite_profile(native_dir: Optional[str] = None) -> bool:
     return bool(manifest and manifest.get("profile") == "lite")
 
 
-def collect_backup_targets(
-    gemini_cfg_dir: str, agy_cli_dir: str, plugins_dir: str, home: Optional[str] = None
-) -> List[str]:
+def collect_backup_targets(gemini_cfg_dir: str, agy_cli_dir: str, plugins_dir: str, home: Optional[str] = None) -> List[str]:
     """Return installer-managed target file paths that should be snapshotted before overwriting."""
     base_home = os.path.abspath(home) if home else os.path.dirname(os.path.dirname(os.path.abspath(gemini_cfg_dir)))
     targets = [
-        os.path.join(gemini_cfg_dir, "config.json"), os.path.join(agy_cli_dir, "settings.json"),
-        os.path.join(agy_cli_dir, "statusline-prefs.json"),
+        os.path.join(gemini_cfg_dir, "config.json"), os.path.join(agy_cli_dir, "settings.json"), os.path.join(agy_cli_dir, "statusline-prefs.json"),
         os.path.join(plugins_dir, "omo-native", "mcp_config.json"), os.path.join(plugins_dir, "omo-bundle", "mcp_config.json"),
         os.path.join(plugins_dir, "omo-native", PROFILE_MANIFEST_NAME),
         os.path.join(base_home, ".claude", "settings.json"), os.path.join(base_home, ".omo", "agy-omo.jsonc"),
@@ -247,11 +255,7 @@ def preflight_install(
     backup_root = install_backup.default_backup_root(s_home)
     scan = install_conflicts.scan_conflicts(s_home, s_gem, s_cli, s_plug, is_win=is_win, native_src_dir=native_src_dir)
     backup = install_backup.create_backup(collect_backup_targets(s_gem, s_cli, s_plug, home=s_home), backup_root, label="install")
-    resolved = (
-        install_conflicts.apply_conflict_fixes(scan, s_home, s_gem, s_cli, s_plug, is_win=is_win, native_src_dir=native_src_dir, backup_root=backup_root)
-        if fix_conflicts
-        else {**scan, "fixes_applied": []}
-    )
+    resolved = install_conflicts.apply_conflict_fixes(scan, s_home, s_gem, s_cli, s_plug, is_win=is_win, native_src_dir=native_src_dir, backup_root=backup_root) if fix_conflicts else {**scan, "fixes_applied": []}
     has_custom_sl = any(isinstance(c, dict) and c.get("kind") == "statusline" for c in (resolved.get("conflicts") or []))
     return {
         "conflicts": resolved, "backup": backup, "scoped_home": s_home,
@@ -262,8 +266,8 @@ def preflight_install(
 
 
 def apply_post_copy_profile(
-    plugins_dir: str, profile: str, omo_ai_root: str, omo_ai_installed: bool,
-    skip_mcps: Iterable[str], is_win: bool, home: Optional[str] = None,
+    plugins_dir: str, profile: str, omo_ai_root: str = "", omo_ai_installed: bool = False,
+    skip_mcps: Iterable[str] = (), is_win: bool = False, home: Optional[str] = None,
 ) -> Dict[str, object]:  # noqa: OBJECT_OK
     """Render installed MCP configs according to profile and write `.install-profile.json`."""
     readiness = detect_mcp_readiness(home=home, is_win=is_win, omo_ai_root=omo_ai_root, omo_ai_installed=omo_ai_installed)

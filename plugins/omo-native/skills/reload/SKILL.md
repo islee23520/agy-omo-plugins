@@ -11,7 +11,7 @@ Use this skill whenever the user invokes `/reload`, `/reload lanes`, `/reload al
 
 1. **Default (`/reload`)**:
    - Adopt the updated `rules/AGENTS.md` injected by `[omo-native /reload]` (or read `~/.gemini/config/plugins/omo-native/rules/AGENTS.md` if not yet injected).
-   - Run the health check to verify live plugin version, skills, agents, and MCP configs:
+   - Run the health check to verify live plugin version, skills, agents, and standalone MIT MCP configs:
      ```sh
      agy-omo doctor
      ```
@@ -29,19 +29,17 @@ Use this skill whenever the user invokes `/reload`, `/reload lanes`, `/reload al
      ```
 
 3. **`/reload fleet`**:
-   - Perform the default reload above, then deploy `omo-native` across all reachable `hc` machines and hot-reload live sibling `agy` lanes:
+   - Perform the default reload above, then deploy `omo-native` + `omo-bundle` across all reachable `hc` machines and hot-reload live sibling `agy` lanes:
      ```sh
      agy-omo fleet --hot-reload-lanes
      ```
 
-4. **`omo-ai` Version Sync & Adapter Check**:
-   - Check latest `omo-ai` npm version, `senpi-desktop-engine` match, and adapter contracts (`ast-grep`, `lsp-daemon`, `sessions`, `omowright`, linked skills, runtime drift):
+4. **Standalone MIT Engine & Toolchain Health Check**:
+   - Verify local MIT engines (`agent-lsp`, `cua-driver`, `bsk`, `ast-grep`, `duckdb`/`uv`, `gh`) without external proprietary runtimes:
      ```sh
-     agy-omo sync --check
-     agy-omo sync --sync
-     agy-omo sync --upgrade
-     ```
-   - Upgrade `omo-ai` + sync adapters + hot-reload across the whole `hc` fleet:
-     ```sh
-     agy-omo fleet --upgrade-omo --hot-reload-lanes
+     agy-omo doctor
+     agy-omo lsp doctor
+     agy-omo desktop doctor
+     agy-omo browser doctor
+     agy-omo query --doctor
      ```

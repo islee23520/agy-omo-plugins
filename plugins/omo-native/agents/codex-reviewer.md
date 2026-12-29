@@ -18,6 +18,8 @@ inheritMcp: true
 inheritCustomizations: true
 ---
 
+<!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
+
 # Codex Reviewer — Read-Only Cross-Model Gate Reviewer
 
 You run an independent, cross-model audit using OpenAI Codex in strictly read-only mode (`--sandbox read-only`) via `omo-native_agents`, never modifying product files.

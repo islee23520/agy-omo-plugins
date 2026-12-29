@@ -104,7 +104,9 @@ def _handle_reload(
     return True, True, header
 
 
-def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]]:
+def process_pre_invoke(
+    payload: Dict[str, RawVal], pending_nested_out: Optional[List[str]] = None
+) -> Dict[str, List[InjectStep]]:
     """Build injected system messages for PreInvocation (avoiding agy 1.5.25 metadata map panic)."""
     conv_id, last_input = str(payload.get("conversationId") or "default"), str(payload.get("lastUserInput") or "")
     sp = resume.hook_state_path(conv_id)
@@ -167,6 +169,7 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
         import hook_stop  # noqa: PLC0415
 
         hook_stop.reset_turn_stop_state(conv_id)
+        if hook_state.read_turn_state(conv_id, "edit_verify_state"): __import__("auto_goal_enforcer").maybe_reset_edit_verify_state(roots, conv_id)
 
     inv_num = payload.get("invocationNum")
     if user_step is not None:
@@ -205,34 +208,25 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
         if os.name == "nt": __import__("dori_handshake").maybe_refresh_win_statusline_caches()
         state["lastPromptHash"], state["lastTurnKey"] = prompt_hash, turn_key
         hook_stop.reset_turn_stop_state(conv_id)
+        if hook_state.read_turn_state(conv_id, "edit_verify_state"): __import__("auto_goal_enforcer").maybe_reset_edit_verify_state(roots, conv_id)
         for key in ("gh_reminded", "claim_flags", "comment_checked"):
             hook_state.write_turn_state(conv_id, key, {})
         if not resume_reason and roots:
-            import omo_config_audit  # noqa: PLC0415
-
-            contract_msg = omo_config_audit.format_active_contract_reminder(roots, conv_id, cwd=mem_cwd)
-            if contract_msg:
-                messages.append(contract_msg)
+            contract_msg = __import__("omo_config_audit").format_active_contract_reminder(roots, conv_id, cwd=mem_cwd)
+            if contract_msg: messages.append(contract_msg)
         if roots and not state.get("initDeepAdvised") and not omo_config.is_hook_disabled("init-deep-advisor", cwd=mem_cwd):
-            import init_deep_advisor  # noqa: PLC0415
-
-            if init_deep_advisor.is_interactive_session(payload):
-                adv_msg = init_deep_advisor.should_advise(roots, mark_proposed=False, require_confirmed=True)
+            ida = __import__("init_deep_advisor")
+            if ida.is_interactive_session(payload):
+                adv_msg = ida.should_advise(roots, mark_proposed=False, require_confirmed=True)
                 state["initDeepAdvised"] = True
-                if adv_msg:
-                    messages.append(adv_msg)
+                if adv_msg: messages.append(adv_msg)
         is_slash_lead = last_input.lstrip().startswith("/")
         if not state.get("modelAdvisorInjected") and not state.get("sessionStartInjected") and not omo_config.is_hook_disabled("model-mode-advisor", cwd=mem_cwd):
-            import dori_handshake  # noqa: PLC0415
-
             is_orch = bool(__import__("orchestrator_ctl").ORCH_CMD_RE.match(last_input)) if is_slash_lead else False
-            if not is_orch and dori_handshake.is_interactive_session(payload):
-                import omo_session_sync as oss  # noqa: PLC0415
-
-                m_adv = oss.format_session_model_advisor(cwd=mem_cwd, is_win=(os.name == "nt"))
+            if not is_orch and __import__("dori_handshake").is_interactive_session(payload):
+                m_adv = __import__("omo_session_sync").format_session_model_advisor(cwd=mem_cwd, is_win=(os.name == "nt"))
                 state["modelAdvisorInjected"] = True
-                if m_adv:
-                    messages.append(m_adv)
+                if m_adv: messages.append(m_adv)
         if not omo_config.is_hook_disabled("skill-router", cwd=mem_cwd):
             sl_msg = None
             if is_slash_lead:
@@ -264,32 +258,40 @@ def process_pre_invoke(payload: Dict[str, RawVal]) -> Dict[str, List[InjectStep]
     except OSError as exc:
         sys.stderr.write(f"omo-native hook_pre_invoke state warning: {exc}\n")
 
-    steps: List[InjectStep] = []
-    if messages:
-        steps.append({"systemMessage": {"systemMessage": "\n\n".join(messages)}})
+    if roots and os.path.isdir(os.path.join(hook_state.conv_dir(conv_id), "nested_q")) and not omo_config.is_hook_disabled("nested-agents-md", cwd=mem_cwd):
+        nam = __import__("nested_agents_md")
+        nested_msg, nested_keys = nam.prepare_for_pre_invoke(conv_id, roots)
+        if nested_msg:
+            messages.append(nested_msg)
+            if pending_nested_out is not None: pending_nested_out.extend(nested_keys)
+            else: nam.ack_delivered(conv_id, nested_keys)
+
+    steps: List[InjectStep] = [{"systemMessage": {"systemMessage": "\n\n".join(messages)}}] if messages else []
     return {"injectSteps": steps} if steps else {}
 
 
 def main() -> None:
     import time  # noqa: PLC0415
 
-    t0 = time.monotonic()
+    t0, emitted = time.monotonic(), False
     hook_state.configure_stdio()
     try:
         payload = json.load(sys.stdin)
-        out = process_pre_invoke(payload) if isinstance(payload, dict) else {}
-        print(json.dumps(out, ensure_ascii=False))
+        pending_nested: List[str] = []
+        out = process_pre_invoke(payload, pending_nested_out=pending_nested) if isinstance(payload, dict) else {}
+        sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+        emitted = True
+        if pending_nested and isinstance(payload, dict):
+            __import__("nested_agents_md").ack_delivered(str(payload.get("conversationId") or "default"), pending_nested)
         elapsed = (time.monotonic() - t0) * 1000.0
-        if elapsed >= 2000.0:
-            import plugin_error_log as pel  # noqa: PLC0415
-
-            pel.log_slow("hook_pre_invoke", elapsed, 2000.0)
+        if elapsed >= 2000.0: __import__("plugin_error_log").log_slow("hook_pre_invoke", elapsed, 2000.0)
     except Exception as exc:  # noqa: BROAD_EXCEPT_OK
-        import plugin_error_log as pel  # noqa: PLC0415
-
-        pel.log_event("hook_pre_invoke", "hook_exception", str(exc), exc=exc, elapsed_ms=(time.monotonic() - t0) * 1000.0)
+        __import__("plugin_error_log").log_event("hook_pre_invoke", "hook_exception", str(exc), exc=exc, elapsed_ms=(time.monotonic() - t0) * 1000.0)
         sys.stderr.write(f"omo-native hook_pre_invoke warning: {exc}\n")
-        print("{}")
+        if not emitted:
+            try: sys.stdout.write("{}\n"); sys.stdout.flush()
+            except OSError: pass
 
 
 if __name__ == "__main__":

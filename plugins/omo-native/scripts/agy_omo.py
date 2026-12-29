@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Antigravity (`agy`) OmO-like companion CLI (`agy-omo`).
+"""Antigravity (`agy`) standalone companion CLI (`agy-omo`).
 
-Checks `omo.dev` (`omo-ai`) prerequisites, probes usable external agents
-(`codex`, `claude`, `agy` 3P Claude quota, `hc`), checks for `omo-ai` updates
-on startup (prompting interactively if TTY), and launches `agy` or manages sync.
+Probes usable external agents (`codex`, `claude`, `agy` 3P Claude quota, `hc`),
+checks for CLI tool updates on startup, and launches `agy` or manages plugins.
 """
 from __future__ import annotations
 
@@ -18,16 +17,14 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import agent_frontmatter  # noqa: E402
 import agy_omo_config  # noqa: E402
 import agy_omo_shortcuts  # noqa: E402
 import external_agents as ea  # noqa: E402
 import full_permissions as fp  # noqa: E402
 import hook_state  # noqa: E402
-import install_profile  # noqa: E402
 import install_tree  # noqa: E402
-import omo_agents_sync  # noqa: E402
 import omo_harness_catalog  # noqa: E402
-import omo_sync  # noqa: E402
 import plugin_self_update  # noqa: E402
 import todo_resume  # noqa: E402
 import tool_updates  # noqa: E402
@@ -69,12 +66,11 @@ def _should_default_orchestrator(args: list[str]) -> bool:
 
 
 def _print_banner(harnesses: dict[str, dict[str, object]], update_info: dict[str, object] | None = None) -> None:  # noqa: OBJECT_OK
-    omo, codex, claude, agy, hc = (harnesses.get(k) or {} for k in ("omo", "codex", "claude", "agy", "hc"))
+    codex, claude, agy, hc = (harnesses.get(k) or {} for k in ("codex", "claude", "agy", "hc"))
     sol = (codex.get("models") or {}).get("sol") if isinstance(codex.get("models"), dict) else None
     hc_count = len(hc.get("templates")) if isinstance(hc.get("templates"), list) else 0
     hc_state = f"{hc_count}(opt-out)" if os.environ.get("OMO_DISABLE_HC_LANES", "").strip() == "1" else f"{hc_count}(default)"
     parts = [
-        f"omo.dev={omo.get('version') if omo.get('usable') else 'MISSING'}",
         f"codex={(sol or 'ready') if codex.get('usable') else 'off'}",
         f"claude={'ready' if claude.get('usable') else claude.get('reason', 'off')}",
         f"agy3p={'ready' if agy.get('usable') else 'off'}",
@@ -89,39 +85,17 @@ def _print_banner(harnesses: dict[str, dict[str, object]], update_info: dict[str
 
 def _check_update(timeout: float = 2.0) -> dict[str, object]:  # noqa: OBJECT_OK
     rep = tool_updates.check_all(timeout=timeout)
-    omo_entry = rep["tools"].get("omo-ai") or {}
-    return {"installed": omo_entry.get("installed"), "latest": omo_entry.get("latest"), "update_available": bool(omo_entry.get("update_available")), "tools": rep["tools"], "outdated": rep["outdated"]}
+    return {"update_available": bool(rep["outdated"]), "tools": rep["tools"], "outdated": rep["outdated"]}
 
 
 def cmd_start(extra_args: list[str], no_update_check: bool = False, auto_update: bool = False, safe: bool = False, no_auto_resume: bool = False) -> int:
     """Check readiness and launch `agy`."""
+    _ = auto_update
     harnesses = ea.probe_harnesses(live_check=False)
-    if not (harnesses.get("omo") or {}).get("usable") and not install_profile.is_lite_profile(os.path.dirname(SCRIPT_DIR)):
-        sys.stderr.write(
-            "[agy-omo] WARNING: `omo.dev` (`omo-ai`) is not installed. "
-            "Install it with `bun add -g omo-ai` so bundled skills, MCPs, and engines work.\n"
-        )
-
     upd = None if no_update_check else _check_update(timeout=2.0)
     if not no_update_check:
         plugin_self_update.maybe_auto_update_on_launch(timeout=2.0)
     _print_banner(harnesses, upd)
-
-    if upd and upd.get("update_available"):
-        do_upgrade = auto_update
-        if not do_upgrade and sys.stdin.isatty() and sys.stderr.isatty():
-            try:
-                ans = input(f"[agy-omo] Update omo-ai {upd['installed']} -> {upd['latest']} now? [y/N]: ").strip().lower()
-                do_upgrade = ans in ("y", "yes")
-            except EOFError:
-                do_upgrade = False
-        if do_upgrade:
-            out = omo_sync.run_upgrade()
-            audit = out.get("audit")
-            status = audit.get("status") if isinstance(audit, dict) else None
-            sys.stderr.write(f"[agy-omo] Upgraded omo-ai to {out.get('upgraded_to')} (status={status}).\n")
-            if ea.find_binary("hc"):
-                install_tree.run_auto_fleet_deploy(os.path.join(SCRIPT_DIR, "deploy_hc_fleet.py"), upgrade_omo=True)
 
     agy_info = harnesses.get("agy") or {}
     agy_bin = agy_info.get("path") if isinstance(agy_info.get("path"), str) else ea.find_binary("agy")
@@ -150,8 +124,8 @@ def cmd_start(extra_args: list[str], no_update_check: bool = False, auto_update:
 
 
 def cmd_status() -> int:
-    """Print `omo-ai` sync state, local agent readiness, model policy, and OmO routing."""
-    out = {"omo_sync": omo_sync.run_check(offline=False), "tool_updates": tool_updates.check_all(timeout=2.0), "harnesses": ea.probe_harnesses(live_check=False), "hc_orchestration": ea.hc_lanes.hc_orchestration_status(ea.find_binary("hc")), "routing": ea.routing_table()}
+    """Print local agent audit, CLI tool versions, harness readiness, and category routing."""
+    out = {"agents_audit": agent_frontmatter.audit_agents_dir(), "tool_updates": tool_updates.check_all(timeout=2.0), "harnesses": ea.probe_harnesses(live_check=False), "hc_orchestration": ea.hc_lanes.hc_orchestration_status(ea.find_binary("hc")), "routing": ea.routing_table()}
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return 0
 
@@ -165,35 +139,30 @@ def cmd_probe(live: bool = False, clear_cd: bool = False) -> int:
 
 
 def cmd_route(category: str | None = None) -> int:
-    """Resolve and print OmO 5.1.99 category routing."""
+    """Resolve and print standalone category routing."""
     res = ea.resolve_route(category=category, fallback="cross") if category else {"ok": True, "routes": ea.routing_table()}
     print(json.dumps(res, indent=2, ensure_ascii=False))
     return 0 if res.get("ok") else 1
 
 
 def cmd_harness() -> int:
-    """Print full OmO 5.1.99 harness classification and native agent parity audit."""
-    cat, aud = omo_harness_catalog.build_catalog(), omo_agents_sync.audit_agents()
+    """Print standalone v4.0 harness classification and native agent frontmatter audit."""
+    cat, aud = omo_harness_catalog.build_catalog(), agent_frontmatter.audit_agents_dir()
     out = {"ok": bool(cat.get("ok") and aud.get("ok")), "catalog": cat, "agents_audit": aud}
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return 0 if out["ok"] else 1
 
 
-def cmd_sync_agents() -> int:
-    """Compile and synchronize all OmO 5.1.99 native agents into `omo-native/agents`."""
-    res = omo_agents_sync.sync_agents()
-    print(json.dumps(res, indent=2, ensure_ascii=False))
-    return 0 if res.get("ok") else 1
-
-
 def cmd_update(fleet: bool | None = None, pull_repo: bool = False) -> int:
-    """Upgrade `omo-ai` and synchronize local plugins (auto-deploying to `hc` fleet by default)."""
+    """Refresh plugin checkout (optional), check tool updates, and deploy to `hc` fleet."""
+    out: dict[str, object] = {}  # noqa: OBJECT_OK
     if pull_repo:
-        plugin_self_update.run_self_update(fleet=False)
-    out: dict[str, object] = {"local": omo_sync.run_upgrade()}  # noqa: OBJECT_OK
+        out["repo_update"] = plugin_self_update.run_self_update(fleet=False)
+    out["agents_audit"] = agent_frontmatter.audit_agents_dir()
+    out["tool_updates"] = tool_updates.check_all(force_refresh=True, timeout=3.0)
     use_fleet = bool(ea.find_binary("hc")) if fleet is None else fleet
     if use_fleet:
-        fd = install_tree.run_auto_fleet_deploy(os.path.join(SCRIPT_DIR, "deploy_hc_fleet.py"), upgrade_omo=True)
+        fd = install_tree.run_auto_fleet_deploy(os.path.join(SCRIPT_DIR, "deploy_hc_fleet.py"))
         out["fleet_deploy"] = fd
         if fd.get("ran") and fd.get("returncode") != 0:
             print(json.dumps(out, indent=2, ensure_ascii=False))
@@ -247,27 +216,27 @@ def main() -> int:
 
             return orchestrator_ctl.run_cli(argv[2:])
         return agy_omo_config.run_cli(argv[2:] if argv[1:2] == ["agy"] else argv[1:])
-    known = {"start", "status", "statusline", "sl", "doctor", "probe", "route", "harness", "sync-agents", "update", "-h", "--help"}
+    known = {"start", "status", "statusline", "sl", "doctor", "probe", "route", "harness", "update", "-h", "--help"}
     start_flags = ("--no-update-check", "--auto-update", "--omo", "--omo-orchestrator", "--carbon", "--safe", "--no-auto-resume")
     if not argv or (argv[0] not in known and argv[0] not in start_flags):
         return cmd_start(argv)
     if argv[0] in start_flags:
         argv = ["start", *argv]
 
-    parser = argparse.ArgumentParser(prog="agy-omo", description="Antigravity (agy) OmO-like companion CLI.")
+    parser = argparse.ArgumentParser(prog="agy-omo", description="Antigravity (agy) standalone companion CLI.")
     sub = parser.add_subparsers(dest="cmd")
-    p_start = sub.add_parser("start", help="Check omo.dev/agents and launch agy (default).")
+    p_start = sub.add_parser("start", help="Check agents and launch agy (default).")
     for fl in ("--no-update-check", "--auto-update", "--carbon", "--safe", "--no-auto-resume"):
         p_start.add_argument(fl, action="store_true")
     p_start.add_argument("--omo", "--omo-orchestrator", dest="omo_agent", action="store_true", help="Legacy compatibility alias.")
-    for name in ("status", "statusline", "doctor", "harness", "sync-agents"):
+    for name in ("status", "statusline", "doctor", "harness"):
         sub.add_parser(name)
-    p_probe = sub.add_parser("probe", help="Probe usable harnesses (codex, claude, agy 3P Claude, hc, omo.dev).")
+    p_probe = sub.add_parser("probe", help="Probe usable harnesses (codex, claude, agy 3P Claude, hc).")
     p_probe.add_argument("--live", action="store_true")
     p_probe.add_argument("--clear-cooldown", action="store_true")
-    p_route = sub.add_parser("route", help="Show host-resolved OmO category routing.")
+    p_route = sub.add_parser("route", help="Show host-resolved category routing.")
     p_route.add_argument("--category", default=None)
-    p_upd = sub.add_parser("update", help="Upgrade omo-ai and sync plugins (auto-deploys to hc fleet by default).")
+    p_upd = sub.add_parser("update", help="Check tool updates and sync plugins (auto-deploys to hc fleet by default).")
     for fl, kw in (("--fleet", {}), ("--no-fleet", {"dest": "no_fleet"}), ("--repo", {})):
         p_upd.add_argument(fl, **({"action": "store_true", **kw}))
     p_upd.add_argument("--local-only", dest="no_fleet", action="store_true")
@@ -281,7 +250,6 @@ def main() -> int:
         "probe": lambda: cmd_probe(live=args.live, clear_cd=args.clear_cooldown),
         "route": lambda: cmd_route(category=args.category),
         "harness": cmd_harness,
-        "sync-agents": cmd_sync_agents,
         "update": lambda: cmd_update(fleet=(False if args.no_fleet else (True if args.fleet else None)), pull_repo=args.repo),
     }
     return dispatch[args.cmd]() if args.cmd in dispatch else 1

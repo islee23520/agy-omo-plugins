@@ -23,7 +23,7 @@ metadata:
 | 작업 맥락 / 제공 레퍼런스 | 반드시 읽을 `references/*.md` | 목적 |
 |---|---|---|
 | **항상 기본 (필수)** | [core-philosophy.md](references/core-philosophy.md), [plan-and-evidence.md](references/plan-and-evidence.md) | 6원칙·1:1 추적 계약 및 `.omo/` 계획·증거 표 작성 |
-| **외부/내부 레퍼런스 제공 시** (URL·HIG·KB·시안·스펙 또는 미제공 기본 추출) | [reference-ingestion.md](references/reference-ingestion.md) | 분할 과수집(`mass-ulw`/`librarian`/`external-kb`/`multimodal-looker`) → 고유 장식 제거 → 보편 기준표 도출 |
+| **외부/내부 레퍼런스 제공 시** (URL·HIG·KB·시안·스펙 또는 미제공 기본 추출) | [reference-ingestion.md](references/reference-ingestion.md) | 분할 과수집(`mass-ulw`/`librarian`/`omo_memory`/`multimodal-looker`) → 고유 장식 제거 → 보편 기준표 도출 |
 | **조사·계획·병렬 실행·보고** (복수 작업·`quick` 분할·`ulw-loop`) | [execution-and-parallelism.md](references/execution-and-parallelism.md) | `explore`/`librarian` wave, `/goal`+`agy-omo loop`, `quick` 병렬(`mass-ulw`/`swarm`/`hc`), 수시 보고 |
 | **검증 장치·실표면 QA·PR** (전 기능·다중 PR·Before/After) | [qa-and-pr-evidence.md](references/qa-and-pr-evidence.md) | `READ→Baseline→CHANGE→RUN→CLEAN→VERIFY`, 검증 장치, 실표면 증거, teardown, PR Before/After |
 | **UI/UX · HIG · AI slop · Visual QA** | [ui-hig-visual-qa.md](references/ui-hig-visual-qa.md) | Apple HIG 등 보편화, `frontend`/`visual-qa`/`remove-ai-slops` 위반 전수 감사, 스크린샷 `ulw-loop` 기록, 다중 Before/After PR |

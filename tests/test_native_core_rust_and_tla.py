@@ -18,8 +18,6 @@ if str(SCRIPTS_DIR) not in sys.path:
 import hook_state  # noqa: E402
 import native_core_bin  # noqa: E402
 import omo_paths  # noqa: E402
-import omo_sync  # noqa: E402
-import omo_sync_audit  # noqa: E402
 
 RUST_BIN = REPO_ROOT / "crates" / "agy-omo-core" / "target" / "release" / (
     "agy-omo-core.exe" if os.name == "nt" else "agy-omo-core"
@@ -70,9 +68,26 @@ def test_native_core_bin_fails_closed_on_build_timeout_stale_version_and_probe(
     assert native_core_bin.detect_remote_target_tag("win-box", "windows") is None
     assert native_core_bin.detect_remote_target_tag("nix-box", "unix") is None
 
-    assert native_core_bin._version_matches("agy-omo-core 3.5.7\n", "3.6.0") is False
+    assert native_core_bin.CORE_VERSION == "4.0.0"
+    assert native_core_bin._version_matches("agy-omo-core 3.10.3\n", "4.0.0") is False
     assert native_core_bin._version_matches("agy-omo-core 3.5.7\n", None) is False
-    assert native_core_bin._version_matches("agy-omo-core 3.6.0\n", "3.6.0") is True
+    assert native_core_bin._version_matches("agy-omo-core 4.0.0\n", "4.0.0") is True
+
+    # Stale 3.10.3 binary is rejected and install_local_native_core falls back cleanly to Python hooks.json
+    dst_plug = tmp_path / "stale-plug"
+    dst_plug.mkdir()
+    raw_hooks = (REPO_ROOT / "plugins" / "omo-native" / "hooks.json").read_text(encoding="utf-8")
+    (dst_plug / "hooks.json").write_text(raw_hooks, encoding="utf-8")
+    stale_exe = tmp_path / "stale-3103"
+    stale_exe.write_text("#!/bin/sh\necho 'agy-omo-core 3.10.3'\n", encoding="utf-8")
+    if os.name != "nt":
+        stale_exe.chmod(0o755)
+    with monkeypatch.context() as mp:
+        mp.setattr(native_core_bin, "ensure_local_binary", lambda _r, **_kw: str(stale_exe))
+        assert native_core_bin.install_local_native_core(str(REPO_ROOT), str(dst_plug), is_win=False) is None
+    fb_hooks = json.loads((dst_plug / "hooks.json").read_text(encoding="utf-8"))
+    assert "hook_pre_tool.py" in fb_hooks["omo-native-pre-tool"]["PreToolUse"][0]["hooks"][0]["command"]
+    assert "hook_post_tool.py" in fb_hooks["omo-native-post-tool"]["PostToolUse"][0]["hooks"][0]["command"]
 
     cache_root = tmp_path / "cache"
     tag = native_core_bin.local_target_tag() or "darwin-arm64"
@@ -114,32 +129,11 @@ def test_native_core_bin_fails_closed_on_build_timeout_stale_version_and_probe(
 
 
 def test_semver_audit_standalone_and_invalid_version_guards(tmp_path: Path) -> None:
-    assert omo_sync.is_newer_version("not-a-semver", "5.1.195") is False
-    assert omo_sync.is_newer_version("5.1.164", "not-a-semver") is False
-    assert omo_sync.is_newer_version("5.1.196.1", "5.1.195") is False
-    assert omo_sync.is_newer_version("5.1.196-rc..1", "5.1.195") is False
-    assert omo_sync.is_newer_version("5.1.19\uff16", "5.1.195") is False
-    assert omo_sync.is_newer_version("5.1.1-" + ("9" * 5000), "5.1.1") is False
-    sample_audit: omo_sync_audit.AuditSummary = {
-        "installed_version": "5.1.195",
-        "latest_version": "5.1.164",
-        "engine_version": "5.1.195",
-        "engine_matches_omo": True,
-        "adapters": {},
-        "broken_adapters": [],
-        "new_runtimes": [],
-        "removed_runtimes": [],
-        "unlinked_skills": [],
-        "stale_linked_skills": [],
-        "missing_agents": [],
-        "drifted_agents": [],
-        "frontmatter_errors": [],
-        "unclassified_extensions": [],
-        "unclassified_conditional_skills": [],
-        "status": "ok",
-    }
-    assert omo_sync_audit.compute_status("5.1.195", "5.1.164", sample_audit) == "ok"
-    assert omo_sync_audit.compute_status("5.1.164", "5.1.195", sample_audit) == "update_available"
+    assert omo_paths.parse_semver("not-a-semver") is None
+    assert omo_paths.parse_semver("4.0.0") == (4, 0, 0)
+    assert omo_paths.compare_semver("4.0.0", "3.10.3") > 0
+    assert omo_paths.compare_semver("3.10.3", "4.0.0") < 0
+    assert omo_paths.compare_semver("4.0.0", "4.0.0") == 0
 
     rt_dir = tmp_path / "binary-runtime"
     (rt_dir / "1.0.0-rc.1" / "plugin").mkdir(parents=True)

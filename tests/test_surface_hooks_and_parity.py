@@ -266,35 +266,25 @@ def test_palace_diff_render_outputs_valid_escaped_html(tmp_path: Path, monkeypat
 def test_omo_bundle_overlap_suppression_and_tos_skill_unlink(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import importlib.util
-
-    def load_bundle_mod(fname: str):
-        spec = importlib.util.spec_from_file_location(f"test_bundle_{fname}", str(BUNDLE_SCRIPTS / fname))
-        assert spec and spec.loader
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
+    import install_tree  # noqa: PLC0415
 
     assert (REPO_ROOT / "plugins" / "omo-bundle" / "hooks.json").read_text(encoding="utf-8").strip() == "{}"
     assert not (BUNDLE_SCRIPTS / "hook_stop.py").exists()
     assert not (BUNDLE_SCRIPTS / "hook_pre_invoke.py").exists()
+    assert not (BUNDLE_SCRIPTS / "link_omo_skills.py").exists()
 
-    linker = load_bundle_mod("link_omo_skills.py")
-    assert "ultimate-browsing" in linker.EXCLUDED
-    fake_omo = tmp_path / "omo" / "plugin" / "skills"
-    for sk in ("git", "ultimate-browsing"):
-        (fake_omo / sk).mkdir(parents=True)
-        (fake_omo / sk / "SKILL.md").write_text("# skill\n", encoding="utf-8")
-    b_skills = tmp_path / "bundle_skills"
-    (b_skills / "ultimate-browsing").mkdir(parents=True)
-    monkeypatch.setenv("OMO_AI_ROOT", str(tmp_path / "omo"))
-    monkeypatch.setattr(linker, "SKILLS_DIR", str(b_skills))
-    monkeypatch.setattr(linker, "MANIFEST_FILE", str(tmp_path / ".linked.json"))
-    monkeypatch.setattr(linker, "IS_WIN", False)
-    res = linker.sync_links()
-    assert res["linked"] == 1
-    assert not (b_skills / "ultimate-browsing").exists()
-    assert (b_skills / "git").exists()
+    assert "ultimate-browsing" in install_tree.STALE_SKILL_NAMES
+    bundle_dst = tmp_path / "omo-bundle"
+    (bundle_dst / "skills" / "ultimate-browsing").mkdir(parents=True)
+    (bundle_dst / "skills" / "ultimate-browsing" / "SKILL.md").write_text("# stale\n", encoding="utf-8")
+    (bundle_dst / "skills" / "git").mkdir(parents=True)
+    (bundle_dst / "skills" / "git" / "SKILL.md").write_text("# git\n", encoding="utf-8")
+    (bundle_dst / ".linked-omo-skills.json").write_text(json.dumps({"skills": ["ultimate-browsing"]}), encoding="utf-8")
+
+    receipt = install_tree.cleanup_local_legacy_bundle(str(bundle_dst))
+    assert receipt["ok"] is True
+    assert not (bundle_dst / "skills" / "ultimate-browsing").exists()
+    assert (bundle_dst / "skills" / "git" / "SKILL.md").is_file()
 
 
 def test_pre_invoke_persists_rainbow_keywords_and_respects_goal_loop(

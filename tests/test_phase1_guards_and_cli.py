@@ -16,31 +16,8 @@ import hook_state  # noqa: E402
 import hook_stop  # noqa: E402
 import omo_config  # noqa: E402
 import omo_harness_catalog  # noqa: E402
-import omo_js_extract  # noqa: E402
 import shell_safety  # noqa: E402
 import surface_guards  # noqa: E402
-
-
-def test_omo_js_extract_resolves_renamed_minified_vars_and_fails_loud_on_missing(tmp_path: Path) -> None:
-    task_js = tmp_path / "omo-task.js"
-    vars_part = 'var zz_ultra=`<Category_Context name="u">UltraPrompt</Category_Context>`,zz_deep=`<Category_Context name="d">DeepPrompt</Category_Context>`;'
-    entries = []
-    for name in omo_harness_catalog.CURATED_AGENT_NAMES:
-        entries.append(f'{{name:"{name}",description:"desc {name}",prompt:"prompt {name}"}}')
-    for idx, cat in enumerate(omo_harness_catalog.CATEGORY_AGENT_NAMES):
-        ref = "zz_ultra" if cat == "ultrabrain" else ("zz_deep" if cat == "deep-high" else f'`inline-{idx}`')
-        entries.append(f'{{name:"{cat}",config:{{}},description:"cat {cat}",promptAppend:{ref}}}')
-    task_js.write_text(vars_part + "\n" + "\n".join(entries), encoding="utf-8")
-
-    extracted, warnings = omo_js_extract.extract_from_omo_task(str(task_js))
-    assert warnings == []
-    assert extracted["ultrabrain"]["prompt"] == '<Category_Context name="u">UltraPrompt</Category_Context>'
-    assert extracted["deep-high"]["prompt"] == '<Category_Context name="d">DeepPrompt</Category_Context>'
-
-    broken_js = tmp_path / "broken-task.js"
-    broken_js.write_text('{name:"ultrabrain",config:{},description:"d"}', encoding="utf-8")
-    _ext2, bad_warn = omo_js_extract.extract_from_omo_task(str(broken_js))
-    assert any("ultrabrain" in w for w in bad_warn)
 
 
 def test_agy_omo_conditional_orchestrator_default(monkeypatch: pytest.MonkeyPatch) -> None:

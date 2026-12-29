@@ -126,7 +126,7 @@ def _find_duplicate_issue(repo: str, fingerprint: str) -> Optional[Tuple[int, st
 
 
 def submit_report_local(payload: ReportPayload) -> SubmitResult:
-    """Create or deduplicate-comment a GitHub Issue using the local OmO GitHub CLI."""
+    """Create or deduplicate-comment a GitHub Issue using the local standalone `gh` CLI wrapper."""
     repo, fp = payload["repo"], payload["fingerprint"]
     if not payload["no_dedup"]:
         dup = _find_duplicate_issue(repo, fp)
@@ -136,7 +136,8 @@ def submit_report_local(payload: ReportPayload) -> SubmitResult:
             rc, out, err = fmt.run_gh_cli(["issue", "comment"], payload={"repo": repo, "number": num, "body": body})
             if rc != 0:
                 return {"ok": False, "error": f"issue comment failed: {err or out}", "fingerprint": fp}
-            return {"ok": True, "action": "commented", "issue_number": num, "url": str(_parse_json_obj(out).get("url") or url), "fingerprint": fp}
+            parsed_c = _parse_json_obj(out)
+            return {"ok": True, "action": "commented", "issue_number": num, "url": str(parsed_c.get("html_url") or parsed_c.get("url") or url), "fingerprint": fp}
 
     body = fmt.render_issue_body(fp, payload["component"], payload["summary"], payload["repro"], payload["expected"], payload["actual"], payload["logs"], payload["ctx"])
     labels: List[str] = []
@@ -152,7 +153,7 @@ def submit_report_local(payload: ReportPayload) -> SubmitResult:
     if rc != 0:
         return {"ok": False, "error": f"issue create failed: {err or out}", "fingerprint": fp}
     parsed = _parse_json_obj(out)
-    res: SubmitResult = {"ok": True, "action": "created", "url": str(parsed.get("url") or ""), "fingerprint": fp}
+    res: SubmitResult = {"ok": True, "action": "created", "url": str(parsed.get("html_url") or parsed.get("url") or ""), "fingerprint": fp}
     if isinstance(parsed.get("number"), int):
         res["issue_number"] = int(parsed["number"])
     return res
@@ -167,7 +168,7 @@ def relay_via_hc(payload: ReportPayload) -> SubmitResult:
     if not relays:
         return {"ok": False, "error": "No local GitHub auth and no connected `hc` relay machines found."}
     encoded = base64.b64encode(json.dumps(payload, ensure_ascii=False).encode("utf-8")).decode("ascii")
-    remote_cmd = 'export PATH="$HOME/.bun/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; ' + f'python3 -X utf8 -I "$HOME/.gemini/config/plugins/omo-native/scripts/issue_reporter.py" --no-relay --payload-b64 {encoded}'
+    remote_cmd = 'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; ' + f'python3 -X utf8 -I "$HOME/.gemini/config/plugins/omo-native/scripts/issue_reporter.py" --no-relay --payload-b64 {encoded}'
     last_err = ""
     for host in relays:
         try:

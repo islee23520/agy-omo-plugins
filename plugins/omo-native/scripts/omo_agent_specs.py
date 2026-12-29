@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Static OmO 5.1.99 subagent tool specs, persona defaults, and native AGY model map."""
+"""Static standalone v4.0 subagent tool specs and native AGY model map."""
 from __future__ import annotations
 
 from typing import Dict, Final, NamedTuple, Optional, Tuple
-
-from omo_js_extract import PersonaSpec
 
 READ_ONLY_TOOLS: Final[Tuple[str, ...]] = ("read_file", "run_command", "send_message", "finish")
 READ_ONLY_WEB_TOOLS: Final[Tuple[str, ...]] = ("read_file", "run_command", "search_web", "send_message", "finish")
@@ -119,24 +117,6 @@ def native_agent_name(category: str) -> str:
     """OmO's deep category shares the installed deep-high specialist."""
     return "deep-high" if category == "deep" else category
 
-PERSONA_SPECS: Final[Dict[str, PersonaSpec]] = {
-    "dream": PersonaSpec(
-        "dream-persona.md",
-        "Background agent that consolidates agent memory across conversations, audits skills against usage, and maintains people knowledge.",
-    ),
-    "reflection": PersonaSpec(
-        "reflection-persona.md",
-        "Background agent that reflects on recent conversations to update agent memory and maintain skills.",
-    ),
-    "facts": PersonaSpec(
-        "facts-persona.md",
-        "Extracts durable atomic facts and agent agreements from conversation transcripts into OmO memfs.",
-    ),
-    "kibitzer": PersonaSpec(
-        "kibitzer-persona.md",
-        "Strictly read-only resident memory advisor that evaluates candidate notes and surfaces non-prescriptive observations.",
-    ),
-}
 
 AGY_NATIVE_BINDINGS_PREAMBLE: Final[str] = """## Antigravity Native Tooling & Harness Bindings
 
@@ -146,7 +126,7 @@ When executing inside Antigravity (`agy`), translate any OmO/Senpi tool names in
 - **Native Antigravity Synergy**: Never bypass or restrict built-in `agy` capabilities — pair `ulw`/`ulw-loop` with native `/goal`, `ulw-plan` with `/plan` & `/grill-me`, `debugging`/`ultrabrain` with `/boost`, `explore` with built-in `research`, `browser` with `/browser` + `omo-bundle_bsk`, and `visualize` with `generative_ui` (App) + `omo-native_visualize` (CLI/offline).
 - **LSP & Sessions**: `lsp_*` -> `omo-native_lsp`; `session_entries` / history -> `omo-native_sessions`.
 - **Memory & Facts**: `memory` -> `omo-bundle_omo-memory` (`omo_memory`, `omo_memory_read`, `omo_memory_search`, `omo_memory_people`, `omo_memory_status`); `record_fact` -> `omo_memory_record_fact`; `record_agreement` -> `omo_memory_record_agreement`; `nudge` -> `omo_memory_nudge`; materialize `$MEMORY_DIR`, `$TRANSCRIPT_PATH`, `$AUDIT_PATH`, `$SYSTEM_TOKENS_PATH` before running `dream`/`reflection`/`facts`/`kibitzer` via `omo_memory_prepare_run`.
-- **Browser, Web Reader & Desktop**: `browser` / `omowright` -> `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff for login/OTP/CAPTCHA) and `~/.gemini/config/plugins/omo-bundle/scripts/omowright_run.mjs`; public layered reading -> `web-reader` skill; desktop -> `omo-native_computer`.
+- **Browser, Web Reader & Desktop**: `browser` -> native `/browser` + `omo-bundle_bsk` (`bsk`, `focused: false`, `bsk_assist` human handoff for login/OTP/CAPTCHA); public layered reading -> `web-reader` skill; desktop -> `omo-native_computer` (`cua-driver`).
 - **Service-Reimplemented Tools**: `omo-relay` / fleet / threads -> `omo-native_relay` over `hc`; `visualize` (`show_html_page`) -> `omo-native_visualize` (`visualize_lint`, `visualize_render`, `visualize_open`).
 - **External Docs & Cross-Harness**: `context7` / `grep_app` -> `omo-native_context7` / `omo-native_grep_app`; Codex/Claude/hc lanes -> `omo-native_agents` (`route`, `run`, `hc_launch`).
 - **Safety & Policy**: Never bypass WAF/CAPTCHA, extract cookies, add `Co-Authored-By` trailers unless configured/requested, or launch `agy-orch`/`agy-neon` under `hc` as routine workers.

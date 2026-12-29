@@ -14,7 +14,6 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import hook_session_start as hss  # noqa: E402
-import omo_sync  # noqa: E402
 import plugin_self_update as psu  # noqa: E402
 import tool_updates  # noqa: E402
 
@@ -137,16 +136,12 @@ def test_spawn_background_update_cooldown_and_session_start_wiring(
     clean_tools: tool_updates.ToolUpdatesReport = {
         "checked_at": 1000, "from_cache": True,
         "tools": {
-            "omo-ai": {"installed": "5.1.101", "latest": "5.1.101", "update_available": False, "method": "bun", "path": "/bin/omo"},
             "claude": {"installed": "2.1.340", "latest": "2.1.340", "update_available": False, "method": "native", "path": "/bin/claude"},
             "codex": {"installed": "0.175.0", "latest": "0.175.0", "update_available": False, "method": "standalone", "path": "/bin/codex"},
         },
         "outdated": [],
     }
     monkeypatch.setattr(tool_updates, "check_all", lambda timeout=2.0: clean_tools)
-    monkeypatch.setattr(hss, "_read_cached_latest", lambda _p: "5.1.101")
-    monkeypatch.setattr(omo_sync, "audit_adapters", lambda latest_version=None: {"installed_version": "5.1.101", "engine_matches_omo": True, "engine_version": "5.1.101"})
-    monkeypatch.setattr(omo_sync, "write_cache", lambda *_a: {})
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"conversationId": "c-psu-1"})))
 
     hss.main()

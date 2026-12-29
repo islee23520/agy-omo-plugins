@@ -371,10 +371,13 @@ def test_p14_hc_kill_clears_stale_hook_state_on_not_found_and_unblocks_stop_driv
 def test_p13_model_concurrency_precedence_and_provider_prefix_normalization(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    omo_cfg = tmp_path / "omo.jsonc"
-    agy_cfg = tmp_path / "agy-omo.jsonc"
-    monkeypatch.setenv("OMO_CONFIG_PATH", str(omo_cfg))
-    monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(agy_cfg))
+    omo_home = tmp_path / "omo_home"
+    omo_home.mkdir()
+    omo_cfg = omo_home / "omo.jsonc"
+    agy_cfg = omo_home / "agy-omo.jsonc"
+    monkeypatch.setenv("OMO_HOME", str(omo_home))
+    monkeypatch.delenv("OMO_CONFIG_PATH", raising=False)
+    monkeypatch.delenv("AGY_OMO_CONFIG_PATH", raising=False)
 
     # Edge case (a): lower-precedence omo.jsonc "astra": 0 MUST NOT wipe out agy-omo.jsonc "gpt-6.3-astra": 1
     omo_cfg.write_text(json.dumps({"task": {"model_concurrency": {"astra": 0}}}), encoding="utf-8")

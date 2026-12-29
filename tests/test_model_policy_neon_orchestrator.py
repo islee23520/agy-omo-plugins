@@ -178,7 +178,13 @@ def test_default_concurrency_is_unrestricted_and_agy_zero_overrides_provider_pre
     import agy_omo_config_defaults as defs  # noqa: PLC0415
     import omo_model_policy as mp  # noqa: PLC0415
 
-    agy_cfg, omo_cfg, _ = _env(tmp_path, monkeypatch)
+    omo_home = tmp_path / "omo_home"
+    omo_home.mkdir()
+    agy_cfg = omo_home / "agy-omo.jsonc"
+    omo_cfg = omo_home / "omo.jsonc"
+    monkeypatch.setenv("OMO_HOME", str(omo_home))
+    monkeypatch.delenv("OMO_CONFIG_PATH", raising=False)
+    monkeypatch.delenv("AGY_OMO_CONFIG_PATH", raising=False)
     assert defs.DEFAULT_MODEL_CONCURRENCY == {}
     agy_omo_config.ensure_default_agy_omo_config(str(agy_cfg))
     assert mp.get_model_concurrency_map() == {}

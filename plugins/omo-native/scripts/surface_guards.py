@@ -26,9 +26,17 @@ MUTATING_AGENT_MCP_TOOLS: Final[frozenset[str]] = frozenset({"run", "hc_launch",
 ASYNC_LAUNCH_TOOLS: Final[frozenset[str]] = frozenset({"invoke_subagent", "mcp_omo-native_agents_hc_launch"})
 LOOKUP_TOOLS: Final[frozenset[str]] = frozenset({"grep_search", "find_by_name", "list_dir", "mcp_omo-bundle_ast-grep_search", "mcp_omo-native_lsp_symbols", "mcp_omo-native_lsp_find_references", "mcp_omo-native_lsp_goto_definition", "mcp_omo-native_lsp_prepare_rename", "mcp_omo-native_relay_relay_read_file", "mcp_omo-native_relay_relay_grep"})
 MCP_LOOKUP_CALLS: Final[frozenset[Tuple[str, str]]] = frozenset({("omo-bundle_ast-grep", "search"), ("omo-native_lsp", "symbols"), ("omo-native_lsp", "find_references"), ("omo-native_lsp", "goto_definition"), ("omo-native_lsp", "prepare_rename"), ("omo-native_relay", "relay_read_file"), ("omo-native_relay", "relay_grep")})
-MCP_MUTATING_DIRECT: Final[frozenset[str]] = frozenset({"mcp_omo-bundle_ast-grep_rewrite", "mcp_omo-bundle_ast-grep_scan", "mcp_omo-native_lsp_rename", "mcp_omo-native_lsp_format", "mcp_omo-native_relay_relay_write_file", "mcp_omo-native_relay_relay_edit_file"})
-MCP_MUTATING_CALLS: Final[frozenset[Tuple[str, str]]] = frozenset({("omo-bundle_ast-grep", "rewrite"), ("omo-bundle_ast-grep", "scan"), ("omo-native_lsp", "rename"), ("omo-native_lsp", "format"), ("omo-native_relay", "relay_write_file"), ("omo-native_relay", "relay_edit_file")})
+AGENT_LSP_WRITER_TOOLS: Final[frozenset[str]] = frozenset({"apply_edit", "safe_apply_edit", "safe_edit", "rename_symbol", "commit_session", "refactor", "replace_symbol_body", "insert_after_symbol", "insert_before_symbol", "safe_delete_symbol"})
+MCP_MUTATING_DIRECT: Final[frozenset[str]] = frozenset({"mcp_omo-bundle_ast-grep_rewrite", "mcp_omo-bundle_ast-grep_scan", "mcp_omo-native_lsp_rename", "mcp_omo-native_lsp_format", "mcp_omo-native_relay_relay_write_file", "mcp_omo-native_relay_relay_edit_file"}) | frozenset(f"mcp_omo-native_lsp_{t}" for t in AGENT_LSP_WRITER_TOOLS)
+MCP_MUTATING_CALLS: Final[frozenset[Tuple[str, str]]] = frozenset({("omo-bundle_ast-grep", "rewrite"), ("omo-bundle_ast-grep", "scan"), ("omo-native_lsp", "rename"), ("omo-native_lsp", "format"), ("omo-native_relay", "relay_write_file"), ("omo-native_relay", "relay_edit_file")}) | frozenset(("omo-native_lsp", t) for t in AGENT_LSP_WRITER_TOOLS)
 CODE_IRRELEVANT_EXTS: Final[Tuple[str, ...]] = (".md", ".txt", ".log", ".jsonl", ".csv")
+_TOP_META_KEYS: Final[Tuple[str, ...]] = (
+    "isError", "is_error", "errored", "status", "ok", "success", "passed", "applied",
+    "dry_run", "dryRun", "refused", "patch_only", "patchOnly",
+    "exitCode", "exit_code", "returncode", "returnCode",
+    "background", "pending", "bgTaskId", "taskId",
+    "changes", "edits_applied", "editsApplied", "files_modified", "filesModified", "modified", "stdout",
+)
 
 
 class HookToolInput(NamedTuple):
@@ -66,12 +74,19 @@ def payload_to_tool_input(payload: PayloadMap) -> HookToolInput:
         flat_args["paths_list"] = "\n".join(str(p) for p in raw_args["paths"] if str(p).strip())
     if tool_name == "call_mcp_tool" and isinstance(raw_args.get("Arguments"), dict):
         nested = raw_args.get("Arguments")
-        for key in ("category", "role", "template", "command", "filePath", "path", "file_path", "uri", "workdir", "apply", "machine"):
+        for key in ("category", "role", "template", "command", "filePath", "path", "file_path", "file", "uri", "workdir", "apply", "write", "dry_run", "dryRun", "machine"):
             val = nested.get(key)
             if val is not None:
                 flat_args[f"mcp_{key}"] = str(val)
         if isinstance(nested.get("paths"), list) and nested["paths"]:
             flat_args["mcp_paths_list"] = "\n".join(str(p) for p in nested["paths"] if str(p).strip())
+    for rk in ("toolResult", "result", "toolResponse", "toolOutput", "output", "response"):
+        if (rval := payload.get(rk)) is not None:
+            flat_args["_hook_result"] = json.dumps(rval, ensure_ascii=False) if isinstance(rval, (dict, list)) else str(rval)
+            break
+    top_meta = {k: payload[k] for k in _TOP_META_KEYS if k in payload and payload[k] is not None}
+    if top_meta:
+        flat_args["_hook_top_meta"] = json.dumps(top_meta, ensure_ascii=False)
     ws = payload.get("workspacePaths")
     first_ws = str(ws[0]) if isinstance(ws, list) and ws else ""
     cwd = str(payload.get("cwd") or first_ws or os.getcwd())
@@ -85,13 +100,9 @@ def resolve_tool_path(raw_path: str, cwd: str) -> str:
     cleaned = raw_path.strip()
     while len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
         cleaned = cleaned[1:-1].strip()
-    if not cleaned:
-        return ""
+    if not cleaned: return ""
     expanded = os.path.expanduser(cleaned)
-    if os.path.isabs(expanded):
-        return os.path.normpath(expanded)
-    base = cwd or os.getcwd()
-    return os.path.normpath(os.path.join(base, expanded))
+    return os.path.normpath(expanded) if os.path.isabs(expanded) else os.path.normpath(os.path.join(cwd or os.getcwd(), expanded))
 
 
 def _is_exempt_write_path(target: str, artifact_dir: str) -> bool:
@@ -114,21 +125,18 @@ def _is_code_relevant_path(target: str, artifact_dir: str) -> bool:
 
 def check_write_existing_file(inp: HookToolInput) -> Optional[GuardDecision]:
     """Deny `write_file` overwriting an existing non-empty workspace file without prior `read_file`."""
-    if (inp.args.get("Append") or "").strip().lower() == "true":
-        return None
+    if (inp.args.get("Append") or "").strip().lower() == "true": return None
     target = _arg_path(inp)
     if not target or not os.path.isfile(target) or os.path.getsize(target) == 0 or _is_exempt_write_path(target, inp.artifact_dir) or hook_state.has_read_flag(inp.conv_id, target):
         return None
     if __import__("transcript_scan").transcript_has_prior_read(inp.transcript_path, target, inp.cwd, resolve_tool_path):
-        hook_state.mark_read_flag(inp.conv_id, target)
-        return None
+        hook_state.mark_read_flag(inp.conv_id, target); return None
     return {"decision": "deny", "reason": f"WriteExistingFileGuard: '{os.path.basename(target)}' already exists and has not been read in this session. Call `read_file` first or use `edit_file`."}
 
 
 def check_git_commit_attribution(cmd: str, cwd: Optional[str] = None) -> Optional[GuardDecision]:
     """Block `Co-Authored-By:` trailers on actual `git commit` segments unless enabled in `omo.jsonc`."""
-    if not __import__("shell_safety").has_git_commit_co_authored_by(cmd) or __import__("omo_config").get_include_co_authored_by(cwd=cwd):
-        return None
+    if not __import__("shell_safety").has_git_commit_co_authored_by(cmd) or __import__("omo_config").get_include_co_authored_by(cwd=cwd): return None
     return {"decision": "deny", "reason": "GitMasterAttributionGuard blocked `Co-Authored-By:` trailer in `git commit` (`include_co_authored_by: false`)."}
 
 
@@ -136,8 +144,7 @@ def check_shell_command_policy(cmd: str, cwd: Optional[str] = None) -> Optional[
     """Enforce DestructiveCommandGuard, ToSGuard, and GitMasterAttributionGuard on a shell command."""
     ss = __import__("shell_safety")
     verdict = ss.check_destructive_command(cmd)
-    if verdict or not ss.has_git_commit_co_authored_by(cmd):
-        return verdict
+    if verdict or not ss.has_git_commit_co_authored_by(cmd): return verdict
     return None if __import__("omo_config").is_hook_disabled("git-master-attribution", cwd=cwd) else check_git_commit_attribution(cmd, cwd=cwd)
 
 
@@ -149,18 +156,15 @@ def _is_mutating_agent_tool(inp: HookToolInput) -> bool:
         prefix = ""
     elif tool == "call_mcp_tool" and (inp.args.get("ServerName") or "").strip() == "omo-native_agents" and (inp.args.get("ToolName") or "").strip() in MUTATING_AGENT_MCP_TOOLS:
         prefix = "mcp_"
-    else:
-        return False
+    else: return False
     role, cat, tmpl = ((inp.args.get(f"{prefix}{k}") or "").strip().lower() for k in ("role", "category", "template"))
     return role not in READ_ONLY_ROLES and cat not in READ_ONLY_SUBAGENTS and tmpl not in READ_ONLY_HC_TEMPLATES
 
 
 def _maybe_queue_gh_reminder(conv_id: str, cmd: str, cwd: Optional[str] = None) -> None:
-    if not __import__("shell_safety").is_raw_gh_cli_command(cmd):
-        return
+    if not __import__("shell_safety").is_raw_gh_cli_command(cmd): return
     oc = __import__("omo_config")
-    if oc.is_hook_disabled("github-cli-reminder", cwd=cwd) or not oc.is_github_cli_reminder_enabled(cwd=cwd) or (hook_state.read_turn_state(conv_id, "gh_reminded") or {}).get("reminded"):
-        return
+    if oc.is_hook_disabled("github-cli-reminder", cwd=cwd) or not oc.is_github_cli_reminder_enabled(cwd=cwd) or (hook_state.read_turn_state(conv_id, "gh_reminded") or {}).get("reminded"): return
     hook_state.write_turn_state(conv_id, "gh_reminded", {"reminded": True})
     hook_state.queue_advisory(conv_id, "github_cli", "[omo-native github-cli-reminder] Prefer OmO's short typed CLI `agy-omo gh <subcommand>` (or `agy-omo gh eval`) over raw `gh` CLI for PR/Issue/CI work.")
 
@@ -168,13 +172,16 @@ def _maybe_queue_gh_reminder(conv_id: str, cmd: str, cwd: Optional[str] = None) 
 def _extract_mcp_mutating_edit_target(inp: HookToolInput) -> Optional[str]:
     tool = inp.tool_name
     if tool in MCP_MUTATING_DIRECT:
-        kind, prefix = tool, ""
+        srv = "omo-native_lsp" if tool.startswith("mcp_omo-native_lsp_") else ""
+        tname = tool[len("mcp_omo-native_lsp_") :] if srv else tool
+        kind, prefix = (f"{srv}:{tname}" if srv else tool), ""
     elif tool == "call_mcp_tool":
         srv, tname = (inp.args.get("ServerName") or "").strip(), (inp.args.get("ToolName") or "").strip()
-        if (srv, tname) not in MCP_MUTATING_CALLS:
-            return None
+        if (srv, tname) not in MCP_MUTATING_CALLS: return None
         kind, prefix = f"{srv}:{tname}", "mcp_"
     else:
+        return None
+    if srv == "omo-native_lsp" and not __import__("hook_post_tool").is_lsp_disk_mutation(tname, inp.args, prefix, inp.error, inp.transcript_path, inp.step_idx):
         return None
     if ("rewrite" in kind or "scan" in kind) and (inp.args.get(f"{prefix}apply") or "").strip().lower() != "true":
         return None
@@ -187,9 +194,16 @@ def _extract_mcp_mutating_edit_target(inp: HookToolInput) -> Optional[str]:
     if paths_raw:
         resolved = [resolve_tool_path(p[7:] if p.startswith("file://") else p, base_dir) for p in paths_raw]
         return next((c for c in resolved if c and _is_code_relevant_path(c, inp.artifact_dir)), resolved[0] or f"mcp:{kind}")
-    raw_p = inp.args.get(f"{prefix}filePath") or inp.args.get(f"{prefix}path") or inp.args.get(f"{prefix}file_path") or inp.args.get(f"{prefix}uri") or ""
+    raw_p = inp.args.get(f"{prefix}filePath") or inp.args.get(f"{prefix}path") or inp.args.get(f"{prefix}file_path") or inp.args.get(f"{prefix}file") or inp.args.get(f"{prefix}uri") or ""
     raw_p = raw_p[7:] if raw_p.startswith("file://") else raw_p
     return resolve_tool_path(raw_p, base_dir) if raw_p else f"mcp:{kind}"
+
+
+def record_post_tool_receipt(
+    inp: HookToolInput, kind: str, detail: hook_state.ReceiptRecord, confirmed_terminal: bool = False
+) -> hook_state.ReceiptRecord:
+    """Record a PostToolUse receipt with `verified_success` and `edit_verify_state` tracking."""
+    return __import__("hook_post_tool").record_post_tool_receipt(inp.conv_id, inp.tool_name, kind, detail, inp.step_idx, confirmed_terminal=confirmed_terminal)
 
 
 def track_workflow_start(inp: HookToolInput) -> None:
@@ -216,7 +230,7 @@ def process_post_tool(inp: HookToolInput) -> None:
             mem_root = __import__("omo_paths").omo_memory_home()
             if os.path.normcase(os.path.realpath(target)).startswith(os.path.normcase(os.path.realpath(mem_root)) + os.sep):
                 __import__("omo_memory_bridge").track_memfs_file_read(inp.cwd, target)
-            hook_state.record_receipt(inp.conv_id, "check", {"command": tool, "categories": ["lookup"], "errored": False, "stepIdx": inp.step_idx})
+            record_post_tool_receipt(inp, "check", {"command": tool, "categories": ["lookup"], "errored": False, "stepIdx": inp.step_idx})
             if target.lower().endswith("skill.md") and "git" in target.lower():
                 audit = __import__("omo_config_audit")
                 gm_dir = audit.format_git_master_directives(cwd=inp.cwd) if audit.is_git_skill_path(target) else ""
@@ -224,7 +238,7 @@ def process_post_tool(inp: HookToolInput) -> None:
                     hook_state.queue_advisory(inp.conv_id, "git_master_attr", gm_dir)
         return
     if (tool in LOOKUP_TOOLS or (tool == "call_mcp_tool" and ((inp.args.get("ServerName") or "").strip(), (inp.args.get("ToolName") or "").strip()) in MCP_LOOKUP_CALLS)) and not inp.error:
-        hook_state.record_receipt(inp.conv_id, "check", {"command": tool, "categories": ["lookup"], "errored": False, "stepIdx": inp.step_idx})
+        record_post_tool_receipt(inp, "check", {"command": tool, "categories": ["lookup"], "errored": False, "stepIdx": inp.step_idx})
         return
     if tool == "update_steps" and not inp.error:
         __import__("omo_resume_render").persist_active_todos(inp.conv_id, inp.args.get("steps_json") or "", inp.args.get("steps") or "", inp.cwd, inp.step_idx if inp.step_idx > 0 else -1, inp.transcript_path)
@@ -238,25 +252,23 @@ def process_post_tool(inp: HookToolInput) -> None:
                 hook_state.queue_advisory(inp.conv_id, "todo_fanout", "[omo-native todo-fanout-reminder] Verify observed tool output on every completed step before final report.")
         return
     if tool == "mcp_omo-native_lsp_diagnostics" or (tool == "call_mcp_tool" and (inp.args.get("ServerName") or "").strip() == "omo-native_lsp" and (inp.args.get("ToolName") or "").strip() == "diagnostics"):
-        hook_state.record_receipt(inp.conv_id, "check", {"command": "lsp_diagnostics", "categories": ["lsp", "typecheck"], "errored": bool(inp.error) or bool(__import__("transcript_scan").inspect_step_state(inp.transcript_path, inp.step_idx)[0]), "stepIdx": inp.step_idx})
+        record_post_tool_receipt(inp, "check", {"command": "lsp_diagnostics", "categories": ["lsp", "typecheck"], "errored": bool(inp.error) or bool(__import__("transcript_scan").inspect_step_state(inp.transcript_path, inp.step_idx)[0]), "stepIdx": inp.step_idx})
         return
     if tool in ("run_command", "shell_exec"):
         cc = __import__("claim_cmd_classify")
         cmd = inp.args.get("CommandLine") or inp.args.get("command") or ""
         kinds = cc.classify_command(cmd)
         if kinds:
-            step_err, bg_task_id = __import__("transcript_scan").inspect_step_state(inp.transcript_path, inp.step_idx)
-            rec: hook_state.ReceiptRecord = {"command": cmd[:180], "categories": kinds, "errored": bool(inp.error) or bool(step_err), "stepIdx": inp.step_idx}
-            if bg_task_id:
-                rec["bgTaskId"] = bg_task_id
-            hook_state.record_receipt(inp.conv_id, "check", rec)
+            errored, bg_task_id, confirmed = __import__("hook_post_tool").evaluate_command_outcome(inp.args, inp.error, inp.transcript_path, inp.step_idx)
+            rec: hook_state.ReceiptRecord = {"command": cmd[:180], "categories": kinds, "errored": errored, "stepIdx": inp.step_idx}
+            if bg_task_id: rec["bgTaskId"] = bg_task_id
+            record_post_tool_receipt(inp, "check", rec, confirmed_terminal=confirmed)
         elif not inp.error and cc.is_lookup_command(cmd):
-            hook_state.record_receipt(inp.conv_id, "check", {"command": cmd[:120], "categories": ["lookup"], "errored": False, "stepIdx": inp.step_idx})
+            record_post_tool_receipt(inp, "check", {"command": cmd[:120], "categories": ["lookup"], "errored": False, "stepIdx": inp.step_idx})
         _maybe_queue_gh_reminder(inp.conv_id, cmd, cwd=inp.cwd)
         return
     if _is_mutating_agent_tool(inp):
-        if inp.error or __import__("omo_config").is_hook_disabled("subagent-guard", cwd=inp.cwd):
-            return
+        if inp.error or __import__("omo_config").is_hook_disabled("subagent-guard", cwd=inp.cwd): return
         is_async = tool in ASYNC_LAUNCH_TOOLS or (tool == "call_mcp_tool" and (inp.args.get("ToolName") or "").strip() == "hc_launch")
         verb = "launched; once it completes," if is_async else "finished;"
         hook_state.queue_advisory(inp.conv_id, "subagent_verify", f"[omo-native subagent-guard] Subagent {verb} inspect modified files and run relevant checks on disk before claiming completion.")
@@ -265,13 +277,12 @@ def process_post_tool(inp: HookToolInput) -> None:
     if mcp_target is not None:
         if not inp.error:
             rel = mcp_target.startswith("mcp:") or _is_code_relevant_path(mcp_target, inp.artifact_dir)
-            hook_state.record_receipt(inp.conv_id, "edit", {"path": mcp_target, "relevant": rel, "stepIdx": inp.step_idx})
+            record_post_tool_receipt(inp, "edit", {"path": mcp_target, "relevant": rel, "stepIdx": inp.step_idx})
         return
     if tool not in ("write_file", "write_to_file", "edit_file", "replace_file_content", "multi_replace_file_content"):
         return
     target = _arg_path(inp)
-    if not target:
-        return
+    if not target: return
     oc, tag = __import__("omo_config"), f"editerr_{hook_state.path_hash16(target)}"
     if inp.error:
         if not oc.is_hook_disabled("edit-error-recovery", cwd=inp.cwd):
@@ -280,7 +291,7 @@ def process_post_tool(inp: HookToolInput) -> None:
     hook_state.clear_advisories_for_tag(inp.conv_id, tag)
     hook_state.mark_read_flag(inp.conv_id, target)
     relevant = _is_code_relevant_path(target, inp.artifact_dir)
-    hook_state.record_receipt(inp.conv_id, "edit", {"path": target, "relevant": relevant, "stepIdx": inp.step_idx})
+    record_post_tool_receipt(inp, "edit", {"path": target, "relevant": relevant, "stepIdx": inp.step_idx})
     if relevant and not oc.is_hook_disabled("comment-checker", cwd=inp.cwd):
         slop = __import__("omo_memory_bridge").check_ai_slop_comments_once(inp.conv_id, target, old_text=inp.args.get("Target") or inp.args.get("TargetContent"), new_text=inp.args.get("Replacement") or inp.args.get("ReplacementContent"))
         if slop:

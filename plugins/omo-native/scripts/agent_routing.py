@@ -98,7 +98,7 @@ def _resolve_requested_pair(
     if harness == "gemini":
         return "gemini", model, effort, None, "agy", None, None, "agy-orch"
     if harness == "omo":
-        return "omo", model, effort, "omo-isolated", "agy", None, None, "agy-orch"
+        return "omo", model, effort, None, "agy", None, None, "agy-orch"
     return ("agy", model, effort, "agy-orch", f_h, f_m, f_e, f_t) if p_h == "agy" else ("agy", model, effort, "agy-orch", p_h, p_m, p_e, p_t)
 
 

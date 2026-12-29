@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Startup version & update checker for `omo-ai`, `claude`, and `codex`."""
+"""Startup version & update checker for `claude` and `codex`."""
 from __future__ import annotations
 
 import argparse
@@ -19,7 +19,6 @@ if SCRIPT_DIR not in sys.path:
 
 import harness_probe  # noqa: E402
 import hook_state  # noqa: E402
-import omo_sync  # noqa: E402
 
 HOME: Final[str] = os.path.expanduser("~")
 CACHE_PATH: str = os.path.join(HOME, ".gemini", "antigravity-cli", "cache", "tool-updates-state.json")
@@ -29,8 +28,7 @@ CLAUDE_NATIVE_LATEST_URL: Final[str] = (
 )
 CLAUDE_NPM_LATEST_URL: Final[str] = "https://registry.npmjs.org/@anthropic-ai/claude-code/latest"
 CODEX_NPM_LATEST_URL: Final[str] = "https://registry.npmjs.org/@openai/codex/latest"
-OMO_NPM_LATEST_URL: Final[str] = "https://registry.npmjs.org/omo-ai/latest"
-TRACKED_TOOLS: Final[Tuple[str, ...]] = ("omo-ai", "claude", "codex")
+TRACKED_TOOLS: Final[Tuple[str, ...]] = ("claude", "codex")
 _SEMVER_RE: Final[re.Pattern[str]] = re.compile(r"(\d+\.\d+(?:\.\d+)*)")
 _CLAUDE_SHARE_RE: Final[re.Pattern[str]] = re.compile(r"\.local[/\\]share[/\\]claude[/\\]versions[/\\](\d+\.\d+(?:\.\d+)*)")
 _CODEX_STAND_RE: Final[re.Pattern[str]] = re.compile(r"\.codex[/\\]packages[/\\]standalone[/\\]releases[/\\](\d+\.\d+(?:\.\d+)*)")
@@ -111,9 +109,8 @@ def _probe_cli_tool(name: str, share_re: re.Pattern[str], default_method: str, i
 
 
 def detect_local_tools() -> Dict[str, Tuple[Optional[str], str, Optional[str]]]:
-    """Return `(installed_version, install_method, bin_path)` for `omo-ai`, `claude`, and `codex`."""
+    """Return `(installed_version, install_method, bin_path)` for `claude` and `codex`."""
     return {
-        "omo-ai": (_extract_version_str(omo_sync.get_installed_omo_version()), "bun", harness_probe.find_binary("omo")),
         "claude": _probe_cli_tool("claude", _CLAUDE_SHARE_RE, "native", True),
         "codex": _probe_cli_tool("codex", _CODEX_STAND_RE, "standalone", False),
     }
@@ -140,14 +137,13 @@ def _fetch_npm_latest(url: str, timeout: float) -> Optional[str]:
 
 
 def fetch_latest_versions(timeout: float = 2.0) -> Dict[str, Optional[str]]:
-    """Fetch latest published versions for `omo-ai`, `claude`, and `codex` in parallel."""
+    """Fetch latest published versions for `claude` and `codex` in parallel."""
     tasks: Dict[str, Callable[[float], Optional[str]]] = {
-        "omo-ai": lambda t: _fetch_npm_latest(OMO_NPM_LATEST_URL, t),
         "claude": lambda t: _extract_version_str(_http_get_text(CLAUDE_NATIVE_LATEST_URL, t)) or _fetch_npm_latest(CLAUDE_NPM_LATEST_URL, t),
         "codex": lambda t: _fetch_npm_latest(CODEX_NPM_LATEST_URL, t),
     }
     out: Dict[str, Optional[str]] = {k: None for k in TRACKED_TOOLS}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         futs = {pool.submit(fn, timeout): name for name, fn in tasks.items()}
         for fut, name in futs.items():
             try:
@@ -179,23 +175,10 @@ def _write_json_atomic(path: str, obj: Dict[str, object]) -> None:  # noqa: OBJE
 
 def _write_cache(checked_at: int, latest: Dict[str, Optional[str]]) -> None:
     _write_json_atomic(CACHE_PATH, {"checked_at": checked_at, "latest": latest})
-    omo_ver = latest.get("omo-ai")
-    if not (omo_ver and os.path.isfile(omo_sync.CACHE_PATH)):
-        return
-    try:
-        with open(omo_sync.CACHE_PATH, encoding="utf-8") as f:
-            sync_obj = json.load(f)
-        if isinstance(sync_obj, dict):
-            sync_obj["latest_version"] = omo_ver
-            inst = sync_obj.get("installed_version")
-            sync_obj["update_available"] = is_update_available(inst if isinstance(inst, str) else None, omo_ver)
-            _write_json_atomic(omo_sync.CACHE_PATH, sync_obj)
-    except (OSError, json.JSONDecodeError):
-        return
 
 
 def check_all(force_refresh: bool = False, offline: bool = False, timeout: float = 2.0) -> ToolUpdatesReport:
-    """Check installed vs latest versions for `omo-ai`, `claude`, and `codex` with TTL caching."""
+    """Check installed vs latest versions for `claude` and `codex` with TTL caching."""
     now = int(time.time())
     cached_ts, cached_latest = _read_cache()
     raw_ttl = os.environ.get("OMO_UPDATE_CHECK_TTL", "").strip()
@@ -249,7 +232,7 @@ def format_session_start_message(report: ToolUpdatesReport, script_cmd_fn: Calla
             "3. `이번 세션은 건너뛰기` -> proceed without updating.\n"
             "If approved, run the selected command via `run_command` and report before/after versions."
         )
-    return "\n".join(lines), ("omo-ai" in outdated)
+    return "\n".join(lines), False
 
 
 def _run_upgrade_cli(args: argparse.Namespace) -> int:
@@ -268,7 +251,7 @@ def _run_upgrade_cli(args: argparse.Namespace) -> int:
 
 def main() -> int:
     hook_state.configure_stdio()
-    parser = argparse.ArgumentParser(description="Check and upgrade omo-ai, claude, and codex locally or across hc fleet.")
+    parser = argparse.ArgumentParser(description="Check and upgrade claude and codex locally or across hc fleet.")
     parser.add_argument("--check", action="store_true", help="Check installed vs latest versions (default).")
     parser.add_argument("--refresh", action="store_true", help="Ignore cache TTL and query registries live.")
     parser.add_argument("--offline", action="store_true", help="Skip network checks and use cache/local only.")

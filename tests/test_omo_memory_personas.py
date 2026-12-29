@@ -310,3 +310,76 @@ def test_omo_memory_mcp_parameter_aliases_and_long_agreement_text(
     # 5. omo_memory_nudge accepts `file_path` alias instead of `path`
     res_ndg = omo_memory_mcp.handle_call("omo_memory_nudge", {"file_path": "notes/facts/2026-12.md", "hint": "Alias port 9090 is recorded in project facts.", "session_id": "s-alias", "cwd": str(proj)})
     assert res_ndg["ok"] is True
+
+
+def test_omo_memory_mcp_standalone_without_omo_ai_and_runner_missing_bundle(tmp_path: Path) -> None:
+    mem_home = tmp_path / "isolated-mem"
+    work = tmp_path / "work"
+    work.mkdir()
+    iso_env = dict(
+        os.environ,
+        HOME=str(tmp_path),
+        OMO_HOME=str(tmp_path / ".omo"),
+        OMO_MEMORY_HOME=str(mem_home),
+        OMO_AI_ROOT="/nonexistent",
+    )
+    iso_env.pop("OMO_CONFIG_PATH", None)
+    iso_env.pop("AGY_OMO_CONFIG_PATH", None)
+
+    mcp_script = str(BUNDLE_SCRIPTS / "omo_memory_mcp.py")
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "omo_memory_status", "arguments": {"cwd": str(work)}}},
+    ]
+    proc = subprocess.run(
+        [sys.executable, "-X", "utf8", "-I", mcp_script],
+        input="\n".join(json.dumps(r) for r in requests) + "\n",
+        env=iso_env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=15,
+    )
+    assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+    replies = [json.loads(line) for line in proc.stdout.strip().splitlines() if line.strip()]
+    assert len(replies) == 3
+    assert "serverInfo" in replies[0]["result"]
+    tool_names = {t["name"] for t in replies[1]["result"]["tools"]}
+    assert "omo_memory_status" in tool_names
+    assert not replies[2]["result"].get("isError")
+    status_payload = json.loads(replies[2]["result"]["content"][0]["text"])
+    assert status_payload["initialized"] is False
+    assert str(mem_home) in str(status_payload["repo"])
+
+    runner_script = str(NATIVE_SCRIPTS / "omo_memory_runner.py")
+    missing_env = dict(iso_env, OMO_BUNDLE_SCRIPTS_DIR=str(tmp_path / "missing-bundle-scripts"))
+    miss = subprocess.run(
+        [sys.executable, "-X", "utf8", "-I", runner_script, "status", "--cwd", str(work)],
+        env=missing_env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=15,
+    )
+    assert miss.returncode == 1
+    miss_json = json.loads(miss.stdout)
+    assert miss_json["ok"] is False
+    assert miss_json["reason"] == "missing_bundle_scripts"
+
+    ok_env = dict(iso_env, OMO_BUNDLE_SCRIPTS_DIR=str(BUNDLE_SCRIPTS))
+    ok_run = subprocess.run(
+        [sys.executable, "-X", "utf8", "-I", runner_script, "status", "--cwd", str(work)],
+        env=ok_env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=15,
+    )
+    assert ok_run.returncode == 0, ok_run.stderr
+    ok_json = json.loads(ok_run.stdout)
+    assert ok_json["initialized"] is False
+    assert str(mem_home) in str(ok_json["repo"])

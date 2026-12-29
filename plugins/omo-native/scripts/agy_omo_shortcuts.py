@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Short `agy-omo <subcommand>` aliases for OmO bundled and native helpers.
+"""Short `agy-omo <subcommand>` standalone aliases for native helpers.
 
 Keeps Antigravity CLI Active Tasks concise (e.g. `agy-omo gh ...`,
-`agy-omo gh eval`, `agy-omo browser ...`, `agy-omo loop ...`) instead of
-inlining multi-line `bun -e` imports or long `~/.gemini/...` paths.
+`agy-omo query ...`, `agy-omo browser ...`, `agy-omo lsp ...`,
+`agy-omo desktop ...`, `agy-omo loop ...`) with zero external runtime
+coupling.
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from typing import Dict, Final, List, Optional, Tuple
@@ -19,49 +22,24 @@ if _SCRIPT_DIR not in sys.path:
 
 import omo_paths  # noqa: E402
 
-SHORTCUT_NAMES: Final[frozenset[str]] = frozenset({
-    "gh",
-    "github",
-    "browser",
-    "bsk",
-    "sessions",
-    "loop",
-    "ulw",
-    "ledger",
-    "dag",
-    "palace",
-    "sync",
-    "reload",
-    "fleet",
-    "unpublished",
-    "query",
-    "memory",
-    "init-deep",
-    "fap",
-    "omo-skills",
-    "omo-isolated",
-    "orchestrator",
-    "orch",
-    "gui",
-    "logs",
-    "conflicts",
-    "restore",
-    "report-issue",
-    "dispatch-issue",
-})
+IS_WIN: Final[bool] = os.name == "nt"
 
 PY_SCRIPT_MAP: Final[Dict[str, str]] = {
+    "gh": "gh_shortcut.py",
+    "github": "gh_shortcut.py",
+    "query": "query_shortcut.py",
+    "sessions": "sessions_cli.py",
+    "lsp": "lsp_installer.py",
+    "desktop": "engine_installer.py",
     "loop": "ulw_loop.py",
     "ulw": "ulw_loop.py",
     "ledger": "omo_ledger.py",
     "dag": "dag_store.py",
     "palace": "palace_diff_render.py",
-    "sync": "omo_sync.py",
     "reload": "hot_reload_lanes.py",
     "fleet": "deploy_hc_fleet.py",
     "init-deep": "init_deep_advisor.py",
     "omo-skills": "omo_skills_installer.py",
-    "omo-isolated": "omo_child_guard.py",
     "orchestrator": "orchestrator_ctl.py",
     "orch": "orchestrator_ctl.py",
     "gui": "gui_hub_ctl.py",
@@ -72,13 +50,13 @@ PY_SCRIPT_MAP: Final[Dict[str, str]] = {
     "dispatch-issue": "maintainer_dispatch.py",
 }
 
-_GH_EVAL_RUNNER: Final[str] = (
-    'const { client, surface, createClient } = await import(process.env.OMO_GH_SDK);'
-    'const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;'
-    'const fn = new AsyncFn("client", "surface", "createClient", process.env.OMO_GH_CODE);'
-    'const res = await fn(client, surface, createClient);'
-    'if (res !== undefined) console.log(typeof res === "string" ? res : JSON.stringify(res, null, 2));'
-)
+SHORTCUT_NAMES: Final[frozenset[str]] = frozenset(PY_SCRIPT_MAP.keys()) | frozenset({
+    "browser",
+    "bsk",
+    "fap",
+    "memory",
+    "unpublished",
+})
 
 _FAP_EVAL_RUNNER: Final[str] = (
     'const sdk = await import(process.env.OMO_FAP_SDK);'
@@ -87,6 +65,16 @@ _FAP_EVAL_RUNNER: Final[str] = (
     'const fn = new AsyncFn("sdk", "connect", "brief", "REPORT_SCHEMA", "parseReport", "op_list", "harness", "eventLine", "LEVELS", "PRESETS", process.env.OMO_FAP_CODE);'
     'const res = await fn(sdk, connect, brief, REPORT_SCHEMA, parseReport, op_list, harness, eventLine, LEVELS, PRESETS);'
     'if (res !== undefined) console.log(typeof res === "string" ? res : JSON.stringify(res, null, 2));'
+)
+
+_BSK_INSTALL_GUIDE: Final[str] = (
+    "Install official MIT BrowserSkill (Tencent/BrowserSkill):\n"
+    "  macOS/Linux: curl -fsSL https://raw.githubusercontent.com/Tencent/BrowserSkill/main/install.sh | sh\n"
+    "  Windows:     irm https://raw.githubusercontent.com/Tencent/BrowserSkill/main/install.ps1 | iex\n"
+    "Chrome extension setup:\n"
+    "  1. Load/enable the official Tencent/BrowserSkill Chrome extension in chrome://extensions\n"
+    "  2. Run `agy-omo browser doctor` to verify the `bsk` binary\n"
+    "  3. Use `omo-bundle_bsk` MCP (`bsk_session`, `bsk_page`, `bsk_assist`) or native `/browser`"
 )
 
 
@@ -99,18 +87,57 @@ def _find_bun() -> Optional[str]:
     return omo_paths.find_bun()
 
 
-def _find_omo_ai_root() -> Optional[str]:
-    root, method = omo_paths.resolve_omo_install()
-    return root if method != "missing" else None
-
-
-def _find_omowright_run(script_dir: str) -> Optional[str]:
+def _find_bsk() -> Optional[str]:
+    env_bin = os.environ.get("BSK_BIN", "").strip()
+    if env_bin and os.path.isfile(env_bin):
+        return env_bin
     home = os.path.expanduser("~")
-    candidates = (
-        os.path.join(home, ".gemini", "config", "plugins", "omo-bundle", "scripts", "omowright_run.mjs"),
-        os.path.join(os.path.dirname(os.path.dirname(script_dir)), "omo-bundle", "scripts", "omowright_run.mjs"),
-    )
-    return next((c for c in candidates if os.path.isfile(c)), None)
+    names = ("bsk.exe", "bsk") if IS_WIN else ("bsk",)
+    candidates: List[str] = []
+    for name in names:
+        candidates.append(os.path.join(home, ".local", "bin", name))
+        if not IS_WIN:
+            candidates.append(os.path.join("/opt/homebrew/bin", name))
+            candidates.append(os.path.join("/usr/local/bin", name))
+    for path in candidates:
+        if os.path.isfile(path) and (IS_WIN or os.access(path, os.X_OK)):
+            return path
+    path_env = omo_paths.extended_env()["PATH"]
+    for name in names:
+        found = shutil.which(name, path=path_env)
+        if found:
+            return found
+    return None
+
+
+def _dispatch_browser(rest: List[str]) -> int:
+    sub = rest[0].strip().lower() if rest else ""
+    if sub == "eval":
+        return _err(
+            "Deprecated `agy-omo browser eval` script mode has been removed. "
+            "Use `omo-bundle_bsk` MCP tools (`bsk_session`, `bsk_page`, `bsk_interact`, `bsk_assist`) "
+            "or Antigravity native `/browser` instead.",
+            rc=2,
+        )
+    if sub == "doctor":
+        bsk = _find_bsk()
+        report = {
+            "ok": bool(bsk),
+            "installed": bool(bsk),
+            "binary": bsk,
+            "repo": "Tencent/BrowserSkill",
+            "license": "MIT",
+            "install_hint": _BSK_INSTALL_GUIDE,
+        }
+        sys.stdout.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+        return 0
+    if sub == "install":
+        sys.stdout.write(_BSK_INSTALL_GUIDE + "\n")
+        return 0
+    bsk = _find_bsk()
+    if not bsk:
+        return _err(f"BrowserSkill CLI (`bsk`) not found on PATH.\n{_BSK_INSTALL_GUIDE}", rc=1)
+    return subprocess.call([bsk, *rest], env=omo_paths.extended_env())
 
 
 def _read_eval_code(args: List[str], usage: str) -> Tuple[str, int]:
@@ -132,20 +159,6 @@ def _read_eval_code(args: List[str], usage: str) -> Tuple[str, int]:
     if not code.strip():
         return "", _err(usage, rc=2)
     return code, 0
-
-
-def _run_gh_eval(bun: str, omo_root: str, args: List[str]) -> int:
-    sdk_ts = os.path.join(omo_root, "plugin", "skills", "github", "scripts", "sdk.ts")
-    if not os.path.isfile(sdk_ts):
-        return _err(f"OmO GitHub SDK not found at {sdk_ts}.")
-    code, rc = _read_eval_code(args, "Usage: agy-omo gh eval [-f <script.ts> | <code> | < stdin]")
-    if rc != 0:
-        return rc
-    env = omo_paths.extended_env()
-    env["OMO_AI_ROOT"] = omo_root
-    env["OMO_GH_SDK"] = Path(sdk_ts).resolve().as_uri()
-    env["OMO_GH_CODE"] = code
-    return subprocess.call([bun, "-e", _GH_EVAL_RUNNER], env=env)
 
 
 def _run_fap_eval(bun: str, fap_root: str, args: List[str]) -> int:
@@ -219,45 +232,9 @@ def dispatch_shortcut(cmd: str, rest: List[str], script_dir: str) -> int:
         return _run_py(target, rest, key)
 
     if key in ("browser", "bsk"):
-        bun = _find_bun()
-        if not bun:
-            return _err("`bun` binary not found on PATH or ~/.bun/bin.")
-        runner = _find_omowright_run(script_dir)
-        if not runner:
-            return _err("omowright_run.mjs not found in omo-bundle.")
-        return subprocess.call([bun, runner, *rest], env=omo_paths.extended_env())
+        return _dispatch_browser(rest)
 
     if key == "fap":
         return _dispatch_fap(rest, script_dir)
-
-    omo_root = _find_omo_ai_root()
-    if not omo_root:
-        return _err("`omo-ai` installation not found (checked OMO_AI_ROOT and ~/.bun global tree).")
-
-    if key == "query":
-        target = os.path.join(omo_root, "plugin", "skills", "data-scientist", "scripts", "quick-query.py")
-        return _run_py(target, rest, key)
-
-    bun = _find_bun()
-    if not bun:
-        return _err("`bun` binary not found on PATH or ~/.bun/bin.")
-
-    if key in ("gh", "github"):
-        if rest and rest[0] == "eval":
-            return _run_gh_eval(bun, omo_root, rest[1:])
-        cli_ts = os.path.join(omo_root, "plugin", "skills", "github", "scripts", "cli.ts")
-        if not os.path.isfile(cli_ts):
-            return _err(f"OmO GitHub CLI not found at {cli_ts}.")
-        env = omo_paths.extended_env()
-        env["OMO_AI_ROOT"] = omo_root
-        return subprocess.call([bun, cli_ts, *rest], env=env)
-
-    if key == "sessions":
-        cli_ts = os.path.join(omo_root, "plugin", "skills", "coding-agent-sessions", "scripts", "cli.ts")
-        if not os.path.isfile(cli_ts):
-            return _err(f"OmO sessions CLI not found at {cli_ts}.")
-        env = omo_paths.extended_env()
-        env["OMO_AI_ROOT"] = omo_root
-        return subprocess.call([bun, cli_ts, *rest], env=env)
 
     return _err(f"Unknown shortcut command: {cmd}", rc=2)

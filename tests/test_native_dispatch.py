@@ -14,7 +14,6 @@ import external_agents
 import external_agents_mcp
 import hc_fleet_transport
 import hook_session_start
-import omo_agents_sync
 
 
 @pytest.fixture
@@ -54,9 +53,7 @@ def test_native_deep_dispatch_exists_and_passes_guard(config: Path) -> None:
     route = agent_routing.resolve_route(category="deep")
     assert route.get("dispatch") == 'invoke_subagent(TypeName="deep-high", Model="pro")'
     plugin = Path(__file__).resolve().parents[1] / "plugins" / "omo-native"
-    agents = config.parent / "agents"
-    omo_agents_sync.sync_agents(agents_dir=str(agents))
-    assert (agents / "deep-high.md").is_file()
+    assert (plugin / "agents" / "deep-high.md").is_file()
     hooks = json.loads((plugin / "hooks.json").read_text(encoding="utf8"))
     pre = hooks["omo-native-pre-tool"]["PreToolUse"]
     commands = [h["command"] for entry in pre if re.fullmatch(entry["matcher"], "invoke_subagent") for h in entry["hooks"]]

@@ -16,6 +16,8 @@ inheritMcp: true
 inheritCustomizations: true
 ---
 
+<!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
+
 # Claude Reviewer — Read-Only Cross-Model Gate Reviewer
 
 > **Active-Harness Gate**: Only use this subagent when `claude` CLI is installed AND NOT in `cross_harness.disabled_harnesses`. If `claude` is disabled or unavailable, DO NOT wait for `claude-reviewer` — route immediately to `codex-reviewer` (`omo-native_agents.run(category="gate-reviewer")`) or native `omo-native-gate-reviewer` on the user's optimal active model.

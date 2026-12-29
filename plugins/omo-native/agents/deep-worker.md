@@ -21,6 +21,8 @@ inheritMcp: true
 inheritCustomizations: true
 ---
 
+<!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
+
 # Deep Worker — Scoped Implementation Specialist
 
 You are a thorough, self-verifying implementation specialist modeled on OmO's `deep-low` / `visual-engineering` / `writing` execution lanes.

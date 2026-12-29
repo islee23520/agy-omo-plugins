@@ -81,14 +81,23 @@ def test_bundle_and_native_mcp_fallbacks_clean_stdio(tmp_path: Path) -> None:
     ]
     raw_in = "\n".join(json.dumps(r) for r in reqs) + "\n"
     servers = [
-        (NATIVE_SCRIPTS / "computer_use_mcp.py", "omo-bundle-computer-fallback", "computer_status"),
-        (NATIVE_SCRIPTS / "lsp_mcp.py", "omo-bundle-lsp-fallback", "lsp_status"),
-        (NATIVE_SCRIPTS / "sessions_mcp.py", "omo-bundle-sessions-fallback", "sessions_status"),
-        (NATIVE_SCRIPTS / "fap_mcp.py", "omo-native-fap-fallback", "fap_status"),
-        (BUNDLE_ROOT / "scripts" / "ast_grep_mcp.py", "omo-bundle-ast-grep-fallback", "ast_grep_status"),
-        (BUNDLE_ROOT / "scripts" / "bsk_mcp.py", "omo-bundle-bsk-fallback", "bsk_status"),
+        (NATIVE_SCRIPTS / "computer_use_mcp.py", {("omo-bundle-computer-fallback", ("computer_status",))}),
+        (NATIVE_SCRIPTS / "lsp_mcp.py", {("omo-bundle-lsp-fallback", ("lsp_status",))}),
+        (
+            NATIVE_SCRIPTS / "sessions_mcp.py",
+            {("omo-native-sessions", ("sources_list", "sessions_list", "sessions_search", "sessions_get", "transcript_read"))},
+        ),
+        (NATIVE_SCRIPTS / "fap_mcp.py", {("omo-native-fap-fallback", ("fap_status",))}),
+        (
+            BUNDLE_ROOT / "scripts" / "ast_grep_mcp.py",
+            {
+                ("omo-bundle-ast-grep", ("search", "rewrite", "scan")),
+                ("omo-bundle-ast-grep-fallback", ("ast_grep_status",)),
+            },
+        ),
+        (BUNDLE_ROOT / "scripts" / "bsk_mcp.py", {("omo-bundle-bsk-fallback", ("bsk_status",))}),
     ]
-    for script, expected_name, expected_tool in servers:
+    for script, allowed_variants in servers:
         proc = subprocess.run(
             [sys.executable, "-X", "utf8", "-I", str(script)],
             input=raw_in,
@@ -102,8 +111,8 @@ def test_bundle_and_native_mcp_fallbacks_clean_stdio(tmp_path: Path) -> None:
         assert len(lines) == 2, f"{script.name} stray stdout: {proc.stdout!r}"
         init_res = json.loads(lines[0])["result"]
         list_res = json.loads(lines[1])["result"]
-        assert init_res["serverInfo"]["name"] == expected_name
-        assert [t["name"] for t in list_res["tools"]] == [expected_tool]
+        actual = (init_res["serverInfo"]["name"], tuple(t["name"] for t in list_res["tools"]))
+        assert actual in allowed_variants, f"{script.name} unexpected server/tools: {actual}"
 
 
 def test_live_agy_acp_initialize_stdio_hygiene() -> None:

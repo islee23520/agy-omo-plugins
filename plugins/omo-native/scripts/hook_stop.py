@@ -82,7 +82,7 @@ def _check_goal_loop(roots: List[str], conv_id: str, work_sig: WorkSigArg = "") 
         gp = os.path.join(root, ".omo", "ulw-loop", safe_sid, "goals.json")
         if not os.path.isfile(gp): continue
         doc = resume.load_hook_state(gp)
-        if not doc or str(doc.get("driverStatus") or "").strip().lower() in LOOP_STOP_STATUSES: continue
+        if not doc or str(doc.get("origin") or "").strip().lower() == "auto_goal" or str(doc.get("driverStatus") or "").strip().lower() in LOOP_STOP_STATUSES: continue
         agg = doc.get("aggregateCompletion")
         if isinstance(agg, dict) and str(agg.get("status") or "").strip().lower() == "complete": continue
         parsed = resume._parse_goal_loop_doc(root, safe_sid, doc, lambda r=root: resume.git_tree_sha(r))
@@ -189,30 +189,39 @@ def _check_todo_continuation(conv_id: str, transcript_path: str = "", work_sig: 
     }
 
 
+def _pause_auto_goal(roots: List[str], conv_id: str, reason: str) -> None:
+    if roots: __import__("auto_goal_enforcer").pause_active_auto_goal_if_any(roots, conv_id, reason=reason)
+
+
 def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[str, str]:
-    """Evaluate Stop payload across Boulder, Goal Loop, Todo Continuation, and Claim Receipt."""
+    """Evaluate Stop payload across Boulder, Goal Loop, Todo Continuation, Auto-Goal, and Claim Receipt."""
     conv_id = str(payload.get("conversationId") or "").strip()
     if not conv_id:
         return {}
+    roots = resume.candidate_roots(payload)
     term = payload.get("terminationReason")
     if term in todo_resume.INTERRUPT_STOP_REASONS or payload.get("aborted") is True:
         todo_resume.mark_interrupted(conv_id, str(term or "ABORTED"))
+        _pause_auto_goal(roots, conv_id, str(term or "aborted").lower())
         return {}
     if term not in ("NO_TOOL_CALL", None, "") or payload.get("fullyIdle") is False or payload.get("willRetry") is True:
         return {}
     tpath = str(payload.get("transcriptPath") or "")
     if payload.get("hasPendingQuestion") is True:
+        _pause_auto_goal(roots, conv_id, "pending_question")
         return {}
     guard_rec = hook_state.read_turn_state(conv_id, "stale_restart_guard")
     if (isinstance(guard_rec, dict) and guard_rec.get("active") is True) or tpath:
         import stale_restart_guard as srg  # noqa: PLC0415
 
         if srg.is_guard_active(conv_id, tpath):
+            _pause_auto_goal(roots, conv_id, "stale_restart_guard")
             return {}
     if tpath:
         import omo_resume_render as rr  # noqa: PLC0415
 
         if rr.has_unanswered_question_or_abort(tpath):
+            _pause_auto_goal(roots, conv_id, "unanswered_question_or_abort")
             return {}
     try:
         if int(payload.get("executionNum") or 0) >= 15:
@@ -220,7 +229,6 @@ def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[
     except (TypeError, ValueError):
         return {}
 
-    roots = resume.candidate_roots(payload)
     first_root = roots[0] if roots else None
     dis_hooks = {omo_config._norm_hook_id(h) for h in omo_config.get_disabled_hooks(cwd=first_root)}
     ws_box: List[str] = []
@@ -251,6 +259,8 @@ def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[
         driver_yielded = active_t and res is None
     if res is None and not driver_yielded and "ultrawork-continuation" not in dis_hooks and (hook_state.read_turn_state(conv_id, "ultrawork_armed") or {}).get("armed") is True:
         res = stop_drivers.check_ultrawork_deferral(conv_id, payload, _ws(), allow_continue)
+    if res is None and not driver_yielded and roots:
+        res = __import__("auto_goal_enforcer").evaluate_auto_goal(roots, conv_id, payload, _ws, allow_continue, dis_hooks)
     if res is None and "claim-receipt" not in dis_hooks and (tpath or bool(str(payload.get("finalModelOutput") or "").strip()) or hook_state.load_receipts(conv_id)):
         import claim_receipt  # noqa: PLC0415
 

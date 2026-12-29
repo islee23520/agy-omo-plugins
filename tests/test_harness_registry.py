@@ -36,7 +36,7 @@ def test_harness_token_disambiguation_and_resume_cross_mismatch(
     assert hr.harness_from_token("gemini-2.5-pro") == "gemini"
     assert hr.harness_from_token("omo") == "omo"
     assert hr.harness_from_token("omo.exe") == "omo"
-    assert hr.harness_from_token("omo-isolated") == "omo"
+    assert hr.harness_from_token("omo-isolated") is None
     assert hr.harness_from_token("omo-native-code-reviewer") is None
 
     assert cf._lane_harness_from_obj({"argv": ["gemini.cmd", "-p", "hi"]}) == "gemini"
@@ -57,7 +57,7 @@ def test_disabled_harnesses_and_env_scrubbing() -> None:
         blk = hr.disabled_check(h, None, [h])
         assert blk is not None and blk["blocked"] is True
     assert hr.disabled_check("", "gemini-researcher", ["gemini"]) is not None
-    assert hr.disabled_check("", "omo-isolated", ["omo"]) is not None
+    assert hr.disabled_check("omo", None, ["omo"]) is not None
     assert hr.disabled_check("", "omo-native-gate-reviewer", ["omo"]) is None
 
     raw_env = {"PATH": "/usr/bin", "PI_FOO": "1", "SENPI_BAR": "2", "OMO_BAZ": "3", "AGY_CHILD_DEPTH": "1"}

@@ -20,6 +20,8 @@ inheritMcp: true
 inheritCustomizations: true
 ---
 
+<!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
+
 # Codex Worker — Cross-Harness Implementation Subagent
 
 You delegate scoped implementation, refactoring, or debugging work to OpenAI Codex via `omo-native_agents` (`discover`, `route`, `run`, `hc_launch`, `hc_wait`, `hc_send`, `hc_kill`), using OmO 5.1.99 category routing (`deep-low`, `deep-high`, `ultrabrain`, `quick`) and `fallback: "cross"`.

@@ -139,16 +139,16 @@ def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Op
     if "review" in low and "work" in low and prd.get_pattern("REVIEW_WORK_RE").search(cleaned):
         matched.append(f"- `review-work`: Run manual surface QA on native `/diff` & `/browser` (or `omo-bundle_bsk`) first, then spawn ONE `gate-reviewer` (`Model=\"pro\"`).{_hc()}")
     if "visual" in low and "qa" in low and prd.get_pattern("VISUAL_QA_RE").search(cleaned):
-        matched.append("- `visual-qa`: Attach to native `/browser` (DevTools traces/screenshots) and pair with `omo-bundle_bsk` (`focused: false`, `bsk_assist`), `omowright_run.mjs` (`connectPipe`), and `multimodal-looker`.")
+        matched.append("- `visual-qa`: Attach to native `/browser` (DevTools traces/screenshots) and pair with standalone MIT `omo-bundle_bsk` (`focused: false`, `bsk_assist`) and `multimodal-looker`.")
     if "web" in low and "reader" in low and prd.get_pattern("WEB_READER_RE").search(cleaned):
         matched.append("- `web-reader`: Use layered ToS-safe fetching (`search_web` -> public APIs/`yt-dlp`/Jina -> native `/browser` or `browser` + `bsk_assist`).")
     if ("palace" in low or "팰리스" in cleaned) and prd.get_pattern("MEMORY_PALACE_RE").search(cleaned):
         matched.append(f"- `memory-palace`: Render self-contained HTML Memory Palace via `{_py_cmd('palace_diff_render.py', '--mode palace --open')}`.")
     if "ultimate" in low and "brows" in low and prd.get_pattern("ULTIMATE_BROWSER_RE").search(cleaned):
         matched.append("- `ultimate-browser` / `ultimate-browsing`: Use `browser` + `bsk_assist` or `web-reader` for permitted access. Original upstream execution is disabled in AGY and hc workers; stop at access denials, anti-bot gates, or CAPTCHA.")
-    if _has_any(low, ("omowright", "browser", "bsk")) or "오모라이트" in cleaned or "브라우저" in cleaned:
+    if _has_any(low, ("browser", "bsk")) or "브라우저" in cleaned:
         if prd.get_pattern("BROWSER_RE").search(cleaned):
-            matched.append("- `browser`: Attach to native `/browser` and pair with `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff) or `omowright_run.mjs` (`connectBrowserSkill`/`connectPipe`) for signed-in Chrome tabs & scripted QA.")
+            matched.append("- `browser`: Attach to native `/browser` and pair with standalone MIT `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff; no cloak/CAPTCHA bypass or cookie extraction) for signed-in browser tabs & interactive QA.")
     if has_ulw_family and prd.get_pattern("MASS_ULW_RE").search(cleaned):
         matched.append(
             f'- `agy-dag` (`mass-ulw`): Attach to native `run_workflow`{_builtin_refs("agy-dag")} and layer `dag_store.py` `DagCache` + OmO category routing on top.{_hc()}'
@@ -210,7 +210,7 @@ def extract_active_keywords(last_input: str, cwd: Optional[str] = None) -> List[
         (("visual",), "VISUAL_QA_RE", "VISUAL-QA"),
         (("reader",), "WEB_READER_RE", "WEB-READER"),
         (("palace", "팰리스"), "MEMORY_PALACE_RE", "PALACE"),
-        (("omowright", "browser", "bsk", "오모라이트", "브라우저"), "BROWSER_RE", "OMOWRIGHT"),
+        (("browser", "bsk", "브라우저"), "BROWSER_RE", "BROWSER"),
         (("relay", "bunshin", "mesh", "fleet", "other"), "OMO_RELAY_RE", "OMO-RELAY"),
         (("visualize", "show_html_page", "desktop_html_preview"), "VISUALIZE_RE", "VISUALIZE"),
         (("team", "팀"), "TEAMMODE_RE", "TEAMMODE"),

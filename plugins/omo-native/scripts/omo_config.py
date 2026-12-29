@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Minimal Python 3.8 stdlib `~/.omo/omo.jsonc` + project `.omo/omo.jsonc` reader."""
+"""Minimal Python 3.8 stdlib OD-3 config reader (`agy-omo.jsonc` + read-only `omo.jsonc`)."""
 from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import sys
-from typing import Dict, Final, List, Optional, Tuple
+from typing import Dict, Final, List, Optional, Set, Tuple
 
 if sys.version_info >= (3, 8):
     from typing import TypedDict
@@ -48,73 +49,53 @@ def config_path(override: Optional[str] = None) -> str:
     return os.path.expanduser(env_p) if env_p else os.path.join(omo_home(), "omo.jsonc")
 
 
+_JSONC_COMMENT_RE: Final[re.Pattern[str]] = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*[\s\S]*?(?:\*/|$)')
+_JSONC_COMMA_RE: Final[re.Pattern[str]] = re.compile(r'"(?:\\.|[^"\\])*"|(,\s*(?=[}\]]))')
+
+
 def strip_jsonc(raw: str) -> str:
     """Strip `//` line comments, `/* */` block comments, and trailing commas safely."""
-    out: List[str] = []
-    i, n, in_str = 0, len(raw), False
-    while i < n:
-        ch = raw[i]
-        if in_str:
-            out.append(ch)
-            if ch == "\\" and i + 1 < n:
-                out.append(raw[i + 1])
-                i += 2
-                continue
-            in_str = ch != '"'
-        elif ch == '"':
-            in_str = True
-            out.append(ch)
-        elif ch == "/" and i + 1 < n and raw[i + 1] in ("/", "*"):
-            end = raw.find("\n" if raw[i + 1] == "/" else "*/", i + 2)
-            i = n if end == -1 else (end if raw[i + 1] == "/" else end + 2)
-            continue
-        else:
-            out.append(ch)
-        i += 1
-    text, cleaned, j, in_s = "".join(out), [], 0, False
-    m = len(text)
-    while j < m:
-        ch = text[j]
-        if in_s:
-            cleaned.append(ch)
-            if ch == "\\" and j + 1 < m:
-                cleaned.append(text[j + 1])
-                j += 2
-                continue
-            in_s = ch != '"'
-        elif ch == '"':
-            in_s = True
-            cleaned.append(ch)
-        elif ch == ",":
-            k = j + 1
-            while k < m and text[k].isspace():
-                k += 1
-            if k < m and text[k] in ("}", "]"):
-                j += 1
-                continue
-            cleaned.append(ch)
-        else:
-            cleaned.append(ch)
-        j += 1
-    return "".join(cleaned)
+    no_comments = _JSONC_COMMENT_RE.sub(lambda m: m.group(0) if m.group(0).startswith('"') else "", raw)
+    return _JSONC_COMMA_RE.sub(lambda m: "" if m.group(1) else m.group(0), no_comments)
 
 
-def _find_project_config(cwd: Optional[str]) -> Optional[str]:
+def _find_project_file(cwd: Optional[str], names: Tuple[str, ...]) -> Optional[str]:
     if not cwd or not os.path.isdir(cwd):
         return None
-    cur, home_real = os.path.abspath(cwd), os.path.normcase(os.path.realpath(os.path.expanduser("~")))
+    cur = os.path.abspath(cwd)
+    home_real = os.path.normcase(os.path.realpath(os.path.expanduser("~")))
+    omo_real = os.path.normcase(os.path.realpath(omo_home()))
     for _ in range(8):
         if os.path.normcase(os.path.realpath(cur)) == home_real:
             break
-        for name in ("omo.jsonc", "omo.json"):
-            cand = os.path.join(cur, ".omo", name)
-            if os.path.isfile(cand):
-                return cand
+        dot_omo = os.path.join(cur, ".omo")
+        if os.path.normcase(os.path.realpath(dot_omo)) != omo_real:
+            for name in names:
+                cand = os.path.join(dot_omo, name)
+                if os.path.isfile(cand):
+                    return cand
         parent = os.path.dirname(cur)
         if os.path.exists(os.path.join(cur, ".git")) or parent == cur:
             break
         cur = parent
     return None
+
+
+def _find_project_config(cwd: Optional[str]) -> Optional[str]:
+    return _find_project_file(cwd, ("omo.jsonc", "omo.json"))
+
+
+def _resolve_global_file(primary: str, alt: str, env_key: Optional[str] = None) -> str:
+    if env_key:
+        env_p = os.environ.get(env_key, "").strip()
+        if env_p:
+            return os.path.expanduser(env_p)
+    base = omo_home()
+    p1 = os.path.join(base, primary)
+    if os.path.isfile(p1):
+        return p1
+    p2 = os.path.join(base, alt)
+    return p2 if os.path.isfile(p2) else p1
 
 
 def _deep_merge(base: ConfigMap, over: ConfigMap) -> ConfigMap:
@@ -176,23 +157,35 @@ def _load_single_config(target: str) -> Tuple[ConfigMap, Optional[str]]:
 
 
 def load_omo_config(path: Optional[str] = None, cwd: Optional[str] = None) -> Tuple[ConfigMap, Optional[str]]:
-    """Load global `omo.jsonc` and merge optional project `.omo/omo.jsonc` overlay."""
-    target = config_path(path)
-    explicit = bool(path) or bool(os.environ.get("OMO_CONFIG_PATH", "").strip())
-    if not explicit and not os.path.isfile(target):
-        alt = os.path.join(omo_home(), "omo.json")
-        if os.path.isfile(alt):
-            target = alt
-    cfg, warn = _load_single_config(target)
-    if not explicit:
-        proj_path = _find_project_config(cwd)
-        if proj_path and os.path.normcase(os.path.realpath(proj_path)) != os.path.normcase(os.path.realpath(target)):
-            p_cfg, p_warn = _load_single_config(proj_path)
-            if p_cfg:
-                cfg = _deep_merge(cfg, p_cfg)
-            if p_warn:
-                warn = f"{warn}; {p_warn}" if warn else p_warn
-    return cfg, warn
+    """Load unified OD-3 config (`explicit > project agy-omo > project omo > global agy-omo > global omo`)."""
+    explicit = bool(path and path.strip()) or bool(os.environ.get("OMO_CONFIG_PATH", "").strip())
+    if explicit:
+        return _load_single_config(config_path(path))
+    layers: List[Optional[str]] = [
+        _resolve_global_file("omo.jsonc", "omo.json"),
+        _resolve_global_file("agy-omo.jsonc", "agy-omo.json", env_key="AGY_OMO_CONFIG_PATH"),
+        _find_project_file(cwd, ("omo.jsonc", "omo.json")),
+        _find_project_file(cwd, ("agy-omo.jsonc", "agy-omo.json")),
+    ]
+    cfg: ConfigMap = {}
+    warns: List[str] = []
+    seen: Set[str] = set()
+    for target in layers:
+        if not target:
+            continue
+        try:
+            key = os.path.normcase(os.path.realpath(target))
+        except (OSError, ValueError):
+            key = target
+        if key in seen:
+            continue
+        seen.add(key)
+        part, warn = _load_single_config(target)
+        if part:
+            cfg = _deep_merge(cfg, part)
+        if warn:
+            warns.append(warn)
+    return cfg, ("; ".join(warns) if warns else None)
 
 
 def _parse_model_item(item: object) -> Optional[ModelEntry]:  # noqa: OBJECT_OK

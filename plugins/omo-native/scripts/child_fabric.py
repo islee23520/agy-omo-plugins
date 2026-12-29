@@ -117,7 +117,7 @@ def _lane_harness_from_obj(obj: Mapping[str, object]) -> Optional[str]:  # noqa:
             if not toks or not _valid_exe_token(toks[0]) or _exe_basename(toks[0]) in _SHELL_BINS:
                 return "<conflict>"
         base0 = _exe_basename(toks[0])
-        ah = "omo" if ((base0 in ("agy-omo", "agy-omo.cmd", "agy-omo.exe") and len(toks) >= 2 and toks[1].lower() == "omo-isolated") or any(_exe_basename(t) == "omo_child_guard.py" for t in toks[:4])) else _HARNESS_EXES.get(base0)
+        ah = _HARNESS_EXES.get(base0)
         if not ah:
             return "<conflict>"
         sigs.add(ah)

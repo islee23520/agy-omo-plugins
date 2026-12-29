@@ -4,7 +4,7 @@
 
 ## 1. 조사 Phase (`ulw explore` + `librarian` 과수집)
 
-1. 요청, 저장소 `AGENTS.md`, 관련 메모리(`omo_memory` / `external-kb`), 기존 변경(`git status`)을 먼저 읽는다.
+1. 요청, 저장소 `AGENTS.md`, 관련 메모리(`omo_memory`), 기존 변경(`git status`)을 먼저 읽는다.
 2. 독립적인 첫 조사는 병렬로 한 번에 실행한다(`rg`, `omo-bundle_ast-grep`, `omo-native_lsp`, `git log`, `read_file`).
 3. 내부 코드·테스트·관례는 `explore`(읽기 전용)로, 외부 API·문서·가이드라인은 `librarian`으로 같은 wave에서 병렬 실행한다(원문의 `explorian`은 `explore`를 뜻함).
 4. 자식 프롬프트는 영어로 작성하고 `TASK:`, `DELIVERABLE`, `SCOPE`, `VERIFY`, `STOP WHEN`을 반드시 포함한다.

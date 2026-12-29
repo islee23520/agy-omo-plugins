@@ -38,12 +38,21 @@ def find_bsk():
     return None
 
 
+INSTALL_HINT = (
+    "BrowserSkill CLI (`bsk`, MIT — Tencent/BrowserSkill) is not installed on this machine. "
+    "Install it via: "
+    "`curl -fsSL https://raw.githubusercontent.com/Tencent/BrowserSkill/main/install.sh | sh` (macOS/Linux) "
+    "or `irm https://raw.githubusercontent.com/Tencent/BrowserSkill/main/install.ps1 | iex` (Windows), "
+    "then verify with `agy-omo browser doctor`."
+)
+
+
 def serve_fallback():
     stdio.serve_fallback_stdio(
         "omo-bundle-bsk-fallback",
         "bsk_status",
         "Reports BrowserSkill installation status when the bsk binary is not yet installed on this machine.",
-        "BrowserSkill CLI (`bsk`) is not installed on this machine. Install it via: ~/.bun/bin/bun ~/.gemini/config/plugins/omo-bundle/scripts/omowright_run.mjs install --browser=chrome --json",
+        INSTALL_HINT,
     )
 
 
@@ -59,7 +68,8 @@ def main():
     env = dict(os.environ, PATH=os.pathsep.join(p for p in path_parts if p))
     if not IS_WIN:
         os.execve(bsk, [bsk, "mcp"], env)
-    sys.exit(subprocess.call([bsk, "mcp"], env=env))
+    else:
+        sys.exit(subprocess.call([bsk, "mcp"], env=env))
 
 
 if __name__ == "__main__":

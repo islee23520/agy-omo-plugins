@@ -43,9 +43,10 @@ pub fn prefs_path() -> PathBuf {
 }
 
 pub fn cli_dir() -> PathBuf {
-    prefs_path()
-        .parent()
-        .map_or_else(|| home_dir().join(".gemini").join("antigravity-cli"), Path::to_path_buf)
+    prefs_path().parent().map_or_else(
+        || home_dir().join(".gemini").join("antigravity-cli"),
+        Path::to_path_buf,
+    )
 }
 
 pub fn snapshot_path() -> PathBuf {
@@ -144,7 +145,10 @@ pub fn disabled_harnesses() -> HashSet<String> {
     let cfg_path = std::env::var("OMO_AGY_CONFIG_PATH")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .map_or_else(|| home_dir().join(".omo").join("agy-omo.jsonc"), PathBuf::from);
+        .map_or_else(
+            || home_dir().join(".omo").join("agy-omo.jsonc"),
+            PathBuf::from,
+        );
     let Ok(raw) = fs::read_to_string(cfg_path) else {
         return out;
     };
@@ -345,7 +349,13 @@ pub fn bar_width_for(mode: &str, avail: usize, override_w: usize) -> usize {
         return override_w.min(12);
     }
     if mode == "detail" {
-        if avail >= 100 { 8 } else if avail >= 65 { 5 } else { 3 }
+        if avail >= 100 {
+            8
+        } else if avail >= 65 {
+            5
+        } else {
+            3
+        }
     } else if avail >= 115 {
         5
     } else if avail >= 85 {
@@ -362,7 +372,11 @@ pub fn render_bar(pct: i64, width: usize) -> String {
         return String::new();
     }
     let clamped = pct.clamp(0, 100);
-    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
     let filled = ((clamped as f64) * (width as f64) / 100.0).round() as usize;
     let f = filled.min(width);
     let e = width.saturating_sub(f);
@@ -381,7 +395,11 @@ pub fn render_fine_bar(pct: f64, width: usize) -> String {
         return String::new();
     }
     let clamped = pct.clamp(0.0, 100.0);
-    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
     let filled = (clamped * (width as f64) / 100.0).round() as usize;
     let f = filled.min(width);
     let e = width.saturating_sub(f);
@@ -410,7 +428,11 @@ pub fn pack_sections(sections: &[(Vec<String>, &str)], avail: usize) -> Vec<Stri
             }
             let iw = vis_width(item);
             if cur.is_empty() {
-                cur = if iw > lim { vis_trunc(item, lim) } else { item.clone() };
+                cur = if iw > lim {
+                    vis_trunc(item, lim)
+                } else {
+                    item.clone()
+                };
                 cur_w = vis_width(&cur);
             } else {
                 let joiner = if first_in_sec { PIPE_SEP } else { sep };
@@ -421,7 +443,11 @@ pub fn pack_sections(sections: &[(Vec<String>, &str)], avail: usize) -> Vec<Stri
                     cur_w += jw + iw;
                 } else {
                     lines.push(cur);
-                    cur = if iw > lim { vis_trunc(item, lim) } else { item.clone() };
+                    cur = if iw > lim {
+                        vis_trunc(item, lim)
+                    } else {
+                        item.clone()
+                    };
                     cur_w = vis_width(&cur);
                 }
             }

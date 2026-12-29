@@ -1,283 +1,276 @@
 #!/usr/bin/env python3
-"""Idempotent fleet deployment for `omo-native`, `omo-bundle` sync, settings, and `hc` templates."""
+"""Idempotent v4 fleet deployment with canonical source payloads, target-side MCP render, and strict receipts."""
 from __future__ import annotations
 
-import argparse
-import json
-import os
-import subprocess
-import sys
+import argparse, json, os, shlex, subprocess, sys  # noqa: E401
 from typing import Dict, Final, List, Optional, Tuple, Union
-
-if sys.version_info >= (3, 8):
-    from typing import TypedDict
-else:  # pragma: no cover
-    from typing_extensions import TypedDict
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-import install_profile  # noqa: E402
-import native_core_bin  # noqa: E402
+import install_profile, install_tree, native_core_bin, omo_paths  # noqa: E401, E402
+from full_permissions import JsonMap  # noqa: E402
 from hc_fleet_config import (  # noqa: E402, F401
     LEGACY_BUNDLE_DUPES, cleanup_legacy_bundle, collect_bundle_files, deploy_cli_shim_and_statusline,
     deploy_full_permissions_env, merge_agy_configs, prune_remote_orphans, render_bundle_os_file,
-    sync_agy_omo_jsonc_remote, sync_dori_config_remote, sync_omo_jsonc_remote,
+    render_remote_profile_mcps, sync_agy_omo_jsonc_remote, sync_dori_config_remote, sync_omo_jsonc_remote,
 )
 from hc_fleet_transport import (  # noqa: E402
     HOME, PLUGIN_ROOT, FleetDeployError, detect_os, list_machines, merge_json_remote,
-    pick_codex_slug, probe_remote_codex_models, remote_write, render_for_os, render_template_for_host, run_hc,
+    pick_codex_slug, probe_remote_codex_models, remote_write, render_python_commands, render_template_for_host, run_hc,
 )
 
 __all__ = [
     "LEGACY_BUNDLE_DUPES", "OMO_BUNDLE_SYNC_FILES", "TEMPLATE_NAMES",
-    "collect_plugin_files", "collect_template_names", "deploy_machine", "main", "pick_codex_slug", "render_template_for_host",
+    "collect_plugin_files", "collect_template_names", "deploy_machine", "load_expected_hosts", "main", "pick_codex_slug", "render_template_for_host",
 ]
 
 TEMPLATES_ROOT: Final[str] = (
     os.path.join(os.environ.get("APPDATA") or os.path.join(HOME, "AppData", "Roaming"), "herdr-core", "templates")
-    if os.name == "nt"
-    else os.path.join(HOME, ".config", "herdr-core", "templates")
+    if os.name == "nt" else os.path.join(HOME, ".config", "herdr-core", "templates")
 )
 OMO_BUNDLE_ROOT: Final[str] = os.path.join(HOME, ".gemini", "config", "plugins", "omo-bundle")
-
-ROOT_EXCLUDED_FILES: Final[frozenset[str]] = frozenset({
-    "hooks.json", "mcp_config.json", ".synced-omo-agents.json",
-    ".linked-omo-skills.json", ".install-profile.json", ".DS_Store",
-})
+ROOT_EXCLUDED_FILES: Final[frozenset[str]] = frozenset({"hooks.json", "mcp_config.json", ".synced-omo-agents.json", ".linked-omo-skills.json", ".install-profile.json", ".DS_Store"})
 SKIP_WALK_DIRS: Final[frozenset[str]] = frozenset({"__pycache__", ".git", ".pytest_cache"})
 
 OMO_BUNDLE_SYNC_FILES: Final[Tuple[str, ...]] = (
-    "plugin.json", "hooks.json", "mcp_config.json", "assets/logo.svg",
-    "scripts/bundle_mcp_stdio.py", "scripts/ast_grep_mcp.py", "scripts/bsk_mcp.py",
-    "scripts/link_omo_skills.py", "scripts/skill_compiler.py", "scripts/omo_memory_win.py",
-    "scripts/omo_memory_git.py", "scripts/omo_memory_notes.py", "scripts/omo_memory_projection.py",
-    "scripts/omo_memory_mutations.py", "scripts/omo_memory_core.py", "scripts/omo_memory_recall.py",
-    "scripts/omo_memory_ops.py", "scripts/omo_memory_doctor.py", "scripts/omo_memory_memfs.py",
-    "scripts/omo_memory_admin.py", "scripts/omo_memory_mcp_schema.py", "scripts/omo_memory_mcp.py",
-    "scripts/omo_paths.py", "scripts/omowright_run.mjs", "skills/browser/SKILL.md", "rules/AGENTS.md",
+    "plugin.json", "hooks.json", "mcp_config.json", "assets/logo.svg", "rules/AGENTS.md", "skills/browser/SKILL.md",
+    "scripts/bundle_mcp_stdio.py", "scripts/ast_grep_runner.py", "scripts/ast_grep_mcp.py", "scripts/bsk_mcp.py",
+    "scripts/omo_memory_win.py", "scripts/omo_memory_git.py", "scripts/omo_memory_notes.py", "scripts/omo_memory_projection.py",
+    "scripts/omo_memory_mutations.py", "scripts/omo_memory_core.py", "scripts/omo_memory_recall.py", "scripts/omo_memory_ops.py",
+    "scripts/omo_memory_doctor.py", "scripts/omo_memory_memfs.py", "scripts/omo_memory_admin.py",
+    "scripts/omo_memory_mcp_schema.py", "scripts/omo_memory_mcp.py", "scripts/omo_paths.py",
 )
-
 _DEFAULT_TEMPLATE_NAMES: Final[Tuple[str, ...]] = (
     "agy.md", "agy-orch.md", "agy-carbon.md", "agy-neon.md",
-    "codex-sol.md", "codex-sol-fast.md", "codex-astra.md",
-    "codex-reviewer.md", "codex-quick.md", "codex-quick-fast.md",
-    "claude.md", "claude-worker.md", "claude-opus.md", "claude-fable.md",
-    "claude-architect.md", "claude-reviewer.md", "claude-quick.md",
-    "omo-isolated.md",
+    "codex-sol.md", "codex-sol-fast.md", "codex-astra.md", "codex-reviewer.md", "codex-quick.md", "codex-quick-fast.md",
+    "claude.md", "claude-worker.md", "claude-opus.md", "claude-fable.md", "claude-architect.md", "claude-reviewer.md", "claude-quick.md",
 )
 
 
 def collect_template_names(templates_root: str = TEMPLATES_ROOT) -> List[str]:
-    """Dynamically list `.md` `hc` template filenames from `templates_root`."""
-    if not os.path.isdir(templates_root):
-        return []
-    return sorted(f for f in os.listdir(templates_root) if f.endswith(".md") and os.path.isfile(os.path.join(templates_root, f)))
+    """Dynamically list tracked `.md` `hc` template filenames from `templates_root` (excluding retired templates)."""
+    if not os.path.isdir(templates_root): return []
+    tracked = install_tree.tracked_rel_set(templates_root)
+    return sorted(
+        f for f in os.listdir(templates_root)
+        if f.endswith(".md") and f not in install_tree.RETIRED_TEMPLATE_NAMES
+        and (tracked is None or f in tracked) and os.path.isfile(os.path.join(templates_root, f))
+    )
 
 
 TEMPLATE_NAMES: Final[List[str]] = collect_template_names() or list(_DEFAULT_TEMPLATE_NAMES)
 
 
-class MachineDeployResult(TypedDict, total=False):
-    machine: str
-    status: str
-    reason: str
-    os: str
-    profile: str
-    plugin_files_count: int
-    templates_deployed: List[str]
-    engine_busy: bool
-    engine_restart_required: bool
-    omo_config_synced: bool
-    agy_omo_config_synced: bool
-    dori_config_synced: bool
-    omo_sync: Dict[str, Union[str, bool, int, List[str], Dict[str, str]]]
-    doctor: Optional[Dict[str, Union[str, bool, int, List[str], Dict[str, str]]]]
-    error: str
-
-
-class DeployOutput(TypedDict, total=False):
-    results: List[MachineDeployResult]
-    hot_reload_lanes: Dict[str, Union[bool, List[str], List[Dict[str, Union[str, bool, int]]]]]
-
-
 def collect_plugin_files(plugin_root: str = PLUGIN_ROOT) -> List[str]:
-    """Dynamically walk `plugin_root` returning relative paths (excluding OS-rendered/cache files)."""
-    files: List[str] = []
-    for cur_dir, dirnames, filenames in os.walk(plugin_root):
-        is_root = os.path.abspath(cur_dir) == os.path.abspath(plugin_root)
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_WALK_DIRS and not (is_root and d == "bin"))
-        for fname in sorted(filenames):
-            if fname.endswith((".pyc", ".pyo")) or fname == ".DS_Store":
-                continue
-            rel = os.path.relpath(os.path.join(cur_dir, fname), plugin_root).replace(os.sep, "/")
-            if rel in ROOT_EXCLUDED_FILES:
-                continue
-            files.append(rel)
-    return sorted(files)
+    """Collect canonical tracked relative paths from `plugin_root` (excluding OS-rendered/cache files)."""
+    return [rel for rel in install_tree.collect_source_files(plugin_root, "omo-native") if rel not in ROOT_EXCLUDED_FILES]
 
 
-def _run_remote_checks(
-    name: str, os_kind: str, upgrade_omo: bool, is_lite: bool = False
-) -> Tuple[
-    Dict[str, Union[str, bool, int, List[str], Dict[str, str]]],
-    Optional[Dict[str, Union[str, bool, int, List[str], Dict[str, str]]]],
-]:
-    sync_flag = "--upgrade --no-fleet" if upgrade_omo else "--sync"
+def _resolve_source_roots(source_repo_dir: Optional[str]) -> Tuple[str, str, str]:
+    if not source_repo_dir: return PLUGIN_ROOT, OMO_BUNDLE_ROOT, TEMPLATES_ROOT
+    repo = os.path.abspath(os.path.expanduser(source_repo_dir))
+    nat = os.path.join(repo, "plugins", "omo-native")
+    if not os.path.isdir(nat): raise FleetDeployError(f"Invalid --source-repo: missing {nat}")
+    return nat, os.path.join(repo, "plugins", "omo-bundle"), os.path.join(repo, "templates", "herdr-core")
+
+
+def _read_plugin_version(native_src: str) -> str:
+    pjson = os.path.join(native_src, "plugin.json")
+    if not os.path.isfile(pjson): return ""
+    try:
+        with open(pjson, encoding="utf-8") as fh: data = json.load(fh)
+        return str(data.get("version") or "").strip() if isinstance(data, dict) else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def load_expected_hosts(path: Optional[str] = None) -> List[str]:
+    """Load optional local expected-host inventory (`$OMO_HOME/fleet-hosts.json` or `OMO_FLEET_HOSTS_PATH`)."""
+    env_p = os.environ.get("OMO_FLEET_HOSTS_PATH", "").strip()
+    target = os.path.expanduser(path) if path else (os.path.expanduser(env_p) if env_p else os.path.join(omo_paths.omo_home(), "fleet-hosts.json"))
+    if not os.path.isfile(target): return []
+    try:
+        with open(target, encoding="utf-8") as fh: raw = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise FleetDeployError(f"Invalid expected-hosts file {target}: {exc}") from exc
+    items = raw if isinstance(raw, list) else (raw.get("expected_hosts") if isinstance(raw, dict) and isinstance(raw.get("expected_hosts"), list) else None)
+    if items is None or any(not isinstance(h, str) or not h.strip() for h in items):
+        raise FleetDeployError(f"Malformed expected-hosts list in {target}")
+    return list(dict.fromkeys(h.strip() for h in items))
+
+
+def _run_remote_doctor(name: str, os_kind: str) -> Tuple[bool, Optional[JsonMap]]:
     if os_kind == "windows":
         doc_cmd = r'python -X utf8 -I "%USERPROFILE%\.gemini\config\plugins\omo-native\scripts\doctor.py"'
-        sync_cmd = rf'python -X utf8 -I "%USERPROFILE%\.gemini\config\plugins\omo-native\scripts\omo_sync.py" {sync_flag}'
     else:
-        path_prefix = 'export PATH="$HOME/.bun/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; '
-        doc_cmd = path_prefix + 'python3 -I "$HOME/.gemini/config/plugins/omo-native/scripts/doctor.py"'
-        sync_cmd = path_prefix + f'python3 -I "$HOME/.gemini/config/plugins/omo-native/scripts/omo_sync.py" {sync_flag}'
-
-    if is_lite:
-        omo_sync_res: Dict[str, Union[str, bool, int, List[str], Dict[str, str]]] = {"skipped": "lite_profile"}
-    else:
-        sync_res = run_hc(["exec", "--on", name, sync_cmd], timeout=240)
-        if sync_res.returncode != 0:
-            err_text = (sync_res.stderr.decode("utf-8", errors="replace") or sync_res.stdout.decode("utf-8", errors="replace")).strip()
-            raise FleetDeployError(f"omo_sync.py {sync_flag} failed on {name}: {err_text}")
-        sync_out = sync_res.stdout.decode("utf-8", errors="replace").strip()
+        doc_cmd = 'export PATH="$HOME/.bun/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; python3 -X utf8 -I "$HOME/.gemini/config/plugins/omo-native/scripts/doctor.py"'
+    doc_res = run_hc(["exec", "--on", name, doc_cmd], timeout=25)
+    doc_json: Optional[JsonMap] = None
+    raw_out = doc_res.stdout.decode("utf-8", errors="replace").strip()
+    if raw_out.startswith("{"):
         try:
-            omo_sync_res = json.loads(sync_out) if sync_out.startswith("{") else {"raw": sync_out}
-        except json.JSONDecodeError:
-            omo_sync_res = {"raw": sync_out}
-
-    doc_json = None
-    doc_res = run_hc(["exec", "--on", name, doc_cmd], timeout=20)
-    if doc_res.returncode == 0:
-        try:
-            loaded_doc = json.loads(doc_res.stdout.decode("utf-8", errors="replace"))
-            if isinstance(loaded_doc, dict):
-                doc_json = loaded_doc
-        except json.JSONDecodeError:
+            loaded = json.loads(raw_out)
+            if isinstance(loaded, dict): doc_json = loaded
+        except ValueError:
             doc_json = None
-    return omo_sync_res, doc_json
+    return bool(doc_res.returncode == 0 and isinstance(doc_json, dict) and doc_json.get("ok") is True), doc_json
 
 
-def _disable_bundle_in_config(obj: Dict[str, object]) -> Dict[str, object]:  # noqa: OBJECT_OK
+def _disable_bundle_in_config(obj: JsonMap) -> JsonMap:
     plugins = obj.get("plugins")
     if isinstance(plugins, dict) and isinstance(plugins.get("omo-bundle"), dict):
         plugins["omo-bundle"]["enabled"] = False
     return obj
 
 
+def _render_src_os_file(src_root: str, rel_path: str, os_kind: str) -> bytes:
+    with open(os.path.join(src_root, rel_path), encoding="utf-8") as fh:
+        return render_python_commands(fh.read(), os_kind)
+
+
+def _receipt_ok(rec: JsonMap, expected_ver: str) -> bool:
+    return (
+        rec.get("status") == "deployed"
+        and rec.get("cleanup_ok") is True
+        and rec.get("mcp_render_ok") is True
+        and rec.get("doctor_ok") is True
+        and bool(expected_ver and rec.get("version") == expected_ver)
+    )
+
+
 def deploy_machine(
-    machine_info: Dict[str, Union[str, int, bool]],
-    upgrade_omo: bool = False,
-    sync_omo_config: bool = False,
-    profile: Optional[str] = None,
-) -> MachineDeployResult:
-    """Deploy `omo-native`, `omo-bundle` sync files (unless `lite`), settings, `hc` templates, and `omo_sync`."""
+    machine_info: Dict[str, Union[str, int, bool]], sync_omo_config: bool = False,
+    profile: Optional[str] = None, source_repo_dir: Optional[str] = None,
+) -> JsonMap:
+    """Deploy canonical plugin trees, run target-side cleanup + MCP render, templates, and strict doctor check."""
     name = str(machine_info["name"])
     if machine_info.get("state") != "connected":
         probe = run_hc(["exec", "--on", name, "echo ok"], timeout=15)
         if probe.returncode != 0:
-            return {"machine": name, "status": "unreachable", "reason": str(machine_info.get("why") or probe.stderr.decode("utf-8", errors="replace").strip())}
+            return {"machine": name, "status": "unreachable", "reason": str(machine_info.get("why") or probe.stderr.decode("utf-8", errors="replace").strip()), "cleanup_ok": False, "mcp_render_ok": False, "doctor_ok": False}
 
-    os_kind = detect_os(name)
-    eff_profile = ("lite" if (install_profile.is_lite_profile(PLUGIN_ROOT) or not os.path.isdir(OMO_BUNDLE_ROOT)) else "full") if profile == "auto" else profile
+    native_src, bundle_src, templates_src = _resolve_source_roots(source_repo_dir)
+    expected_version, os_kind = _read_plugin_version(native_src), detect_os(name)
+    if profile == "lite": eff_profile = "lite"
+    elif profile in ("standalone", "standard", "full"): eff_profile = "standalone"
+    else: eff_profile = "lite" if ((source_repo_dir is None and install_profile.is_lite_profile(native_src)) or not os.path.isdir(bundle_src)) else "standalone"
     is_lite = eff_profile == "lite"
-    native_files = collect_plugin_files()
+
+    native_files = collect_plugin_files(native_src)
+    global_skill_rels = {f"skills/{s}/SKILL.md" for s in install_tree.GLOBAL_SLASH_SKILLS}
     files_synced: List[str] = []
     for rel in native_files:
-        with open(os.path.join(PLUGIN_ROOT, rel), "rb") as f:
-            blob = f.read()
+        with open(os.path.join(native_src, rel), "rb") as f: blob = f.read()
         remote_write(name, f".gemini/config/plugins/omo-native/{rel}", blob)
-        if rel in ("skills/orchestrator/SKILL.md", "skills/orch/SKILL.md", "skills/sl/SKILL.md", "skills/gui/SKILL.md"):
-            remote_write(name, f".gemini/config/{rel}", blob)
+        if rel in global_skill_rels: remote_write(name, f".gemini/config/{rel}", blob)
         files_synced.append(rel)
     native_deployed = native_core_bin.deploy_remote_binary(name, os_kind)
-    with open(os.path.join(PLUGIN_ROOT, "hooks.json"), encoding="utf-8") as fh:
-        hooks_blob = native_core_bin.render_hooks_for_os(fh.read(), os_kind, has_native_bin=native_deployed)
-    remote_write(name, ".gemini/config/plugins/omo-native/hooks.json", hooks_blob)
-    files_synced.append("hooks.json")
+    with open(os.path.join(native_src, "hooks.json"), encoding="utf-8") as fh:
+        remote_write(name, ".gemini/config/plugins/omo-native/hooks.json", native_core_bin.render_hooks_for_os(fh.read(), os_kind, has_native_bin=native_deployed))
+    remote_write(name, ".gemini/config/plugins/omo-native/mcp_config.json", _render_src_os_file(native_src, "mcp_config.json", os_kind))
+    files_synced.extend(["hooks.json", "mcp_config.json"])
 
+    cleanup_receipt = cleanup_legacy_bundle(name, os_kind, is_lite=True) if is_lite else cleanup_legacy_bundle(name, os_kind)
+    cleanup_ok = isinstance(cleanup_receipt, dict) and cleanup_receipt.get("ok") is True
+    if not cleanup_ok:
+        raise FleetDeployError(f"Remote {'lite' if is_lite else 'legacy'} cleanup failed on {name}")
     if is_lite:
-        mcp_bytes, enabled_mcps, skipped_mcps = install_profile.render_mcp_payload(
-            os.path.join(PLUGIN_ROOT, "mcp_config.json"), "lite", {"relay": True, "agents_lite_ready": True}, is_win=(os_kind == "windows")
-        )
-        remote_write(name, ".gemini/config/plugins/omo-native/mcp_config.json", mcp_bytes)
-        remote_write(name, ".gemini/config/plugins/omo-native/.install-profile.json", install_profile.build_profile_manifest_bytes("lite", enabled_mcps, skipped_mcps))
-        files_synced.append("mcp_config.json")
+        prune_remote_orphans(name, os_kind, native_files, None)
     else:
-        remote_write(name, ".gemini/config/plugins/omo-native/mcp_config.json", render_for_os("mcp_config.json", os_kind))
-        files_synced.append("mcp_config.json")
-        cleanup_legacy_bundle(name, os_kind)
-        bundle_files = collect_bundle_files(OMO_BUNDLE_ROOT) or [r for r in OMO_BUNDLE_SYNC_FILES if r not in ("hooks.json", "mcp_config.json")]
+        bundle_files = collect_bundle_files(bundle_src) or [r for r in OMO_BUNDLE_SYNC_FILES if r not in ("hooks.json", "mcp_config.json")]
         for bundle_rel in bundle_files:
-            bundle_src = os.path.join(OMO_BUNDLE_ROOT, bundle_rel)
-            if os.path.isfile(bundle_src):
-                with open(bundle_src, "rb") as f:
-                    remote_write(name, f".gemini/config/plugins/omo-bundle/{bundle_rel}", f.read())
+            bpath = os.path.join(bundle_src, bundle_rel)
+            if os.path.isfile(bpath):
+                with open(bpath, "rb") as bf: remote_write(name, f".gemini/config/plugins/omo-bundle/{bundle_rel}", bf.read())
         for brel in ("hooks.json", "mcp_config.json"):
-            rendered = render_bundle_os_file(OMO_BUNDLE_ROOT, brel, os_kind)
-            if rendered is not None:
-                remote_write(name, f".gemini/config/plugins/omo-bundle/{brel}", rendered)
+            rendered = render_bundle_os_file(bundle_src, brel, os_kind)
+            if rendered is not None: remote_write(name, f".gemini/config/plugins/omo-bundle/{brel}", rendered)
         prune_remote_orphans(name, os_kind, native_files, bundle_files)
 
-    merge_agy_configs(name, deploy_cli_shim_and_statusline(name, os_kind, native_core=native_deployed))
-    if is_lite:
-        merge_json_remote(name, ".gemini/config/config.json", _disable_bundle_in_config)
+    mcp_receipt = render_remote_profile_mcps(name, os_kind, eff_profile)
+    mcp_render_ok = isinstance(mcp_receipt, dict) and mcp_receipt.get("ok") is True
+    if not mcp_render_ok: raise FleetDeployError(f"Remote MCP profile render failed on {name}")
+
+    sl_cfg = deploy_cli_shim_and_statusline(name, os_kind, native_core=native_deployed, source_repo_dir=source_repo_dir) if source_repo_dir else deploy_cli_shim_and_statusline(name, os_kind, native_core=native_deployed)
+    merge_agy_configs(name, sl_cfg)
+    if is_lite: merge_json_remote(name, ".gemini/config/config.json", _disable_bundle_in_config)
     deploy_full_permissions_env(name, os_kind)
     omo_cfg_synced = sync_omo_jsonc_remote(name) if sync_omo_config else False
-    agy_cfg_synced = sync_agy_omo_jsonc_remote(name)
-    dori_cfg_synced = sync_dori_config_remote(name)
+    agy_cfg_synced, dori_cfg_synced = sync_agy_omo_jsonc_remote(name), sync_dori_config_remote(name)
     tmpl_prefix = "AppData/Roaming/herdr-core/templates" if os_kind == "windows" else ".config/herdr-core/templates"
-    remote_codex = probe_remote_codex_models(name)
-    active_templates = collect_template_names(TEMPLATES_ROOT) or list(TEMPLATE_NAMES)
+    remote_codex, active_templates = probe_remote_codex_models(name), collect_template_names(templates_src)
     for tmpl in active_templates:
-        with open(os.path.join(TEMPLATES_ROOT, tmpl), "rb") as f:
+        with open(os.path.join(templates_src, tmpl), "rb") as f:
             remote_write(name, f"{tmpl_prefix}/{tmpl}", render_template_for_host(tmpl, f.read(), remote_codex))
 
-    omo_sync_res, doc_json = _run_remote_checks(name, os_kind, upgrade_omo, is_lite=is_lite)
-    audit_obj = omo_sync_res.get("audit")
-    if isinstance(audit_obj, dict) and (audit_obj.get("broken_adapters") or audit_obj.get("stale_linked_skills")):
-        raise FleetDeployError(f"Post-sync audit failed on {name}: {audit_obj.get('status')}")
-    result: MachineDeployResult = {
-        "machine": name, "status": "deployed", "os": os_kind,
+    doctor_ok, doc_json = _run_remote_doctor(name, os_kind)
+    remote_version = str((doc_json or {}).get("plugin_version") or "").strip()
+    version_ok = bool(expected_version and remote_version and remote_version == expected_version)
+    all_ok = cleanup_ok and mcp_render_ok and doctor_ok and version_ok
+    result: JsonMap = {
+        "machine": name, "status": "deployed" if all_ok else "error", "os": os_kind, "profile": eff_profile,
+        "version": remote_version, "cleanup_ok": cleanup_ok, "mcp_render_ok": mcp_render_ok, "doctor_ok": doctor_ok,
         "plugin_files_count": len(files_synced), "templates_deployed": list(active_templates),
-        "engine_busy": bool(omo_sync_res.get("engine_busy")),
-        "engine_restart_required": bool(omo_sync_res.get("engine_restart_required")),
         "omo_config_synced": omo_cfg_synced, "agy_omo_config_synced": agy_cfg_synced, "dori_config_synced": dori_cfg_synced,
-        "omo_sync": omo_sync_res, "doctor": doc_json,
+        "cleanup": cleanup_receipt, "mcp_render": mcp_receipt, "doctor": doc_json,
     }
-    if eff_profile:
-        result["profile"] = eff_profile
+    if not all_ok:
+        errs = ([] if version_ok else [f"version mismatch (expected {expected_version or '<missing>'}, got {remote_version or '<missing>'})"]) + ([] if doctor_ok else ["remote doctor failed"])
+        result["error"] = "; ".join(errs) or "host receipt verification failed"
     return result
 
 
+def _build_recovery_command(failed_hosts: List[str], args: argparse.Namespace) -> str:
+    parts = ["python3", os.path.abspath(__file__), "--only", *failed_hosts]
+    if args.source_repo: parts.extend(["--source-repo", os.path.abspath(os.path.expanduser(args.source_repo))])
+    if args.profile: parts.extend(["--profile", args.profile])
+    if args.sync_omo_config: parts.append("--sync-omo-config")
+    return " ".join(shlex.quote(p) for p in parts)
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Deploy omo-native, settings, and hc templates to hc machines.")
+    parser = argparse.ArgumentParser(description="Deploy omo-native, omo-bundle, settings, and hc templates to hc machines.")
     parser.add_argument("--only", nargs="+", help="Restrict deployment to specific machine name(s).")
-    parser.add_argument("--profile", choices=install_profile.VALID_PROFILES, default=None, help="Install profile (auto, lite, standard, full).")
-    parser.add_argument("--upgrade-omo", action="store_true", help="Upgrade global `omo-ai` via bun if outdated and sync adapters.")
+    parser.add_argument("--profile", choices=install_profile.VALID_PROFILES, default=None, help="Install profile (auto, standalone, lite, standard, full).")
+    parser.add_argument("--source-repo", default=None, help="Canonical repository root to deploy unfiltered source payloads from.")
     parser.add_argument("--sync-omo-config", action="store_true", help="Also sync local `~/.omo/omo.jsonc` to every remote hc machine.")
     parser.add_argument("--hot-reload-lanes", action="store_true", help="Send non-disruptive hot-reload notice to live sibling agy lanes.")
     args = parser.parse_args()
 
-    machines = list_machines()
-    if args.only:
-        wanted = set(args.only)
-        machines = [m for m in machines if m.get("name") in wanted]
+    try:
+        expected_version = _read_plugin_version(_resolve_source_roots(args.source_repo)[0])
+        if not expected_version:
+            raise FleetDeployError("Missing plugin version in source plugin.json")
+        expected_hosts, discovered = load_expected_hosts(), list_machines()
+    except (FleetDeployError, OSError, ValueError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc), "results": []}, indent=2, ensure_ascii=False))
+        return 1
 
-    results: List[MachineDeployResult] = []
-    for m in machines:
+    by_name = {str(m["name"]): m for m in discovered if isinstance(m, dict) and m.get("name")}
+    target_names = list(dict.fromkeys(args.only)) if args.only else list(dict.fromkeys(list(by_name.keys()) + expected_hosts))
+    results: List[JsonMap] = []
+    for host in target_names:
+        if host not in by_name:
+            results.append({"machine": host, "status": "missing", "reason": "expected host not found in hc machine ls", "cleanup_ok": False, "mcp_render_ok": False, "doctor_ok": False})
+            continue
         try:
-            results.append(deploy_machine(m, upgrade_omo=args.upgrade_omo, sync_omo_config=args.sync_omo_config, profile=args.profile))
-        except (FleetDeployError, OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
-            results.append({"machine": str(m.get("name") or "unknown"), "status": "error", "error": str(exc)})
+            results.append(deploy_machine(by_name[host], sync_omo_config=args.sync_omo_config, profile=args.profile, source_repo_dir=args.source_repo))
+        except (FleetDeployError, OSError, subprocess.SubprocessError, ValueError) as exc:
+            results.append({"machine": host, "status": "error", "error": str(exc), "cleanup_ok": False, "mcp_render_ok": False, "doctor_ok": False})
 
-    output: DeployOutput = {"results": results}
+    failed_hosts = [str(r.get("machine") or "unknown") for r in results if not _receipt_ok(r, expected_version)]
+    output: JsonMap = {"ok": not failed_hosts, "expected_version": expected_version, "results": results}
+    if failed_hosts:
+        output["failed_hosts"] = failed_hosts
+        output["recovery_command"] = _build_recovery_command(failed_hosts, args)
     if args.hot_reload_lanes:
         import hot_reload_lanes
 
         output["hot_reload_lanes"] = hot_reload_lanes.hot_reload_lanes()
     print(json.dumps(output, indent=2, ensure_ascii=False))
-    return 1 if any(r.get("status") == "error" for r in results) else 0
+    return 1 if failed_hosts else 0
 
 
 if __name__ == "__main__":

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
-from typing import Dict, Final, List, NamedTuple, Optional, Tuple, Union
+from typing import Dict, Final, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 if sys.version_info >= (3, 8):
     from typing import TypedDict
@@ -242,3 +243,43 @@ def audit_agent_markdown(name: str, md_text: str) -> FrontmatterAudit:
     if tools and "finish" not in tools:
         errors.append(f"{name}: subagent must declare 'finish' tool for run_workflow compatibility")
     return {"name": name, "ok": not errors, "errors": errors, "tools": tools, "model": model}
+
+
+def audit_agents_dir(
+    agents_dir: Optional[str] = None,
+    expected_names: Optional[Sequence[str]] = None,
+) -> Dict[str, object]:  # noqa: OBJECT_OK
+    """Audit all tracked native `agy` subagents in `agents_dir` against frontmatter contracts."""
+    from omo_catalog_data import LEGACY_AGENT_NAMES
+    from omo_harness_catalog import all_expected_native_agents
+
+    default_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agents")
+    target_dir = os.path.abspath(agents_dir or default_dir)
+    expected = set(expected_names) if expected_names is not None else set(all_expected_native_agents())
+    present = {
+        os.path.splitext(fn)[0]
+        for fn in (os.listdir(target_dir) if os.path.isdir(target_dir) else [])
+        if fn.endswith(".md")
+    }
+    missing = sorted(expected - present)
+    fm_errors: List[str] = []
+    warnings: List[str] = []
+    for name in sorted(expected & present):
+        with open(os.path.join(target_dir, f"{name}.md"), encoding="utf-8", errors="ignore") as fh:
+            res = audit_agent_markdown(name, fh.read())
+        if not res["ok"]:
+            fm_errors.extend(res["errors"])
+    legacy_present = sorted(n for n in LEGACY_AGENT_NAMES if n in present)
+    if legacy_present:
+        warnings.append(f"Legacy agent file(s) still present: {', '.join(legacy_present)}")
+    ok = not missing and not fm_errors and not warnings
+    return {
+        "ok": ok,
+        "status": "ok" if ok else ("frontmatter_error" if fm_errors else "missing_or_legacy"),
+        "agents_dir": target_dir,
+        "expected_total": len(expected),
+        "present_total": len(present),
+        "missing_agents": missing,
+        "frontmatter_errors": fm_errors,
+        "warnings": warnings,
+    }

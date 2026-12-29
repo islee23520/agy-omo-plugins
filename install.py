@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Installer for the Antigravity (agy) OmO Plugin Suite (`omo-native` + `omo-bundle`).
+"""Standalone installer for the Antigravity (agy) OmO Plugin Suite (`omo-native` + `omo-bundle`).
 
-Supports `--profile {auto,lite,standard,full}` (`--lite` for Zero-OmO),
+Supports `--profile {auto,standalone,lite,standard,full}` (`standalone` default,
+`--lite` for minimal `omo-native`), `--target-home <dir>` hermetic installs,
 preflight conflict detection/auto-fix, dynamic MCP rendering, and snapshot restore.
 """
 from __future__ import annotations
 
-import argparse, importlib.util, json, os, shutil, subprocess, sys  # noqa: E401
-from typing import Final, Optional, Set
+import argparse, importlib.util, json, os, platform, shutil, subprocess, sys  # noqa: E401
+from typing import Dict, Final, Optional, Set, Tuple
 
 HOME: Final[str] = os.path.expanduser("~")
 IS_WIN: bool = os.name == "nt"
@@ -19,114 +20,93 @@ NATIVE_SCRIPTS_DIR: Final[str] = os.path.join(REPO_ROOT, "plugins", "omo-native"
 if NATIVE_SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, NATIVE_SCRIPTS_DIR)
 
-import full_permissions as fp  # noqa: E402
-import install_backup  # noqa: E402
-import install_conflicts  # noqa: E402
-import install_profile  # noqa: E402
-import install_tree  # noqa: E402
-import native_core_bin  # noqa: E402
-import omo_paths  # noqa: E402
+import full_permissions as fp, install_backup, install_conflicts, install_profile, install_tree, native_core_bin, omo_paths  # noqa: E401, E402
 
 
 class InstallError(Exception):
     """Raised when installing prerequisites or plugins fails."""
 
 
-def omo_ai_root() -> str:
-    """Resolve the active global `omo-ai` installation directory."""
-    return omo_paths.resolve_omo_root()
+def omo_ai_root() -> str: return omo_paths.resolve_omo_root()
+def get_omo_version() -> str | None: return omo_paths.resolve_omo_version()
+def find_bun() -> str | None: return omo_paths.find_bun()
 
 
-def get_omo_version() -> str | None:
-    """Return installed `omo-ai` version from `package.json`, or `None`."""
-    return omo_paths.resolve_omo_version()
-
-
-def find_bun() -> str | None:
-    """Locate the `bun` binary if installed."""
-    return omo_paths.find_bun()
-
-
-def check_prereqs() -> dict[str, object]:  # noqa: OBJECT_OK
-    """Check prerequisite binaries (`omo-ai`, `bun`, `agy`, `codex`, `claude`, `hc`)."""
+def check_prereqs(home: Optional[str] = None) -> dict[str, object]:  # noqa: OBJECT_OK
+    """Check standalone prerequisites (`python3`, repo trees) and optional CLI tools."""
+    base_home = home or HOME
+    py_ok = sys.version_info >= (3, 8)
+    repo_ok = os.path.isdir(os.path.join(REPO_ROOT, "plugins", "omo-native")) and os.path.isdir(os.path.join(REPO_ROOT, "plugins", "omo-bundle"))
     omo_ver = get_omo_version()
     omo_skills = os.path.isdir(os.path.join(omo_ai_root(), "plugin", "skills"))
     return {
-        "omo_ai_installed": bool(omo_ver and omo_skills), "omo_ai_version": omo_ver, "omo_ai_root": omo_ai_root(),
-        "bun": find_bun(), "agy": shutil.which("agy") or os.path.isfile(os.path.join(HOME, ".local", "bin", "agy.exe" if IS_WIN else "agy")),
+        "ok": bool(py_ok and repo_ok), "standalone": True, "python_version": platform.python_version(), "repo_root": REPO_ROOT,
+        "omo_ai_installed": bool(omo_ver and omo_skills), "omo_ai_version": omo_ver, "omo_ai_root": omo_ai_root(), "bun": find_bun(),
+        "agy": shutil.which("agy") or os.path.isfile(os.path.join(base_home, ".local", "bin", "agy.exe" if IS_WIN else "agy")),
         "codex": bool(shutil.which("codex")), "claude": bool(shutil.which("claude")), "hc": bool(shutil.which("hc")),
     }
-
-
-def install_or_upgrade_omo(bun_bin: str | None) -> None:
-    """Install or upgrade global `omo-ai` via `bun`."""
-    if not bun_bin:
-        raise InstallError("`bun` binary not found. Install Bun (https://bun.sh) and omo.dev (`bun add -g omo-ai`) first.")
-    env = dict(os.environ, PATH=os.path.dirname(bun_bin) + os.pathsep + os.environ.get("PATH", ""))
-    res = subprocess.run([bun_bin, "add", "-g", "omo-ai@latest"], env=env, text=True)
-    if res.returncode != 0:
-        raise InstallError(f"`bun add -g omo-ai@latest` failed with exit code {res.returncode}")
 
 
 def _copy_plugin_tree(src_dir: str, dst_dir: str, pname: str = "", skip_global_skills: Optional[Set[str]] = None) -> None:
     install_tree.copy_plugin_tree(src_dir, dst_dir, is_win=IS_WIN, pname=pname, skip_global_skills=skip_global_skills)
 
 
-def enable_plugins_in_config(include_bundle: bool = True) -> None:
-    """Enable `swarm`, `omo-native` (and `omo-bundle` unless `lite`) in `~/.gemini/config/config.json`."""
-    os.makedirs(GEMINI_CFG_DIR, exist_ok=True)
-    cfg_path = os.path.join(GEMINI_CFG_DIR, "config.json")
+def enable_plugins_in_config(include_bundle: bool = True, gemini_cfg_dir: Optional[str] = None) -> None:
+    """Enable `swarm`, `omo-native` (and `omo-bundle` unless `lite`) in `<gemini_cfg_dir>/config.json`."""
+    cfg_dir = gemini_cfg_dir or GEMINI_CFG_DIR
+    os.makedirs(cfg_dir, exist_ok=True)
+    cfg_path = os.path.join(cfg_dir, "config.json")
     cfg: dict[str, object] = {}  # noqa: OBJECT_OK
     if os.path.isfile(cfg_path):
         with open(cfg_path, encoding="utf-8") as f:
             raw = f.read().strip()
             loaded = json.loads(raw) if raw else None
-            if isinstance(loaded, dict):
-                cfg = loaded
+            if isinstance(loaded, dict): cfg = loaded
     plugins = cfg.setdefault("plugins", {})
-    if not isinstance(plugins, dict):
-        plugins = cfg["plugins"] = {}
-    targets = ("swarm", "omo-native", "omo-bundle") if include_bundle else ("swarm", "omo-native")
-    for name in targets:
+    if not isinstance(plugins, dict): plugins = cfg["plugins"] = {}
+    for name in (("swarm", "omo-native", "omo-bundle") if include_bundle else ("swarm", "omo-native")):
         entry = plugins.setdefault(name, {})
-        if not isinstance(entry, dict):
-            entry = plugins[name] = {}
+        if not isinstance(entry, dict): entry = plugins[name] = {}
         entry["enabled"] = True
     if not include_bundle and isinstance(plugins.get("omo-bundle"), dict):
         plugins["omo-bundle"]["enabled"] = False
     with open(cfg_path, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2, ensure_ascii=False)
-        f.write("\n")
+        json.dump(cfg, f, indent=2, ensure_ascii=False); f.write("\n")
 
 
-def install_hc_templates() -> tuple[str, list[str]]:
-    """Copy `herdr-core` Markdown templates to the OS config directory."""
+def install_hc_templates(home: Optional[str] = None, isolated: bool = False) -> tuple[str, list[str]]:
+    """Copy `herdr-core` Markdown templates to the target OS config directory."""
+    base_home = home or HOME
     src_dir = os.path.join(REPO_ROOT, "templates", "herdr-core")
-    appdata = os.environ.get("APPDATA") or os.path.join(HOME, "AppData", "Roaming") if IS_WIN else ""
-    dst_dir = os.path.join(appdata, "herdr-core", "templates") if IS_WIN else os.path.join(HOME, ".config", "herdr-core", "templates")
+    if IS_WIN:
+        appdata = os.path.join(base_home, "AppData", "Roaming") if isolated else (os.environ.get("APPDATA") or os.path.join(base_home, "AppData", "Roaming"))
+        dst_dir = os.path.join(appdata, "herdr-core", "templates")
+    else:
+        dst_dir = os.path.join(base_home, ".config", "herdr-core", "templates")
     return dst_dir, install_tree.copy_hc_templates(src_dir, dst_dir)
 
 
-def install_statusline(preserve_agy_statusline: bool = False, native_core: bool = False) -> str | None:
+def install_statusline(
+    preserve_agy_statusline: bool = False, native_core: bool = False, home: Optional[str] = None, agy_cli_dir: Optional[str] = None,
+) -> str | None:
     """Install cross-platform `statusline.py` (helpers first, entrypoint last) and configure `settings.json`."""
+    base_home, cli_dir = home or HOME, agy_cli_dir or AGY_CLI_DIR
     src_dir = os.path.join(REPO_ROOT, "statusline")
-    if not os.path.isfile(os.path.join(src_dir, "statusline.py")):
-        return None
-    os.makedirs(AGY_CLI_DIR, exist_ok=True)
+    if not os.path.isfile(os.path.join(src_dir, "statusline.py")): return None
+    os.makedirs(cli_dir, exist_ok=True)
     for fn in (*install_tree.STATUSLINE_HELPER_FILES, "statusline.py", *(() if IS_WIN else ("statusline.sh",))):
         src_f = os.path.join(src_dir, fn)
         if os.path.isfile(src_f):
-            dst_f = os.path.join(AGY_CLI_DIR, fn)
+            dst_f = os.path.join(cli_dir, fn)
             install_tree.atomic_copy2(src_f, dst_f)
-            if not IS_WIN and fn in ("statusline.py", "statusline.sh", "title.py", "claude_statusline_bridge.py"):
-                os.chmod(dst_f, 0o755)
+            if not IS_WIN and fn in ("statusline.py", "statusline.sh", "title.py", "claude_statusline_bridge.py"): os.chmod(dst_f, 0o755)
     for stale_rel in install_tree.STALE_STATUSLINE_FILES:
-        stale_p = os.path.join(AGY_CLI_DIR, *stale_rel.split("/"))
+        stale_p = os.path.join(cli_dir, *stale_rel.split("/"))
         if os.path.isfile(stale_p): os.remove(stale_p)
     if not preserve_agy_statusline:
-        fp.update_json_file(os.path.join(AGY_CLI_DIR, "settings.json"), lambda obj: fp.merge_agy_statusline(obj, fp.statusline_config_for_os("windows" if IS_WIN else "unix", native_core=native_core)))
-    install_tree.wire_local_claude_statusline(HOME, AGY_CLI_DIR, IS_WIN)
-    prefs_p = os.path.join(AGY_CLI_DIR, "statusline-prefs.json")
+        fp.update_json_file(os.path.join(cli_dir, "settings.json"), lambda obj: fp.merge_agy_statusline(obj, fp.statusline_config_for_os("windows" if IS_WIN else "unix", native_core=native_core)))
+    install_tree.wire_local_claude_statusline(base_home, cli_dir, IS_WIN)
+    prefs_p = os.path.join(cli_dir, "statusline-prefs.json")
     if not os.path.isfile(prefs_p):
         defaults: dict[str, object] = {}  # noqa: OBJECT_OK
         sp_spec = importlib.util.spec_from_file_location("_sl_prefs_seed", os.path.join(src_dir, "statusline_prefs.py"))
@@ -137,12 +117,12 @@ def install_statusline(preserve_agy_statusline: bool = False, native_core: bool 
             finally:
                 if src_dir in sys.path: sys.path.remove(src_dir)
         fp.update_json_file(prefs_p, lambda o: o or defaults)
-    return os.path.join(AGY_CLI_DIR, "statusline.py")
+    return os.path.join(cli_dir, "statusline.py")
 
 
-def install_cli_shim() -> str:
-    """Install the `agy-omo` launcher script into `~/.local/bin`."""
-    bin_dir = os.path.join(HOME, ".local", "bin")
+def install_cli_shim(home: Optional[str] = None) -> str:
+    """Install the `agy-omo` launcher script into `<home>/.local/bin`."""
+    bin_dir = os.path.join(home or HOME, ".local", "bin")
     os.makedirs(bin_dir, exist_ok=True)
     if IS_WIN:
         dst = os.path.join(bin_dir, "agy-omo.cmd")
@@ -156,27 +136,81 @@ def install_cli_shim() -> str:
     return dst
 
 
-def probe_usable_agents() -> dict[str, dict[str, object]]:  # noqa: OBJECT_OK
-    """Run local external-agent readiness detection after installation."""
-    scripts_dir = os.path.join(PLUGINS_DIR, "omo-native", "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    import external_agents as ea
+def probe_usable_agents(plugins_dir: Optional[str] = None, home: Optional[str] = None, agy_cli_dir: Optional[str] = None) -> dict[str, dict[str, object]]:  # noqa: OBJECT_OK
+    """Run local external-agent readiness detection without leaking writes outside `home`."""
+    scripts_dir = os.path.join(plugins_dir or PLUGINS_DIR, "omo-native", "scripts")
+    if scripts_dir not in sys.path: sys.path.insert(0, scripts_dir)
+    import agent_cache, external_agents as ea, harness_probe  # noqa: E401
 
-    return ea.probe_harnesses(live_check=False)
+    if home is None: return ea.probe_harnesses(live_check=False)
+    prev = (agent_cache.HOME, agent_cache.READINESS_CACHE_PATH, harness_probe.HOME)
+    try:
+        agent_cache.HOME = harness_probe.HOME = home
+        agent_cache.READINESS_CACHE_PATH = os.path.join(agy_cli_dir or os.path.join(home, ".gemini", "antigravity-cli"), "cache", "agent-readiness.json")
+        return ea.probe_harnesses(live_check=False)
+    finally:
+        agent_cache.HOME, agent_cache.READINESS_CACHE_PATH, harness_probe.HOME = prev
+
+
+def _resolve_target_paths(target_home_arg: Optional[str]) -> Tuple[str, str, str, str, str, Dict[str, str], bool]:
+    if not target_home_arg:
+        omo_h = os.environ.get("OMO_HOME", "").strip() or os.path.join(HOME, ".omo")
+        return HOME, GEMINI_CFG_DIR, PLUGINS_DIR, AGY_CLI_DIR, omo_h, dict(os.environ, OMO_HOME=omo_h), False
+    th = os.path.abspath(os.path.expanduser(target_home_arg))
+    gem_dir = os.path.join(th, ".gemini", "config")
+    plug_dir, cli_dir, omo_h = os.path.join(gem_dir, "plugins"), os.path.join(th, ".gemini", "antigravity-cli"), os.path.join(th, ".omo")
+    env_omo = os.environ.get("OMO_HOME", "").strip()
+    if env_omo:
+        cand = os.path.abspath(os.path.expanduser(env_omo))
+        try:
+            if os.path.commonpath([th, cand]) == th: omo_h = cand
+        except ValueError: pass
+    sub_env = dict(os.environ, HOME=th, USERPROFILE=th, OMO_HOME=omo_h)
+    if IS_WIN:
+        sub_env["APPDATA"], sub_env["LOCALAPPDATA"] = os.path.join(th, "AppData", "Roaming"), os.path.join(th, "AppData", "Local")
+    return th, gem_dir, plug_dir, cli_dir, omo_h, sub_env, True
+
+
+def _run_fleet_deploy(deploy_p: str, profile: str, sub_env: Optional[Dict[str, str]] = None) -> dict[str, object]:  # noqa: OBJECT_OK
+    try: return install_tree.run_auto_fleet_deploy(deploy_p, source_repo_dir=REPO_ROOT, profile=profile, extra_env=sub_env)
+    except TypeError: return install_tree.run_auto_fleet_deploy(deploy_p, profile=profile)
+
+
+def _maybe_run_fleet_deploy(
+    no_fleet: bool, hc_ready: bool, plug_dir: str, profile: str, omo_h: str, sub_env: Optional[Dict[str, str]] = None
+) -> Optional[dict[str, object]]:  # noqa: OBJECT_OK
+    if no_fleet or os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() == "1":
+        return None
+    import deploy_hc_fleet  # noqa: PLC0415
+
+    hosts_p = None if os.environ.get("OMO_FLEET_HOSTS_PATH", "").strip() else os.path.join(omo_h, "fleet-hosts.json")
+    try:
+        expected_hosts = deploy_hc_fleet.load_expected_hosts(hosts_p)
+    except (deploy_hc_fleet.FleetDeployError, OSError, ValueError) as exc:
+        return {"ran": True, "returncode": 1, "error": str(exc)}
+    deploy_p = os.path.join(plug_dir, "omo-native", "scripts", "deploy_hc_fleet.py")
+    if not hc_ready:
+        if expected_hosts:
+            return {"ran": True, "returncode": 1, "error": "hc binary missing while expected fleet hosts are configured", "expected_hosts": expected_hosts}
+        return None
+    res = _run_fleet_deploy(deploy_p, profile, sub_env=sub_env)
+    if expected_hosts and isinstance(res, dict) and res.get("skipped") == "hc_or_deploy_script_missing":
+        return {"ran": True, "returncode": 1, "error": "hc binary or deploy_hc_fleet.py missing while expected fleet hosts are configured", "expected_hosts": expected_hosts}
+    return res
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Install omo-native + omo-bundle Antigravity plugins.")
-    p.add_argument("--profile", choices=install_profile.VALID_PROFILES, default=None, help="Install profile: auto, lite (Zero-OmO), standard, or full.")
-    p.add_argument("--lite", action="store_true", help="Shorthand for --profile lite (Zero-OmO, no omo-ai required).")
+    p = argparse.ArgumentParser(description="Standalone installer for omo-native + omo-bundle Antigravity plugins.")
+    p.add_argument("--target-home", default=None, help="Install hermetically into an isolated home directory.")
+    p.add_argument("--profile", choices=install_profile.VALID_PROFILES, default=None, help="Install profile: auto, standalone (default), lite, standard, or full.")
+    p.add_argument("--lite", action="store_true", help="Shorthand for --profile lite (minimal omo-native only).")
     p.add_argument("--check", action="store_true", help="Check prerequisites without modifying files.")
     p.add_argument("--check-conflicts", action="store_true", help="Scan for conflicts without modifying files.")
-    p.add_argument("--fix-conflicts", dest="fix_conflicts", action="store_true", default=True, help="Apply safe non-destructive conflict resolutions (default).")
-    p.add_argument("--no-fix-conflicts", dest="fix_conflicts", action="store_false", help="Disable automatic conflict resolution.")
-    p.add_argument("--skip-conflicting-mcps", action="store_true", help="Skip MCPs that conflict with user MCP configs.")
-    p.add_argument("--restore", nargs="?", const="latest", default=None, help="Restore snapshot backup (latest or snapshot ID).")
-    for fl in ("--install-omo", "--upgrade-omo", "--with-hc-templates", "--no-hc-templates", "--with-statusline", "--force-statusline", "--install-cli", "--with-full-permissions", "--no-full-permissions", "--with-fap", "--with-omo-skills", "--no-default-agent"):
+    p.add_argument("--fix-conflicts", dest="fix_conflicts", action="store_true", default=True)
+    p.add_argument("--no-fix-conflicts", dest="fix_conflicts", action="store_false")
+    p.add_argument("--skip-conflicting-mcps", action="store_true")
+    p.add_argument("--restore", nargs="?", const="latest", default=None)
+    for fl in ("--with-hc-templates", "--no-hc-templates", "--with-statusline", "--force-statusline", "--install-cli", "--with-full-permissions", "--no-full-permissions", "--with-fap", "--with-omo-skills", "--no-default-agent"):
         p.add_argument(fl, action="store_true")
     p.add_argument("--no-fleet", "--local-only", dest="no_fleet", action="store_true")
     return p
@@ -185,108 +219,81 @@ def _build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     args = _build_parser().parse_args()
     native_src = os.path.join(REPO_ROOT, "plugins", "omo-native")
+    t_home, gem_dir, plug_dir, cli_dir, omo_h, sub_env, isolated = _resolve_target_paths(args.target_home)
     if args.restore is not None:
-        res = install_backup.restore_backup(install_backup.default_backup_root(HOME), snapshot_id=args.restore)
-        print(json.dumps(res, indent=2, ensure_ascii=False))
-        return 0 if res.get("ok") else 1
+        res = install_backup.restore_backup(install_backup.default_backup_root(t_home), snapshot_id=args.restore)
+        print(json.dumps(res, indent=2, ensure_ascii=False)); return 0 if res.get("ok") else 1
     if args.check_conflicts:
-        rep = install_conflicts.scan_conflicts(HOME, GEMINI_CFG_DIR, AGY_CLI_DIR, PLUGINS_DIR, is_win=IS_WIN, native_src_dir=native_src)
-        print(json.dumps(rep, indent=2, ensure_ascii=False))
-        return 0 if rep.get("ok") else 1
+        rep = install_conflicts.scan_conflicts(t_home, gem_dir, cli_dir, plug_dir, is_win=IS_WIN, native_src_dir=native_src)
+        print(json.dumps(rep, indent=2, ensure_ascii=False)); return 0 if rep.get("ok") else 1
 
-    prereqs = check_prereqs()
+    prereqs = check_prereqs(home=t_home)
     if args.check:
-        print(json.dumps(prereqs, indent=2, ensure_ascii=False))
-        return 0 if prereqs["omo_ai_installed"] else 2
+        print(json.dumps(prereqs, indent=2, ensure_ascii=False)); return 0 if prereqs["ok"] else 1
 
-    profile, fallback_msg = install_profile.resolve_profile(args.profile, bool(prereqs["omo_ai_installed"]), lite_flag=args.lite)
-    if fallback_msg:
-        sys.stderr.write(fallback_msg)
-    if profile != "lite" and not prereqs["omo_ai_installed"]:
-        if args.install_omo or args.upgrade_omo:
-            bun_val = prereqs["bun"]
-            install_or_upgrade_omo(bun_val if isinstance(bun_val, str) else None)
-            prereqs = check_prereqs()
-        else:
-            sys.stderr.write(
-                f"[ERROR] `omo.dev` (`omo-ai`) is required before installing this plugin suite.\nExpected at: {prereqs['omo_ai_root']}\n\n"
-                "Install omo.dev first (`bun add -g omo-ai`), run `python3 install.py --install-omo`, or use `--profile lite` for Zero-OmO.\n"
-            )
-            return 2
-
-    pf = install_profile.preflight_install(HOME, GEMINI_CFG_DIR, AGY_CLI_DIR, PLUGINS_DIR, IS_WIN, native_src, args.fix_conflicts, args.skip_conflicting_mcps)
-    os.makedirs(PLUGINS_DIR, exist_ok=True)
+    profile, fallback_msg = install_profile.resolve_profile(args.profile, bool(prereqs.get("omo_ai_installed")), lite_flag=args.lite)
+    if fallback_msg: sys.stderr.write(fallback_msg)
+    pf = install_profile.preflight_install(t_home, gem_dir, cli_dir, plug_dir, IS_WIN, native_src, args.fix_conflicts, args.skip_conflicting_mcps)
+    os.makedirs(plug_dir, exist_ok=True)
     skip_skills = pf["skip_global_skills"] if isinstance(pf["skip_global_skills"], set) else set()
     for pname in (("omo-native",) if profile == "lite" else ("omo-native", "omo-bundle")):
-        _copy_plugin_tree(os.path.join(REPO_ROOT, "plugins", pname), os.path.join(PLUGINS_DIR, pname), pname=pname, skip_global_skills=skip_skills if pname == "omo-native" else None)
-    native_bin = native_core_bin.install_local_native_core(REPO_ROOT, os.path.join(PLUGINS_DIR, "omo-native"), IS_WIN)
-    enable_plugins_in_config(include_bundle=False) if profile == "lite" else enable_plugins_in_config()
+        _copy_plugin_tree(os.path.join(REPO_ROOT, "plugins", pname), os.path.join(plug_dir, pname), pname=pname, skip_global_skills=skip_skills if pname == "omo-native" else None)
+    native_bin = native_core_bin.install_local_native_core(REPO_ROOT, os.path.join(plug_dir, "omo-native"), IS_WIN)
+    enable_plugins_in_config(include_bundle=(profile != "lite"), gemini_cfg_dir=gem_dir) if isolated else (enable_plugins_in_config(include_bundle=False) if profile == "lite" else enable_plugins_in_config())
 
     skip_mcps = pf["skip_mcps"] if isinstance(pf["skip_mcps"], list) else []
-    scoped_home = str(pf["scoped_home"])
-    profile_info = install_profile.apply_post_copy_profile(PLUGINS_DIR, profile, str(prereqs["omo_ai_root"]), bool(prereqs["omo_ai_installed"]), skip_mcps, IS_WIN, home=scoped_home)
+    profile_info = install_profile.apply_post_copy_profile(plug_dir, profile, str(prereqs["omo_ai_root"]), bool(prereqs["omo_ai_installed"]), skip_mcps, IS_WIN, home=str(pf["scoped_home"]))
     extras: dict[str, object] = {"profile": profile_info, "conflicts": pf["conflicts"], "backup": pf["backup"], "native_core": native_bin}  # noqa: OBJECT_OK
     if (args.with_hc_templates or prereqs["hc"]) and not args.no_hc_templates:
-        tdir, tfiles = install_hc_templates()
+        tdir, tfiles = install_hc_templates(home=t_home, isolated=True) if isolated else install_hc_templates()
         extras["hc_templates"] = {"dir": tdir, "count": len(tfiles)}
     if args.with_statusline:
         preserve_sl = bool(pf.get("preserve_statusline")) and not args.force_statusline
-        sl = install_statusline(preserve_agy_statusline=preserve_sl, native_core=bool(native_bin))
-        if sl:
-            extras["statusline"] = sl
+        sl = install_statusline(preserve_agy_statusline=preserve_sl, native_core=bool(native_bin), home=t_home, agy_cli_dir=cli_dir) if isolated else install_statusline(preserve_agy_statusline=preserve_sl, native_core=bool(native_bin))
+        if sl: extras["statusline"] = sl
         if preserve_sl:
-            extras["statusline_preserved"] = {
-                "preserved": True,
-                "reason": "Custom Antigravity statusLine in settings.json was preserved; pass --force-statusline to replace it.",
-                "chain_file": os.path.join(AGY_CLI_DIR, "agy-statusline-chain.json"),
-            }
-    if args.install_cli:
-        extras["cli"] = install_cli_shim()
-    scripts_dir = os.path.join(PLUGINS_DIR, "omo-native", "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    import agy_omo_config
-    import fap_installer
-    import omo_skills_installer
-    cfg_path, cfg_created = agy_omo_config.ensure_default_agy_omo_config()
+            extras["statusline_preserved"] = {"preserved": True, "reason": "Custom Antigravity statusLine in settings.json was preserved; pass --force-statusline to replace it.", "chain_file": os.path.join(cli_dir, "agy-statusline-chain.json")}
+    if args.install_cli: extras["cli"] = install_cli_shim(home=t_home) if isolated else install_cli_shim()
+
+    scripts_dir = os.path.join(plug_dir, "omo-native", "scripts")
+    if scripts_dir not in sys.path: sys.path.append(scripts_dir)
+    import agy_omo_config, fap_installer, omo_skills_installer  # noqa: E401
+
+    cfg_path, cfg_created = agy_omo_config.ensure_default_agy_omo_config(path=os.path.join(omo_h, "agy-omo.jsonc") if isolated else None)
     extras["agy_omo_config"] = {"path": cfg_path, "created": cfg_created}
     extras["fap_drivers"] = fap_installer.install_or_update() if args.with_fap else fap_installer.status()
     extras["omo_skills"] = omo_skills_installer.install_or_update(wire_fap_defaults=True) if args.with_omo_skills else omo_skills_installer.status()
-    if args.with_full_permissions and not args.no_full_permissions:
-        extras["full_permissions"] = fp.apply_local_full_permissions()
-    elif not args.no_default_agent:
-        extras["default_agent"] = fp.apply_local_default_agent()
+    prev_omo_env = os.environ.get("OMO_HOME")
+    try:
+        if isolated: os.environ["OMO_HOME"] = omo_h
+        if args.with_full_permissions and not args.no_full_permissions:
+            extras["full_permissions"] = fp.apply_local_full_permissions(home=t_home, is_win=IS_WIN) if isolated else fp.apply_local_full_permissions()
+        elif not args.no_default_agent:
+            extras["default_agent"] = fp.apply_local_default_agent(home=t_home, is_win=IS_WIN) if isolated else fp.apply_local_default_agent()
+    finally:
+        if isolated:
+            if prev_omo_env is None: os.environ.pop("OMO_HOME", None)
+            else: os.environ["OMO_HOME"] = prev_omo_env
 
-    if profile == "lite":
-        omo_sync_out: object = {"skipped": "lite_profile"}  # noqa: OBJECT_OK
-    else:
-        sync_script = os.path.join(PLUGINS_DIR, "omo-native", "scripts", "omo_sync.py")
-        sync_res = subprocess.run([sys.executable, "-X", "utf8", "-I", sync_script, "--upgrade" if args.upgrade_omo else "--sync"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, OMO_IN_FLEET_DEPLOY="1"))
-        if sync_res.returncode != 0:
-            sys.stderr.write(sync_res.stderr or sync_res.stdout)
-            return sync_res.returncode
-        omo_sync_out = json.loads(sync_res.stdout) if sync_res.stdout.strip().startswith("{") else sync_res.stdout
+    fleet_res = _maybe_run_fleet_deploy(args.no_fleet, bool(prereqs["hc"]), plug_dir, profile, omo_h, sub_env=sub_env)
+    if fleet_res is not None:
+        extras["fleet_deploy"] = fleet_res
 
-    if not args.no_fleet and prereqs["hc"] and os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() != "1":
-        deploy_p = os.path.join(PLUGINS_DIR, "omo-native", "scripts", "deploy_hc_fleet.py")
-        extras["fleet_deploy"] = (
-            install_tree.run_auto_fleet_deploy(deploy_p, upgrade_omo=args.upgrade_omo, profile=profile)
-            if (args.profile is not None or args.lite)
-            else install_tree.run_auto_fleet_deploy(deploy_p, upgrade_omo=args.upgrade_omo)
-        )
-
-    doctor_script = os.path.join(PLUGINS_DIR, "omo-native", "scripts", "doctor.py")
-    doc_res = subprocess.run([sys.executable, "-X", "utf8", "-I", doctor_script], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    usable = probe_usable_agents()
+    doctor_script = os.path.join(plug_dir, "omo-native", "scripts", "doctor.py")
+    doc_res = subprocess.run([sys.executable, "-X", "utf8", "-I", doctor_script], capture_output=True, text=True, encoding="utf-8", errors="replace", env=sub_env)
+    usable = probe_usable_agents(plugins_dir=plug_dir, home=t_home, agy_cli_dir=cli_dir) if isolated else probe_usable_agents()
     summary_parts = [f"{k}={'OK' if (usable.get(k) or {}).get('usable') else (usable.get(k) or {}).get('reason', 'off')}" for k in ("omo", "codex", "claude", "agy", "hc")]
     sys.stderr.write("[agy-omo] Usable tools: " + " | ".join(summary_parts) + "\n")
+    fleet_info = extras.get("fleet_deploy")
+    fleet_failed = isinstance(fleet_info, dict) and bool(fleet_info.get("ran")) and int(fleet_info.get("returncode") or 0) != 0
+    fleet_rc = int(fleet_info.get("returncode") or 1) if (fleet_failed and isinstance(fleet_info, dict)) else 0
     report: dict[str, object] = {  # noqa: OBJECT_OK
-        "ok": doc_res.returncode == 0, "profile": profile, "omo_ai_version": get_omo_version(), "extras": extras,
-        "usable_agents": usable, "omo_sync": omo_sync_out,
+        "ok": (doc_res.returncode == 0) and not fleet_failed, "profile": profile, "target_home": t_home,
+        "omo_ai_version": get_omo_version(), "extras": extras, "usable_agents": usable,
         "doctor": json.loads(doc_res.stdout) if doc_res.stdout.strip().startswith("{") else doc_res.stdout,
     }
     print(json.dumps(report, indent=2, ensure_ascii=False))
-    return doc_res.returncode
+    return doc_res.returncode if doc_res.returncode != 0 else (fleet_rc if fleet_failed else 0)
 
 
 if __name__ == "__main__":

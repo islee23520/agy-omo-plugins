@@ -21,7 +21,7 @@ import install as installer  # noqa: E402
 import unpublished_changes  # noqa: E402
 
 
-def test_install_check_enforces_mandatory_omo_ai(tmp_path: Path) -> None:
+def test_install_check_succeeds_standalone_without_omo_ai(tmp_path: Path) -> None:
     missing_env = dict(os.environ, OMO_AI_ROOT=str(tmp_path / "missing-omo"))
     res_missing = subprocess.run(
         [sys.executable, "-I", str(REPO_ROOT / "install.py"), "--check"],
@@ -30,18 +30,10 @@ def test_install_check_enforces_mandatory_omo_ai(tmp_path: Path) -> None:
         env=missing_env,
         timeout=10,
     )
-    assert res_missing.returncode == 2
-    assert json.loads(res_missing.stdout)["omo_ai_installed"] is False
-
-    res_no_flag = subprocess.run(
-        [sys.executable, "-I", str(REPO_ROOT / "install.py")],
-        capture_output=True,
-        text=True,
-        env=dict(missing_env, HOME=str(tmp_path)),
-        timeout=10,
-    )
-    assert res_no_flag.returncode == 2
-    assert "omo.dev" in res_no_flag.stderr
+    assert res_missing.returncode == 0
+    missing_payload = json.loads(res_missing.stdout)
+    assert missing_payload["ok"] is True
+    assert missing_payload["omo_ai_installed"] is False
 
     omo_root = tmp_path / "valid-omo"
     (omo_root / "plugin" / "skills").mkdir(parents=True)
@@ -118,7 +110,8 @@ def test_deploy_collect_plugin_files_matches_install_tree_and_syncs_bundle(tmp_p
     assert "skills/get-unpublished-changes/scripts/unpublished_changes.py" in collected
     assert "scripts/hook_pre_tool.py" in collected
     assert "hooks.json" not in collected
-    assert "scripts/link_omo_skills.py" in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
+    assert "scripts/link_omo_skills.py" not in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
+    assert "scripts/ast_grep_mcp.py" in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
     assert "scripts/omo_memory_win.py" in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
     assert "scripts/omo_paths.py" in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
     assert "scripts/hook_stop.py" not in deploy_hc_fleet.OMO_BUNDLE_SYNC_FILES
@@ -191,7 +184,7 @@ def test_render_template_for_host_adapts_codex_slugs_and_keeps_claude_untouched(
     assert "GPT-6.3 Astra reviewer" in overridden
 
 
-def test_install_sh_check_does_not_clone_or_pull_and_exits_2_when_missing_omo(tmp_path: Path) -> None:
+def test_install_sh_check_does_not_clone_or_pull_and_exits_0_without_omo(tmp_path: Path) -> None:
     isolated_dir = tmp_path / "isolated-checkout"
     env = dict(os.environ, HOME=str(tmp_path), AGY_OMO_DIR=str(isolated_dir), OMO_AI_ROOT=str(tmp_path / "no-omo"))
     res_missing = subprocess.run(
@@ -201,7 +194,7 @@ def test_install_sh_check_does_not_clone_or_pull_and_exits_2_when_missing_omo(tm
         env=env,
         timeout=10,
     )
-    assert res_missing.returncode == 2
+    assert res_missing.returncode == 0
     assert json.loads(res_missing.stdout)["omo_ai_installed"] is False
     assert not isolated_dir.exists()
 
@@ -499,10 +492,10 @@ def test_merge_agy_configs_syncs_ui_prefs_and_agent_decides(
 def test_prune_remote_orphans_handles_nested_scripts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    captured_cmds: list[list[str]] = []
+    captured_calls: list[tuple[list[str], bytes | None]] = []
 
     def fake_run_hc(args: list[str], input_bytes=None, timeout: int = 30) -> subprocess.CompletedProcess[bytes]:
-        captured_cmds.append(list(args))
+        captured_calls.append((list(args), input_bytes))
         return subprocess.CompletedProcess(args, 0, b"", b"")
 
     monkeypatch.setattr(hc_fleet_config, "run_hc", fake_run_hc)
@@ -512,10 +505,12 @@ def test_prune_remote_orphans_handles_nested_scripts(
         ["scripts/keep.py", "scripts/sub/keep_nested.py"],
         ["scripts/bundle_keep.py"],
     )
-    assert len(captured_cmds) == 1
-    exec_str = captured_cmds[0][3]
-    assert exec_str.startswith('python3 -c "') and exec_str.endswith('"')
-    one_liner = exec_str[len('python3 -c "'):-1]
+    assert len(captured_calls) == 1
+    cmd_args, stdin_blob = captured_calls[0]
+    assert cmd_args[3] == "--stdin"
+    assert cmd_args[4] == "python3 -X utf8 -I -"
+    assert stdin_blob is not None
+    one_liner = stdin_blob.decode("utf-8")
 
     fake_home = tmp_path / "home"
     nat_scripts = fake_home / ".gemini" / "config" / "plugins" / "omo-native" / "scripts"

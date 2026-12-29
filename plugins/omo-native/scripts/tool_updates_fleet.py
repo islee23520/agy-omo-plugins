@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local and `hc` fleet upgrade runner for `omo-ai`, `claude`, and `codex`."""
+"""Local and `hc` fleet upgrade runner for `claude` and `codex`."""
 from __future__ import annotations
 
 import concurrent.futures
@@ -21,7 +21,7 @@ if SCRIPT_DIR not in sys.path:
 
 import harness_probe  # noqa: E402
 import hc_fleet_transport  # noqa: E402
-import omo_sync  # noqa: E402
+import omo_paths  # noqa: E402
 import tool_updates  # noqa: E402
 
 
@@ -87,7 +87,7 @@ def _upgrade_commands(tool: str, method: str, bin_path: str) -> List[List[str]]:
         if method == "homebrew":
             return [["brew", "upgrade", "--cask", "claude-code"], ["brew", "upgrade", "claude-code"]]
         if method == "bun":
-            bun = omo_sync.find_bun() or "bun"
+            bun = omo_paths.find_bun() or "bun"
             return [[bun, "add", "-g", "@anthropic-ai/claude-code@latest"]]
         if method == "npm":
             npm = _find_npm() or "npm"
@@ -98,7 +98,7 @@ def _upgrade_commands(tool: str, method: str, bin_path: str) -> List[List[str]]:
     if method == "homebrew":
         return [["brew", "upgrade", "--cask", "codex"], ["brew", "upgrade", "codex"]]
     if method == "bun":
-        bun = omo_sync.find_bun() or "bun"
+        bun = omo_paths.find_bun() or "bun"
         return [[bun, "add", "-g", "@openai/codex@latest"]]
     if method == "npm":
         npm = _find_npm() or "npm"
@@ -106,22 +106,8 @@ def _upgrade_commands(tool: str, method: str, bin_path: str) -> List[List[str]]:
     return [[bin_path, "update"]]
 
 
-def _upgrade_omo_local() -> ToolUpgradeResult:
-    before = omo_sync.get_installed_omo_version()
-    try:
-        res = omo_sync.run_upgrade()
-        after = res.get("upgraded_to")
-        after_s = after if isinstance(after, str) else omo_sync.get_installed_omo_version()
-        status = "upgraded" if before != after_s and res.get("upgrade_ran") else "up_to_date"
-        return {"tool": "omo-ai", "status": status, "method": "bun", "before": before, "after": after_s}
-    except (omo_sync.OmoSyncError, OSError, subprocess.SubprocessError, ValueError) as exc:
-        return {"tool": "omo-ai", "status": "error", "method": "bun", "before": before, "after": before, "error": str(exc)}
-
-
 def upgrade_local_tool(tool: str) -> ToolUpgradeResult:
-    """Upgrade one tool (`omo-ai`, `claude`, or `codex`) on the local host."""
-    if tool == "omo-ai":
-        return _upgrade_omo_local()
+    """Upgrade one tool (`claude` or `codex`) on the local host."""
     if tool not in ("claude", "codex"):
         return {"tool": tool, "status": "error", "error": f"Unsupported tool: {tool}"}
 
@@ -223,10 +209,8 @@ def upgrade_remote_machine(machine_info: Dict[str, object], tools: List[str]) ->
 
 
 def banner_update_lines(update_info: Dict[str, object]) -> List[str]:  # noqa: OBJECT_OK
-    """Format `[agy-omo]` banner update lines for `omo-ai`, `claude`, and `codex`."""
+    """Format `[agy-omo]` banner update lines for `claude` and `codex`."""
     lines: List[str] = []
-    if update_info.get("update_available"):
-        lines.append(f"[agy-omo] omo-ai update available: {update_info.get('installed')} -> {update_info.get('latest')}\n")
     tools_map = update_info.get("tools")
     if isinstance(tools_map, dict):
         for tool_name in ("claude", "codex"):
@@ -268,27 +252,7 @@ def upgrade_fleet(
 def run_fleet_upgrade_orchestrated(
     wanted: List[str], only: Optional[List[str]] = None
 ) -> Tuple[Dict[str, object], int]:  # noqa: OBJECT_OK
-    """Upgrade non-omo tools via `upgrade_fleet` and `omo-ai` via local + single `deploy_hc_fleet` pass."""
-    import install_tree
-
-    other = [t for t in wanted if t != "omo-ai"]
-    report: Dict[str, object] = (  # noqa: OBJECT_OK
-        dict(upgrade_fleet(other, include_local=True, only=only))
-        if other
-        else {"tools_requested": list(wanted), "local": {}, "fleet": [], "errors": []}
-    )
+    """Upgrade requested CLI tools locally and across connected `hc` fleet machines."""
+    report: Dict[str, object] = dict(upgrade_fleet(wanted, include_local=True, only=only))  # noqa: OBJECT_OK
     errors = list(report.get("errors") or [])
-    if "omo-ai" in wanted:
-        local_map = dict(report.get("local") or {})
-        local_omo = upgrade_local_tool("omo-ai")
-        local_map["omo-ai"] = local_omo
-        report["local"] = local_map
-        report["tools_requested"] = list(wanted)
-        if local_omo.get("status") == "error":
-            errors.append("local:omo-ai")
-        fd = install_tree.run_auto_fleet_deploy(os.path.join(SCRIPT_DIR, "deploy_hc_fleet.py"), upgrade_omo=True, only=only)
-        report["fleet_deploy"] = fd
-        if fd.get("ran") and fd.get("returncode") != 0:
-            errors.append("fleet_deploy")
-    report["errors"] = errors
     return report, (1 if errors else 0)

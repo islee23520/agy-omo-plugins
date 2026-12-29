@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OmO `comment-checker` runner (official binary-first with English/Korean regex fallback)."""
+"""Standalone `comment-checker` runner (optional PATH binary with English/Korean regex fallback)."""
 from __future__ import annotations
 
 import json
@@ -32,20 +32,16 @@ COMMENT_DIRECTIVE_RE: Final[re.Pattern[str]] = re.compile(
 
 
 def find_comment_checker_bin() -> Optional[str]:
-    """Locate the OmO `@code-yeongyu/comment-checker` binary across env, PATH, and cache dirs."""
+    """Locate an optional `comment-checker` binary via env override, PATH, or local cache."""
     env_bin = os.environ.get("OMO_COMMENT_CHECKER_BIN", "").strip()
     if env_bin and os.path.isfile(env_bin):
         return env_bin
     exe = "comment-checker.exe" if os.name == "nt" else "comment-checker"
     cands: List[Optional[str]] = [
         shutil.which("comment-checker"),
-        os.path.join(HOME, ".cache", "oh-my-opencode", "bin", exe),
         os.path.join(omo_paths.omo_home(), "cache", "comment-checker", exe),
         os.path.join(HOME, ".cache", "comment-checker", exe),
     ]
-    local_app = os.environ.get("LOCALAPPDATA", "").strip()
-    if local_app:
-        cands.insert(1, os.path.join(local_app, "oh-my-opencode", "bin", exe))
     for cand in cands:
         if cand and os.path.isfile(cand):
             return cand

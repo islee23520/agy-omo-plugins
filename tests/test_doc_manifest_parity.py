@@ -73,10 +73,10 @@ def test_live_inventory_counts_and_no_stale_doc_tokens() -> None:
     assert agent_count == 31, f"Expected 31 agents, got {agent_count}"
     assert skill_count == 40, f"Expected 40 skills, got {skill_count}"
     assert hook_count == 5, f"Expected 5 hooks, got {hook_count}"
-    assert template_count == 18, f"Expected 18 hc templates, got {template_count}"
+    assert template_count == 17, f"Expected 17 hc templates, got {template_count}"
 
     native_desc = str(_load_json(NATIVE_ROOT / "plugin.json").get("description") or "")
-    assert f"{agent_count} specialized subagents" in native_desc
+    assert f"{agent_count} clean-room MIT subagents" in native_desc
     assert f"{skill_count} native skills" in native_desc
 
     readme_text = README_MD.read_text(encoding="utf-8")

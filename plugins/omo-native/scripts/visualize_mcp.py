@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Pure-stdlib stdio MCP server replacing OmO's `visualize` (`show_html_page` / `desktop_html_preview`)."""
+"""Pure-stdlib stdio MCP server for local self-contained HTML visualization & linting."""
 from __future__ import annotations
 
-import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import webbrowser
 from typing import Dict, Final, List, Optional, Tuple, Union
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
@@ -14,7 +15,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import mcp_jsonrpc_server as rpc  # noqa: E402
-from harness_probe import HOME, IS_WIN, _extended_env, find_binary  # noqa: E402
+from harness_probe import IS_WIN  # noqa: E402
 from visualize_lint import lint_html  # noqa: E402, F401
 from visualize_lint import run_draft_guard as _run_draft_guard  # noqa: E402, F401
 
@@ -28,7 +29,7 @@ class UnknownToolError(Exception):
 TOOLS: Final[List[Dict[str, object]]] = [  # noqa: OBJECT_OK
     {
         "name": "visualize_lint",
-        "description": "Validate a self-contained HTML page using OmO's `check-draft-guard.ts`, external-network blocking, and theme checks.",
+        "description": "Validate a self-contained HTML page using draft-guard, external-network blocking, and theme checks.",
         "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
     },
     {
@@ -59,47 +60,39 @@ def _slugify(value: str) -> str:
     return slug[:64] or "visual"
 
 
-def _attempt_screenshots(html_path: str) -> Dict[str, Union[bool, str, List[str]]]:
-    omowright = os.path.join(HOME, ".gemini", "config", "plugins", "omo-bundle", "scripts", "omowright_run.mjs")
-    bun_bin = find_binary("bun")
-    if not (bun_bin and os.path.isfile(omowright)):
-        return {"captured": False, "reason": "omowright_run.mjs or bun unavailable"}
-    out_dir = os.path.dirname(html_path)
-    stem = os.path.splitext(os.path.basename(html_path))[0]
-    js = (
-        f"const target = {json.dumps('file://' + html_path)};"
-        f"const outBase = {json.dumps(os.path.join(out_dir, stem))};"
-        "const s = await omowright.connectPipe({ headless: true });"
-        "const files = [];"
-        "try {"
-        "  for (const [tag, scheme, w, h] of [['desktop-light','light',1280,800],['desktop-dark','dark',1280,800],['mobile-light','light',390,844],['mobile-dark','dark',390,844]]) {"
-        "    await s.page.setViewportSize({ width: w, height: h });"
-        "    await s.page.emulateMedia({ colorScheme: scheme });"
-        "    await s.navigate(target, { waitUntil: 'load' });"
-        "    const shot = `${outBase}-${tag}.png`;"
-        "    await s.page.screenshot({ path: shot, fullPage: true });"
-        "    files.push(shot);"
-        "  }"
-        "  console.log(JSON.stringify({ captured: true, files }));"
-        "} finally { await s.stop(); }"
+def _is_headless_linux() -> bool:
+    return sys.platform.startswith("linux") and not (
+        os.environ.get("DISPLAY", "").strip() or os.environ.get("WAYLAND_DISPLAY", "").strip()
     )
+
+
+def _open_in_os_browser(target: str, file_url: str) -> bool:
+    """Open a local HTML artifact in the OS default browser; dry-run False on headless Linux."""
+    if _is_headless_linux():
+        return False
     try:
-        proc = subprocess.run(
-            [bun_bin, omowright, "eval", js],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=30,
-            env=_extended_env(),
-        )
-        if proc.returncode == 0 and proc.stdout.strip():
-            parsed = json.loads(proc.stdout.strip().splitlines()[-1])
-            if isinstance(parsed, dict) and parsed.get("captured"):
-                return parsed
-        return {"captured": False, "reason": (proc.stderr or proc.stdout or "capture failed")[:240]}
-    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
-        return {"captured": False, "reason": str(exc)[:240]}
+        if IS_WIN and hasattr(os, "startfile"):
+            os.startfile(target)
+            return True
+        if sys.platform == "darwin" and shutil.which("open"):
+            subprocess.Popen(["open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        if sys.platform.startswith("linux") and shutil.which("xdg-open"):
+            subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        return bool(webbrowser.open(file_url))
+    except OSError:
+        return bool(webbrowser.open(file_url))
+
+
+def _attempt_screenshots(html_path: str, file_url: str) -> Dict[str, Union[bool, str, List[str]]]:
+    """Report clean screenshot guidance without requiring Bun or external browser wrappers."""
+    return {
+        "captured": False,
+        "reason": "Automated capture delegated to native `/browser` or MIT `omo-bundle_bsk` (`bsk_inspect` screenshot).",
+        "path": html_path,
+        "fileUrl": file_url,
+    }
 
 
 def render_html(
@@ -126,9 +119,10 @@ def render_html(
     with open(dest, "w", encoding="utf-8") as f:
         f.write(content)
     lint = lint_html(dest)
-    out: Dict[str, object] = {"ok": bool(lint.get("ok")), "path": dest, "fileUrl": lint.get("fileUrl"), "lint": lint}  # noqa: OBJECT_OK
+    file_url = str(lint.get("fileUrl") or "")
+    out: Dict[str, object] = {"ok": bool(lint.get("ok")), "path": dest, "fileUrl": file_url, "lint": lint}  # noqa: OBJECT_OK
     if capture_screenshots and lint.get("ok"):
-        out["screenshots"] = _attempt_screenshots(dest)
+        out["screenshots"] = _attempt_screenshots(dest, file_url)
     return out
 
 
@@ -138,16 +132,9 @@ def open_html(path: str, open_browser: bool = False) -> Dict[str, object]:  # no
     if not lint.get("ok"):
         return {"ok": False, "opened": False, "lint": lint}
     target = str(lint["path"])
-    opened = False
-    if open_browser:
-        if IS_WIN and hasattr(os, "startfile"):
-            os.startfile(target)
-        elif sys.platform == "darwin":
-            subprocess.Popen(["open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:
-            subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        opened = True
-    return {"ok": True, "path": target, "fileUrl": lint["fileUrl"], "opened": opened, "lint": lint}
+    file_url = str(lint["fileUrl"])
+    opened = _open_in_os_browser(target, file_url) if open_browser else False
+    return {"ok": True, "path": target, "fileUrl": file_url, "opened": opened, "lint": lint}
 
 
 def _handle_call(name: str, args: Dict[str, object]) -> Tuple[bool, Dict[str, object]]:  # noqa: OBJECT_OK

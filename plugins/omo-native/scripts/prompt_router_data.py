@@ -62,7 +62,7 @@ _PATTERN_SPECS: Final[Dict[str, Tuple[str, int]]] = {
     "WEB_READER_RE": (rf"{BL}(?i:web[\s_-]*reader){BR}", 0),
     "MEMORY_PALACE_RE": (rf"(?:{BL}(?i:memory[\s_-]*palace){BR}|{BL}메모리\s*팰리스{BR})", 0),
     "ULTIMATE_BROWSER_RE": (rf"{BL}(?i:ultimate[\s_-]*brows(?:er|ing)){BR}", 0),
-    "BROWSER_RE": (rf"(?:{BL}(?i:omowright|browser[\s_-]*skill|bsk){BR}|{BL}(?:오모라이트|브라우저\s*스킬){BR})", 0),
+    "BROWSER_RE": (rf"(?:{BL}(?i:browser[\s_-]*skill|bsk){BR}|{BL}브라우저\s*스킬{BR})", 0),
     "OMO_RELAY_RE": (
         rf"{BL}(?i:omo[\s_-]*relay|bunshin|machine[\s_-]*mesh|"
         r"(?:my|our)\s+fleets?(?=\s*(?:$|[,.;:!?)]|(?:and|or|now|then|today|please|is|are|up|down|via|with|from|to|on|in|for)\b))|"

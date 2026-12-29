@@ -1,7 +1,7 @@
 {
   "name": "omo-bundle",
-  "displayName": "OmO Bundle (Omowright + MCPs + Compiled Skills)",
-  "description": "Exposes OmO's ToS-hardened omowright Chrome BrowserSkill integration, bsk/ast-grep/omo-memory MCP servers, and compiled ToS-compliant OmO bundled skills into Antigravity.",
-  "version": "3.10.3",
+  "displayName": "OmO Bundle (Standalone MIT MCPs + Skills)",
+  "description": "Standalone MIT bundle for Antigravity: Chrome BrowserSkill (`bsk`), `ast-grep`, pure-Python git-backed `omo-memory` MCP servers, and 21 clean-room MIT workflow skills.",
+  "version": "4.0.0",
   "logo": "assets/logo.svg"
 }

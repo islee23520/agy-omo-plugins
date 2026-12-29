@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import os
 import shutil
 import subprocess
@@ -10,202 +11,165 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+QUALITY_GATE = REPO_ROOT / "tests" / "quality_ast_gate.py"
 
 
-def _resolve_no_excuse_checker() -> Path | None:
-    candidates = []
-    env_root = os.environ.get("OMO_AI_ROOT", "").strip()
-    if env_root:
-        candidates.append(Path(env_root) / "plugin" / "skills" / "programming" / "scripts" / "python" / "check-no-excuse-rules.py")
-    candidates.extend([
-        Path.home() / ".bun" / "install" / "global" / "node_modules" / "omo-ai" / "plugin" / "skills" / "programming" / "scripts" / "python" / "check-no-excuse-rules.py",
-        Path.home() / ".gemini" / "config" / "plugins" / "omo-bundle" / "skills" / "programming" / "scripts" / "python" / "check-no-excuse-rules.py",
-    ])
-    return next((c for c in candidates if c.is_file()), None)
-
-
-NO_EXCUSE_CHECKER = _resolve_no_excuse_checker()
-
-V240_PYTHON_FILES = (
-    "plugins/omo-native/scripts/omo_catalog_data.py",
-    "plugins/omo-native/scripts/omo_harness_catalog.py",
-    "plugins/omo-native/scripts/omo_js_extract.py",
-    "plugins/omo-native/scripts/agent_frontmatter.py",
-    "plugins/omo-native/scripts/omo_agent_specs.py",
-    "plugins/omo-native/scripts/omo_agents_sync.py",
-    "plugins/omo-native/scripts/agent_routing_data.py",
-    "plugins/omo-native/scripts/agent_routing.py",
-    "plugins/omo-native/scripts/omo_hybrid_policy.py",
-    "plugins/omo-native/scripts/omo_session_sync.py",
-    "plugins/omo-native/scripts/omo_skills_installer.py",
-    "plugins/omo-native/scripts/child_fabric.py",
-    "plugins/omo-native/scripts/dori_handshake.py",
-    "plugins/omo-native/scripts/fabric_subsystems.py",
-    "plugins/omo-bundle/scripts/bundle_mcp_stdio.py",
-    "plugins/omo-native/scripts/dag_run.py",
-    "plugins/omo-native/scripts/quota_allocator.py",
-    "plugins/omo-native/scripts/omo_model_policy.py",
-    "plugins/omo-native/scripts/omo_effective_models.py",
-    "plugins/omo-native/scripts/engine_installer.py",
-    "plugins/omo-native/scripts/mcp_stdio_proxy.py",
-    "plugins/omo-native/scripts/mcp_jsonrpc_server.py",
-    "plugins/omo-native/scripts/computer_use_mcp.py",
-    "plugins/omo-native/scripts/fap_installer.py",
-    "plugins/omo-native/scripts/fap_mcp.py",
-    "plugins/omo-native/scripts/omo_sync_audit.py",
-    "plugins/omo-native/scripts/omo_sync.py",
-    "plugins/omo-native/scripts/plugin_self_update.py",
-    "plugins/omo-native/scripts/tool_updates.py",
-    "plugins/omo-native/scripts/tool_updates_fleet.py",
-    "plugins/omo-native/scripts/hook_state.py",
-    "plugins/omo-native/scripts/omo_workspace_scan.py",
-    "plugins/omo-native/scripts/transcript_scan.py",
-    "plugins/omo-native/scripts/shell_parse.py",
-    "plugins/omo-native/scripts/shell_safety.py",
-    "plugins/omo-native/scripts/surface_guards.py",
-    "plugins/omo-native/scripts/hook_pre_tool.py",
-    "plugins/omo-native/scripts/hook_post_tool.py",
-    "plugins/omo-native/scripts/claim_cmd_classify.py",
-    "plugins/omo-native/scripts/claim_receipt.py",
-    "plugins/omo-native/scripts/hook_stop.py",
-    "plugins/omo-native/scripts/stop_drivers.py",
-    "plugins/omo-native/scripts/todo_resume.py",
-    "plugins/omo-native/scripts/init_deep_advisor.py",
-    "plugins/omo-native/scripts/init_deep_drift.py",
-    "plugins/omo-native/scripts/omo_comment_checker.py",
-    "plugins/omo-native/scripts/omo_config_audit.py",
-    "plugins/omo-native/scripts/native_substrate.py",
-    "plugins/omo-native/scripts/hook_session_start.py",
-    "plugins/omo-native/scripts/prompt_router_data.py",
-    "plugins/omo-native/scripts/prompt_router.py",
-    "plugins/omo-native/scripts/skill_resolver.py",
-    "plugins/omo-native/scripts/hook_pre_invoke.py",
-    "plugins/omo-native/scripts/omo_config.py",
-    "plugins/omo-native/scripts/omo_memory_bridge.py",
-    "plugins/omo-native/scripts/omo_resume_render.py",
-    "plugins/omo-native/scripts/omo_state_resume.py",
-    "plugins/omo-native/scripts/visualize_lint.py",
-    "plugins/omo-native/scripts/visualize_mcp.py",
-    "plugins/omo-native/scripts/palace_diff_render.py",
-    "plugins/omo-native/scripts/hot_reload_lanes.py",
-    "plugins/omo-native/scripts/doctor.py",
-    "plugins/omo-native/scripts/hc_fleet_config.py",
-    "plugins/omo-native/scripts/hc_fleet_transport.py",
-    "plugins/omo-native/scripts/deploy_hc_fleet.py",
-    "plugins/omo-native/scripts/issue_report_fmt.py",
-    "plugins/omo-native/scripts/issue_reporter.py",
-    "plugins/omo-native/scripts/maintainer_dispatch.py",
-    "plugins/omo-native/scripts/log_redactor_core.py",
-    "plugins/omo-native/scripts/log_redactor_shell.py",
-    "plugins/omo-native/scripts/log_redactor.py",
-    "plugins/omo-native/scripts/plugin_error_log.py",
-    "plugins/omo-native/scripts/cli_log_scanner.py",
-    "plugins/omo-native/scripts/fleet_log_collector.py",
-    "plugins/omo-native/scripts/install_tree.py",
-    "plugins/omo-native/scripts/native_core_bin.py",
-    "plugins/omo-native/scripts/full_permissions.py",
-    "plugins/omo-native/scripts/gui_bridge.py",
-    "plugins/omo-native/scripts/gui_handoff.py",
-    "plugins/omo-native/scripts/gui_hub_ctl.py",
-    "plugins/omo-native/scripts/gui_hub_proc.py",
-    "plugins/omo-native/scripts/agy_omo.py",
-    "plugins/omo-native/scripts/agy_omo_shortcuts.py",
-    "plugins/omo-native/scripts/external_agents.py",
-    "plugins/omo-native/scripts/external_agents_mcp_tools.py",
-    "plugins/omo-native/scripts/external_agents_mcp.py",
-    "plugins/omo-native/scripts/hc_lane_runner.py",
-    "plugins/omo-native/scripts/hc_lanes.py",
-    "plugins/omo-native/scripts/omo_memory_runner.py",
-    "statusline/statusline.py",
-    "statusline/log_redactor_core.py",
-    "statusline/log_redactor_shell.py",
-    "statusline/statusline_log_redactor.py",
-    "statusline/statusline_error_log.py",
-    "statusline/statusline_hc_format.py",
-    "statusline/statusline_hc_lanes.py",
-    "statusline/statusline_omo.py",
-    "statusline/statusline_agents.py",
-    "statusline/statusline_prefs.py",
-    "statusline/statusline_native_dedupe.py",
-    "statusline/statusline_ctl.py",
-    "statusline/statusline_quota_cache.py",
-    "statusline/statusline_quota_probes.py",
-    "statusline/statusline_other_agents.py",
-    "statusline/claude_statusline_bridge.py",
-    "install.py",
-    "plugins/omo-native/skills/get-unpublished-changes/scripts/unpublished_changes.py",
-    "plugins/omo-bundle/scripts/omo_memory_ops.py",
-    "plugins/omo-bundle/scripts/omo_memory_doctor.py",
-    "plugins/omo-bundle/scripts/omo_memory_memfs.py",
-    "plugins/omo-bundle/scripts/omo_memory_admin.py",
-    "plugins/omo-bundle/scripts/omo_memory_recall.py",
-    "plugins/omo-bundle/scripts/omo_memory_mcp_schema.py",
-    "plugins/omo-bundle/scripts/omo_memory_mcp.py",
-    "plugins/omo-bundle/scripts/skill_compiler.py",
-    "plugins/omo-bundle/scripts/link_omo_skills.py",
-    "plugins/omo-bundle/scripts/omo_memory_win.py",
-    "plugins/omo-bundle/scripts/omo_paths.py",
-    "plugins/omo-native/scripts/omo_paths.py",
-    "plugins/omo-native/scripts/proc_liveness.py",
-    "plugins/omo-native/scripts/agy_print_runner.py",
-    "plugins/omo-native/scripts/stale_restart_guard.py",
-)
-
-
-def _all_plugin_scripts() -> list[Path]:
+def _all_audited_python_files() -> list[Path]:
     return sorted(
         list((REPO_ROOT / "plugins").rglob("*.py"))
-        + [REPO_ROOT / "install.py"]
         + list((REPO_ROOT / "statusline").glob("*.py"))
+        + [REPO_ROOT / "install.py", QUALITY_GATE]
     )
 
 
-def test_all_plugin_python_files_parse_under_python_38_floor() -> None:
-    failures: list[str] = []
-    for path in _all_plugin_scripts():
-        src = path.read_text(encoding="utf-8")
-        try:
-            tree = ast.parse(src, filename=str(path), feature_version=(3, 8))
-        except SyntaxError as exc:
-            failures.append(f"{path}: Py3.8 SyntaxError: {exc}")
-            continue
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Attribute) and node.attr in ("removeprefix", "removesuffix"):
-                failures.append(f"{path}:{node.lineno}: str.{node.attr} requires Python 3.9+")
-            if isinstance(node, ast.keyword) and node.arg == "slots":
-                failures.append(f"{path}:{node.lineno}: dataclass slots=True requires Python 3.10+")
-            if isinstance(node, ast.Name) and node.id == "StrEnum":
-                failures.append(f"{path}:{node.lineno}: StrEnum requires Python 3.11+")
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "isinstance":
-                if len(node.args) >= 2 and isinstance(node.args[1], ast.BinOp) and isinstance(node.args[1].op, ast.BitOr):
-                    failures.append(f"{path}:{node.lineno}: isinstance(..., A | B) fails on Python <3.10")
-            if isinstance(node, ast.JoinedStr):
-                for val in node.values:
-                    if isinstance(val, ast.FormattedValue):
-                        seg = ast.get_source_segment(src, val) or ""
-                        if "\\" in seg:
-                            failures.append(f"{path}:{val.lineno}: backslash in f-string expression fails on Python <3.12")
-    assert failures == []
+def _run_quality_gate(*targets: Path, max_pure_loc: int | None = None) -> subprocess.CompletedProcess[str]:
+    cmd = [sys.executable, str(QUALITY_GATE)]
+    if max_pure_loc is not None:
+        cmd.extend(["--max-pure-loc", str(max_pure_loc)])
+    cmd.extend(str(p) for p in targets)
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=30)
 
 
-def test_v240_modules_pass_no_excuse_checker_with_zero_violations() -> None:
-    if NO_EXCUSE_CHECKER is None or not NO_EXCUSE_CHECKER.is_file():
-        pytest.fail("check-no-excuse-rules.py could not be located in OMO_AI_ROOT or installed plugin.")
-    targets = [str(p) for p in _all_plugin_scripts()]
+def test_all_audited_python_files_pass_quality_ast_gate() -> None:
+    targets = _all_audited_python_files()
     assert targets
-    proc = subprocess.run(
-        [sys.executable, str(NO_EXCUSE_CHECKER), *targets],
-        capture_output=True,
-        text=True,
-        timeout=30,
+    assert QUALITY_GATE in targets
+    proc = _run_quality_gate(*targets)
+    assert proc.returncode == 0, f"quality_ast_gate violations:\n{proc.stdout}\n{proc.stderr}"
+    assert proc.stdout.strip() == ""
+
+
+def test_quality_ast_gate_pure_loc_limit_and_docstring_exclusion(tmp_path: Path) -> None:
+    header = (
+        '"""Module docstring.\n'
+        'Line two of docstring.\n'
+        '"""\n'
+        "\n"
+        "# comment line\n"
     )
-    assert proc.returncode == 0, f"no-excuse violations:\n{proc.stdout}\n{proc.stderr}"
+    ok_body = "\n".join(f"v_{i} = {i}" for i in range(1, 251)) + "\n"
+    ok_file = tmp_path / "ok_250.py"
+    ok_file.write_text(header + ok_body, encoding="utf-8")
+    ok_proc = _run_quality_gate(ok_file)
+    assert ok_proc.returncode == 0, ok_proc.stdout
+
+    bad_file = tmp_path / "bad_251.py"
+    bad_file.write_text(header + ok_body + "v_251 = 251\n", encoding="utf-8")
+    bad_proc = _run_quality_gate(bad_file)
+    assert bad_proc.returncode != 0
+    expected_line = 5 + 251
+    assert f"{bad_file}:{expected_line} [PURE_LOC]" in bad_proc.stdout
 
 
-def test_repo_plugins_pass_agy_strict_validate_when_installed() -> None:
+@pytest.mark.parametrize(
+    ("name", "source", "expected_line", "expected_rule"),
+    [
+        (
+            "bare_except.py",
+            "try:\n    x = 1\nexcept:\n    x = 2\n",
+            3,
+            "BARE_EXCEPT",
+        ),
+        (
+            "broad_except.py",
+            "try:\n    x = 1\nexcept Exception:\n    x = 2\n",
+            3,
+            "BROAD_EXCEPT",
+        ),
+        (
+            "isinstance_bitor.py",
+            "def f(x):\n    return isinstance(x, int | str)\n",
+            2,
+            "PY38_UNION_TYPE_ARG",
+        ),
+        (
+            "issubclass_bitor.py",
+            "def f(c):\n    return issubclass(c, int | str)\n",
+            2,
+            "PY38_UNION_TYPE_ARG",
+        ),
+        (
+            "removeprefix.py",
+            "def f(s: str) -> str:\n    return s.removeprefix('a')\n",
+            2,
+            "PY38_STR_METHOD",
+        ),
+        (
+            "removesuffix.py",
+            "def f(s: str) -> str:\n    return s.removesuffix('z')\n",
+            2,
+            "PY38_STR_METHOD",
+        ),
+        (
+            "dataclass_slots.py",
+            "from dataclasses import dataclass\n\n@dataclass(slots=True)\nclass Item:\n    x: int\n",
+            3,
+            "PY38_DATACLASS_SLOTS",
+        ),
+        (
+            "strenum.py",
+            "from enum import StrEnum\n\nclass Kind(StrEnum):\n    A = 'a'\n",
+            1,
+            "PY38_STRENUM",
+        ),
+        (
+            "fstring_backslash.py",
+            'def f(xs: list[str]) -> str:\n    return f"{\'\\\\n\'.join(xs)}"\n',
+            2,
+            "PY38_FSTRING_BACKSLASH",
+        ),
+        (
+            "py312_type_stmt.py",
+            "x = 1\ntype Alias = int\n",
+            2,
+            "PY38_SYNTAX",
+        ),
+        (
+            "object_escape.py",
+            "def f(x: object) -> None:\n    pass\n",
+            1,
+            "OBJECT_ESCAPE",
+        ),
+        (
+            "dict_escape.py",
+            "def f() -> dict:\n    return {}\n",
+            1,
+            "DICT_ESCAPE",
+        ),
+    ],
+)
+def test_quality_ast_gate_rejects_synthetic_violations(
+    tmp_path: Path, name: str, source: str, expected_line: int, expected_rule: str
+) -> None:
+    target = tmp_path / name
+    target.write_text(source, encoding="utf-8")
+    proc = _run_quality_gate(target)
+    assert proc.returncode != 0, f"expected violation for {name}, got pass"
+    assert f"{target}:{expected_line} [{expected_rule}]" in proc.stdout
+
+
+def test_quality_ast_gate_honors_explicit_noqa_excuses(tmp_path: Path) -> None:
+    src = (
+        "from __future__ import annotations\n"
+        "\n"
+        "def accept(val: object) -> dict:  # noqa: OBJECT_OK, DICT_OK\n"
+        "    try:\n"
+        "        return {'v': val}\n"
+        "    except Exception:  # noqa: BROAD_EXCEPT_OK\n"
+        "        return {}\n"
+    )
+    target = tmp_path / "excused.py"
+    target.write_text(src, encoding="utf-8")
+    proc = _run_quality_gate(target)
+    assert proc.returncode == 0, proc.stdout
+
+
+def _validate_plugins_strict() -> None:
     agy_bin = shutil.which("agy")
     if not agy_bin:
-        return
+        if os.environ.get("ALLOW_MISSING_AGY_VALIDATE") == "1":
+            return
+        pytest.fail("agy CLI not found on PATH (set ALLOW_MISSING_AGY_VALIDATE=1 only in headless CI).")
     for pname in ("omo-native", "omo-bundle"):
         proc = subprocess.run(
             [agy_bin, "plugin", "validate", str(REPO_ROOT / "plugins" / pname), "--strict", "--json"],
@@ -214,6 +178,27 @@ def test_repo_plugins_pass_agy_strict_validate_when_installed() -> None:
             timeout=20,
         )
         assert proc.returncode == 0, f"{pname} strict validate failed:\n{proc.stdout}\n{proc.stderr}"
+        payload = json.loads(proc.stdout)
+        assert payload.get("findings") == [], f"{pname} strict validate findings: {payload.get('findings')}"
+
+
+def test_repo_plugins_pass_agy_strict_validate() -> None:
+    _validate_plugins_strict()
+
+
+def test_agy_strict_validate_fails_closed_when_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
+    monkeypatch.delenv("ALLOW_MISSING_AGY_VALIDATE", raising=False)
+    with pytest.raises(pytest.fail.Exception):
+        _validate_plugins_strict()
+    monkeypatch.setenv("ALLOW_MISSING_AGY_VALIDATE", "1")
+    _validate_plugins_strict()
+
+
+def test_omo_paths_byte_identical_across_plugins() -> None:
+    native_bytes = (REPO_ROOT / "plugins" / "omo-native" / "scripts" / "omo_paths.py").read_bytes()
+    bundle_bytes = (REPO_ROOT / "plugins" / "omo-bundle" / "scripts" / "omo_paths.py").read_bytes()
+    assert native_bytes == bundle_bytes
 
 
 def test_agy_print_mode_and_stale_restart_guard_invariants() -> None:

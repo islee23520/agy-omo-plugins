@@ -75,7 +75,7 @@ def build_interactive_argv(selected: str, model: Optional[str], effort: Optional
     if selected == "claude":
         return ["claude", "--dangerously-skip-permissions", *(["--permission-mode", "plan"] if read_only else []), *(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
     if selected == "omo":
-        return ["agy-omo", "omo-isolated", *(["--read-only"] if read_only else []), *(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
+        return ["omo", *(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
     raise HcLaneError(f"Interactive hc lane only supports codex/claude/omo, got: {selected}")
 
 

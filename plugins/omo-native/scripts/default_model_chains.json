@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 1,
+  "license": "MIT",
+  "tiers": {
+    "astra": "gpt-6.3-astra",
+    "sol": "gpt-6.2-sol",
+    "luna": "gpt-6-luna-fast",
+    "claudeOpus": "claude-opus-5-5",
+    "claudeSonnet": "claude-sonnet-5-5",
+    "claudeFable": "claude-fable-5",
+    "claudeHaiku": "claude-haiku-5",
+    "geminiCarbon": "gemini-4-carbon-high",
+    "geminiNeon": "gemini-4-neon-high",
+    "geminiHydrogen": "gemini-4-hydrogen-high"
+  },
+  "chains": {
+    "ultrabrain": [
+      {"model": "gpt-6.3-astra", "reasoning": "max", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "claude-fable-5", "reasoning": "max", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gemini-4-carbon-high", "reasoning": "high", "providers": ["google", "google-vertex"]}
+    ],
+    "deep": [
+      {"model": "gpt-6.3-astra", "reasoning": "medium", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "claude-fable-5", "reasoning": "medium", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gemini-4-neon-high", "reasoning": "medium", "providers": ["google", "google-vertex"]}
+    ],
+    "deep-high": [
+      {"model": "gpt-6.3-astra", "reasoning": "high", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "claude-fable-5", "reasoning": "high", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gemini-4-carbon-high", "reasoning": "high", "providers": ["google", "google-vertex"]}
+    ],
+    "deep-low": [
+      {"model": "gpt-6.2-sol", "reasoning": "medium", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "claude-sonnet-5-5", "reasoning": "medium", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gemini-4-neon-high", "reasoning": "medium", "providers": ["google", "google-vertex"]}
+    ],
+    "architect": [
+      {"model": "claude-fable-5", "reasoning": "xhigh", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gpt-6.3-astra", "reasoning": "high", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "gemini-4-carbon-high", "reasoning": "high", "providers": ["google", "google-vertex"]}
+    ],
+    "plan-consultant": [
+      {"model": "claude-fable-5", "reasoning": "max", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gpt-6.3-astra", "reasoning": "high", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "gemini-4-carbon-high", "reasoning": "high", "providers": ["google", "google-vertex"]}
+    ],
+    "plan-reviewer": [
+      {"model": "gpt-6.3-astra", "reasoning": "xhigh", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "claude-opus-5-5", "reasoning": "high", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gemini-4-carbon-high", "reasoning": "high", "providers": ["google", "google-vertex"]}
+    ],
+    "gate-reviewer": [
+      {"model": "gpt-6.3-astra", "reasoning": "high", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "claude-opus-5-5", "reasoning": "high", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gemini-4-carbon-high", "reasoning": "high", "providers": ["google", "google-vertex"]}
+    ],
+    "omo-native-gate-reviewer": [
+      {"model": "gpt-6.3-astra", "reasoning": "high", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "claude-opus-5-5", "reasoning": "high", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gemini-4-carbon-high", "reasoning": "high", "providers": ["google", "google-vertex"]}
+    ],
+    "omo-native-code-reviewer": [
+      {"model": "claude-opus-5-5", "reasoning": "medium", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gpt-6.2-sol", "reasoning": "high", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "gemini-4-carbon-high", "reasoning": "high", "providers": ["google", "google-vertex"]}
+    ],
+    "omo-native-qa-executor": [
+      {"model": "gpt-6.2-sol", "reasoning": "medium", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "claude-sonnet-5-5", "reasoning": "medium", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gemini-4-neon-high", "reasoning": "medium", "providers": ["google", "google-vertex"]}
+    ],
+    "visual-engineering": [
+      {"model": "gemini-4-carbon-high", "reasoning": "low", "providers": ["google", "google-vertex"]},
+      {"model": "claude-fable-5", "reasoning": "max", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gpt-6.2-sol", "reasoning": "high", "providers": ["chatgpt-subscription", "openai"]}
+    ],
+    "artistry": [
+      {"model": "claude-fable-5", "reasoning": "max", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gpt-6.3-astra", "reasoning": "high", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "gemini-4-carbon-high", "reasoning": "high", "providers": ["google", "google-vertex"]}
+    ],
+    "writing": [
+      {"model": "gemini-4-hydrogen-high", "reasoning": "low", "providers": ["google", "google-vertex"]},
+      {"model": "claude-opus-5-5", "reasoning": "low", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gpt-6.2-sol", "reasoning": "low", "providers": ["chatgpt-subscription", "openai"]}
+    ],
+    "unspecified-high": [
+      {"model": "claude-opus-5-5", "reasoning": "medium", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gpt-6.2-sol", "reasoning": "high", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "gemini-4-neon-high", "reasoning": "high", "providers": ["google", "google-vertex"]}
+    ],
+    "unspecified-low": [
+      {"model": "claude-sonnet-5-5", "reasoning": "medium", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gpt-6.2-sol", "reasoning": "medium", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "gemini-4-neon-high", "reasoning": "medium", "providers": ["google", "google-vertex"]}
+    ],
+    "quick": [
+      {"model": "gpt-6-luna-fast", "reasoning": "low", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "claude-haiku-5", "reasoning": "medium", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gemini-4-neon-high", "reasoning": "low", "providers": ["google", "google-vertex"]}
+    ],
+    "explore": [
+      {"model": "gpt-6-luna-fast", "reasoning": "low", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "claude-haiku-5", "reasoning": "medium", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gemini-4-hydrogen-high", "reasoning": "low", "providers": ["google", "google-vertex"]}
+    ],
+    "librarian": [
+      {"model": "gpt-6-luna-fast", "reasoning": "low", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "claude-haiku-5", "reasoning": "medium", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gemini-4-hydrogen-high", "reasoning": "low", "providers": ["google", "google-vertex"]}
+    ],
+    "dream": [
+      {"model": "claude-opus-5-5", "reasoning": "medium", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gpt-6.2-sol", "reasoning": "medium", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "gemini-4-neon-high", "reasoning": "high", "providers": ["google", "google-vertex"]}
+    ],
+    "reflection": [
+      {"model": "claude-sonnet-5-5", "reasoning": "medium", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gpt-6.2-sol", "reasoning": "medium", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "gemini-4-neon-high", "reasoning": "medium", "providers": ["google", "google-vertex"]}
+    ],
+    "facts": [
+      {"model": "gpt-6-luna-fast", "reasoning": "low", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "claude-haiku-5", "reasoning": "medium", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gemini-4-hydrogen-high", "reasoning": "low", "providers": ["google", "google-vertex"]}
+    ],
+    "kibitzer": [
+      {"model": "gpt-6-luna-fast", "reasoning": "low", "providers": ["chatgpt-subscription", "openai"]},
+      {"model": "claude-haiku-5", "reasoning": "medium", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gemini-4-hydrogen-high", "reasoning": "low", "providers": ["google", "google-vertex"]}
+    ],
+    "multimodal-looker": [
+      {"model": "gemini-4-neon-medium", "reasoning": "medium", "providers": ["google", "google-vertex"]},
+      {"model": "claude-sonnet-5-5", "reasoning": "medium", "providers": ["anthropic-subscription", "anthropic"]},
+      {"model": "gpt-6.2-sol", "reasoning": "medium", "providers": ["chatgpt-subscription", "openai"]}
+    ]
+  }
+}

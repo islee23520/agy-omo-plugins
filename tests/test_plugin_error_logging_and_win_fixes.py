@@ -168,7 +168,7 @@ def test_cli_log_scanner_and_fleet_collector_aggregate_windows_and_linux(
             'I1225 12:56:19.001521 12848 statusline_runner.go:262] statusline: command failed: exit status 1 (stderr: ) (failure 1/30)',
             'I1225 13:06:37.401197 24548 statusline_runner.go:262] statusline: command failed: exit status 1 (stderr: ) (failure 1/30)',
             'E1225 13:19:33.929896 35745 provider.go:34] pre-invocation hook "jsonhook__omo-native-pre-invoke_PreInvocation_0_0" failed: command timed out after 12s',
-            'E1225 13:19:35.000000 35745 provider.go:34] pre-invocation hook "jsonhook__external-memory_PreInvocation_0_0" failed: command timed out after 8s',
+            'E1225 13:19:35.000000 35745 provider.go:34] pre-invocation hook "jsonhook__third-party-memory_PreInvocation_0_0" failed: command timed out after 8s',
             'I1225 10:37:26.759066 10478 command_hook_executor.go:168] JSON hook command stderr: [omo-native] warning: failed to save readiness cache: [WinError 32] C:\\Users\\alice\\cache\\agent-readiness.json',
             'W1225 13:35:44.310979 23146 mcp_manager.go:3432] MCP server connection closed unexpectedly for omo-native_agents: exit status 1',
             'I1225 14:00:00.000000 11111 input_loop.go:225] HandleUserInput called with text: "omo-native_agents failed"',
@@ -177,7 +177,7 @@ def test_cli_log_scanner_and_fleet_collector_aggregate_windows_and_linux(
     )
     local_cli = scanner.scan_local_cli_logs(str(log_dir), since_ts=0.0, host_label="local")
     assert len(local_cli) == 5
-    assert all("external-memory" not in str(e["message"]) and "HandleUserInput" not in str(e["message"]) for e in local_cli)
+    assert all("third-party-memory" not in str(e["message"]) and "HandleUserInput" not in str(e["message"]) for e in local_cli)
     assert all("alice" not in str(e["message"]) for e in local_cli)
 
     local_err = tmp_path / "local-errors.jsonl"
@@ -1914,23 +1914,31 @@ def test_pass33_curl_parser_wrapped_hc_summary_stderr_and_exclusive_temps(
     if os.name != "nt":
         assert (os.stat(pstate).st_mode & 0o777) == 0o600
 
-    # engine_installer uses exclusive mkstemp binary
+    # engine_installer uses exclusive mkstemp binary for pinned MIT cua-driver
+    import tarfile  # noqa: PLC0415
+
     eng_home = tmp_path / "eng_home"
-    payload_bytes = b"fake-engine-bin"
-    sha_hex = hashlib.sha256(payload_bytes).hexdigest()
+    payload_bytes = b"fake-cua-driver-bin"
+    archive_buf = io.BytesIO()
+    with tarfile.open(fileobj=archive_buf, mode="w:gz") as tf:
+        ti = tarfile.TarInfo(name="cua-driver")
+        ti.size = len(payload_bytes)
+        tf.addfile(ti, io.BytesIO(payload_bytes))
+    archive_bytes = archive_buf.getvalue()
+    sha_hex = hashlib.sha256(archive_bytes).hexdigest()
     monkeypatch.setattr(engine_installer.omo_paths, "omo_home", lambda: str(eng_home))
     monkeypatch.setattr(engine_installer, "detect_host", lambda: "darwin-arm64")
-    monkeypatch.setattr(engine_installer, "_resolve_release_checksums", lambda _v, _a: ("1.0.0", "https://example.invalid", sha_hex))
-    monkeypatch.setattr(engine_installer, "fetch_bytes", lambda _u: payload_bytes)
+    monkeypatch.setitem(engine_installer.CUA_DRIVER_ASSETS, "darwin-arm64", ("cua-driver-test.tar.gz", sha_hex))
+    monkeypatch.setattr(engine_installer, "fetch_bytes", lambda _u: archive_bytes)
     seen_tmps: List[str] = []
     real_rep = engine_installer._replace_with_rename_aside
     def _track_rep(tmp_b: str, dst_b2: str) -> Tuple[bool, bool, str]:
         seen_tmps.append(os.path.basename(tmp_b))
         return real_rep(tmp_b, dst_b2)
     monkeypatch.setattr(engine_installer, "_replace_with_rename_aside", _track_rep)
-    res_eng = engine_installer.install_engine(target_version="1.0.0")
+    res_eng = engine_installer.install_engine()
     assert res_eng["installed"] is True and len(seen_tmps) == 1
-    assert seen_tmps[0].startswith("senpi-desktop-engine") and seen_tmps[0].endswith(".tmp") and seen_tmps[0] != f"{engine_installer.engine_filename()}.{os.getpid()}.tmp"
+    assert seen_tmps[0].startswith("cua-driver") and seen_tmps[0].endswith(".tmp") and seen_tmps[0] != f"{engine_installer.engine_filename()}.{os.getpid()}.tmp"
 
 
 def test_pass34_win_curl_json_multiline_quoted_hc_and_report_unreadable_snapshot(

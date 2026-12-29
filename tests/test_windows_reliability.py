@@ -16,12 +16,10 @@ for p in (NATIVE_SCRIPTS, BUNDLE_SCRIPTS, STATUSLINE_DIR):
     if str(p) not in sys.path:
         sys.path.append(str(p))
 
-import ast_grep_mcp  # noqa: E402
 import hook_state  # noqa: E402
 import omo_memory_bridge  # noqa: E402
 import omo_memory_core  # noqa: E402
 import omo_memory_ops  # noqa: E402
-import omo_sync  # noqa: E402
 import statusline_anim  # noqa: E402
 import transcript_scan  # noqa: E402
 
@@ -70,25 +68,6 @@ def test_quick_memory_counts_avoids_sibling_repo_scan(
     assert sys_tok == expected["system_tokens_est"]
 
 
-def test_ast_grep_mcp_disables_idle_timeout_unless_overridden(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    captured: list[dict[str, str]] = []
-    monkeypatch.setattr(ast_grep_mcp, "find_runtime", lambda: "/usr/bin/bun")
-    monkeypatch.setattr(ast_grep_mcp, "find_cli", lambda: "/tmp/cli.js")
-    monkeypatch.setattr(ast_grep_mcp, "_run_proxy", lambda _cmd, env: captured.append(env) or 0)
-    monkeypatch.delenv("OMO_AST_GREP_IDLE_TIMEOUT_MS", raising=False)
-
-    with pytest.raises(SystemExit):
-        ast_grep_mcp.main()
-    assert captured[-1]["OMO_AST_GREP_IDLE_TIMEOUT_MS"] == "0"
-
-    monkeypatch.setenv("OMO_AST_GREP_IDLE_TIMEOUT_MS", "900000")
-    with pytest.raises(SystemExit):
-        ast_grep_mcp.main()
-    assert captured[-1]["OMO_AST_GREP_IDLE_TIMEOUT_MS"] == "900000"
-
-
 def test_atomic_replace_retries_on_windows_permission_error_and_cleans_up(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -131,11 +110,10 @@ def test_atomic_replace_retries_on_windows_permission_error_and_cleans_up(
     assert dst3.read_text(encoding="utf-8") == "ok3"
 
 
-def test_omo_sync_write_cache_uses_pid_temp_file(
+def test_hook_state_atomic_write_text_uses_unique_temp_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cache_target = tmp_path / "omo-sync-state.json"
-    monkeypatch.setattr(omo_sync, "CACHE_PATH", str(cache_target))
+    cache_target = tmp_path / "state.json"
     seen_tmps: list[str] = []
     real_replace = hook_state.atomic_replace
 
@@ -144,18 +122,11 @@ def test_omo_sync_write_cache_uses_pid_temp_file(
         real_replace(tmp, dst)
 
     monkeypatch.setattr(hook_state, "atomic_replace", _capture_replace)
-    omo_sync.write_cache(
-        {
-            "installed_version": "5.1.101",
-            "engine_version": "1.0.0",
-            "engine_matches_omo": True,
-            "status": "ok",
-        },
-        "5.1.101",
-    )
+    hook_state.atomic_write_text(str(cache_target), '{"ok": true}\n')
     assert len(seen_tmps) == 1
-    assert f".{os.getpid()}.tmp" in seen_tmps[0]
+    assert seen_tmps[0].endswith(".tmp")
     assert cache_target.is_file()
+    assert cache_target.read_text(encoding="utf-8") == '{"ok": true}\n'
 
 
 def test_track_memfs_file_read_skips_non_memory_files(

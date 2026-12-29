@@ -162,7 +162,7 @@ def test_p1_2_custom_agy_statusline_preserved_by_default_and_replaced_with_force
     payload_force = json.loads(res_force.stdout)
     assert "statusline_preserved" not in payload_force["extras"]
     replaced_sl = json.loads(settings_path.read_text(encoding="utf-8"))["statusLine"]
-    assert "statusline.py" in replaced_sl["command"]
+    assert any(tok in replaced_sl["command"] for tok in ("statusline.py", "agy-omo-core"))
 
 
 def test_p1_1_plugin_self_update_forwards_active_lite_profile(
@@ -210,11 +210,15 @@ def test_p1_1_auto_fleet_deploy_and_deploy_hc_fleet_preserve_lite_profile(
     fake_deploy.write_text("# stub\n", encoding="utf-8")
     seen_cmds: list[list[str]] = []
 
-    def fake_subproc(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:  # noqa: OBJECT_OK
+    real_which, real_run = install_tree.shutil.which, subprocess.run
+
+    def fake_subproc(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[str]:  # noqa: OBJECT_OK
+        if cmd and os.path.basename(str(cmd[0])).startswith("git"):
+            return real_run(cmd, **kw)  # type: ignore[arg-type]
         seen_cmds.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, json.dumps({"results": []}), "")
 
-    monkeypatch.setattr(install_tree.shutil, "which", lambda _n, **_kw: "/usr/local/bin/hc")
+    monkeypatch.setattr(install_tree.shutil, "which", lambda n, **kw: "/usr/local/bin/hc" if n == "hc" else real_which(n, **kw))
     monkeypatch.setattr(install_tree.subprocess, "run", fake_subproc)
     out = install_tree.run_auto_fleet_deploy(str(fake_deploy), profile="lite")
     assert out["ran"] is True
@@ -229,24 +233,27 @@ def test_p1_1_auto_fleet_deploy_and_deploy_hc_fleet_preserve_lite_profile(
     monkeypatch.setattr(installer, "GEMINI_CFG_DIR", str(fake_home / ".gemini" / "config"))
     monkeypatch.setattr(installer, "PLUGINS_DIR", str(fake_home / ".gemini" / "config" / "plugins"))
     monkeypatch.setattr(installer, "AGY_CLI_DIR", str(fake_home / ".gemini" / "antigravity-cli"))
-    monkeypatch.setattr(installer, "check_prereqs", lambda: {"omo_ai_installed": False, "omo_ai_version": None, "omo_ai_root": "/none", "bun": None, "agy": True, "codex": True, "claude": False, "hc": True})
+    monkeypatch.setattr(installer, "check_prereqs", lambda home=None: {"ok": True, "omo_ai_installed": False, "omo_ai_version": None, "omo_ai_root": "/none", "bun": None, "agy": True, "codex": True, "claude": False, "hc": True})
     monkeypatch.setattr(installer, "probe_usable_agents", lambda: {})
-    monkeypatch.setattr(installer.subprocess, "run", lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, "{}", ""))
+    monkeypatch.setattr(installer.subprocess, "run", lambda cmd, **kw: real_run(cmd, **kw) if (cmd and os.path.basename(str(cmd[0])).startswith("git")) else subprocess.CompletedProcess(cmd, 0, "{}", ""))
     monkeypatch.setattr(
         installer.install_tree,
         "run_auto_fleet_deploy",
         lambda _s, **kw: fleet_kwargs.append(dict(kw)) or {"ran": True, "returncode": 0},
     )
+    monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setattr(sys, "argv", ["install.py", "--lite", "--no-hc-templates", "--no-default-agent"])
     assert installer.main() == 0
-    assert fleet_kwargs == [{"upgrade_omo": False, "profile": "lite"}]
+    assert len(fleet_kwargs) == 1
+    assert fleet_kwargs[0]["profile"] == "lite"
+    assert fleet_kwargs[0].get("sync_omo_config", False) is False
 
-    # 3. deploy_hc_fleet.deploy_machine(..., profile="lite") skips omo-bundle & omo_sync, renders lite MCPs, writes manifest, disables omo-bundle
     writes: dict[str, bytes] = {}
     remote_files: dict[str, bytes] = {
         ".gemini/config/config.json": json.dumps({"plugins": {"swarm": {"enabled": True}, "omo-native": {"enabled": True}, "omo-bundle": {"enabled": True}}}).encode("utf-8"),
     }
     hc_execs: list[list[str]] = []
+    remote_profiles: list[str] = []
 
     def fake_remote_write(_m: str, rel: str, data: bytes) -> None:
         writes[rel] = data
@@ -262,7 +269,7 @@ def test_p1_1_auto_fleet_deploy_and_deploy_hc_fleet_preserve_lite_profile(
 
     def fake_run_hc(args: list[str], **_kw: object) -> subprocess.CompletedProcess[bytes]:  # noqa: OBJECT_OK
         hc_execs.append(args)
-        return subprocess.CompletedProcess(args, 0, b'{"ok": true}', b"")
+        return subprocess.CompletedProcess(args, 0, b'{"ok": true, "plugin_version": "4.0.0"}', b"")
 
     monkeypatch.setattr(deploy_hc_fleet, "PLUGIN_ROOT", str(REPO_ROOT / "plugins" / "omo-native"))
     monkeypatch.setattr(deploy_hc_fleet, "TEMPLATES_ROOT", str(REPO_ROOT / "templates" / "herdr-core"))
@@ -270,39 +277,50 @@ def test_p1_1_auto_fleet_deploy_and_deploy_hc_fleet_preserve_lite_profile(
     monkeypatch.setattr(deploy_hc_fleet, "remote_write", fake_remote_write)
     monkeypatch.setattr(deploy_hc_fleet, "merge_json_remote", fake_merge_json)
     monkeypatch.setattr(deploy_hc_fleet, "run_hc", fake_run_hc)
-    monkeypatch.setattr(deploy_hc_fleet, "deploy_cli_shim_and_statusline", lambda _m, _o: None)
+    monkeypatch.setattr(deploy_hc_fleet, "deploy_cli_shim_and_statusline", lambda _m, _o, **_kw: None)
     monkeypatch.setattr(deploy_hc_fleet, "merge_agy_configs", lambda _m, _s: None)
     monkeypatch.setattr(deploy_hc_fleet, "deploy_full_permissions_env", lambda _m, _o: None)
     monkeypatch.setattr(deploy_hc_fleet, "sync_agy_omo_jsonc_remote", lambda _m: False)
     monkeypatch.setattr(deploy_hc_fleet, "sync_dori_config_remote", lambda _m: False)
     monkeypatch.setattr(deploy_hc_fleet, "probe_remote_codex_models", lambda _m: set())
-    monkeypatch.setattr(deploy_hc_fleet, "cleanup_legacy_bundle", lambda *_a: (_ for _ in ()).throw(AssertionError("should skip cleanup_legacy_bundle in lite mode")))
+    cleanup_calls: list[tuple[str, str, bool]] = []
+    prune_calls: list[tuple[str, str, bool]] = []
+    monkeypatch.setattr(
+        deploy_hc_fleet,
+        "cleanup_legacy_bundle",
+        lambda m, o, is_lite=False: cleanup_calls.append((m, o, is_lite)) or {"ok": True, "removed_manifests": ["omo-native/.synced-omo-agents.json"]},
+    )
+    monkeypatch.setattr(
+        deploy_hc_fleet,
+        "prune_remote_orphans",
+        lambda m, o, nat, bun=None: prune_calls.append((m, o, bun is None)),
+    )
+    monkeypatch.setattr(
+        deploy_hc_fleet,
+        "render_remote_profile_mcps",
+        lambda _m, _o, prof: (remote_profiles.append(prof) or {"ok": True, "profile": prof, "enabled_mcps": ["agents", "relay"], "skipped_mcps": ["computer"]}),
+    )
 
     dep = deploy_hc_fleet.deploy_machine({"name": "peer-box", "state": "connected"}, profile="lite")
     assert dep["status"] == "deployed"
     assert dep["profile"] == "lite"
-    assert dep["omo_sync"] == {"skipped": "lite_profile"}
+    assert dep["cleanup_ok"] is True
+    assert cleanup_calls == [("peer-box", "unix", True)]
+    assert prune_calls == [("peer-box", "unix", True)]
+    assert remote_profiles == ["lite"]
     assert not any("omo-bundle/" in k for k in writes)
     assert not any("omo_sync.py" in " ".join(c) for c in hc_execs)
     assert any("doctor.py" in " ".join(c) for c in hc_execs)
-
-    remote_mcp = json.loads(writes[".gemini/config/plugins/omo-native/mcp_config.json"].decode("utf-8"))
-    assert sorted(remote_mcp["mcpServers"].keys()) == ["agents", "relay"]
-    remote_manifest = json.loads(writes[".gemini/config/plugins/omo-native/.install-profile.json"].decode("utf-8"))
-    assert remote_manifest["profile"] == "lite"
-    assert remote_manifest["enabled_mcps"] == ["agents", "relay"]
-    assert "computer" in remote_manifest["skipped_mcps"]
     remote_cfg = json.loads(remote_files[".gemini/config/config.json"].decode("utf-8"))
     assert remote_cfg["plugins"]["omo-bundle"]["enabled"] is False
 
-    # 4. deploy_hc_fleet.main() CLI accepts --profile lite and forwards it to deploy_machine
     seen_profiles: list[str | None] = []
     monkeypatch.setattr(deploy_hc_fleet, "list_machines", lambda: [{"name": "peer-box", "state": "connected"}])
     monkeypatch.setattr(
         deploy_hc_fleet,
         "deploy_machine",
-        lambda _m, upgrade_omo=False, sync_omo_config=False, profile=None: (
-            seen_profiles.append(profile) or {"machine": "peer-box", "status": "deployed", "profile": profile or "full"}
+        lambda _m, sync_omo_config=False, profile=None, source_repo_dir=None: (
+            seen_profiles.append(profile) or {"machine": "peer-box", "status": "deployed", "version": "4.0.0", "cleanup_ok": True, "mcp_render_ok": True, "doctor_ok": True, "profile": profile or "standalone"}
         ),
     )
     monkeypatch.setattr(sys, "argv", ["deploy_hc_fleet.py", "--profile", "lite"])
