@@ -5,7 +5,9 @@ param(
     [string]$TargetHome = "",
     [switch]$NoFleet,
     [switch]$NoFullPermissions,
-    [switch]$NoDefaultAgent
+    [switch]$NoDefaultAgent,
+    [switch]$WithOmo,
+    [switch]$NoOmo
 )
 
 $ErrorActionPreference = "Stop"
@@ -27,7 +29,7 @@ if ($Check) {
         python $cachedInstaller @checkArgs
         exit $LASTEXITCODE
     }
-    python -c "import json, platform, shutil, sys; ok = sys.version_info >= (3, 8); print(json.dumps({'ok': ok, 'standalone': True, 'python_version': platform.python_version(), 'agy': bool(shutil.which('agy')), 'codex': bool(shutil.which('codex')), 'claude': bool(shutil.which('claude')), 'hc': bool(shutil.which('hc'))}, indent=2)); sys.exit(0 if ok else 1)"
+    python -c "import json, platform, shutil, sys; ok = sys.version_info >= (3, 8); print(json.dumps({'ok': ok, 'standalone': True, 'python_version': platform.python_version(), 'agy': bool(shutil.which('agy')), 'codex': bool(shutil.which('codex')), 'claude': bool(shutil.which('claude')), 'omo': bool(shutil.which('omo')), 'hc': bool(shutil.which('hc'))}, indent=2)); sys.exit(0 if ok else 1)"
     exit $LASTEXITCODE
 }
 
@@ -56,6 +58,8 @@ if ($NoFullPermissions) { $pyArgs += "--no-full-permissions" }
 elseif (-not $NoDefaultAgent) { $pyArgs += "--with-full-permissions" }
 if ($NoDefaultAgent) { $pyArgs += "--no-default-agent" }
 if ($NoFleet) { $pyArgs += "--no-fleet" }
+if ($WithOmo) { $pyArgs += "--with-omo" }
+if ($NoOmo) { $pyArgs += "--no-omo" }
 if ($Lite) { $pyArgs += "--lite" }
 if ($Profile) { $pyArgs += @("--profile", $Profile) }
 if ($TargetHome) { $pyArgs += @("--target-home", $TargetHome) }

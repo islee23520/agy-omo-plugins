@@ -52,6 +52,7 @@ print(json.dumps({
     "agy": shutil.which("agy") or os.path.isfile(os.path.join(home, ".local", "bin", "agy")),
     "codex": bool(shutil.which("codex")),
     "claude": bool(shutil.which("claude")),
+    "omo": bool(shutil.which("omo") or os.path.isfile(os.path.join(home, ".local", "bin", "omo"))),
     "hc": bool(shutil.which("hc")),
 }, indent=2, ensure_ascii=False))
 sys.exit(0 if ok else 1)

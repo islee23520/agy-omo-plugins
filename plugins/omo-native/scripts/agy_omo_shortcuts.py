@@ -39,6 +39,7 @@ PY_SCRIPT_MAP: Final[Dict[str, str]] = {
     "reload": "hot_reload_lanes.py",
     "fleet": "deploy_hc_fleet.py",
     "init-deep": "init_deep_advisor.py",
+    "omo": "omo_installer.py",
     "omo-skills": "omo_skills_installer.py",
     "orchestrator": "orchestrator_ctl.py",
     "orch": "orchestrator_ctl.py",

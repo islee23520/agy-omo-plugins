@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local and `hc` fleet upgrade runner for `claude` and `codex`."""
+"""Local and `hc` fleet upgrade runner for `claude`, `codex`, and optional `omo`."""
 from __future__ import annotations
 
 import concurrent.futures
@@ -93,6 +93,14 @@ def _upgrade_commands(tool: str, method: str, bin_path: str) -> List[List[str]]:
             npm = _find_npm() or "npm"
             return [[npm, "install", "-g", "@anthropic-ai/claude-code@latest"]]
         return [[bin_path, "update"]]
+    if tool == "omo":
+        if method == "bun":
+            bun = omo_paths.find_bun() or "bun"
+            return [[bun, "add", "-g", "--trust", "omo-ai@latest"]]
+        if method == "npm":
+            npm = _find_npm() or "npm"
+            return [[npm, "install", "-g", "omo-ai@latest"]]
+        return [[bin_path, "update"]]
     if method == "pacman":
         return [["sudo", "-n", "pacman", "-Sy", "--noconfirm", "openai-codex"]]
     if method == "homebrew":
@@ -107,12 +115,12 @@ def _upgrade_commands(tool: str, method: str, bin_path: str) -> List[List[str]]:
 
 
 def upgrade_local_tool(tool: str) -> ToolUpgradeResult:
-    """Upgrade one tool (`claude` or `codex`) on the local host."""
-    if tool not in ("claude", "codex"):
+    """Upgrade one tool (`claude`, `codex`, or `omo`) on the local host."""
+    if tool not in tool_updates.TRACKED_TOOLS:
         return {"tool": tool, "status": "error", "error": f"Unsupported tool: {tool}"}
 
     local = tool_updates.detect_local_tools()
-    before, method, bin_path = local[tool]
+    before, method, bin_path = local.get(tool, (None, "native", None))
     if not bin_path:
         return {"tool": tool, "status": "not_installed", "method": method, "before": None, "after": None}
 
@@ -129,7 +137,7 @@ def upgrade_local_tool(tool: str) -> ToolUpgradeResult:
     except (OSError, subprocess.SubprocessError) as exc:
         return {"tool": tool, "status": "error", "method": method, "before": before, "after": before, "error": str(exc)}
 
-    after, _, _ = tool_updates.detect_local_tools()[tool]
+    after, _, after_bin = tool_updates.detect_local_tools().get(tool, (None, method, None))
     if rc != 0:
         return {
             "tool": tool,
@@ -138,6 +146,15 @@ def upgrade_local_tool(tool: str) -> ToolUpgradeResult:
             "before": before,
             "after": after,
             "error": out or f"exit code {rc}",
+        }
+    if tool == "omo" and (not after_bin or not after):
+        return {
+            "tool": tool,
+            "status": "error",
+            "method": method,
+            "before": before,
+            "after": after,
+            "error": "post-upgrade verification failed: omo binary or version missing",
         }
 
     status = "upgraded" if (after and before and tool_updates.is_update_available(before, after)) else "up_to_date"
@@ -209,11 +226,11 @@ def upgrade_remote_machine(machine_info: Dict[str, object], tools: List[str]) ->
 
 
 def banner_update_lines(update_info: Dict[str, object]) -> List[str]:  # noqa: OBJECT_OK
-    """Format `[agy-omo]` banner update lines for `claude` and `codex`."""
+    """Format `[agy-omo]` banner update lines for `claude`, `codex`, and `omo`."""
     lines: List[str] = []
     tools_map = update_info.get("tools")
     if isinstance(tools_map, dict):
-        for tool_name in ("claude", "codex"):
+        for tool_name in tool_updates.TRACKED_TOOLS:
             info = tools_map.get(tool_name)
             if isinstance(info, dict) and info.get("update_available"):
                 lines.append(f"[agy-omo] {tool_name} update available: {info.get('installed')} -> {info.get('latest')} ({info.get('method')})\n")

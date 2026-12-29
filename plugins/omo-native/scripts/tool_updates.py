@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Startup version & update checker for `claude` and `codex`."""
+"""Startup version & update checker for `claude`, `codex`, and optional `omo`."""
 from __future__ import annotations
 
 import argparse
@@ -19,6 +19,7 @@ if SCRIPT_DIR not in sys.path:
 
 import harness_probe  # noqa: E402
 import hook_state  # noqa: E402
+import omo_paths  # noqa: E402
 
 HOME: Final[str] = os.path.expanduser("~")
 CACHE_PATH: str = os.path.join(HOME, ".gemini", "antigravity-cli", "cache", "tool-updates-state.json")
@@ -28,7 +29,8 @@ CLAUDE_NATIVE_LATEST_URL: Final[str] = (
 )
 CLAUDE_NPM_LATEST_URL: Final[str] = "https://registry.npmjs.org/@anthropic-ai/claude-code/latest"
 CODEX_NPM_LATEST_URL: Final[str] = "https://registry.npmjs.org/@openai/codex/latest"
-TRACKED_TOOLS: Final[Tuple[str, ...]] = ("claude", "codex")
+OMO_CHANNEL_LATEST_URL: Final[str] = "https://get.omo.dev/channels/latest"
+TRACKED_TOOLS: Final[Tuple[str, ...]] = ("claude", "codex", "omo")
 _SEMVER_RE: Final[re.Pattern[str]] = re.compile(r"(\d+\.\d+(?:\.\d+)*)")
 _CLAUDE_SHARE_RE: Final[re.Pattern[str]] = re.compile(r"\.local[/\\]share[/\\]claude[/\\]versions[/\\](\d+\.\d+(?:\.\d+)*)")
 _CODEX_STAND_RE: Final[re.Pattern[str]] = re.compile(r"\.codex[/\\]packages[/\\]standalone[/\\]releases[/\\](\d+\.\d+(?:\.\d+)*)")
@@ -60,8 +62,17 @@ def parse_semver(raw: Optional[str]) -> Optional[Tuple[int, ...]]:
     return tuple(int(p) for p in ver.split(".")) if ver else None
 
 
+def _extract_omo_version_str(raw: Optional[str]) -> Optional[str]:
+    import omo_installer  # noqa: PLC0415
+
+    return omo_installer._extract_valid_semver(raw)
+
+
 def is_update_available(installed: Optional[str], latest: Optional[str]) -> bool:
-    """Return True only when both versions parse and `latest > installed`."""
+    """Return True only when both versions parse and `latest > installed` (prerelease-aware)."""
+    cmp_res = omo_paths.compare_semver(installed, latest)
+    if cmp_res is not None:
+        return cmp_res < 0
     inst_t, lat_t = parse_semver(installed), parse_semver(latest)
     return bool(inst_t is not None and lat_t is not None and lat_t > inst_t)
 
@@ -108,11 +119,25 @@ def _probe_cli_tool(name: str, share_re: re.Pattern[str], default_method: str, i
     return ver, method, bin_path
 
 
+def _probe_omo_tool() -> Tuple[Optional[str], str, Optional[str]]:
+    import omo_installer  # noqa: PLC0415
+
+    bin_path = harness_probe.find_binary("omo")
+    if not bin_path:
+        return None, "native", None
+    real_p = os.path.realpath(bin_path)
+    low = f"{bin_path}\n{real_p}".lower().replace("\\", "/")
+    method = "bun" if ".bun" in low else ("npm" if any(t in low for t in ("node_modules", "/npm/", "nvm")) else "native")
+    ver = omo_installer._probe_omo_version(bin_path)
+    return ver, method, bin_path
+
+
 def detect_local_tools() -> Dict[str, Tuple[Optional[str], str, Optional[str]]]:
-    """Return `(installed_version, install_method, bin_path)` for `claude` and `codex`."""
+    """Return `(installed_version, install_method, bin_path)` for `claude`, `codex`, and `omo`."""
     return {
         "claude": _probe_cli_tool("claude", _CLAUDE_SHARE_RE, "native", True),
         "codex": _probe_cli_tool("codex", _CODEX_STAND_RE, "standalone", False),
+        "omo": _probe_omo_tool(),
     }
 
 
@@ -137,13 +162,14 @@ def _fetch_npm_latest(url: str, timeout: float) -> Optional[str]:
 
 
 def fetch_latest_versions(timeout: float = 2.0) -> Dict[str, Optional[str]]:
-    """Fetch latest published versions for `claude` and `codex` in parallel."""
+    """Fetch latest published versions for `claude`, `codex`, and `omo` in parallel."""
     tasks: Dict[str, Callable[[float], Optional[str]]] = {
         "claude": lambda t: _extract_version_str(_http_get_text(CLAUDE_NATIVE_LATEST_URL, t)) or _fetch_npm_latest(CLAUDE_NPM_LATEST_URL, t),
         "codex": lambda t: _fetch_npm_latest(CODEX_NPM_LATEST_URL, t),
+        "omo": lambda t: _extract_omo_version_str(_http_get_text(OMO_CHANNEL_LATEST_URL, t)),
     }
     out: Dict[str, Optional[str]] = {k: None for k in TRACKED_TOOLS}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(tasks)) as pool:
         futs = {pool.submit(fn, timeout): name for name, fn in tasks.items()}
         for fut, name in futs.items():
             try:
@@ -178,12 +204,14 @@ def _write_cache(checked_at: int, latest: Dict[str, Optional[str]]) -> None:
 
 
 def check_all(force_refresh: bool = False, offline: bool = False, timeout: float = 2.0) -> ToolUpdatesReport:
-    """Check installed vs latest versions for `claude` and `codex` with TTL caching."""
+    """Check installed vs latest versions for `claude`, `codex`, and `omo` with TTL caching."""
     now = int(time.time())
+    local = detect_local_tools()
+    active_tools = tuple(k for k in TRACKED_TOOLS if k in local)
     cached_ts, cached_latest = _read_cache()
     raw_ttl = os.environ.get("OMO_UPDATE_CHECK_TTL", "").strip()
     ttl = int(raw_ttl) if raw_ttl.isdigit() else DEFAULT_TTL_SECONDS
-    cache_fresh = bool(cached_ts and (now - cached_ts) < ttl and all(cached_latest.get(k) for k in TRACKED_TOOLS))
+    cache_fresh = bool(cached_ts and (now - cached_ts) < ttl and all(cached_latest.get(k) for k in active_tools))
     from_cache, checked_at, latest = True, (cached_ts or now), dict(cached_latest)
 
     if not (offline or os.environ.get("OMO_SKIP_UPDATE_CHECK", "").strip() == "1") and (force_refresh or not cache_fresh):
@@ -195,13 +223,12 @@ def check_all(force_refresh: bool = False, offline: bool = False, timeout: float
         except OSError as exc:
             sys.stderr.write(f"[omo-native] warning: failed to write tool-updates cache: {exc}\n")
 
-    local = detect_local_tools()
     tools: Dict[str, ToolUpdateEntry] = {}
-    for name in TRACKED_TOOLS:
+    for name in active_tools:
         inst, method, path = local[name]
         lat = latest.get(name)
         tools[name] = {"installed": inst, "latest": lat, "update_available": bool(inst and is_update_available(inst, lat)), "method": method, "path": path}
-    return {"checked_at": checked_at, "from_cache": from_cache, "tools": tools, "outdated": [k for k in TRACKED_TOOLS if tools[k]["update_available"]]}
+    return {"checked_at": checked_at, "from_cache": from_cache, "tools": tools, "outdated": [k for k in active_tools if tools[k]["update_available"]]}
 
 
 def format_session_start_message(report: ToolUpdatesReport, script_cmd_fn: Callable[[str, str], str]) -> Tuple[str, bool]:
@@ -209,6 +236,8 @@ def format_session_start_message(report: ToolUpdatesReport, script_cmd_fn: Calla
     parts: List[str] = []
     outdated_lines: List[str] = []
     for name in TRACKED_TOOLS:
+        if name not in report["tools"]:
+            continue
         e = report["tools"][name]
         inst, lat = e["installed"], e["latest"]
         if not inst:

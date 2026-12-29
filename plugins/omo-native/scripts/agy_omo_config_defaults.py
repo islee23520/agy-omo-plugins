@@ -154,6 +154,10 @@ def render_default_agy_omo_jsonc() -> str:
         '    "disabled_harnesses": [],\n'
         '    // Set "fast" globally or pass `serviceTier="fast"` / `codex-sol-fast` per-call for priority speed.\n'
         '    "codex_service_tier": "default"\n'
+        "  },\n"
+        '  // Opt-in companion install: set `with_omo: true` (or run `agy-omo omo enable`) to install/update `omo` alongside `install.py` & fleet deploys.\n'
+        '  "install": {\n'
+        '    "with_omo": false\n'
         "  }\n"
         "}\n"
     )

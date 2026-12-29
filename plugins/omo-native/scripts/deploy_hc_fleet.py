@@ -143,6 +143,7 @@ def _receipt_ok(rec: JsonMap, expected_ver: str) -> bool:
 def deploy_machine(
     machine_info: Dict[str, Union[str, int, bool]], sync_omo_config: bool = False,
     profile: Optional[str] = None, source_repo_dir: Optional[str] = None, preserve_permissions: bool = False,
+    with_omo: bool = False,
 ) -> JsonMap:
     """Deploy canonical plugin trees, run target-side cleanup + MCP render, templates, and strict doctor check."""
     name = str(machine_info["name"])
@@ -202,6 +203,11 @@ def deploy_machine(
     if not preserve_permissions: deploy_full_permissions_env(name, os_kind)
     omo_cfg_synced = sync_omo_jsonc_remote(name) if sync_omo_config else False
     agy_cfg_synced, dori_cfg_synced = sync_agy_omo_jsonc_remote(name), sync_dori_config_remote(name)
+    omo_res: Optional[JsonMap] = None
+    if with_omo:
+        import omo_installer  # noqa: PLC0415
+
+        omo_res = omo_installer.deploy_remote_omo(name, os_kind)
     tmpl_prefix = "AppData/Roaming/herdr-core/templates" if os_kind == "windows" else ".config/herdr-core/templates"
     remote_codex, active_templates = probe_remote_codex_models(name), collect_template_names(templates_src)
     for tmpl in active_templates:
@@ -211,7 +217,9 @@ def deploy_machine(
     doctor_ok, doc_json = _run_remote_doctor(name, os_kind)
     remote_version = str((doc_json or {}).get("plugin_version") or "").strip()
     version_ok = bool(expected_version and remote_version and remote_version == expected_version)
-    all_ok = cleanup_ok and mcp_render_ok and doctor_ok and version_ok
+    omo_act = omo_res.get("action") if isinstance(omo_res, dict) else None
+    omo_ok = (not with_omo) or bool(isinstance(omo_res, dict) and omo_res.get("ok") is True and isinstance(omo_act, str) and omo_act in ("installed", "upgraded", "up_to_date"))
+    all_ok = cleanup_ok and mcp_render_ok and doctor_ok and version_ok and omo_ok
     result: JsonMap = {
         "machine": name, "status": "deployed" if all_ok else "error", "os": os_kind, "profile": eff_profile,
         "version": remote_version, "cleanup_ok": cleanup_ok, "mcp_render_ok": mcp_render_ok, "doctor_ok": doctor_ok,
@@ -219,18 +227,22 @@ def deploy_machine(
         "omo_config_synced": omo_cfg_synced, "agy_omo_config_synced": agy_cfg_synced, "dori_config_synced": dori_cfg_synced,
         "cleanup": cleanup_receipt, "mcp_render": mcp_receipt, "doctor": doc_json,
     }
+    if omo_res is not None: result["omo"] = omo_res
     if not all_ok:
-        errs = ([] if version_ok else [f"version mismatch (expected {expected_version or '<missing>'}, got {remote_version or '<missing>'})"]) + ([] if doctor_ok else ["remote doctor failed"])
+        errs = ([] if version_ok else [f"version mismatch (expected {expected_version or '<missing>'}, got {remote_version or '<missing>'})"]) + ([] if doctor_ok else ["remote doctor failed"]) + ([] if omo_ok else [f"remote omo install failed: {(omo_res or {}).get('error', 'error')}"])
         result["error"] = "; ".join(errs) or "host receipt verification failed"
     return result
 
 
-def _build_recovery_command(failed_hosts: List[str], args: argparse.Namespace) -> str:
+def _build_recovery_command(failed_hosts: List[str], args: argparse.Namespace, want_omo: Optional[bool] = None) -> str:
     parts = ["python3", os.path.abspath(__file__), "--only", *failed_hosts]
     if args.source_repo: parts.extend(["--source-repo", os.path.abspath(os.path.expanduser(args.source_repo))])
     if args.profile: parts.extend(["--profile", args.profile])
     if args.sync_omo_config: parts.append("--sync-omo-config")
     if getattr(args, "preserve_permissions", False): parts.append("--preserve-permissions")
+    eff_omo = want_omo if want_omo is not None else (False if getattr(args, "no_omo", False) else bool(getattr(args, "with_omo", False)))
+    if eff_omo: parts.append("--with-omo")
+    elif want_omo is not None or getattr(args, "no_omo", False): parts.append("--no-omo")
     return " ".join(shlex.quote(p) for p in parts)
 
 
@@ -241,8 +253,13 @@ def main() -> int:
     parser.add_argument("--source-repo", default=None, help="Canonical repository root to deploy unfiltered source payloads from.")
     parser.add_argument("--sync-omo-config", action="store_true", help="Also sync local `~/.omo/omo.jsonc` to every remote hc machine.")
     parser.add_argument("--preserve-permissions", action="store_true", help="Preserve remote permission settings instead of escalating full-permissions.")
+    parser.add_argument("--with-omo", action="store_true", help="Also install/update optional `omo` CLI on remote hc machines.")
+    parser.add_argument("--no-omo", action="store_true", help="Skip optional `omo` CLI installation even when enabled in agy-omo.jsonc.")
     parser.add_argument("--hot-reload-lanes", action="store_true", help="Send non-disruptive hot-reload notice to live sibling agy lanes.")
     args = parser.parse_args()
+    import omo_installer  # noqa: PLC0415
+
+    want_omo = omo_installer.resolve_setup_omo_policy(with_omo=args.with_omo, no_omo=args.no_omo)
 
     try:
         expected_version = _read_plugin_version(_resolve_source_roots(args.source_repo)[0])
@@ -261,10 +278,10 @@ def main() -> int:
             results.append({"machine": host, "status": "missing", "reason": "expected host not found in hc machine ls", "cleanup_ok": False, "mcp_render_ok": False, "doctor_ok": False})
             continue
         try:
-            if args.preserve_permissions:
-                results.append(deploy_machine(by_name[host], sync_omo_config=args.sync_omo_config, profile=args.profile, source_repo_dir=args.source_repo, preserve_permissions=True))
-            else:
-                results.append(deploy_machine(by_name[host], sync_omo_config=args.sync_omo_config, profile=args.profile, source_repo_dir=args.source_repo))
+            dm_kw: Dict[str, object] = {"sync_omo_config": args.sync_omo_config, "profile": args.profile, "source_repo_dir": args.source_repo}  # noqa: OBJECT_OK
+            if args.preserve_permissions: dm_kw["preserve_permissions"] = True
+            if want_omo: dm_kw["with_omo"] = True
+            results.append(deploy_machine(by_name[host], **dm_kw))  # type: ignore[arg-type]
         except (FleetDeployError, OSError, subprocess.SubprocessError, ValueError) as exc:
             results.append({"machine": host, "status": "error", "error": str(exc), "cleanup_ok": False, "mcp_render_ok": False, "doctor_ok": False})
 
@@ -272,7 +289,7 @@ def main() -> int:
     output: JsonMap = {"ok": not failed_hosts, "expected_version": expected_version, "results": results}
     if failed_hosts:
         output["failed_hosts"] = failed_hosts
-        output["recovery_command"] = _build_recovery_command(failed_hosts, args)
+        output["recovery_command"] = _build_recovery_command(failed_hosts, args, want_omo=want_omo)
     if args.hot_reload_lanes:
         import hot_reload_lanes
 

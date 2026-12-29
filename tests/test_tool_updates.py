@@ -224,3 +224,44 @@ def test_run_cmd_windows_update_prefers_system32_tar(monkeypatch: pytest.MonkeyP
     parts = captured_paths[0].split(tool_updates_fleet.os.pathsep)
     assert parts[0] == r"C:\Windows\System32"
     assert parts.index(r"C:\Windows\System32") < parts.index(r"C:\Program Files\Git\usr\bin")
+
+
+def test_tool_updates_tracks_and_upgrades_optional_omo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache_file = tmp_path / "tool-updates-omo.json"
+    monkeypatch.setattr(tool_updates, "CACHE_PATH", str(cache_file))
+    monkeypatch.setattr(
+        tool_updates,
+        "detect_local_tools",
+        lambda: {
+            "claude": ("2.1.339", "native", "/bin/claude"),
+            "codex": ("0.180.0", "standalone", "/bin/codex"),
+            "omo": ("5.1.195", "native", "/bin/omo"),
+        },
+    )
+    monkeypatch.setattr(
+        tool_updates,
+        "fetch_latest_versions",
+        lambda timeout=2.0: {"claude": "2.1.339", "codex": "0.180.0", "omo": "5.1.203"},
+    )
+    rep = tool_updates.check_all(force_refresh=True)
+    assert rep["outdated"] == ["omo"]
+    assert rep["tools"]["omo"]["installed"] == "5.1.195"
+    assert rep["tools"]["omo"]["latest"] == "5.1.203"
+    assert rep["tools"]["omo"]["update_available"] is True
+
+    msg, _ = tool_updates.format_session_start_message(rep, lambda s, a: f"python3 {s} {a}")
+    assert "omo=5.1.195->5.1.203 (native)" in msg
+    assert "--upgrade omo --fleet" in msg
+    banner = tool_updates_fleet.banner_update_lines(rep)
+    assert any("omo update available: 5.1.195 -> 5.1.203 (native)" in ln for ln in banner)
+
+    assert tool_updates_fleet._upgrade_commands("omo", "native", "/bin/omo") == [["/bin/omo", "update"]]
+    assert tool_updates_fleet._upgrade_commands("omo", "bun", "/x/.bun/bin/omo")[0][-1] == "omo-ai@latest"
+    assert tool_updates_fleet._upgrade_commands("omo", "npm", "/x/node_modules/.bin/omo")[0][-1] == "omo-ai@latest"
+
+    # Prerelease-aware SemVer comparison detects beta -> stable upgrades cleanly
+    assert tool_updates.is_update_available("5.1.203-beta.1", "5.1.203") is True
+    assert tool_updates.is_update_available("5.1.203", "5.1.203-beta.1") is False
+    assert tool_updates._extract_omo_version_str("omo 5.1.203-beta.1 (engine: x)") == "5.1.203-beta.1"

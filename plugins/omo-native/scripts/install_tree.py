@@ -291,13 +291,14 @@ def copy_hc_templates(src_dir: str, dst_dir: str) -> List[str]:
 def run_auto_fleet_deploy(
     deploy_script: str, source_repo_dir: Optional[str] = None, sync_omo_config: bool = False,
     only: Optional[List[str]] = None, profile: Optional[str] = None, extra_env: Optional[Dict[str, str]] = None,
-    preserve_permissions: bool = False,
+    preserve_permissions: bool = False, with_omo: bool = False, no_omo: bool = False,
 ) -> Dict[str, object]:  # noqa: OBJECT_OK
     """Run `deploy_hc_fleet.py` automatically when `hc` is installed and not already inside fleet deploy."""
     if os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() == "1": return {"skipped": "already_in_fleet_deploy"}
     if not shutil.which("hc") or not os.path.isfile(deploy_script): return {"skipped": "hc_or_deploy_script_missing"}
     cmd = [sys.executable, "-X", "utf8", "-I", deploy_script, "--hot-reload-lanes"]
     cmd += (["--source-repo", source_repo_dir] if source_repo_dir else []) + (["--sync-omo-config"] if sync_omo_config else []) + (["--preserve-permissions"] if preserve_permissions else [])
+    cmd += (["--with-omo"] if with_omo else []) + (["--no-omo"] if no_omo else [])
     cmd += (["--profile", profile] if profile else []) + (["--only", *only] if only else [])
     sub_env = dict(os.environ, **(extra_env or {})); sub_env["OMO_IN_FLEET_DEPLOY"] = "1"
     res = subprocess.run(cmd, env=sub_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=360)

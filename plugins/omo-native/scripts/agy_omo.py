@@ -158,6 +158,7 @@ def cmd_update(fleet: bool | None = None, pull_repo: bool = False) -> int:
     out: dict[str, object] = {}  # noqa: OBJECT_OK
     if pull_repo:
         out["repo_update"] = plugin_self_update.run_self_update(fleet=False)
+    repo_failed = pull_repo and isinstance(out.get("repo_update"), dict) and out["repo_update"].get("status") == "error"
     out["agents_audit"] = agent_frontmatter.audit_agents_dir()
     out["tool_updates"] = tool_updates.check_all(force_refresh=True, timeout=3.0)
     use_fleet = bool(ea.find_binary("hc")) if fleet is None else fleet
@@ -168,7 +169,7 @@ def cmd_update(fleet: bool | None = None, pull_repo: bool = False) -> int:
             print(json.dumps(out, indent=2, ensure_ascii=False))
             return 1
     print(json.dumps(out, indent=2, ensure_ascii=False))
-    return 0
+    return 1 if repo_failed else 0
 
 
 def _run_start_cmd(args: argparse.Namespace, rest: list[str]) -> int:
