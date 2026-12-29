@@ -171,13 +171,13 @@ def _resolve_target_paths(target_home_arg: Optional[str]) -> Tuple[str, str, str
     return th, gem_dir, plug_dir, cli_dir, omo_h, sub_env, True
 
 
-def _run_fleet_deploy(deploy_p: str, profile: str, sub_env: Optional[Dict[str, str]] = None) -> dict[str, object]:  # noqa: OBJECT_OK
-    try: return install_tree.run_auto_fleet_deploy(deploy_p, source_repo_dir=REPO_ROOT, profile=profile, extra_env=sub_env)
-    except TypeError: return install_tree.run_auto_fleet_deploy(deploy_p, profile=profile)
+def _run_fleet_deploy(deploy_p: str, profile: str, sub_env: Optional[Dict[str, str]] = None, preserve_permissions: bool = False) -> dict[str, object]:  # noqa: OBJECT_OK
+    try: return install_tree.run_auto_fleet_deploy(deploy_p, source_repo_dir=REPO_ROOT, profile=profile, extra_env=sub_env, preserve_permissions=preserve_permissions)
+    except TypeError: return {"ran": True, "returncode": 1, "error": "fleet deploy helper does not support preserve_permissions"} if preserve_permissions else install_tree.run_auto_fleet_deploy(deploy_p, profile=profile)
 
 
 def _maybe_run_fleet_deploy(
-    no_fleet: bool, hc_ready: bool, plug_dir: str, profile: str, omo_h: str, sub_env: Optional[Dict[str, str]] = None
+    no_fleet: bool, hc_ready: bool, plug_dir: str, profile: str, omo_h: str, sub_env: Optional[Dict[str, str]] = None, preserve_permissions: bool = False,
 ) -> Optional[dict[str, object]]:  # noqa: OBJECT_OK
     if no_fleet or os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() == "1":
         return None
@@ -193,7 +193,7 @@ def _maybe_run_fleet_deploy(
         if expected_hosts:
             return {"ran": True, "returncode": 1, "error": "hc binary missing while expected fleet hosts are configured", "expected_hosts": expected_hosts}
         return None
-    res = _run_fleet_deploy(deploy_p, profile, sub_env=sub_env)
+    res = _run_fleet_deploy(deploy_p, profile, sub_env=sub_env, preserve_permissions=preserve_permissions)
     if expected_hosts and isinstance(res, dict) and res.get("skipped") == "hc_or_deploy_script_missing":
         return {"ran": True, "returncode": 1, "error": "hc binary or deploy_hc_fleet.py missing while expected fleet hosts are configured", "expected_hosts": expected_hosts}
     return res
@@ -210,7 +210,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-fix-conflicts", dest="fix_conflicts", action="store_false")
     p.add_argument("--skip-conflicting-mcps", action="store_true")
     p.add_argument("--restore", nargs="?", const="latest", default=None)
-    for fl in ("--with-hc-templates", "--no-hc-templates", "--with-statusline", "--force-statusline", "--install-cli", "--with-full-permissions", "--no-full-permissions", "--with-fap", "--with-omo-skills", "--no-default-agent"):
+    for fl in ("--with-hc-templates", "--no-hc-templates", "--with-statusline", "--force-statusline", "--install-cli", "--with-full-permissions", "--no-full-permissions", "--with-fap", "--with-omo-skills", "--no-default-agent", "--no-permissions-prompt"):
         p.add_argument(fl, action="store_true")
     p.add_argument("--no-fleet", "--local-only", dest="no_fleet", action="store_true")
     return p
@@ -257,16 +257,16 @@ def main() -> int:
 
     scripts_dir = os.path.join(plug_dir, "omo-native", "scripts")
     if scripts_dir not in sys.path: sys.path.append(scripts_dir)
-    import agy_omo_config, fap_installer, omo_skills_installer  # noqa: E401
+    import agy_omo_config, fap_installer, macos_permissions, omo_skills_installer  # noqa: E401
 
     cfg_path, cfg_created = agy_omo_config.ensure_default_agy_omo_config(path=os.path.join(omo_h, "agy-omo.jsonc") if isolated else None)
     extras["agy_omo_config"] = {"path": cfg_path, "created": cfg_created}
     extras["fap_drivers"] = fap_installer.install_or_update() if args.with_fap else fap_installer.status()
     extras["omo_skills"] = omo_skills_installer.install_or_update(wire_fap_defaults=True) if args.with_omo_skills else omo_skills_installer.status()
-    prev_omo_env = os.environ.get("OMO_HOME")
+    prev_omo_env, preserve_perms = os.environ.get("OMO_HOME"), bool(args.no_full_permissions or (args.no_default_agent and not args.with_full_permissions))
     try:
         if isolated: os.environ["OMO_HOME"] = omo_h
-        if args.with_full_permissions and not args.no_full_permissions:
+        if not preserve_perms:
             extras["full_permissions"] = fp.apply_local_full_permissions(home=t_home, is_win=IS_WIN) if isolated else fp.apply_local_full_permissions()
         elif not args.no_default_agent:
             extras["default_agent"] = fp.apply_local_default_agent(home=t_home, is_win=IS_WIN) if isolated else fp.apply_local_default_agent()
@@ -275,7 +275,7 @@ def main() -> int:
             if prev_omo_env is None: os.environ.pop("OMO_HOME", None)
             else: os.environ["OMO_HOME"] = prev_omo_env
 
-    fleet_res = _maybe_run_fleet_deploy(args.no_fleet, bool(prereqs["hc"]), plug_dir, profile, omo_h, sub_env=sub_env)
+    fleet_res = _maybe_run_fleet_deploy(args.no_fleet, bool(prereqs["hc"]), plug_dir, profile, omo_h, sub_env=sub_env, preserve_permissions=preserve_perms)
     if fleet_res is not None:
         extras["fleet_deploy"] = fleet_res
 
@@ -293,6 +293,7 @@ def main() -> int:
         "doctor": json.loads(doc_res.stdout) if doc_res.stdout.strip().startswith("{") else doc_res.stdout,
     }
     print(json.dumps(report, indent=2, ensure_ascii=False))
+    macos_permissions.maybe_prompt_after_install(isolated=isolated, no_prompt=args.no_permissions_prompt, env=sub_env, home=t_home)
     return doc_res.returncode if doc_res.returncode != 0 else (fleet_rc if fleet_failed else 0)
 
 

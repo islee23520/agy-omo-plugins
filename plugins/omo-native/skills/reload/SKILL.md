@@ -1,6 +1,6 @@
 ---
 name: reload
-description: "Hot-reload `omo-native` rules, skills, agents, `.omo/` ledger state, and optionally sibling `agy` lanes or the `hc` fleet without restarting `agy`. Triggered by `/reload`, `/reload lanes`, or `/reload fleet`."
+description: "Hot-reload omo-native rules, skills, agents, .omo/ ledger state, sibling agy lanes, or hc fleet without restarting agy (/reload, lanes, fleet)."
 ---
 
 # `/reload` — Live Hot-Reload for `omo-native`

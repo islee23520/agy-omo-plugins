@@ -1,6 +1,6 @@
 ---
 name: refactor
-description: "Executes safe, behavior-preserving code refactoring and structural cleanup using LSP reference analysis, AST search, and test-locked incremental steps. Use when simplifying complex modules, splitting oversized files, removing duplication, or modernizing interfaces without changing observable behavior."
+description: "Safe behavior-preserving refactoring and cleanup using LSP references, AST search, and test-locked incremental steps without behavioral drift."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

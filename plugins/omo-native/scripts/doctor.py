@@ -34,12 +34,12 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "mcp_jsonrpc_server", "computer_use_mcp", "omo_catalog_data", "omo_harness_catalog", "agent_frontmatter",
     "omo_agent_specs", "relay_core", "relay_mcp", "fap_installer", "fap_mcp", "visualize_mcp",
     "palace_diff_render", "hook_state", "omo_workspace_scan", "transcript_scan", "shell_parse", "shell_safety",
-    "surface_guards", "subagent_model_guard", "claim_cmd_classify", "claim_receipt", "init_deep_advisor",
-    "init_deep_drift", "omo_comment_checker", "omo_config_audit", "native_substrate", "prompt_router",
-    "skill_resolver", "hook_session_start", "hook_pre_tool", "hook_post_tool", "hook_pre_invoke", "hook_stop",
-    "stop_drivers", "todo_resume", "proc_liveness", "hot_reload_lanes", "hc_fleet_transport", "hc_fleet_config",
+    "surface_guards", "doom_loop_guard", "post_edit_syntax", "subagent_model_guard", "claim_cmd_classify",
+    "claim_receipt", "init_deep_advisor", "init_deep_drift", "omo_comment_checker", "omo_config_audit",
+    "native_substrate", "prompt_router", "skill_resolver", "hook_session_start", "hook_pre_tool",
+    "hook_post_tool", "hook_pre_invoke", "hook_stop", "stop_drivers", "todo_resume", "proc_liveness", "hot_reload_lanes", "hc_fleet_transport", "hc_fleet_config",
     "deploy_hc_fleet", "install_profile", "install_conflicts", "install_backup", "issue_report_fmt",
-    "issue_reporter", "maintainer_dispatch", "log_redactor", "log_redactor_core", "log_redactor_shell",
+    "issue_reporter", "macos_permissions", "maintainer_dispatch", "log_redactor", "log_redactor_core", "log_redactor_shell",
     "plugin_error_log", "cli_log_scanner", "fleet_log_collector",
 )
 
@@ -169,6 +169,11 @@ def _optional_status(mod_name: str) -> Dict[str, object]:  # noqa: OBJECT_OK
     except (ImportError, OSError): return {"installed": False}
 
 
+def _optional_macos_permissions() -> Dict[str, object]:  # noqa: OBJECT_OK
+    try: return importlib.import_module("macos_permissions").permission_status()
+    except (ImportError, OSError): return {"applicable": False, "platform": sys.platform, "ready": True}
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Emit JSON diagnostics covering standalone plugins, agents, skills, MCPs, conflicts, and CLI tools."""
     parser = argparse.ArgumentParser(description="Standalone health check for omo-native and omo-bundle.")
@@ -247,6 +252,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "omo_builtins": {"adapter_status": "lite_zero_omo" if is_lite else "standalone", **_probe_optional_engines()},
         "cli_tools": {k: find_bin(k) for k in ("agy", "codex", "gemini", "omo", "hc", "bsk")},
         "fap_drivers": _optional_status("fap_installer"), "omo_skills": _optional_status("omo_skills_installer"),
+        "macos_permissions": _optional_macos_permissions(),
     }
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0 if overall_ok else 1

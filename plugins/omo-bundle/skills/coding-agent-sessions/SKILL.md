@@ -1,6 +1,6 @@
 ---
 name: coding-agent-sessions
-description: "Finds, searches, and reads past coding-agent sessions and transcripts across the 6 core harnesses (`agy`, `codex`, `claude`, `opencode`, `hc`, `fap-drivers`) via `omo-native_sessions` MCP and `agy-omo sessions`. Use when recovering prior session context, decisions, errors, or subagent output."
+description: "Find, search, and read past coding-agent sessions/transcripts across agy, codex, claude, opencode, hc, and fap-drivers via omo-native_sessions."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

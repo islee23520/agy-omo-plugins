@@ -7,7 +7,7 @@ from typing import Dict, Final, Mapping, Optional, Tuple
 
 VALID_ROUTING_STRATEGIES: Final[Tuple[str, ...]] = ("auto", "omo-hybrid", "hc-cross-harness", "agy-native-first")
 VALID_SESSION_MODES: Final[Tuple[str, ...]] = ("orchestrator", "direct")
-VALID_REASONING_FLOORS: Final[Tuple[str, ...]] = ("standard", "neon", "carbon")
+VALID_REASONING_FLOORS: Final[Tuple[str, ...]] = ("standard", "helium", "neon", "carbon")
 
 AGY_DISPLAY_SLUG_PAIRS: Final[Tuple[Tuple[str, str, Tuple[str, ...]], ...]] = (
     ("Gemini Carbon (High)", "gemini-4-carbon-high", ("carbon", "carbon-high")), ("Gemini Carbon (Medium)", "gemini-4-carbon-medium", ("carbon-medium", "carbon-med")), ("Gemini Carbon (Low)", "gemini-4-carbon-low", ("carbon-low",)),
@@ -50,12 +50,21 @@ CODING_AND_QA_FLOOR_TARGETS: Final[frozenset[str]] = frozenset({
     "qa-executor", "quick", "quick-worker", "writing", "dream",
 })
 
+HELIUM_ROLE_OVERRIDES: Final[Dict[str, str]] = {
+    "deep-low": "gemini-helium-xhigh", "deep-worker": "gemini-helium-xhigh", "omo-native-qa-executor": "gemini-helium-xhigh", "qa-executor": "gemini-helium-xhigh",
+    "unspecified-low": "gemini-helium-high", "writing": "gemini-helium-high", "quick": "gemini-helium-high",
+    "quick-worker": "gemini-helium-high", "explore": "gemini-helium-medium", "librarian": "gemini-helium-high", "reflection": "gemini-helium-high",
+}
+
 # preset_name -> (session_mode, direct_model, planner, executor, strategy_opt, floor_opt)
 _NEON_DIRECT: Final[Tuple[str, str, Optional[str], Optional[str], Optional[str], Optional[str]]] = ("direct", "Gemini Neon (High)", "Gemini Neon (High)", "Gemini Neon (Medium)", "omo-hybrid", "neon")
 _NEON_ORCH: Final[Tuple[str, str, Optional[str], Optional[str], Optional[str], Optional[str]]] = ("orchestrator", "Gemini Neon (High)", "Gemini Neon (High)", "Gemini Neon (Medium)", "omo-hybrid", "neon")
+_HELIUM_DIRECT: Final[Tuple[str, str, Optional[str], Optional[str], Optional[str], Optional[str]]] = ("direct", "Gemini Neon (High)", "Gemini Neon (High)", "Gemini Helium (XHigh)", "omo-hybrid", "helium")
+_HELIUM_ORCH: Final[Tuple[str, str, Optional[str], Optional[str], Optional[str], Optional[str]]] = ("orchestrator", "Gemini Neon (High)", "Gemini Neon (High)", "Gemini Helium (XHigh)", "omo-hybrid", "helium")
 _CARBON_MAX: Final[Tuple[str, str, Optional[str], Optional[str], Optional[str], Optional[str]]] = ("direct", "Gemini Carbon (High)", "Gemini Carbon (High)", "Gemini Neon (High)", "omo-hybrid", "neon")
 SESSION_BUNDLE_PRESETS: Final[Dict[str, Tuple[str, str, Optional[str], Optional[str], Optional[str], Optional[str]]]] = {
     "omo-neon": _NEON_DIRECT, "omo-philosophy": _NEON_DIRECT, "omo-orch": _NEON_ORCH, "neon-orch": _NEON_ORCH,
+    "omo-helium": _HELIUM_DIRECT, "helium-hybrid": _HELIUM_DIRECT, "omo-orch-helium": _HELIUM_ORCH, "neon-helium-orch": _HELIUM_ORCH,
     "carbon-max": _CARBON_MAX, "omo-max": _CARBON_MAX,
     "carbon-direct": ("direct", "Gemini Carbon (High)", None, None, None, None), "carbon-med-direct": ("direct", "Gemini Carbon (Medium)", None, None, None, None),
     "neon-direct": ("direct", "Gemini Neon (High)", None, None, None, None), "neon-high-direct": ("direct", "Gemini Neon (High)", None, None, None, None),
@@ -122,10 +131,12 @@ def extract_session_policy(cfg: Mapping[str, object]) -> Dict[str, str]:  # noqa
 
 
 def apply_reasoning_floor(slug: str, target: Optional[str], floor: str) -> str:
-    """Upgrade weak Helium/Hydrogen model slugs when `reasoning_floor` (`neon` | `carbon`) is active."""
+    """Upgrade weak slugs when `reasoning_floor` (`helium` | `neon` | `carbon`) is active."""
     key, low = (target or "").strip().lower(), (slug or "").strip().lower()
     if floor == "standard" or key not in CODING_AND_QA_FLOOR_TARGETS:
         return slug
+    if floor == "helium":
+        return "gemini-helium-high" if "hydrogen" in low else slug
     if floor == "carbon" and not any(k in low for k in ("carbon", "opus")):
         return "gemini-4-carbon-medium" if key in ("quick", "quick-worker", "writing") else "gemini-4-carbon-high"
     if floor in ("neon", "carbon") and ("helium" in low or "hydrogen" in low):
@@ -141,13 +152,15 @@ def use_exact_subagent_models(cfg: Mapping[str, object]) -> bool:  # noqa: OBJEC
     return resolve_effective_strategy(str(cfg.get("routing_strategy") or "auto")) == "omo-hybrid" or extract_session_policy(cfg)["reasoning_floor"] != "standard"
 
 
-def subagent_dispatch_model(slug: Optional[str], nat_tier: Optional[str], exact: bool) -> Optional[str]:
+def subagent_dispatch_model(slug: Optional[str], nat_tier: Optional[str], exact: bool, floor: Optional[str] = None) -> Optional[str]:
     """Return exact valid `invoke_subagent` enum `Model` label when `exact=True`, else `nat_tier`."""
     if exact and slug:
+        import agy_omo_config
         import agy_omo_config_defaults as defs
 
-        req = defs.TIER_RANK.get(nat_tier or "", 0)
-        cand = slug.strip().lower()
+        req, cand = defs.TIER_RANK.get(nat_tier or "", 0), slug.strip().lower()
+        if req == 2 and "helium" in cand and (floor or extract_session_policy(agy_omo_config.load_agy_omo_config()[0])["reasoning_floor"]) == "helium":
+            req = 1
         if (model_cognitive_rank(cand) or 0) < req:
             cand = "gemini-4-carbon-high" if req >= 3 else "gemini-4-neon-high"
         disp = AGY_SLUG_TO_DISPLAY.get(cand)
@@ -193,12 +206,14 @@ def resolve_omo_hybrid_target(
     if harness == "codex":
         return None
     d_tup = next((defs.DEFAULT_AGENTS[k] for k in keys if k in defs.DEFAULT_AGENTS), None) or defs.DEFAULT_CATEGORIES.get(lookup)
-    base_agy = defs.pick_native_agy_model(models, d_tup[0][0] if d_tup else "gemini-4-neon-high") or "gemini-4-neon-high"
-    picked = apply_reasoning_floor(base_agy, lookup, extract_session_policy(cfg)["reasoning_floor"])
+    def_m, floor = (d_tup[0][0] if d_tup else "gemini-4-neon-high"), extract_session_policy(cfg)["reasoning_floor"]
+    base_agy = defs.pick_native_agy_model(models, def_m) or "gemini-4-neon-high"
+    picked = HELIUM_ROLE_OVERRIDES[lookup] if (floor == "helium" and lookup in HELIUM_ROLE_OVERRIDES and base_agy == def_m) else apply_reasoning_floor(base_agy, lookup, floor)
     min_raw = str(raw_entry.get("min_tier") or "").strip().lower() if raw_entry else ""
     eff_min = (min_raw if min_raw in defs.VALID_TIERS else None) or (d_tup[2] if d_tup else None)
-    if eff_min and (model_cognitive_rank(picked) or 0) < defs.TIER_RANK[eff_min]:
-        picked = "gemini-4-carbon-high" if defs.TIER_RANK[eff_min] >= 3 else "gemini-4-neon-high"
+    min_rank = 1 if (floor == "helium" and lookup in HELIUM_ROLE_OVERRIDES and eff_min == "inherit") else (defs.TIER_RANK[eff_min] if eff_min else 0)
+    if eff_min and (model_cognitive_rank(picked) or 0) < min_rank:
+        picked = "gemini-4-carbon-high" if min_rank >= 3 else "gemini-4-neon-high"
     eff_tier = tier or (d_tup[1] if d_tup else "inherit")
     return "agy", picked, effort, ("agy-carbon" if ("carbon" in picked or eff_tier == "pro") else "agy-orch"), "omo-hybrid"
 
@@ -284,8 +299,12 @@ def optimize_workflow_model(
     cat, raw_r = (category or "").strip().lower(), model_cognitive_rank(active_label)
     a_rank = 2 if raw_r is None else raw_r
     t_min = defs.TIER_RANK.get((nat_tier or "").strip().lower(), 0)
-    f_min = (3 if floor == "carbon" else (2 if floor == "neon" else 0)) if cat in CODING_AND_QA_FLOOR_TARGETS else 0
-    req_rank = max(3 if cat in _FRONTIER_WORKFLOW_CATS else (0 if cat in _DISCOVERY_WORKFLOW_CATS else 2), t_min, f_min)
+    if floor == "helium" and t_min == 2 and cat in HELIUM_ROLE_OVERRIDES:
+        t_min = 1
+    f_min = (3 if floor == "carbon" else (2 if floor == "neon" else (1 if floor == "helium" else 0))) if cat in CODING_AND_QA_FLOOR_TARGETS else 0
+    req_rank = max(3 if cat in _FRONTIER_WORKFLOW_CATS else (0 if cat in _DISCOVERY_WORKFLOW_CATS else (1 if floor == "helium" else 2)), t_min, f_min)
+    if floor == "helium" and cat in _DISCOVERY_WORKFLOW_CATS and cat in HELIUM_ROLE_OVERRIDES:
+        return AGY_SLUG_TO_DISPLAY[HELIUM_ROLE_OVERRIDES[cat]]
     if req_rank == 0:
         return "Gemini Hydrogen (Low)" if cat in ("explore", "facts", "kibitzer") else "Gemini Hydrogen (High)"
     if active_label in INVOKE_SUBAGENT_ENUM_MODELS and not active_label.startswith("Orchestrator") and a_rank >= req_rank:

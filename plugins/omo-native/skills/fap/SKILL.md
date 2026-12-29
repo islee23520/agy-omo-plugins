@@ -1,6 +1,6 @@
 ---
 name: fap
-description: "Run coding agents locally or across the Doriterm/hc mesh via FAP (For Agent Protocol, islee23520/fap) and its reference host `fap-drivers` (sisyphuslabs/fap-drivers), with optional `omo-skills` POSIX handover. Use when delegating structured background threads across agy, Claude Code, Codex, omp, omo, OpenCode, or T3 Code, calling `omo-native_fap` MCP tools, running `agy-omo fap`, or installing/checking `fap-drivers`."
+description: "Run POSIX background coding-agent threads locally or across hc via FAP (fap-drivers) and omo-native_fap MCP / agy-omo fap with optional omo-skills."
 ---
 
 # FAP (`For Agent Protocol`) & `fap-drivers`

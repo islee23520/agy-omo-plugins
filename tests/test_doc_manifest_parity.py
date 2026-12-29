@@ -35,6 +35,7 @@ def test_plugin_manifest_versions_match() -> None:
     bundle_ver = _load_json(BUNDLE_ROOT / "plugin.json").get("version")
     assert isinstance(native_ver, str) and native_ver
     assert native_ver == bundle_ver, f"omo-native ({native_ver}) != omo-bundle ({bundle_ver})"
+    assert native_ver == "4.1.0", f"Expected v4.1.0 manifest version, got {native_ver!r}"
 
 
 def test_mcp_counts_match_manifests_and_docs() -> None:
@@ -67,11 +68,13 @@ def test_mcp_counts_match_manifests_and_docs() -> None:
 def test_live_inventory_counts_and_no_stale_doc_tokens() -> None:
     agent_count = len(list((NATIVE_ROOT / "agents").glob("*.md")))
     skill_count = len(list((NATIVE_ROOT / "skills").glob("*/SKILL.md")))
+    script_count = len(list((NATIVE_ROOT / "scripts").glob("*.py")))
     hook_count = len(_load_json(NATIVE_ROOT / "hooks.json"))
     template_count = len(list((REPO_ROOT / "templates" / "herdr-core").glob("*.md")))
 
     assert agent_count == 31, f"Expected 31 agents, got {agent_count}"
     assert skill_count == 40, f"Expected 40 skills, got {skill_count}"
+    assert script_count == 124, f"Expected 124 native scripts, got {script_count}"
     assert hook_count == 5, f"Expected 5 hooks, got {hook_count}"
     assert template_count == 17, f"Expected 17 hc templates, got {template_count}"
 
@@ -80,6 +83,10 @@ def test_live_inventory_counts_and_no_stale_doc_tokens() -> None:
     assert f"{skill_count} native skills" in native_desc
 
     readme_text = README_MD.read_text(encoding="utf-8")
+    assert f"{script_count} Python modules" in readme_text
+    scripts_agents_md = NATIVE_ROOT / "scripts" / "AGENTS.md"
+    if scripts_agents_md.is_file():
+        assert f"{script_count} Python modules" in scripts_agents_md.read_text(encoding="utf-8")
     rules_text = RULES_MD.read_text(encoding="utf-8")
     docs: List[Tuple[str, str]] = [
         ("README.md", readme_text),
@@ -91,6 +98,7 @@ def test_live_inventory_counts_and_no_stale_doc_tokens() -> None:
         assert f"{agent_count} subagents" in agents_text
         assert f"{skill_count} native skills" in agents_text
         assert f"{agent_count} agents, {skill_count} skills, {hook_count} hooks" in agents_text
+        assert f"{script_count} scripts" in agents_text
         assert f"{template_count} persistent `hc` agent templates" in agents_text
         docs.insert(0, ("AGENTS.md", agents_text))
     for label, text in docs:

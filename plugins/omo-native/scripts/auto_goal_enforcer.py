@@ -27,14 +27,24 @@ _EN_TAIL_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _APOSTROPHE_TRANS: Final[Dict[int, int]] = str.maketrans("\u2019\u2018\u02bc", "'''")
+_SEMANTIC_FIELDS: Final[Tuple[str, ...]] = (
+    "driverStatus", "activeGoalId", "pauseReason", "goals", "trigger", "triggerWorkSig", "editedPaths",
+)
+_CLAUSE_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"(?:[\n.!?。;]+|,\s*(?:but|however)\b)", re.IGNORECASE)
+_NEGATED_APPROVAL_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:no|without|not|never|doesn't|does\s+not|don't|do\s+not)\s+(?:(?:human|manual|your|further|additional)\s+)?(?:approval|confirmation|captcha|intervention|handoff|verification|login)\b(?:\s+(?:is\s+)?(?:required|needed))?|\b(?:approval|confirmation|captcha)\s+(?:is\s+)?not\s+(?:required|needed)\b|승인(?:이)?\s*(?:필요하지\s*않|불필요)",
+    re.IGNORECASE,
+)
+_RESOLVED_PAST_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\b(?:fix(?:ed|ing)|resolv(?:ed|ing)|updat(?:ed|ing)|patch(?:ed|ing)|handl(?:ed|ing)|correct(?:ed|ing)|address(?:ed|ing)|eliminat(?:ed|ing)|prevent(?:ed|ing)|verif(?:ied|ying)|test(?:ed|ing)|add(?:ed|ing)\s+(?:(?:a|the)\s+)?(?:test|check|guard|handling)\s+(?:for|on))\s+(?:(?:the|a|an|this|that|all|any|some|my|our)\s+){0,2}|(?:수정했|해결했|고쳤|처리했|반영했|추가했|테스트했|검증했)\s*)$",
+    re.IGNORECASE,
+)
 _REFUSAL_BLOCK_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:\b(?:terms\s+of\s+service|tos|cloudflare|turnstile|access\s+denied|permission\s+denied|403\s+forbidden|unauthorized|"
-    r"cannot\s+(?:bypass|circumvent|assist|help|proceed|continue|complete|perform|fulfill)|"
-    r"can't\s+(?:bypass|circumvent|assist|help|proceed|continue|complete|perform|fulfill)|refuse\s+to|unable\s+to\s+(?:proceed|continue)|"
-    r"blocked\s+by\s+(?:policy|security|waf|captcha|auth|permission|access)|"
-    r"(?:human|manual)\s+(?:intervention|handoff|verification|login|approval)\s+(?:is\s+)?required)\b|"
-    r"이용\s*약관|정책\s*위반|우회할\s*수\s*없|권한이\s*없|접근이?\s*(?:거부|차단)|캡차|"
-    r"수동\s*(?:로그인|인증|확인|개입)|(?:진행|도와드릴)\s*할?\s*수\s*없)",
+    r"(?:\b(?:cannot|can't)\s+(?:bypass|circumvent|assist|help|proceed|continue|complete|perform|fulfill)\b|\b(?:refuse\s+to|unable\s+to\s+(?:proceed|continue))\b|\b(?:awaiting\s+(?:your\s+|human\s+|manual\s+)?approval|(?:please\s+)?confirm\s+before\b|please\s+(?:approve|confirm)\b|(?:need|require)s?\s+(?:your\s+|human\s+|manual\s+)?(?:approval|confirmation)\b|(?:need|ask(?:ing)?)\s+you\s+to\s+(?:approve|confirm)\b|\bapprove\b[^.!?]{0,60}\bbefore\s+(?:I\s+(?:can\s+)?)?(?:proceed|continu|deploy))|우회할\s*수\s*없|수동\s*(?:로그인|인증|확인|개입|승인)|승인을\s*기다|(?:진행|계속|도와드릴)\s*할?\s*수\s*없)",
+    re.IGNORECASE,
+)
+_ERROR_BLOCK_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\b(?:blocked|gated|stopped|challenged)\s+by\s+(?:policy|security|waf|captcha|cloudflare|turnstile|auth|permission|access)\b|\b(?:(?:human|manual)\s+(?:intervention|handoff|verification|login|approval)|approval|captcha)\s+(?:is\s+)?(?:required|needed)\b|\b(?:terms\s+of\s+service|tos|access\s+denied|permission\s+denied|403\s+forbidden|unauthorized|(?:cloudflare|turnstile)\s+(?:captcha|challenge|waf|block\w*|gate|protection|403))\b|이용\s*약관|정책\s*위반|권한이\s*없|접근이?\s*(?:거부|차단)|승인(?:이)?\s*필요|캡차)",
     re.IGNORECASE,
 )
 _WORK_SIG_RE: Final[re.Pattern[str]] = re.compile(r"^(?:p:\d+:s:(-?\d+):o:(-?\d+):r:\d+|(-?\d+):(-?\d+))$")
@@ -85,7 +95,22 @@ def _read_json_dict(path: str) -> Optional[Dict[str, object]]:  # noqa: OBJECT_O
         return None
 
 
-def _write_goals_doc(gp: str, doc: Dict[str, object]) -> bool:  # noqa: OBJECT_OK
+def _semantic_fingerprint(doc: Dict[str, object]) -> str:  # noqa: OBJECT_OK
+    snap = {k: doc.get(k) for k in _SEMANTIC_FIELDS}
+    if not snap.get("editedPaths"):
+        snap["editedPaths"] = []
+    return json.dumps(snap, sort_keys=True, ensure_ascii=False)
+
+
+def _write_goals_doc(
+    gp: str, doc: Dict[str, object], prev_fp: Optional[str] = None  # noqa: OBJECT_OK
+) -> bool:
+    if prev_fp is None and os.path.isfile(gp):
+        existing = _read_json_dict(gp)
+        if existing is not None and _is_auto_goal_doc(existing):
+            prev_fp = _semantic_fingerprint(existing)
+    if prev_fp is not None and _is_auto_goal_doc(doc) and _semantic_fingerprint(doc) == prev_fp:
+        return True
     try:
         hook_state.atomic_write_text(gp, json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
         return True
@@ -126,16 +151,33 @@ def _has_routine_deferral(prose: str) -> bool:
     return bool(m_en is not None and _EN_TAIL_RE.fullmatch(last_sent[m_en.end():]) and len(last_sent) <= 160)
 
 
+def is_genuine_refusal_or_approval(text: str) -> bool:
+    """Return True only for active refusals, blockers, or explicit approval requests outside code/quotes."""
+    if not text: return False
+    cleaned = _strip_quoted_code(re.sub(r"\\\r?\n", "", text).translate(_APOSTROPHE_TRANS))
+    for clause in _CLAUSE_SPLIT_RE.split(cleaned):
+        s = _NEGATED_APPROVAL_RE.sub(" ", clause).strip()
+        if not s: continue
+        if _REFUSAL_BLOCK_RE.search(s) or any(not _RESOLVED_PAST_RE.search(s[:m.start()]) for m in _ERROR_BLOCK_RE.finditer(s)): return True
+    return False
+
+
 def _has_blocker_or_refusal(prose: str) -> bool:
     if not prose: return False
+    if is_genuine_refusal_or_approval(prose): return True
     unwrapped = _FENCE_RE.sub(" ", re.sub(r"\\\r?\n", "", prose)).translate(_APOSTROPHE_TRANS)
-    return bool(stop_drivers._DEFER_BLOCK_RE.search(unwrapped) or _REFUSAL_BLOCK_RE.search(unwrapped))
+    return bool(stop_drivers._DEFER_BLOCK_RE.search(unwrapped))
 
 
 def _pause_doc(gp: str, doc: Dict[str, object], reason: str) -> bool:  # noqa: OBJECT_OK
+    if str(doc.get("driverStatus") or "").strip().lower() == "paused" and str(doc.get("pauseReason") or "") == reason:
+        return False
+    prev_fp = _semantic_fingerprint(doc)
     doc["driverStatus"], doc["pauseReason"] = "paused", reason
+    if _semantic_fingerprint(doc) == prev_fp:
+        return False
     doc["revision"], doc["updatedAt"] = _int_val(doc, "revision") + 1, _utc_now()
-    return _write_goals_doc(gp, doc)
+    return _write_goals_doc(gp, doc, prev_fp=prev_fp)
 
 
 def pause_active_auto_goal_if_any(roots: List[str], conv_id: str, reason: str = "paused") -> bool:
@@ -171,10 +213,10 @@ def _todos_moved_terminal(conv_id: str, doc: Dict[str, object]) -> bool:  # noqa
 
 
 def _complete_auto_goal(gp: str, doc: Dict[str, object], reason: str) -> None:  # noqa: OBJECT_OK
+    prev_fp = _semantic_fingerprint(doc)
     now = _utc_now()
     doc["driverStatus"] = "completed"
     doc["aggregateCompletion"] = {"status": "complete", "completedAt": now, "reason": reason}
-    doc["revision"], doc["updatedAt"] = _int_val(doc, "revision") + 1, now
     doc.pop("pauseReason", None)
     for g in (doc.get("goals") if isinstance(doc.get("goals"), list) else ()):
         if isinstance(g, dict):
@@ -182,7 +224,10 @@ def _complete_auto_goal(gp: str, doc: Dict[str, object], reason: str) -> None:  
             for c in (g.get("successCriteria") if isinstance(g.get("successCriteria"), list) else ()):
                 if isinstance(c, dict) and c.get("status") == "pending":
                     c["status"], c["capturedAt"] = "pass", now
-    _write_goals_doc(gp, doc)
+    if _semantic_fingerprint(doc) == prev_fp:
+        return
+    doc["revision"], doc["updatedAt"] = _int_val(doc, "revision") + 1, now
+    _write_goals_doc(gp, doc, prev_fp=prev_fp)
 
 
 def _build_auto_goal_doc(
@@ -196,6 +241,7 @@ def _build_auto_goal_doc(
     return {
         "version": 1, "session": conv_id, "origin": AUTO_GOAL_ORIGIN, "trigger": trigger,
         "triggerWorkSig": work_sig, "triggerTs": time.time(), "driverStatus": "active",
+        "editedPaths": list(edited_paths[-8:]),
         "revision": (_int_val(prev, "revision") if isinstance(prev, dict) else 0) + 1,
         "createdAt": str(prev.get("createdAt") or now) if isinstance(prev, dict) else now,
         "updatedAt": now, "activeGoalId": "G001",
@@ -252,7 +298,7 @@ def evaluate_auto_goal(
         ws_now = _resolve_ws(work_sig)
         if not allow_continue(conv_id, "auto-goal", f"{eff_trig}:e{code_edit}:v{last_ver}:{ws_now}"):
             _pause_doc(gp, doc, "anti_spin_cap"); return None
-        if eff_trig != doc.get("trigger") and not _write_goals_doc(gp, _build_auto_goal_doc(conv_id, eff_trig, ws_now, edited_paths, doc)):
+        if eff_trig != doc.get("trigger") and not _write_goals_doc(gp, _build_auto_goal_doc(conv_id, eff_trig, ws_now, edited_paths, doc), prev_fp=_semantic_fingerprint(doc)):
             return None
         return _continue_decision(eff_trig, edited_paths)
 
@@ -265,5 +311,6 @@ def evaluate_auto_goal(
 
     ws_now = _resolve_ws(work_sig)
     if not allow_continue(conv_id, "auto-goal", f"{new_trig}:e{code_edit}:v{last_ver}:{ws_now}"): return None
-    if not _write_goals_doc(gp, _build_auto_goal_doc(conv_id, new_trig, ws_now, edited_paths, doc)): return None
+    prev_fp = _semantic_fingerprint(doc) if doc is not None else None
+    if not _write_goals_doc(gp, _build_auto_goal_doc(conv_id, new_trig, ws_now, edited_paths, doc), prev_fp=prev_fp): return None
     return _continue_decision(new_trig, edited_paths)

@@ -1,9 +1,6 @@
 ---
 name: deep-worker
-description: >-
-  Scoped implementation specialist for feature work, bugfixes, UI/frontend, and
-  multi-file refactors. Designed to run safely in workspace: "branch" when
-  multiple workers edit in parallel.
+description: "Scoped implementation specialist for features, bugfixes, UI/frontend, and multi-file refactors; safe for parallel workspace: branch edits."
 model: inherit
 mainAgent: false
 subagent: true

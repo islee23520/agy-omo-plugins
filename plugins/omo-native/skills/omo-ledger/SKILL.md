@@ -1,6 +1,6 @@
 ---
 name: omo-ledger
-description: "Reads, inspects, binds, and appends OmO workspace ledgers under `.omo/` (`.omo/boulder.json` v1/v2, `.omo/ulw-execute/ledger.jsonl`, and `.omo/ulw-loop/*` sessions). Use when resuming previous OmO work, inspecting progress/evidence, binding the current `agy` conversation to a Boulder plan, or recording `ulw-execute` ledger entries."
+description: "Read, bind, and append .omo/ workspace ledgers (boulder.json, ulw-execute/ledger.jsonl, ulw-loop/*) to resume plans and record verified evidence."
 ---
 
 # omo-ledger (`.omo/` Ledger & Boulder Integration)

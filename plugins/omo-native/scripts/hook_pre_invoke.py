@@ -40,10 +40,8 @@ def find_binary(name: str) -> Optional[str]:
 
 def _read_rules() -> str:
     try:
-        with open(os.path.join(PLUGIN_ROOT, "rules", "AGENTS.md"), "r", encoding="utf-8", errors="ignore") as f:
-            return f.read().strip()
-    except OSError:
-        return ""
+        with open(os.path.join(PLUGIN_ROOT, "rules", "AGENTS.md"), "r", encoding="utf-8", errors="ignore") as f: return f.read().strip()
+    except OSError: return ""
 
 
 def _bundle_inventory() -> Tuple[str, List[str], List[str], List[str]]:
@@ -73,45 +71,30 @@ def _handle_reload(
 ) -> Tuple[bool, bool, Optional[str]]:
     last_input, prompt_hash, cur_digest, user_step = info
     m = RELOAD_RE.match(last_input) if last_input.strip() else None
-    if not m:
-        return False, False, None
+    if not m: return False, False, None
     inv_num = payload.get("invocationNum")
     if user_step is not None:
-        turn_key = f"reload:u:{user_step}:{prompt_hash}"
-        same_turn = state.get("lastReloadKey") == turn_key
+        turn_key, same_turn = f"reload:u:{user_step}:{prompt_hash}", state.get("lastReloadKey") == f"reload:u:{user_step}:{prompt_hash}"
     else:
         turn_key = f"reload:{payload.get('initialNumSteps', '')}:{prompt_hash}"
-        same_turn = (
-            (isinstance(inv_num, int) and inv_num >= 1 and state.get("lastReloadHash") == prompt_hash)
-            or (inv_num is None and state.get("lastReloadKey") == turn_key)
-        )
-    if same_turn:
-        return True, False, None
-    state["lastReloadKey"] = turn_key
-    state["lastReloadHash"] = prompt_hash
-    state["lastBundleDigest"] = cur_digest
+        same_turn = (isinstance(inv_num, int) and inv_num >= 1 and state.get("lastReloadHash") == prompt_hash) or (inv_num is None and state.get("lastReloadKey") == turn_key)
+    if same_turn: return True, False, None
+    state["lastReloadKey"], state["lastReloadHash"], state["lastBundleDigest"] = turn_key, prompt_hash, cur_digest
     version, skills, agents, mcps = _bundle_inventory()
     rules_text = _read_rules()
-    header = (
-        f"[omo-native /reload] Reloaded bundle v{version} (digest {cur_digest}, mode: {_reload_mode(m.group(1))}).\n"
-        f"- Skills ({len(skills)}): {', '.join(skills)}\n"
-        f"- Agents ({len(agents)}): {', '.join(agents)}\n"
-        f"- MCP servers ({len(mcps)}): {', '.join(mcps)}\n"
-        "- Follow `reload` skill (`~/.gemini/config/plugins/omo-native/skills/reload/SKILL.md`) for this mode."
-    )
-    if rules_text:
-        header += f"\n\n{rules_text}"
-    return True, True, header
+    header = f"[omo-native /reload] Reloaded bundle v{version} (digest {cur_digest}, mode: {_reload_mode(m.group(1))}).\n- Skills ({len(skills)}): {', '.join(skills)}\n- Agents ({len(agents)}): {', '.join(agents)}\n- MCP servers ({len(mcps)}): {', '.join(mcps)}\n- Follow `reload` skill (`~/.gemini/config/plugins/omo-native/skills/reload/SKILL.md`) for this mode."
+    return True, True, (f"{header}\n\n{rules_text}" if rules_text else header)
 
 
 def process_pre_invoke(
-    payload: Dict[str, RawVal], pending_nested_out: Optional[List[str]] = None
+    payload: Dict[str, RawVal],
+    pending_nested_out: Optional[List[str]] = None,
+    pending_advisories_out: Optional[List[Tuple[str, str]]] = None,
 ) -> Dict[str, List[InjectStep]]:
     """Build injected system messages for PreInvocation (avoiding agy 1.5.25 metadata map panic)."""
     conv_id, last_input = str(payload.get("conversationId") or "default"), str(payload.get("lastUserInput") or "")
     sp = resume.hook_state_path(conv_id)
     state, messages = resume.load_hook_state(sp), []
-    messages.extend(hook_state.drain_advisories(conv_id))
 
     roots = resume.candidate_roots(payload)
     mem_cwd = str(payload.get("cwd") or (roots[0] if roots else os.path.expanduser("~")))
@@ -135,6 +118,14 @@ def process_pre_invoke(
             except OSError as exc: sys.stderr.write(f"omo-native stale-restart-guard state warning: {exc}\n")
             return {"injectSteps": [{"systemMessage": {"systemMessage": srg.format_guard_message(eff_hit)}}]}
         if state.get("freshSessionStartTs"): state["freshSessionStartTs"] = 0
+
+    peeked_adv, seen_adv = hook_state.peek_advisories(conv_id), set()
+    adv_ack_items: List[Tuple[str, str]] = [(n, h) for n, h, _ in peeked_adv]
+    for _, _, adv_txt in peeked_adv:
+        if adv_txt not in seen_adv: seen_adv.add(adv_txt); messages.append(adv_txt)
+    dh = __import__("dori_handshake")
+    is_sub, is_interactive = dh.is_subagent_session(payload), dh.is_interactive_session(payload)
+
     user_step = transcript_scan.latest_user_input_step(transcript_path) if last_input.strip() else None
     handled_reload, fired_reload, reload_msg = _handle_reload(payload, state, (last_input, prompt_hash, cur_digest, user_step))
     bundle_changed = False
@@ -182,25 +173,27 @@ def process_pre_invoke(
         import omo_memory_bridge as mem_bridge  # noqa: PLC0415
 
         mem_prompt = last_input if ((is_new_turn and not handled_reload) or compacted) else ""
-        messages.extend(mem_bridge.collect_turn_memory(mem_cwd, conv_id, mem_prompt, state, compacted))
-    if resume_reason and roots:
+        try: mem_msgs = mem_bridge.collect_turn_memory(mem_cwd, conv_id, mem_prompt, state, compacted, is_new_turn=is_new_turn, is_subagent=is_sub, is_interactive=is_interactive)
+        except TypeError:
+            try: mem_msgs = mem_bridge.collect_turn_memory(mem_cwd, conv_id, mem_prompt, state, compacted, is_new_turn=is_new_turn, is_subagent=is_sub)
+            except TypeError: mem_msgs = mem_bridge.collect_turn_memory(mem_cwd, conv_id, mem_prompt, state, compacted)
+        messages.extend(mem_msgs)
+    if resume_reason and roots and not is_sub:
         state_msg = resume.render_compaction_resume_message(resume.collect_resume_snapshot(roots, conv_id), conv_id, resume_reason)
         if state_msg: messages.append(state_msg)
     if compacted:
-        for key in ("ultrawork_armed", "todo_fanout_sent", "claim_guard"):
-            hook_state.write_turn_state(conv_id, key, {})
-    if resume_reason in ("compaction", "session-resume", "interrupt-resume"):
+        for key in ("ultrawork_armed", "todo_fanout_sent", "claim_guard"): hook_state.write_turn_state(conv_id, key, {})
+    if resume_reason in ("compaction", "session-resume", "interrupt-resume") and not is_sub:
         todos = todo_resume.load_effective_todos(conv_id, transcript_path)
         if todos:
             t_lines = "\n".join(f"- [{t['status']}] {t['title']}" for t in todos[:8])
             hdr = f"(interrupt-resume) Previous turn was interrupted before finishing {len(todos)} step(s) from `update_steps`:\n{t_lines}\nResume and complete these remaining steps automatically without asking." if resume_reason == "interrupt-resume" else f"Unfinished steps from `update_steps` ({len(todos)} remaining):\n{t_lines}"
             messages.append(f"[omo-native todo-resume] {hdr}")
-    if resume_reason in ("compaction", "session-resume") and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1" and find_binary("hc"):
+    if resume_reason in ("compaction", "session-resume") and not is_sub and os.environ.get("OMO_DISABLE_HC_LANES", "").strip() != "1" and find_binary("hc"):
         import agy_omo_config  # noqa: PLC0415
 
         messages.append(_STRAT_RESUME_MSGS.get(agy_omo_config.get_routing_strategy(cwd=mem_cwd), _DEFAULT_HC_RESUME_MSG))
-    if initial_steps is not None and initial_steps != prev_steps:
-        state["lastInitialNumSteps"] = initial_steps
+    if initial_steps is not None and initial_steps != prev_steps: state["lastInitialNumSteps"] = initial_steps
 
     if last_input.strip() and not handled_reload and is_new_turn:
         import hook_stop  # noqa: PLC0415
@@ -209,8 +202,7 @@ def process_pre_invoke(
         state["lastPromptHash"], state["lastTurnKey"] = prompt_hash, turn_key
         hook_stop.reset_turn_stop_state(conv_id)
         if hook_state.read_turn_state(conv_id, "edit_verify_state"): __import__("auto_goal_enforcer").maybe_reset_edit_verify_state(roots, conv_id)
-        for key in ("gh_reminded", "claim_flags", "comment_checked"):
-            hook_state.write_turn_state(conv_id, key, {})
+        for key in ("gh_reminded", "claim_flags", "comment_checked"): hook_state.write_turn_state(conv_id, key, {})
         if not resume_reason and roots:
             contract_msg = __import__("omo_config_audit").format_active_contract_reminder(roots, conv_id, cwd=mem_cwd)
             if contract_msg: messages.append(contract_msg)
@@ -239,25 +231,24 @@ def process_pre_invoke(
                 import prompt_router  # noqa: PLC0415
 
                 for m in (prompt_router.route_prompt(last_input, conv_id, cwd=mem_cwd), prompt_router.sync_active_keywords(conv_id, mem_cwd, last_input, roots)):
-                    if m:
-                        messages.append(m)
+                    if m: messages.append(m)
                 if "/" in last_input or "$" in last_input:
                     import skill_resolver  # noqa: PLC0415
 
                     mounted_map = dict(state["mountedSkills"]) if isinstance(state.get("mountedSkills"), dict) else {}
                     mount_msg, state["mountedSkills"] = skill_resolver.resolve_skill_mounts(skill_resolver.MountRequest(last_input, roots, mounted_map, compacted))
-                    if mount_msg:
-                        messages.append(mount_msg)
+                    if mount_msg: messages.append(mount_msg)
                 elif compacted and isinstance(state.get("mountedSkills"), dict):
                     state["mountedSkills"] = {}
     if compacted and isinstance(state.get("mountedSkills"), dict) and not (last_input.strip() and not handled_reload and is_new_turn):
         state["mountedSkills"] = {}
 
-    try:
-        resume.save_hook_state(sp, state)
-    except OSError as exc:
-        sys.stderr.write(f"omo-native hook_pre_invoke state warning: {exc}\n")
+    try: resume.save_hook_state(sp, state)
+    except OSError as exc: sys.stderr.write(f"omo-native hook_pre_invoke state warning: {exc}\n")
 
+    if adv_ack_items:
+        if pending_advisories_out is not None: pending_advisories_out.extend(adv_ack_items)
+        else: hook_state.ack_advisories(conv_id, adv_ack_items)
     if roots and os.path.isdir(os.path.join(hook_state.conv_dir(conv_id), "nested_q")) and not omo_config.is_hook_disabled("nested-agents-md", cwd=mem_cwd):
         nam = __import__("nested_agents_md")
         nested_msg, nested_keys = nam.prepare_for_pre_invoke(conv_id, roots)
@@ -278,12 +269,15 @@ def main() -> None:
     try:
         payload = json.load(sys.stdin)
         pending_nested: List[str] = []
-        out = process_pre_invoke(payload, pending_nested_out=pending_nested) if isinstance(payload, dict) else {}
+        pending_adv: List[Tuple[str, str]] = []
+        out = process_pre_invoke(payload, pending_nested_out=pending_nested, pending_advisories_out=pending_adv) if isinstance(payload, dict) else {}
         sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
         sys.stdout.flush()
         emitted = True
-        if pending_nested and isinstance(payload, dict):
-            __import__("nested_agents_md").ack_delivered(str(payload.get("conversationId") or "default"), pending_nested)
+        if isinstance(payload, dict):
+            cid = str(payload.get("conversationId") or "default")
+            if pending_adv: hook_state.ack_advisories(cid, pending_adv)
+            if pending_nested: __import__("nested_agents_md").ack_delivered(cid, pending_nested)
         elapsed = (time.monotonic() - t0) * 1000.0
         if elapsed >= 2000.0: __import__("plugin_error_log").log_slow("hook_pre_invoke", elapsed, 2000.0)
     except Exception as exc:  # noqa: BROAD_EXCEPT_OK

@@ -1,6 +1,6 @@
 ---
 name: lsp-setup
-description: "Installs, configures, and troubleshoots language server integration for `omo-native_lsp` using the pinned MIT `blackwell-systems/agent-lsp` binary (`agy-omo lsp install|doctor`) and system language servers (pyright, rust-analyzer, typescript-language-server, gopls, clangd). Use when diagnostics, references, or rename tools need setup."
+description: "Install and troubleshoot omo-native_lsp via pinned MIT agent-lsp (agy-omo lsp install|doctor) and language servers (pyright, gopls, rust-analyzer)."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

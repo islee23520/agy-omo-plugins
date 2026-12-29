@@ -1,6 +1,6 @@
 ---
 name: logs
-description: "Collect, deduplicate, triage, and report `agy-omo-plugins` error & slow-execution debug logs across local and connected `hc` fleet machines (Windows, macOS, Linux)."
+description: "Collect, deduplicate, triage, and report agy-omo-plugins error and slow-path debug logs across local and connected hc fleet machines."
 ---
 
 # Fleet Plugin Error & Debug Logs (`/logs` / `agy-omo logs`)

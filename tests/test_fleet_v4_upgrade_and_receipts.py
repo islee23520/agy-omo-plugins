@@ -886,3 +886,73 @@ def test_lite_deployment_runs_observed_remote_cleanup_and_orphan_pruning_and_fai
     monkeypatch.setattr(deploy_hc_fleet, "cleanup_legacy_bundle", lambda _m, _o, is_lite=False: {"ok": False})
     with pytest.raises(deploy_hc_fleet.FleetDeployError):
         deploy_hc_fleet.deploy_machine({"name": "peer-lite", "state": "connected"}, source_repo_dir=str(REPO_ROOT), profile="lite")
+
+
+def test_fleet_deploy_honors_preserve_permissions_end_to_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("OMO_IN_FLEET_DEPLOY", raising=False)
+    fake_script = tmp_path / "deploy_hc_fleet.py"
+    fake_script.write_text("# stub\n", encoding="utf-8")
+    captured_cmds: list[list[str]] = []
+    with monkeypatch.context() as mp:
+        mp.setattr(install_tree.shutil, "which", lambda _n, **_kw: "/usr/local/bin/hc")
+        mp.setattr(
+            install_tree.subprocess,
+            "run",
+            lambda cmd, **_kw: captured_cmds.append(list(cmd)) or subprocess.CompletedProcess(cmd, 0, json.dumps({"ok": True, "results": []}), ""),
+        )
+        install_tree.run_auto_fleet_deploy(str(fake_script), source_repo_dir=str(REPO_ROOT), preserve_permissions=True)
+        install_tree.run_auto_fleet_deploy(str(fake_script), source_repo_dir=str(REPO_ROOT), preserve_permissions=False)
+    assert "--preserve-permissions" in captured_cmds[0]
+    assert "--preserve-permissions" not in captured_cmds[1]
+
+    expected_ver = json.loads((REPO_ROOT / "plugins" / "omo-native" / "plugin.json").read_text(encoding="utf-8"))["version"]
+    merge_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []  # noqa: OBJECT_OK
+    fp_env_calls: list[tuple[str, str]] = []
+    sl_cfg = {"type": "command", "command": "~/.gemini/antigravity-cli/statusline.py", "enabled": True}
+
+    monkeypatch.setattr(deploy_hc_fleet, "detect_os", lambda _m: "unix")
+    monkeypatch.setattr(deploy_hc_fleet, "remote_write", lambda *_a: None)
+    monkeypatch.setattr(deploy_hc_fleet, "merge_json_remote", lambda *_a: {})
+    monkeypatch.setattr(deploy_hc_fleet, "deploy_cli_shim_and_statusline", lambda *_a, **_kw: sl_cfg)
+    monkeypatch.setattr(deploy_hc_fleet, "merge_agy_configs", lambda *a, **kw: merge_calls.append((a, dict(kw))))
+    monkeypatch.setattr(deploy_hc_fleet, "deploy_full_permissions_env", lambda m, o: fp_env_calls.append((m, o)))
+    monkeypatch.setattr(deploy_hc_fleet, "prune_remote_orphans", lambda *_a, **_kw: None)
+    monkeypatch.setattr(deploy_hc_fleet, "sync_agy_omo_jsonc_remote", lambda _m: True)
+    monkeypatch.setattr(deploy_hc_fleet, "sync_dori_config_remote", lambda _m: False)
+    monkeypatch.setattr(deploy_hc_fleet, "probe_remote_codex_models", lambda _m: set())
+    monkeypatch.setattr(native_core_bin, "deploy_remote_binary", lambda _m, _o: False)
+    monkeypatch.setattr(deploy_hc_fleet, "cleanup_legacy_bundle", lambda *_a, **_kw: {"ok": True})
+    monkeypatch.setattr(deploy_hc_fleet, "render_remote_profile_mcps", lambda *_a: {"ok": True, "home": str(tmp_path / "peer-a")})
+    monkeypatch.setattr(
+        deploy_hc_fleet,
+        "run_hc",
+        lambda args, **_kw: subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "plugin_version": expected_ver}).encode("utf-8"), b""),
+    )
+
+    res = deploy_hc_fleet.deploy_machine(
+        {"name": "peer-a", "state": "connected"},
+        source_repo_dir=str(REPO_ROOT),
+        profile="standalone",
+        preserve_permissions=True,
+    )
+    assert res["status"] == "deployed"
+    assert fp_env_calls == []
+    assert merge_calls == [(("peer-a", sl_cfg), {"preserve_permissions": True})]
+
+    seen_preserve: list[bool] = []
+    monkeypatch.setattr(deploy_hc_fleet, "load_expected_hosts", lambda *_a: [])
+    monkeypatch.setattr(deploy_hc_fleet, "list_machines", lambda: [{"name": "peer-a", "state": "connected"}])
+    monkeypatch.setattr(
+        deploy_hc_fleet,
+        "deploy_machine",
+        lambda _m, **kw: seen_preserve.append(bool(kw.get("preserve_permissions"))) or {
+            "machine": "peer-a", "status": "error", "version": expected_ver, "cleanup_ok": True, "mcp_render_ok": True, "doctor_ok": False,
+        },
+    )
+    monkeypatch.setattr(sys, "argv", ["deploy_hc_fleet.py", "--source-repo", str(REPO_ROOT), "--preserve-permissions"])
+    assert deploy_hc_fleet.main() == 1
+    out = json.loads(capsys.readouterr().out)
+    assert seen_preserve == [True]
+    assert "--preserve-permissions" in out["recovery_command"]

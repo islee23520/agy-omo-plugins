@@ -1,6 +1,6 @@
 ---
 name: programming
-description: "Applies strict modern engineering standards across Python, Rust, TypeScript, JavaScript, and Go (typed errors, exhaustive handling, Python 3.8+ compatibility & 250-LOC modularity hygiene, and the 4-question meaningful-test gate). Use when writing, modifying, or reviewing production code or tests."
+description: "Modern engineering standards for Python, Rust, TS/JS, and Go: typed errors, Py3.8+ & 250-LOC modularity hygiene, and meaningful-test gate."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

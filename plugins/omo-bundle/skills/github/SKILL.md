@@ -1,6 +1,6 @@
 ---
 name: github
-description: "Performs GitHub operations (PRs, reviews, CI check waiting, safe head-SHA merges, issues, Actions logs, releases, and REST API calls) through the standalone MIT `agy-omo gh` wrapper with automatic token redaction and safety guards. Use for all GitHub work; use `git` for local commits and rebases."
+description: "Run GitHub PR, review, CI wait, head-SHA merge, issue, Actions log, release, and REST API ops safely via standalone MIT agy-omo gh."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

@@ -1,10 +1,6 @@
 ---
 name: hc-orchestration
-description: >-
-  Orchestrate persistent interactive coding agents (Codex --no-daemon and Claude
-  Code) and cross-machine execution across the user's herdr-core (hc) fleet.
-  Keeps Antigravity (agy) strictly as top-level / multi-lane Orchestrator only,
-  routing worker, review, and research lanes to Codex and Claude.
+description: "Orchestrate interactive Codex/Claude lanes and cross-machine tasks over herdr-core (hc), keeping agy strictly as top-level or multi-lane Orchestrator."
 ---
 
 # `hc` (`herdr-core`) Cross-Harness & Multi-Machine Orchestration

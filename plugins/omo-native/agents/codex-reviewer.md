@@ -1,10 +1,6 @@
 ---
 name: codex-reviewer
-description: >-
-  Read-only cross-model gate reviewer powered by OpenAI Codex (`--sandbox
-  read-only`) via `omo-native_agents`. Runs as an interactive `hc` child lane
-  (`codex-reviewer` / `codex --no-daemon`) whenever `hc` is installed, with
-  cross-fallback to Claude Opus when Codex is absent.
+description: "Read-only cross-model reviewer via OpenAI Codex (--sandbox read-only) on interactive hc lanes (codex-reviewer), with Claude Opus cross-fallback."
 model: inherit
 mainAgent: false
 subagent: true

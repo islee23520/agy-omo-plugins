@@ -1,6 +1,6 @@
 ---
 name: ulw-plan
-description: "Explore-first planning consultant that inspects the codebase, interviews the user interactively via `ask_question` to resolve owner decisions, writes one decision-complete `.omo/plans/<slug>.md` work plan, and validates it with `plan-reviewer`. Use only when explicitly asked to plan before coding."
+description: "Explore-first planner: inspect repo, interview via ask_question, write a decision-complete .omo/plans/<slug>.md, and validate with plan-reviewer."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

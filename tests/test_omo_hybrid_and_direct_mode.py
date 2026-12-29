@@ -352,3 +352,153 @@ def test_auto_hc_cross_harness_and_session_start_model_mode_advisor(
 
     orchestrator_ctl.execute_action(["omo-max", "--no-fleet"])
     assert oss.format_session_model_advisor(cwd=str(tmp_path), is_win=False) is None
+
+
+def test_omo_helium_presets_routing_matrix_and_subagent_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agy_cfg = tmp_path / "agy-omo.jsonc"
+    omo_cfg = tmp_path / "omo.jsonc"
+    set_p = tmp_path / "settings.json"
+    monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(agy_cfg))
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(omo_cfg))
+    monkeypatch.setenv("OMO_AGY_SETTINGS_PATH", str(set_p))
+    monkeypatch.setattr(agent_routing, "find_binary", lambda n: f"/usr/bin/{n}")
+
+    # 1. Preset bundles set reasoning_floor="helium" cleanly
+    for alias in ("omo-helium", "helium-hybrid"):
+        res = orchestrator_ctl.execute_action([alias, "--no-fleet"])
+        assert res["ok"] is True
+        assert res["sessionMode"] == "direct"
+        assert res["directModel"] == "Gemini Neon (High)"
+        assert res["strategy"] == "omo-hybrid"
+        assert res["reasoningFloor"] == "helium"
+        assert res["orchestrator"] == {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (XHigh)"}
+
+    for alias in ("omo-orch-helium", "neon-helium-orch"):
+        res_o = orchestrator_ctl.execute_action([alias, "--no-fleet"])
+        assert res_o["ok"] is True
+        assert res_o["sessionMode"] == "orchestrator"
+        assert res_o["orchestrator"] == {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (XHigh)"}
+        assert res_o["strategy"] == "omo-hybrid"
+        assert res_o["reasoningFloor"] == "helium"
+
+    # Switch back to omo-helium for full routing matrix verification
+    orchestrator_ctl.execute_action(["omo-helium", "--no-fleet"])
+    probe = _probe_all(codex_usable=True)
+
+    # Helium-optimal AGY roles emit exact Gemini Helium (Medium|High|XHigh)
+    for cat, exp_slug, exp_disp in (
+        ("explore", "gemini-helium-medium", "Gemini Helium (Medium)"),
+        ("librarian", "gemini-helium-high", "Gemini Helium (High)"),
+        ("reflection", "gemini-helium-high", "Gemini Helium (High)"),
+        ("quick", "gemini-helium-high", "Gemini Helium (High)"),
+        ("quick-worker", "gemini-helium-high", "Gemini Helium (High)"),
+        ("unspecified-low", "gemini-helium-high", "Gemini Helium (High)"),
+        ("writing", "gemini-helium-high", "Gemini Helium (High)"),
+        ("qa-executor", "gemini-helium-xhigh", "Gemini Helium (XHigh)"),
+        ("omo-native-qa-executor", "gemini-helium-xhigh", "Gemini Helium (XHigh)"),
+    ):
+        r = agent_routing.resolve_route(category=cat, probe=probe)
+        assert r["ok"] is True and r["harness"] == "agy", (cat, r)
+        assert r["resolvedModel"] == exp_slug, (cat, r)
+        assert f'Model="{exp_disp}"' in str(r["dispatch"]), (cat, r["dispatch"])
+
+    # deep-worker routes to Codex Sol when usable, and Helium XHigh on native AGY fallback
+    r_dw_cx = agent_routing.resolve_route(category="deep-worker", probe=probe)
+    assert r_dw_cx["harness"] == "codex" and "sol" in str(r_dw_cx["resolvedModel"])
+    r_dw_agy = agent_routing.resolve_route(category="deep-worker", probe=_probe_all(codex_usable=False))
+    assert r_dw_agy["harness"] == "agy" and r_dw_agy["resolvedModel"] == "gemini-helium-xhigh"
+    assert 'Model="Gemini Helium (XHigh)"' in str(r_dw_agy["dispatch"])
+
+    # Frontier AGY roles stay Carbon (High)
+    for cat in ("architect", "plan-consultant", "visual-engineering", "artistry"):
+        r = agent_routing.resolve_route(category=cat, probe=probe)
+        assert r["harness"] == "agy" and r["resolvedModel"] == "gemini-4-carbon-high", (cat, r)
+        assert 'Model="Gemini Carbon (High)"' in str(r["dispatch"])
+
+    # Neon-pinned roles stay Neon
+    for cat, exp_disp in (
+        ("unspecified-high", "Gemini Neon (XHigh)"),
+        ("dream", "Gemini Neon (XHigh)"),
+        ("multimodal-looker", "Gemini Neon (High)"),
+    ):
+        r = agent_routing.resolve_route(category=cat, probe=probe)
+        assert r["harness"] == "agy" and f'Model="{exp_disp}"' in str(r["dispatch"]), (cat, r)
+
+    # Ultra-light extraction roles stay Hydrogen (Low)
+    for cat in ("facts", "kibitzer"):
+        r = agent_routing.resolve_route(category=cat, probe=probe)
+        assert r["harness"] == "agy" and r["resolvedModel"] == "gemini-4-hydrogen-low", (cat, r)
+        assert 'Model="Gemini Hydrogen (Low)"' in str(r["dispatch"])
+
+    # Codex frontier & adversarial review roles stay on Codex
+    for cat, exp_sub in (
+        ("ultrabrain", "astra"),
+        ("deep", "astra"),
+        ("deep-high", "astra"),
+        ("deep-low", "sol"),
+        ("plan-reviewer", "astra"),
+        ("gate-reviewer", "astra"),
+        ("omo-native-gate-reviewer", "astra"),
+        ("omo-native-code-reviewer", "astra"),
+    ):
+        r = agent_routing.resolve_route(category=cat, probe=probe)
+        assert r["harness"] == "codex" and exp_sub in str(r["resolvedModel"]), (cat, r)
+
+    # apply_reasoning_floor & optimize_workflow_model under floor="helium"
+    assert hp.apply_reasoning_floor("gemini-4-hydrogen-high", "quick", "helium") == "gemini-helium-high"
+    assert hp.apply_reasoning_floor("gemini-helium-xhigh", "qa-executor", "helium") == "gemini-helium-xhigh"
+    assert hp.apply_reasoning_floor("gemini-helium-medium", "writing", "helium") == "gemini-helium-medium"
+    assert hp.apply_reasoning_floor("gemini-4-hydrogen-low", "facts", "helium") == "gemini-4-hydrogen-low"
+    assert hp.optimize_workflow_model("qa-executor", None, "inherit", "Gemini Helium (XHigh)", "helium") == "Gemini Helium (XHigh)"
+    assert hp.optimize_workflow_model("quick", None, "flash", "Gemini Hydrogen (High)", "helium") == "Gemini Helium (High)"
+    assert hp.optimize_workflow_model("architect", None, "pro", "Gemini Helium (XHigh)", "helium") == "Gemini Carbon (High)"
+    assert hp.optimize_workflow_model("gate-reviewer", None, "pro", "Gemini Helium (XHigh)", "helium") == "Gemini Carbon (High)"
+
+    # 2. SubagentModelTierGuard under floor="helium"
+    def _eval(sub_type: str, model_val: str | None) -> dict[str, object]:
+        args: dict[str, str] = {"TypeName": sub_type, "Prompt": "verify"}
+        if model_val is not None:
+            args["Model"] = model_val
+        return dict(hook_pre_tool.evaluate_pre_tool(json.dumps({
+            "conversationId": "c-helium-guard",
+            "cwd": str(tmp_path),
+            "toolCall": {"name": "invoke_subagent", "args": args},
+        })))
+
+    for allowed_sub in ("qa-executor", "omo-native-qa-executor", "deep-worker", "unspecified-low", "writing", "quick", "quick-worker"):
+        assert _eval(allowed_sub, "Gemini Helium (High)")["decision"] == "allow", allowed_sub
+        assert _eval(allowed_sub, "Gemini Helium (XHigh)")["decision"] == "allow", allowed_sub
+        assert _eval(allowed_sub, "Gemini Hydrogen (High)")["decision"] == "deny", allowed_sub
+        assert _eval(allowed_sub, "flash_lite")["decision"] == "deny", allowed_sub
+
+    assert _eval("qa-executor", "Gemini Helium (Low)")["decision"] == "deny"
+    for frontier_sub in ("architect", "gate-reviewer", "omo-native-gate-reviewer", "plan-consultant", "visual-engineering", "ultrabrain"):
+        assert _eval(frontier_sub, "Gemini Helium (XHigh)")["decision"] == "deny", frontier_sub
+        assert _eval(frontier_sub, "Gemini Helium (High)")["decision"] == "deny", frontier_sub
+        assert _eval(frontier_sub, "Gemini Carbon (High)")["decision"] == "allow", frontier_sub
+
+    assert _eval("explore", "Gemini Helium (Medium)")["decision"] == "allow"
+    assert _eval("facts", "Gemini Hydrogen (Low)")["decision"] == "allow"
+
+    # Under omo-orch-helium (executor=Gemini Helium XHigh), omitted/inherit on qa-executor is allowed
+    orchestrator_ctl.execute_action(["omo-orch-helium", "--no-fleet"])
+    assert _eval("qa-executor", None)["decision"] == "allow"
+    assert _eval("qa-executor", "inherit")["decision"] == "allow"
+    assert _eval("architect", "inherit")["decision"] == "deny"
+
+    # Explicit user override in agy-omo.jsonc is respected even under floor="helium"
+    agy_cfg.write_text(json.dumps({
+        "routing_strategy": "omo-hybrid",
+        "reasoning_floor": "helium",
+        "categories": {"writing": {"models": ["gemini-4-carbon-high"], "subagent_tier": "pro", "min_tier": "pro"}},
+    }), encoding="utf-8")
+    r_custom = agent_routing.resolve_route(category="writing", probe=probe)
+    assert r_custom["harness"] == "agy" and r_custom["resolvedModel"] == "gemini-4-carbon-high"
+
+    # DAG / workflow optimizer under floor="helium" MUST route explore -> Helium (Medium), librarian -> Helium (High), facts/kibitzer -> Hydrogen (Low)
+    assert hp.optimize_workflow_model("explore", "gemini-helium-medium", "flash_lite", "Gemini Neon (High)", floor="helium") == "Gemini Helium (Medium)"
+    assert hp.optimize_workflow_model("librarian", "gemini-helium-high", "flash", "Gemini Neon (High)", floor="helium") == "Gemini Helium (High)"
+    assert hp.optimize_workflow_model("facts", "gemini-4-hydrogen-low", "flash_lite", "Gemini Neon (High)", floor="helium") == "Gemini Hydrogen (Low)"
+    assert hp.optimize_workflow_model("kibitzer", "gemini-4-hydrogen-low", "flash_lite", "Gemini Neon (High)", floor="helium") == "Gemini Hydrogen (Low)"

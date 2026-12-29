@@ -1,6 +1,6 @@
 ---
 name: visual-qa
-description: "Runs structured visual QA across web, HTML report, and terminal UI surfaces using native `/browser`, standalone MIT `omo-bundle_bsk`, and `multimodal-looker` screenshot inspection: paired light/dark and desktop/mobile captures, console/network audit, and per-item PASS/FAIL verdict."
+description: "Structured visual QA across web, HTML, and TUI via /browser, omo-bundle_bsk, and multimodal-looker: light/dark, viewports, console, PASS/FAIL."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

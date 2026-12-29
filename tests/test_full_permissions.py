@@ -281,3 +281,123 @@ def test_sync_agy_ui_prefs_mirrors_local_and_clears_absent_keys(
 
     merged = fp.merge_agy_full_permissions_settings({})
     assert merged["orchestrator"] == {"planner": "Gemini Neon (High)", "executor": "Gemini Neon (Medium)"}
+
+
+def test_apply_local_full_permissions_seeds_trusted_workspaces_and_trust_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ws_dir = tmp_path / "workspace"
+    ws_dir.mkdir()
+    extra_dir = tmp_path / "external-proj"
+    extra_dir.mkdir()
+    settings_p = tmp_path / ".gemini" / "antigravity-cli" / "settings.json"
+    settings_p.parent.mkdir(parents=True, exist_ok=True)
+    settings_p.write_text(json.dumps({"trustedWorkspaces": ["/existing/trusted"]}), encoding="utf-8")
+
+    res = fp.apply_local_full_permissions(home=str(tmp_path), is_win=False)
+    saved = json.loads(settings_p.read_text(encoding="utf-8"))
+    assert saved["toolPermission"] == "always-proceed"
+    assert saved["agentMode"] == "accept-edits"
+    assert saved["artifactReviewPolicy"] == "always-proceed"
+    assert saved["allowNonWorkspaceAccess"] is True
+    assert saved["enableTerminalSandbox"] is False
+    assert "/existing/trusted" in saved["trustedWorkspaces"]
+    assert os.path.realpath(str(tmp_path)) in saved["trustedWorkspaces"]
+    assert os.path.realpath(str(ws_dir)) in saved["trustedWorkspaces"]
+    assert res["trusted_workspaces"] == [os.path.realpath(str(tmp_path)), os.path.realpath(str(ws_dir))]
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert fp.main([str(extra_dir)]) == 0
+    out_add = json.loads(capsys.readouterr().out)
+    assert out_add["ok"] is True
+    saved_after = json.loads(settings_p.read_text(encoding="utf-8"))
+    assert os.path.realpath(str(extra_dir)) in saved_after["trustedWorkspaces"]
+
+    assert fp.main(["--status"]) == 0
+    status_out = json.loads(capsys.readouterr().out)
+    assert status_out["toolPermission"] == "always-proceed"
+    assert os.path.realpath(str(extra_dir)) in status_out["trustedWorkspaces"]
+
+
+def test_install_wrappers_forward_permission_opt_outs(tmp_path: Path) -> None:
+    fake_repo = tmp_path / "agy-omo-checkout"
+    (fake_repo / ".git").mkdir(parents=True)
+    (fake_repo / "install.py").write_text(
+        "import json, sys\nprint(json.dumps(sys.argv[1:]))\n",
+        encoding="utf-8",
+    )
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    git_stub = fake_bin / "git"
+    git_stub.write_text("#!/usr/bin/env sh\nexit 0\n", encoding="utf-8")
+    git_stub.chmod(0o755)
+    env = dict(os.environ, HOME=str(tmp_path), AGY_OMO_DIR=str(fake_repo), PATH=f"{fake_bin}:{os.environ.get('PATH', '')}")
+
+    def run_sh(*extra: str) -> list[str]:
+        res = subprocess.run(["bash", str(REPO_ROOT / "install.sh"), *extra], capture_output=True, text=True, env=env, timeout=10)
+        assert res.returncode == 0, res.stderr
+        return json.loads(res.stdout.strip().splitlines()[-1])
+
+    default_args = run_sh()
+    assert "--with-full-permissions" in default_args and "--no-full-permissions" not in default_args
+
+    no_fp_args = run_sh("--no-full-permissions")
+    assert "--no-full-permissions" in no_fp_args and "--with-full-permissions" not in no_fp_args
+
+    no_def_args = run_sh("--no-default-agent")
+    assert "--no-default-agent" in no_def_args and "--with-full-permissions" not in no_def_args
+
+    explicit_fp_args = run_sh("--no-default-agent", "--with-full-permissions")
+    assert "--no-default-agent" in explicit_fp_args and "--with-full-permissions" in explicit_fp_args
+
+    ps1_text = (REPO_ROOT / "install.ps1").read_text(encoding="utf-8")
+    assert 'if ($NoFullPermissions) { $pyArgs += "--no-full-permissions" }' in ps1_text
+    assert 'elseif (-not $NoDefaultAgent) { $pyArgs += "--with-full-permissions" }' in ps1_text
+    assert 'if ($NoDefaultAgent) { $pyArgs += "--no-default-agent" }' in ps1_text
+
+
+def test_install_py_permission_precedence_and_fleet_preserve_forwarding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    import install as installer  # noqa: PLC0415
+
+    fake_home = tmp_path / "inst-home"
+    fake_home.mkdir()
+    monkeypatch.setattr(installer, "HOME", str(fake_home))
+    monkeypatch.setattr(installer, "GEMINI_CFG_DIR", str(fake_home / ".gemini" / "config"))
+    monkeypatch.setattr(installer, "PLUGINS_DIR", str(fake_home / ".gemini" / "config" / "plugins"))
+    monkeypatch.setattr(installer, "AGY_CLI_DIR", str(fake_home / ".gemini" / "antigravity-cli"))
+    monkeypatch.setattr(installer, "IS_WIN", False)
+    monkeypatch.setattr(installer, "check_prereqs", lambda home=None: {"ok": True, "omo_ai_installed": False, "omo_ai_version": None, "omo_ai_root": "/nonexistent", "bun": None, "agy": True, "codex": True, "claude": False, "hc": True})
+    monkeypatch.setattr(installer, "_copy_plugin_tree", lambda *_a, **_kw: None)
+    monkeypatch.setattr(installer, "enable_plugins_in_config", lambda *_a, **_kw: None)
+    monkeypatch.setattr(installer, "probe_usable_agents", lambda *_a, **_kw: {})
+    monkeypatch.setattr(installer.native_core_bin, "install_local_native_core", lambda *_a, **_kw: None)
+    monkeypatch.setattr(installer.install_profile, "preflight_install", lambda *_a, **_kw: {"skip_global_skills": set(), "skip_mcps": [], "conflicts": {}, "backup": {}, "scoped_home": str(fake_home), "preserve_statusline": False})
+    monkeypatch.setattr(installer.install_profile, "apply_post_copy_profile", lambda *_a, **_kw: {"profile": "standalone"})
+    monkeypatch.setattr(installer.subprocess, "run", lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, "{}", ""))
+
+    cases = [
+        (["--no-hc-templates", "--no-permissions-prompt"], ["full"], False),
+        (["--no-hc-templates", "--no-permissions-prompt", "--no-full-permissions"], ["default"], True),
+        (["--no-hc-templates", "--no-permissions-prompt", "--no-default-agent"], [], True),
+        (["--no-hc-templates", "--no-permissions-prompt", "--no-default-agent", "--with-full-permissions"], ["full"], False),
+        (["--no-hc-templates", "--no-permissions-prompt", "--no-full-permissions", "--with-full-permissions"], ["default"], True),
+    ]
+    for argv, expected_calls, expected_preserve in cases:
+        calls: list[str] = []
+        fleet_kw: list[dict[str, object]] = []  # noqa: OBJECT_OK
+        monkeypatch.setattr(installer.fp, "apply_local_full_permissions", lambda **_kw: calls.append("full") or {"ok": True})
+        monkeypatch.setattr(installer.fp, "apply_local_default_agent", lambda **_kw: calls.append("default") or {"ok": True})
+        monkeypatch.setattr(installer.install_tree, "run_auto_fleet_deploy", lambda _s, **kw: fleet_kw.append(dict(kw)) or {"ran": True, "returncode": 0})
+        monkeypatch.setattr(sys, "argv", ["install.py", *argv])
+        assert installer.main() == 0
+        assert calls == expected_calls, f"argv={argv}"
+        assert len(fleet_kw) == 1 and fleet_kw[0].get("preserve_permissions") is expected_preserve, f"argv={argv}"
+
+    # Fail closed on TypeError when preserve_permissions=True (never silently drop opt-out)
+    monkeypatch.setattr(installer.install_tree, "run_auto_fleet_deploy", lambda _s, profile="standalone": {"ran": True, "returncode": 0})
+    res_fc = installer._run_fleet_deploy("/fake/deploy.py", "standalone", preserve_permissions=True)
+    assert res_fc["returncode"] == 1 and "preserve_permissions" in str(res_fc.get("error") or "")

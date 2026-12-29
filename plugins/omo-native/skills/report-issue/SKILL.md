@@ -1,6 +1,6 @@
 ---
 name: report-issue
-description: File reproducible agy-omo-plugins functional bugs from any connected hc fleet session to GitHub Issues (secret-redacted, host-anonymized by default, deduplicated, auto-relayed over hc) so the configured watcher dispatches fixes to the local-policy maintainer session and redeploys across the fleet.
+description: "File secret-redacted, host-anonymized agy-omo-plugins bug reports to GitHub Issues with dedupe and hc maintainer relay."
 ---
 
 # `/report-issue` — Automated Fleet Issue Channel

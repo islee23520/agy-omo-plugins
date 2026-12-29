@@ -599,3 +599,97 @@ def test_blocker9_hook_pre_invoke_main_post_flush_ack_error_never_corrupts_stdou
     assert "[omo-native nested-agents-md]" in text
     assert "# pkg scoped convention" in text
     assert "write failed" in err_buf.getvalue()
+
+
+def test_cap_content_prefers_markdown_heading_and_line_or_word_boundaries() -> None:
+    # 1. Markdown heading within upper half -> slices cleanly before the heading
+    sec1 = "# Guide\n\n## Overview\n" + ("alpha line\n" * 12)
+    sec2 = "\n## Conventions\n" + ("beta rule line\n" * 10)
+    sec3 = "\n## Commands\n" + ("gamma cmd line\n" * 20)
+    doc = sec1 + sec2 + sec3
+    budget = len(sec1) + len(sec2) + 45
+    capped = nested_agents_md._cap_content(doc, budget)
+    assert len(capped) <= budget
+    assert capped.endswith("\n...[truncated]")
+    assert "## Conventions" in capped
+    assert "## Commands" not in capped
+    assert "gamma" not in capped
+
+    # 2. No heading in upper half -> slices on newline before partial bullet (never mid-word like Turn-)
+    bullets = "# Rules\n" + "".join(f"- Rule {i:02d}: keep every check deterministic and fast.\n" for i in range(12))
+    bullets += "- Two-Stage Confirmation: SessionStart and Turn-1 confirmation required before writing.\n"
+    bullets += "- Final rule after the budget.\n"
+    # Aim budget right after "Turn-" inside that bullet line
+    turn_idx = bullets.index("Turn-") + len("Turn-")
+    cap_line = nested_agents_md._cap_content(bullets, turn_idx + len("\n...[truncated]"))
+    assert len(cap_line) <= turn_idx + len("\n...[truncated]")
+    assert cap_line.endswith("\n...[truncated]")
+    assert "Turn-" not in cap_line
+    assert "Rule 11:" in cap_line
+
+    # 3. Single long line with spaces -> slices at word boundary (never mid-word)
+    prose = " ".join(["SessionStart", "and"] + [f"token{i}" for i in range(30)] + ["Turn-1", "confirmation", "extra"])
+    t_pos = prose.index("Turn-") + len("Turn-")
+    cap_word = nested_agents_md._cap_content(prose, t_pos + len("\n...[truncated]"))
+    assert len(cap_word) <= t_pos + len("\n...[truncated]")
+    assert cap_word.endswith("\n...[truncated]")
+    assert "Turn-" not in cap_word
+    assert cap_word.splitlines()[0].endswith("token29")
+
+    # 4. Boundary cases
+    assert nested_agents_md._cap_content("hello", 0) == ""
+    assert nested_agents_md._cap_content("hello", 5) == "hello"
+    assert len(nested_agents_md._cap_content("hello world", 5)) == 5
+
+
+def test_skill_resolver_enforces_aggregate_utf8_budget_before_mounting_and_retries_omitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import skill_resolver  # noqa: PLC0415
+
+    bundle_dir = tmp_path / "bundle_skills"
+    empty_dir = tmp_path / "empty_skills"
+    empty_dir.mkdir()
+    # Create 4 bundle skills with multibyte Korean prose so 900-char previews exceed 6144 UTF-8 bytes combined
+    for idx in range(1, 5):
+        sdir = bundle_dir / f"ko-skill-{idx}"
+        sdir.mkdir(parents=True)
+        body = f"# Korean Skill {idx}\n" + (f"한국어 테스트 규칙 {idx} 문장입니다.\n" * 220)
+        (sdir / "SKILL.md").write_text(body, encoding="utf-8")
+
+    monkeypatch.setattr(skill_resolver, "BUNDLE_SKILLS_DIR", str(bundle_dir))
+    monkeypatch.setattr(skill_resolver, "NATIVE_SKILLS_DIR", str(empty_dir))
+    monkeypatch.setattr(skill_resolver, "GLOBAL_SKILL_ROOTS", ())
+    monkeypatch.setattr(skill_resolver, "BUILTIN_SKILLS_DIR", str(empty_dir))
+    monkeypatch.setattr(skill_resolver, "BUILTIN_SKILLS_DIRS", (str(empty_dir), str(empty_dir)))
+
+    msg1, mounted1 = skill_resolver.resolve_skill_mounts(
+        skill_resolver.MountRequest(
+            "Use /ko-skill-1 /ko-skill-2 /ko-skill-3 /ko-skill-4",
+            [str(tmp_path)],
+            {},
+            False,
+        )
+    )
+    assert msg1 is not None
+    assert len(msg1.encode("utf-8")) <= skill_resolver.MAX_MOUNT_BYTES == 6144
+    assert skill_resolver.OMO_COMPAT_DELTA in msg1
+    assert len(mounted1) >= 1
+    assert len(mounted1) < 4, f"Expected budget omission for later skills, got {mounted1}"
+
+    omitted = [f"ko-skill-{i}" for i in range(1, 5) if f"ko-skill-{i}" not in mounted1]
+    assert omitted, "At least one over-budget skill must be omitted from mountedSkills"
+    for name in omitted:
+        assert f"`{name}`" not in msg1
+    for name in mounted1:
+        assert f"`{name}`" in msg1
+
+    # Next turn retries the omitted skill cleanly and mounts it within budget
+    retry_skill = omitted[0]
+    msg2, mounted2 = skill_resolver.resolve_skill_mounts(
+        skill_resolver.MountRequest(f"Now run /{retry_skill}", [str(tmp_path)], mounted1, False)
+    )
+    assert msg2 is not None
+    assert len(msg2.encode("utf-8")) <= skill_resolver.MAX_MOUNT_BYTES
+    assert retry_skill in mounted2
+    assert f"`{retry_skill}`" in msg2

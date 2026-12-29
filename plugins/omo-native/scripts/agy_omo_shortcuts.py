@@ -48,6 +48,8 @@ PY_SCRIPT_MAP: Final[Dict[str, str]] = {
     "restore": "install_backup.py",
     "report-issue": "issue_reporter.py",
     "dispatch-issue": "maintainer_dispatch.py",
+    "permissions": "macos_permissions.py",
+    "trust": "full_permissions.py",
 }
 
 SHORTCUT_NAMES: Final[frozenset[str]] = frozenset(PY_SCRIPT_MAP.keys()) | frozenset({

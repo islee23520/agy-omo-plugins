@@ -1,10 +1,6 @@
 ---
 name: claude-worker
-description: >-
-  Cross-harness Claude Code subagent. Runs as a persistent interactive `hc`
-  child lane (`hc run --bg` with live `hc templates --json` models) whenever `hc`
-  is installed — NEVER `-p` one-shot mode — and falls back to direct CLI /
-  Codex on non-`hc` hosts.
+description: "Cross-harness Claude Code worker using interactive hc child lanes (hc run --bg, never -p) when hc is installed, falling back to direct CLI / Codex."
 model: flash
 mainAgent: false
 subagent: true

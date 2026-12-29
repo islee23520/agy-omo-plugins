@@ -1,12 +1,6 @@
 ---
 name: computer-use
-description: >-
-  Control the native desktop (windows, screenshots, OS accessibility tree,
-  mouse, keyboard, and clipboard) via `omo-native_computer` MCP backed by the
-  pinned MIT `trycua/cua` `cua-driver` or a custom `AGY_DESKTOP_MCP_BIN`
-  server. Use for non-browser desktop app automation, OS UI inspection, native
-  app testing, or desktop screenshots. For browser tabs, use the `browser`
-  skill (`omo-bundle_bsk`) instead.
+description: "Control native desktop apps, windows, screenshots, AX tree, input, and clipboard via omo-native_computer (MIT cua-driver). Use browser for web tabs."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

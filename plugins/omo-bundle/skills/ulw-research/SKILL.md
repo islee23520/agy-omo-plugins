@@ -1,6 +1,6 @@
 ---
 name: ulw-research
-description: "Runs deep, multi-track saturation research with parallel independent investigators, primary-source verification, data-first evidence checking, and a cited synthesis deliverable. Use when explicitly asked for deep research, technical investigation, comparative analysis, or `ulw-research`."
+description: "Deep multi-track saturation research with parallel investigators, primary-source verification, data-first checks, and cited synthesis."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

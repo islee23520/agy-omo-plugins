@@ -9,51 +9,37 @@ SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path: sys.path.insert(0, SCRIPT_DIR)
 
 VERIFY_CATEGORIES: Final[frozenset[str]] = frozenset({"test", "lint", "build", "typecheck"})
-AGENT_LSP_WRITERS: Final[frozenset[str]] = frozenset({
-    "apply_edit", "safe_apply_edit", "safe_edit", "rename_symbol", "commit_session",
-    "refactor", "replace_symbol_body", "insert_after_symbol", "insert_before_symbol", "safe_delete_symbol",
-})
-_NON_MUTATING_STATUSES: Final[frozenset[str]] = frozenset({
-    "no_op", "noop", "no_changes", "unchanged", "error", "failed", "failure",
-    "refused", "rejected", "cancelled", "canceled", "skipped", "preview", "dry_run", "patch_only",
-    "timeout", "timed_out", "pending", "running", "in_progress", "queued", "aborted",
-})
+AGENT_LSP_WRITERS: Final[frozenset[str]] = frozenset({"apply_edit", "safe_apply_edit", "safe_edit", "rename_symbol", "commit_session", "refactor", "replace_symbol_body", "insert_after_symbol", "insert_before_symbol", "safe_delete_symbol"})
+_NON_MUTATING_STATUSES: Final[frozenset[str]] = frozenset({"no_op", "noop", "no_changes", "unchanged", "error", "failed", "failure", "refused", "rejected", "cancelled", "canceled", "skipped", "preview", "dry_run", "patch_only", "timeout", "timed_out", "pending", "running", "in_progress", "queued", "aborted"})
 _PENDING_STATUSES: Final[frozenset[str]] = frozenset({"pending", "running", "background", "in_progress", "queued"})
 _FAIL_STATUSES: Final[frozenset[str]] = frozenset({"error", "failed", "failure", "cancelled", "canceled", "timed_out", "timeout", "aborted"})
 _OK_STATUSES: Final[frozenset[str]] = frozenset({"completed", "success", "passed", "ok"})
 _ENVELOPE_KEYS: Final[Tuple[str, ...]] = ("result", "toolResult", "toolResponse", "toolOutput", "response", "data", "structuredContent")
 _EXIT_CODE_KEYS: Final[Tuple[str, ...]] = ("exitCode", "exit_code", "returncode", "returnCode")
+_ERR_MSG_KEYS: Final[Tuple[str, ...]] = ("error", "reason", "message", "detail", "stderr")
 _NON_MUTATING_TEXT_RE: Final[re.Pattern[str]] = re.compile(
-    r'"applied"\s*:\s*false|"ok"\s*:\s*false|"success"\s*:\s*false|"dry_?run"\s*:\s*true|"patch_?only"\s*:\s*true|"is_?error"\s*:\s*true'
+    r'"applied"\s*:\s*false|"ok"\s*:\s*false|"success"\s*:\s*false|"passed"\s*:\s*false|"dry_?run"\s*:\s*true|"patch_?only"\s*:\s*true|"is_?error"\s*:\s*true'
     r'|\b(?:refused|no[\s_-]+changes|patch[\s_-]+only|no edits applied|not applied)\b',
     re.IGNORECASE,
 )
 _APPLIED_TRUE_RE: Final[re.Pattern[str]] = re.compile(r'"applied"\s*:\s*true', re.IGNORECASE)
 _EXIT_CODE_RE: Final[re.Pattern[str]] = re.compile(r"Command exited with code (\d+)", re.IGNORECASE)
 _INT_STR_RE: Final[re.Pattern[str]] = re.compile(r"^-?\d+$")
-_INCOMPLETE_RE: Final[re.Pattern[str]] = re.compile(
-    r"Tool is running as a background task|still running in the background|Command timed out", re.IGNORECASE
-)
-_BG_ID_RE: Final[re.Pattern[str]] = re.compile(
-    r"Tool is running as a background task with task id:\s*([^\s\r\n]+)", re.IGNORECASE
-)
-
+_INCOMPLETE_RE: Final[re.Pattern[str]] = re.compile(r"Tool is running as a background task|still running in the background|Command timed out", re.IGNORECASE)
+_BG_ID_RE: Final[re.Pattern[str]] = re.compile(r"Tool is running as a background task with task id:\s*([^\s\r\n]+)", re.IGNORECASE)
+NATIVE_EDIT_TOOLS: Final[frozenset[str]] = frozenset({"write_file", "write_to_file", "edit_file", "replace_file_content", "multi_replace_file_content"})
+_NESTED_AGENTS_TOOLS: Final[frozenset[str]] = frozenset({"read_file", "view_file"}) | NATIVE_EDIT_TOOLS
+_UNTRACKED_ERR_KEYS: Final[Tuple[str, ...]] = ("toolResult", "result", "toolResponse", "toolOutput", "output", "response", "isError", "is_error", "errored", "ok", "success", "status")
 _TRACKED_POST_TOOLS: Final[frozenset[str]] = frozenset({
     "ask_question", "run_workflow", "read_file", "view_file", "update_steps", "run_command", "shell_exec",
-    "invoke_subagent", "swarm", "post_message", "call_mcp_tool", "write_file", "write_to_file", "edit_file",
-    "replace_file_content", "multi_replace_file_content", "grep_search", "find_by_name", "list_dir",
+    "invoke_subagent", "swarm", "post_message", "call_mcp_tool", "grep_search", "find_by_name", "list_dir",
     "mcp_omo-native_lsp_diagnostics", "mcp_omo-bundle_ast-grep_search", "mcp_omo-native_lsp_symbols",
     "mcp_omo-native_lsp_find_references", "mcp_omo-native_lsp_goto_definition", "mcp_omo-native_lsp_prepare_rename",
     "mcp_omo-native_relay_relay_read_file", "mcp_omo-native_relay_relay_grep", "mcp_omo-bundle_ast-grep_rewrite",
     "mcp_omo-bundle_ast-grep_scan", "mcp_omo-native_lsp_rename", "mcp_omo-native_lsp_format",
     "mcp_omo-native_relay_relay_write_file", "mcp_omo-native_relay_relay_edit_file",
     "mcp_omo-native_agents_run", "mcp_omo-native_agents_hc_launch", "mcp_omo-native_agents_hc_wait", "mcp_omo-native_agents_hc_send",
-}) | frozenset(f"mcp_omo-native_lsp_{name}" for name in AGENT_LSP_WRITERS)
-
-_NESTED_AGENTS_TOOLS: Final[frozenset[str]] = frozenset({
-    "read_file", "view_file", "edit_file", "write_file",
-    "write_to_file", "replace_file_content", "multi_replace_file_content",
-})
+}) | NATIVE_EDIT_TOOLS | frozenset(f"mcp_omo-native_lsp_{name}" for name in AGENT_LSP_WRITERS)
 
 ReceiptDict = Dict[str, Union[str, int, float, bool, List[str]]]
 
@@ -80,7 +66,7 @@ def _is_zero_val(val: object, allow_dict: bool = False) -> bool:  # noqa: OBJECT
 
 def _object_rejects_mutation(obj: Dict[str, object]) -> bool:  # noqa: OBJECT_OK
     if (any(obj.get(k) is True for k in ("isError", "is_error", "errored", "dry_run", "dryRun", "refused", "patch_only", "patchOnly"))
-            or any(obj.get(k) is False for k in ("applied", "ok", "success", "modified"))
+            or any(obj.get(k) is False for k in ("applied", "ok", "success", "passed", "modified"))
             or _is_truthy_error(obj.get("error"))
             or str(obj.get("status") or "").strip().lower() in _NON_MUTATING_STATUSES):
         return True
@@ -111,6 +97,58 @@ def _unpack_result_value(
         elif isinstance(ov, list):
             for item in ov:
                 if isinstance(item, dict) and isinstance(item.get("text"), str): _unpack_result_value(item["text"], dicts, out_texts, raw_texts, depth + 1)
+
+
+def _extract_err_text(dicts: List[Dict[str, object]], out_texts: List[str], fallback: str) -> str:  # noqa: OBJECT_OK
+    for obj in dicts:
+        for k in _ERR_MSG_KEYS:
+            val = obj.get(k)
+            if isinstance(val, str) and val.strip(): return val.strip()
+            if isinstance(val, dict) and isinstance(sub := (val.get("message") or val.get("detail") or val.get("error")), str) and sub.strip(): return sub.strip()
+    return next((t.strip() for t in out_texts if t.strip()), fallback)
+
+
+def _collect_envelopes(val: object, out: List[Dict[str, object]], depth: int = 0) -> None:  # noqa: OBJECT_OK
+    if depth > 4 or val is None: return
+    if isinstance(val, str):
+        if (s := val.strip()).startswith(("{", "[")):
+            try: _collect_envelopes(json.loads(s), out, depth + 1)
+            except ValueError: return
+    elif isinstance(val, list):
+        for it in val: _collect_envelopes(it, out, depth + 1)
+    elif isinstance(val, dict):
+        out.append(val)
+        for ek in _ENVELOPE_KEYS + ("output",):
+            if val.get(ek) is not None: _collect_envelopes(val[ek], out, depth + 1)
+
+
+def normalize_tool_error(tool_name: str, args: Dict[str, str], raw_error: str) -> str:
+    """Return normalized non-empty error string from top-level error or nested toolResult envelopes."""
+    if (raw_error or "").strip(): return raw_error.strip()
+    blobs = [b for b in (args.get("_hook_top_meta", ""), args.get("_hook_result", "")) if b.strip()]
+    if not blobs: return ""
+    if tool_name in NATIVE_EDIT_TOOLS:
+        dicts: List[Dict[str, object]] = []  # noqa: OBJECT_OK
+        out_texts, raw_texts = [], []
+        for blob in blobs: _unpack_result_value(blob, dicts, out_texts, raw_texts)
+        if any(_object_rejects_mutation(d) for d in dicts): return _extract_err_text(dicts, out_texts, "edit rejected")
+        if not any(d.get(k) is True for d in dicts for k in ("applied", "ok", "success", "passed")):
+            return next((t for t in (*out_texts, (args.get("_hook_result") or "").strip()) if t and _NON_MUTATING_TEXT_RE.search(t)), "")
+        return ""
+    env_dicts: List[Dict[str, object]] = []  # noqa: OBJECT_OK
+    for blob in blobs:
+        try: _collect_envelopes(json.loads(blob) if blob.lstrip().startswith(("{", "[")) else blob, env_dicts, 0)
+        except ValueError: _collect_envelopes(blob, env_dicts, 0)
+    is_shell = tool_name in ("run_command", "shell_exec")
+    has_err = any(
+        any(d.get(k) is True for k in ("isError", "is_error", "errored")) or _is_truthy_error(d.get("error"))
+        or any(d.get(k) is False for k in ("ok", "success", "passed", "applied")) or str(d.get("status") or "").strip().lower() in _FAIL_STATUSES
+        or (is_shell and any((ec := _parse_exit_code(d[k])) is not None and ec != 0 for k in _EXIT_CODE_KEYS if k in d))
+        for d in env_dicts
+    )
+    if not has_err: return ""
+    out_texts = [t for d in env_dicts for ok_k in ("output", "stdout", "content") for ov in (d.get(ok_k),) for t in ([ov.strip()] if isinstance(ov, str) and ov.strip() else [it["text"].strip() for it in ov if isinstance(it, dict) and isinstance(it.get("text"), str) and it["text"].strip()] if isinstance(ov, list) else [])]
+    return _extract_err_text(env_dicts, out_texts, "tool error")
 
 
 def is_lsp_disk_mutation(
@@ -171,49 +209,38 @@ def evaluate_command_outcome(
         if m_bg := _BG_ID_RE.search(txt): bg_id, pending = (bg_id or m_bg.group(1).strip()), True
         if _INCOMPLETE_RE.search(txt): pending = True
     errored = hook_err or bool(t_err)
-    confirmed = not errored and not pending and not bg_id and (saw_zero_ec or explicit_pass or bool(t_ok) or (dict_ok and bool(out_texts)))
-    return errored, bg_id, confirmed
+    return errored, bg_id, (not errored and not pending and not bg_id and (saw_zero_ec or explicit_pass or bool(t_ok) or (dict_ok and bool(out_texts))))
 
 
-def update_edit_verify_state(
-    conv_id: str, step_idx: int, edited_path: Optional[str] = None, code_relevant: bool = False, verified_success: bool = False
-) -> None:
+def update_edit_verify_state(conv_id: str, step_idx: int, edited_path: Optional[str] = None, code_relevant: bool = False, verified_success: bool = False) -> None:
     """Update per-conversation `edit_verify_state.json` atomically via `hook_state`."""
     if not conv_id or (not (code_relevant and edited_path) and not verified_success): return
     import hook_state  # noqa: PLC0415
 
     prev = hook_state.read_turn_state(conv_id, "edit_verify_state") or {}
     last_edit, code_edit, last_ver = int(prev.get("last_edit_step") or 0), int(prev.get("code_edit_step") or 0), int(prev.get("last_verified_step") or 0)
-    raw_paths = prev.get("edited_paths")
-    paths: List[str] = [str(p) for p in raw_paths if isinstance(p, str)] if isinstance(raw_paths, list) else []
+    paths: List[str] = [str(p) for p in prev.get("edited_paths")] if isinstance(prev.get("edited_paths"), list) else []
     if code_relevant and edited_path:
         last_edit, code_edit = max(last_edit, step_idx), max(code_edit, step_idx)
-        if edited_path in paths: paths.remove(edited_path)
-        paths = (paths + [edited_path])[-20:]
+        paths = ([p for p in paths if p != edited_path] + [edited_path])[-20:]
     if verified_success: last_ver = max(last_ver, step_idx)
     hook_state.write_turn_state(conv_id, "edit_verify_state", {"last_edit_step": last_edit, "code_edit_step": code_edit, "last_verified_step": last_ver, "edited_paths": paths})
 
 
-def record_post_tool_receipt(
-    conv_id: str, tool_name: str, kind: str, detail: ReceiptDict, step_idx: int, confirmed_terminal: bool = False
-) -> ReceiptDict:
+def record_post_tool_receipt(conv_id: str, tool_name: str, kind: str, detail: ReceiptDict, step_idx: int, confirmed_terminal: bool = False) -> ReceiptDict:
     """Record a PostToolUse receipt, computing `verified_success` and updating `edit_verify_state`."""
     import hook_state  # noqa: PLC0415
 
     rec: ReceiptDict = dict(detail)
     if kind == "check":
-        raw_cats = rec.get("categories")
-        cats = [str(c) for c in raw_cats] if isinstance(raw_cats, list) else []
-        is_verify = tool_name in ("run_command", "shell_exec") and any(c in VERIFY_CATEGORIES for c in cats)
-        verified = bool(is_verify and confirmed_terminal and not rec.get("errored") and not rec.get("bgTaskId"))
+        cats = [str(c) for c in rec.get("categories")] if isinstance(rec.get("categories"), list) else []
+        verified = bool(tool_name in ("run_command", "shell_exec") and any(c in VERIFY_CATEGORIES for c in cats) and confirmed_terminal and not rec.get("errored") and not rec.get("bgTaskId"))
         rec["verified_success"] = verified
         hook_state.record_receipt(conv_id, "check", rec)
-        if verified:
-            update_edit_verify_state(conv_id, step_idx, verified_success=True)
+        if verified: update_edit_verify_state(conv_id, step_idx, verified_success=True)
     elif kind == "edit":
         hook_state.record_receipt(conv_id, "edit", rec)
-        if rec.get("relevant"):
-            update_edit_verify_state(conv_id, step_idx, edited_path=str(rec.get("path") or ""), code_relevant=True)
+        if rec.get("relevant"): update_edit_verify_state(conv_id, step_idx, edited_path=str(rec.get("path") or ""), code_relevant=True)
     else:
         hook_state.record_receipt(conv_id, kind, rec)
     return rec
@@ -223,27 +250,31 @@ def handle_post_tool(raw_stdin: str) -> Dict[str, str]:
     """Process PostToolUse stdin JSON and return `{}` (never clobbering tool output)."""
     if not raw_stdin.strip(): return {}
     payload = json.loads(raw_stdin)
-    if isinstance(payload, dict):
-        tc = payload.get("toolCall")
-        tname = str(tc.get("name") or "") if isinstance(tc, dict) else ""
-        if tname not in _TRACKED_POST_TOOLS:
-            conv_id = str(payload.get("conversationId") or "default")
-            if conv_id:
-                step_raw = payload.get("stepIdx")
-                __import__("hook_state").bump_tool_watermark(conv_id, int(step_raw) if isinstance(step_raw, int) else 0)
-            return {}
-        sg = __import__("surface_guards")
-        inp = sg.payload_to_tool_input(payload)
-        sg.process_post_tool(inp)
-        if inp.tool_name in _NESTED_AGENTS_TOOLS and not inp.error:
-            raw_path = inp.args.get("Path") or inp.args.get("AbsolutePath") or inp.args.get("TargetFile") or inp.args.get("path") or ""
-            target = sg.resolve_tool_path(raw_path, inp.cwd)
-            if target:
-                nam, ws_raw = __import__("nested_agents_md"), payload.get("workspacePaths")
-                ws_list = [str(w) for w in ws_raw if isinstance(w, str) and w.strip()] if isinstance(ws_raw, list) else []
-                nam.enqueue_nested_agents(inp.conv_id, target, nam.extract_workspace_roots(ws_list, inp.cwd))
-        if inp.tool_name in ("swarm", "post_message", "run_workflow") and not inp.error:
-            __import__("dag_swarm_observer").observe_tool_event(inp)
+    if not isinstance(payload, dict): return {}
+    tc = payload.get("toolCall")
+    tname = str(tc.get("name") or "") if isinstance(tc, dict) else ""
+    if tname not in _TRACKED_POST_TOOLS:
+        conv_id = str(payload.get("conversationId") or "default")
+        if conv_id:
+            step_i, hs = (payload["stepIdx"] if isinstance(payload.get("stepIdx"), int) else 0), __import__("hook_state")
+            hs.bump_tool_watermark(conv_id, step_i)
+            has_ring = os.path.isfile(os.path.join(hs.conv_dir(conv_id), "tool_fail_ring.json"))
+            if tname and (payload.get("error") or has_ring or any(payload.get(k) is not None for k in _UNTRACKED_ERR_KEYS)):
+                sg = __import__("surface_guards")
+                inp = sg.payload_to_tool_input(payload)
+                norm_err = normalize_tool_error(tname, inp.args, inp.error)
+                if norm_err or has_ring: __import__("doom_loop_guard").record_tool_outcome(conv_id, tname, sg.extract_tool_target(inp), norm_err, inp.cwd, step_i)
+        return {}
+    sg = __import__("surface_guards")
+    inp = sg.payload_to_tool_input(payload)
+    norm_err = normalize_tool_error(inp.tool_name, inp.args, inp.error)
+    sg.process_post_tool(inp)
+    if inp.tool_name in _NESTED_AGENTS_TOOLS and not norm_err:
+        if target := sg.resolve_tool_path(inp.args.get("Path") or inp.args.get("AbsolutePath") or inp.args.get("TargetFile") or inp.args.get("path") or "", inp.cwd):
+            nam, ws_raw = __import__("nested_agents_md"), payload.get("workspacePaths")
+            nam.enqueue_nested_agents(inp.conv_id, target, nam.extract_workspace_roots([str(w) for w in ws_raw if isinstance(w, str) and w.strip()] if isinstance(ws_raw, list) else [], inp.cwd))
+    if inp.tool_name in ("swarm", "post_message", "run_workflow") and not norm_err:
+        __import__("dag_swarm_observer").observe_tool_event(inp)
     return {}
 
 

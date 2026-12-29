@@ -1,6 +1,6 @@
 ---
 name: ultrawork
-description: "Maximum-rigor autonomous execution mode (`ulw` / `ultrawork`): decomposes complex tasks into parallel specialist slices, tracks durable Goal Loop state (`agy-omo loop`), enforces observed verification (`claim-receipt`), and runs independent final gate review before stopping."
+description: "Maximum-rigor autonomous mode (ulw/ultrawork): parallel specialists, durable Goal Loop (agy-omo loop), claim-receipt verification, and gate review."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

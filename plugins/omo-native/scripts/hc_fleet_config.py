@@ -59,7 +59,7 @@ def render_remote_profile_mcps(machine: str, os_kind: str, profile: str) -> Json
     script = (
         "import json, os, sys; home = os.path.expanduser('~'); plugins = os.path.join(home, '.gemini', 'config', 'plugins')\n"
         "sys.path.insert(0, os.path.join(plugins, 'omo-native', 'scripts')); import install_profile\n"
-        f"res = install_profile.apply_post_copy_profile(plugins, {eff_profile!r}, is_win=(os.name == 'nt')); res['ok'] = True\n"
+        f"res = install_profile.apply_post_copy_profile(plugins, {eff_profile!r}, is_win=(os.name == 'nt')); res['ok'] = True; res['home'] = os.path.realpath(home)\n"
         "print(json.dumps(res, ensure_ascii=False))\n"
     )
     return _run_remote_py_json(machine, os_kind, script, "Remote MCP profile render", timeout=30)
@@ -271,17 +271,19 @@ def deploy_full_permissions_env(name: str, os_kind: str) -> None:
 
 
 def merge_agy_configs(
-    name: str, status_line_cfg: Optional[StatusLineCfg], local_settings_path: Optional[str] = None, preserve_permissions: bool = False,
+    name: str, status_line_cfg: Optional[StatusLineCfg], local_settings_path: Optional[str] = None,
+    preserve_permissions: bool = False, remote_home: Optional[str] = None,
 ) -> None:
     """Merge Antigravity CLI settings/plugins on `name`; `preserve_permissions=True` skips permission escalation."""
     local_settings = _load_local_agy_settings(local_settings_path)
+    trusted_paths = [remote_home] if isinstance(remote_home, str) and remote_home.strip() else None
 
     def update_settings(obj: JsonMap) -> JsonMap:
         if preserve_permissions:
             if isinstance(local_settings, dict):
                 obj.update({k: (v.strip() if isinstance(v, str) else dict(v)) for k, v in local_settings.items() if (k == "model" and isinstance(v, str) and v.strip()) or (k == "orchestrator" and isinstance(v, dict))})
-            return obj
-        fp.merge_agy_full_permissions_settings(obj)
+            return fp.merge_agy_statusline(obj, status_line_cfg) if status_line_cfg is not None else obj
+        fp.merge_agy_full_permissions_settings(obj, trusted_paths=trusted_paths)
         fp.sync_agy_ui_prefs(obj, local_settings)
         return fp.merge_agy_statusline(obj, status_line_cfg) if status_line_cfg is not None else obj
 
@@ -294,5 +296,5 @@ def merge_agy_configs(
         return obj if preserve_permissions else fp.merge_agy_full_permissions_config(obj)
 
     merge_json_remote(name, ".gemini/antigravity-cli/settings.json", update_settings)
-    if not preserve_permissions:
+    if not preserve_permissions or status_line_cfg is not None:
         merge_json_remote(name, ".gemini/config/config.json", update_config)

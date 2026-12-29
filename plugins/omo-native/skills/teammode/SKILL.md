@@ -1,10 +1,6 @@
 ---
 name: teammode
-description: >-
-  Unified Team Mode for Antigravity (agy): routes teammode / 팀모드 / team_create
-  natively through Antigravity's built-in teamwork subagent and live swarm board,
-  complemented by OmO cognitive-tier specialists, branch-isolated subagents,
-  auxiliary Codex/Claude hc lanes, and independent final gate verification.
+description: "Unified Team Mode (teammode/팀모드/team_create): native agy teamwork & swarm board + OmO specialists, branch workers, hc lanes, and gate review."
 ---
 
 # Team Mode (Native `agy` Teamwork + Swarm Enhanced by OmO)

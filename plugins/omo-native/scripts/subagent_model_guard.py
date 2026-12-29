@@ -34,6 +34,17 @@ NON_FLASH_SUBAGENTS: Final[frozenset[str]] = frozenset({
     "dream",
 })
 
+HELIUM_ALLOWED_EXEC_SUBAGENTS: Final[frozenset[str]] = frozenset({
+    "deep-low",
+    "deep-worker",
+    "unspecified-low",
+    "writing",
+    "qa-executor",
+    "omo-native-qa-executor",
+    "quick",
+    "quick-worker",
+})
+
 
 def minimum_tier(sub_type: str, spec: Optional[agy_omo_config.AgyTargetSpec]) -> Optional[str]:
     """Return minimum cognitive tier (`pro` | `inherit` | `flash` | `flash_lite`) for `sub_type`."""
@@ -158,18 +169,18 @@ def check_subagent_model_policy(inp: HookToolInput) -> Optional[GuardDecision]:
     floor = hp.extract_session_policy(cfg)["reasoning_floor"] if cfg else "standard"
     spec = agy_omo_config.get_target_spec(sub_type, cwd=inp.cwd)
     min_tier = minimum_tier(sub_type, spec)
-    if floor in ("neon", "carbon") and sub_type in hp.CODING_AND_QA_FLOOR_TARGETS:
-        floor_tier = "pro" if floor == "carbon" else "inherit"
+    if floor in ("helium", "neon", "carbon") and sub_type in hp.CODING_AND_QA_FLOOR_TARGETS:
+        floor_tier = "pro" if floor == "carbon" else ("inherit" if floor == "neon" else "flash")
         if min_tier is None or TIER_RANK[floor_tier] > TIER_RANK[min_tier]:
             min_tier = floor_tier
     if min_tier is None:
         return None
-    rank = hp.model_cognitive_rank(raw_model)
+    rank, eff_lbl = hp.model_cognitive_rank(raw_model), raw_model
     if not raw_model or raw_model.lower() == "inherit":
         if cfg:
             pol = hp.extract_session_policy(cfg)
             p_lbl = pol["direct_model"] if pol["session_mode"] == "direct" else agy_omo_config.defs.extract_orchestrator_pair(cfg)["executor"]
-            p_rank = hp.model_cognitive_rank(p_lbl)
+            eff_lbl, p_rank = p_lbl, hp.model_cognitive_rank(p_lbl)
             eff_rank = min(2, p_rank if p_rank is not None else 2)
         else:
             eff_rank = 2
@@ -180,6 +191,13 @@ def check_subagent_model_policy(inp: HookToolInput) -> Optional[GuardDecision]:
     cfg_hint = f" (configured target: `{rec_disp or primary_agy}`)" if primary_agy else ""
 
     req_rank = TIER_RANK[min_tier]
+    if (
+        floor == "helium"
+        and req_rank == 2
+        and sub_type in HELIUM_ALLOWED_EXEC_SUBAGENTS
+        and eff_lbl in ("Gemini Helium (High)", "Gemini Helium (XHigh)")
+    ):
+        req_rank = 1
     if eff_rank is not None and eff_rank < req_rank:
         shown = raw_model or "inherit (omitted)"
         if req_rank >= 3:
@@ -191,6 +209,16 @@ def check_subagent_model_policy(inp: HookToolInput) -> Optional[GuardDecision]:
                     f"{cfg_hint}, `{sub_type}` requires frontier reasoning (`Model={rec_arg}` or `Model=\"Gemini Carbon (High)\"`), "
                     f"because `inherit`/lower models downgrade during execution turns. Retry with `Model={rec_arg}` "
                     f"or `omo-native_agents` `run(category=\"{sub_type}\")`."
+                ),
+            }
+        if req_rank == 1:
+            rec_he = hp.AGY_SLUG_TO_DISPLAY.get(hp.HELIUM_ROLE_OVERRIDES.get(sub_type, "gemini-helium-high"), "Gemini Helium (High)")
+            return {
+                "decision": "deny",
+                "reason": (
+                    f"SubagentModelTierGuard blocked `{sub_type}` with `Model={shown!r}`{cfg_hint}: `{sub_type}` "
+                    f"requires at least Helium High/XHigh reasoning (`Model=\"{rec_he}\"` or `Model=\"Gemini Neon (High)\"`, floor=`{floor}`), "
+                    "never Hydrogen (`flash_lite`)."
                 ),
             }
         rec_neon = rec_disp if (rec_disp in hp.INVOKE_SUBAGENT_ENUM_MODELS and (hp.model_cognitive_rank(rec_disp) or 0) >= 2) else "Gemini Neon (High)"

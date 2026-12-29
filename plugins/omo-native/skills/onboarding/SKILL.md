@@ -1,6 +1,6 @@
 ---
 name: onboarding
-description: "Guide a user through agy-omo v4.0 standalone setup: MIT engines (agent-lsp, cua-driver, bsk, gh), codex/claude/hc readiness, statusline, memfs init, init-deep, and hc fleet sync."
+description: "Guide standalone agy-omo v4.1 setup: MIT engines (agent-lsp, cua-driver, bsk, gh), codex/claude/hc readiness, statusline, memfs, init-deep, and fleet."
 ---
 
 # `/onboarding` — Guided `agy-omo` Workspace Setup

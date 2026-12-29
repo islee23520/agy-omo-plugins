@@ -1,6 +1,6 @@
 ---
 name: git
-description: "Local git discipline: safe inspection, atomic commits (without `Co-Authored-By` trailers), branching, worktrees, rebasing/squashing, pushing, and history forensics (`blame`, `bisect`, `log -S`, `reflog`). Use for all local repository operations; use the `github` skill for GitHub PRs, CI, and issues."
+description: "Local git discipline: atomic commits (no Co-Authored-By), branching, worktrees, rebasing, pushing, and forensics (blame, bisect, reflog)."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

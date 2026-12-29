@@ -1,6 +1,6 @@
 ---
 name: gui
-description: "Share and connect Antigravity CLI sessions to the Antigravity GUI App or local Web GUI (`agy remote-control` + `sharedServer`, managed `agy --hub`, and `antigravity://` context handoff)."
+description: "Connect Antigravity CLI sessions to the Antigravity GUI App or local Web GUI via agy remote-control, managed agy --hub, and antigravity:// handoff."
 ---
 
 # `/gui` — Antigravity CLI ↔ GUI App Instant Bridge

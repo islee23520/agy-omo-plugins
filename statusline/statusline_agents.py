@@ -2,14 +2,10 @@
 """Read-only local agent quota, usage, and cooldown summary for Antigravity statusline."""
 from __future__ import annotations
 
-import json
-import math
-import os
-import time
+import json, math, os, time  # noqa: E401
 from typing import Dict, List, Mapping, Optional, Tuple, Union
 
-import statusline_prefs
-import statusline_quota_cache as qc
+import statusline_native_dedupe, statusline_prefs, statusline_quota_cache as qc  # noqa: E401
 from statusline_prefs import CYAN, DIM, GREEN, RED, RESET, YELLOW
 
 Scalar = Union[None, bool, int, float, str]
@@ -245,7 +241,7 @@ def _format_claude_chip(cld_home: str, now: float, window: str, bar_width: int =
 
 def render_agent_chips(
     bar_width: int = 0, window: str = "weekly", show_codex: bool = True, show_claude: bool = True, show_reset: bool = True,
-    prefs: Optional[Mapping[str, Union[str, bool, int]]] = None,
+    prefs: Optional[Mapping[str, Union[str, bool, int]]] = None, active_bucket: Optional[str] = None, model: Optional[JsonMap] = None,
 ) -> List[str]:
     """Return individual availability/quota/usage chips for Codex, Claude, and other installed agents."""
     env_rpath = os.environ.get("OMO_AGENT_READINESS_PATH", "").strip()
@@ -258,26 +254,29 @@ def render_agent_chips(
     cooldowns = cache.get("cooldowns") if (cache and isinstance(cache.get("cooldowns"), dict)) else {}
     cdx_home = os.environ.get("OMO_CODEX_HOME", "").strip() or os.path.join(os.path.expanduser("~"), ".codex")
     cld_home = os.environ.get("OMO_CLAUDE_HOME", "").strip() or os.path.join(os.path.expanduser("~"), ".claude")
-    chips: List[str] = []
+    cdx_chip, cld_chip = None, None
 
     if show_codex:
         cdx_cd = cooldowns.get("codex") if isinstance(cooldowns.get("codex"), dict) else None
         cdx_h = harnesses.get("codex") if isinstance(harnesses.get("codex"), dict) else None
         cdx_ok = bool(cdx_h.get("usable")) if cdx_h is not None else _detect_local_codex_usable(cdx_home, now)
         if cdx_cd and isinstance(cdx_cd.get("until"), (int, float)) and cdx_cd["until"] > now:
-            chips.append(f"{CYAN}codex{RESET} {RED}cd {_fmt_dur(cdx_cd['until'] - now)}{RESET}")
+            cdx_chip = f"{CYAN}codex{RESET} {RED}cd {_fmt_dur(cdx_cd['until'] - now)}{RESET}"
         elif cdx_ok:
             rl = _read_codex_rate_limits(cdx_home, now, bar_width=bar_width, window=window, show_reset=show_reset)
-            chips.append(f"{CYAN}codex{RESET} {rl}" if rl else f"{CYAN}codex{RESET} {GREEN}ready{RESET}")
+            cdx_chip = f"{CYAN}codex{RESET} {rl}" if rl else f"{CYAN}codex{RESET} {GREEN}ready{RESET}"
 
     if show_claude:
         cld_cd = cooldowns.get("claude") if isinstance(cooldowns.get("claude"), dict) else None
         cld_h = harnesses.get("claude") if isinstance(harnesses.get("claude"), dict) else None
         cld_ok = bool(cld_h.get("usable")) if cld_h is not None else _detect_local_claude_usable(cld_home, now)
         if cld_cd and isinstance(cld_cd.get("until"), (int, float)) and cld_cd["until"] > now:
-            chips.append(f"{CYAN}claude{RESET} {RED}cd {_fmt_dur(cld_cd['until'] - now)}{RESET}")
+            cld_chip = f"{CYAN}claude{RESET} {RED}cd {_fmt_dur(cld_cd['until'] - now)}{RESET}"
         elif cld_ok:
-            chips.append(_format_claude_chip(cld_home, now, window, bar_width=bar_width, show_reset=show_reset))
+            cld_chip = _format_claude_chip(cld_home, now, window, bar_width=bar_width, show_reset=show_reset)
+
+    bucket = statusline_native_dedupe.resolve_model_quota_bucket(model if model is not None else {"quota_bucket": active_bucket}) if (model is not None or active_bucket) else ""
+    chips: List[str] = [c for c in ((cld_chip, cdx_chip) if bucket == "3p" else (cdx_chip, cld_chip)) if c]
 
     if prefs is None or bool(prefs.get("show_other_agents", True)):
         import statusline_other_agents  # noqa: PLC0415

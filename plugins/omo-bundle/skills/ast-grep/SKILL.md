@@ -1,6 +1,6 @@
 ---
 name: ast-grep
-description: "Searches, scans, and rewrites source code by syntax tree (AST) shape via the standalone MIT `omo-bundle_ast-grep` MCP server (`search`, `rewrite`, `scan`). Use for structural queries, multi-file codemods, and YAML lint rules; use `rg` for plain strings, comments, or filenames."
+description: "Search, scan, and rewrite code by AST shape via MIT omo-bundle_ast-grep MCP (search, rewrite, scan). Use rg for plain text or filenames."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

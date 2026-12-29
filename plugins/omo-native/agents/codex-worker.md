@@ -1,10 +1,6 @@
 ---
 name: codex-worker
-description: >-
-  Cross-harness Codex implementation subagent. Uses interactive `hc` child lanes
-  (`hc run --bg` with live `hc templates --json` models) whenever `hc` is
-  installed — NEVER `-p` / `codex exec` print mode — and falls back to direct
-  `codex exec` / Claude (`claude`) on non-`hc` hosts.
+description: "Cross-harness Codex implementation worker using interactive hc child lanes (hc run --bg, never codex exec) when hc is installed, else direct/Claude."
 model: flash
 mainAgent: false
 subagent: true

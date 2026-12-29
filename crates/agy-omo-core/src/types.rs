@@ -93,7 +93,7 @@ fn extract_error_string(val: Option<&Value>) -> String {
         None | Some(Value::Null | Value::Bool(false)) => String::new(),
         Some(Value::String(s)) => s.trim().to_owned(),
         Some(Value::Bool(true)) => "true".to_owned(),
-        Some(Value::Number(n)) if n.as_i64() == Some(0) => String::new(),
+        Some(Value::Number(n)) if n.as_i64() == Some(0) || n.as_f64() == Some(0.0) => String::new(),
         Some(Value::Array(a)) if a.is_empty() => String::new(),
         Some(Value::Object(m)) if m.is_empty() => String::new(),
         Some(other) => serde_json::to_string(other).unwrap_or_default(),

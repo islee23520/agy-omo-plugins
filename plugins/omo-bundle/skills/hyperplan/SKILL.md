@@ -1,6 +1,6 @@
 ---
 name: hyperplan
-description: "Runs adversarial multi-agent planning (5-member, 3-round cross-critique: `skeptic`, `validator`, `researcher`, `architect`, `creative`) before formalizing a high-stakes design into a decision-complete plan. Use when a plan carries high architectural risk or when the user explicitly requests `hyperplan` or adversarial cross-critique."
+description: "Adversarial 5-member, 3-round cross-critique planning (skeptic, validator, researcher, architect, creative) for high-risk designs."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

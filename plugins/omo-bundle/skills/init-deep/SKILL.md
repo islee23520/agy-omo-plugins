@@ -1,6 +1,6 @@
 ---
 name: init-deep
-description: "Generates and maintains a hierarchical `AGENTS.md` knowledge base across a repository (root + high-signal subdirectories), paired with `agy-omo init-deep` drift tracking and automatic nested `AGENTS.md` injection. Use when indexing a repo for agents or refreshing stale `AGENTS.md` files."
+description: "Generate and maintain hierarchical AGENTS.md indexes across a repo with agy-omo init-deep drift tracking and lazy nested AGENTS.md injection."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

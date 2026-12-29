@@ -1,6 +1,6 @@
 ---
 name: agy-goal-loop
-description: "OmO-compatible durable Goal Loop driver for `ulw`, `ultrawork`, and `ulw-loop` on Antigravity (`agy`). Complements native `/goal` by persisting `.omo/ulw-loop/<session>/` (`brief.md`, `goals.json`, `ledger.jsonl`, `revisions/`), artifact-verified evidence, `treeSha` staleness checks, and `Stop` continuation across restarts and compactions."
+description: "Durable Goal Loop driver for ulw, ultrawork, and ulw-loop on agy: persists .omo/ulw-loop/ checkpoints, treeSha staleness, and Stop continuation."
 ---
 
 # agy-goal-loop (`ulw` / `ulw-loop` Durable Goal Driver — Complements Native `/goal`)

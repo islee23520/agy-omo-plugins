@@ -279,3 +279,222 @@ def test_manual_resume_after_fresh_session_start_is_never_blocked_and_consecutiv
     joined_rel = "\n".join(s["systemMessage"]["systemMessage"] for s in (out_rel.get("injectSteps") or []))
     assert "[omo-native stale-restart-guard]" not in joined_rel
 
+
+def test_stale_restart_guard_preserves_queued_advisories_and_flush_gated_ack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io  # noqa: PLC0415
+
+    surf = tmp_path / "surf"
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setattr(hook_state, "SURFACE_BASE", str(surf))
+    hook_state._READY_CONV_DIRS.clear()
+
+    now_dt = datetime.now(timezone.utc)
+    old_dt = now_dt - timedelta(days=1)
+    conv_id = "guard-preserves-adv"
+    tp = tmp_path / "transcript.jsonl"
+    _write_jsonl(
+        tp,
+        [
+            {"step_index": 1, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": _iso(old_dt), "content": "old"},
+            {"step_index": 2, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": _iso(old_dt + timedelta(seconds=10))},
+            {"step_index": 3, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "created_at": _iso(now_dt), "content": "[Notice] All your background tasks have been stopped due to server restart."},
+        ],
+    )
+    hook_state.queue_advisory(conv_id, "edit_recovery", "[omo-native edit-recovery] Re-read file before editing.")
+    assert len(hook_state.peek_advisories(conv_id)) == 1
+
+    # 1. Early return from stale_restart_guard MUST preserve queued advisories untouched.
+    guarded = hook_pre_invoke.process_pre_invoke(
+        {
+            "conversationId": conv_id,
+            "cwd": str(tmp_path),
+            "lastUserInput": "old",
+            "initialNumSteps": 3,
+            "transcriptPath": str(tp),
+        }
+    )
+    guarded_txt = "\n".join(s["systemMessage"]["systemMessage"] for s in (guarded.get("injectSteps") or []))
+    assert "[omo-native stale-restart-guard]" in guarded_txt
+    assert "[omo-native edit-recovery]" not in guarded_txt
+    assert len(hook_state.peek_advisories(conv_id)) == 1
+
+    # 2. Clear guard via explicit user resume; failing stdout.flush() must NOT ack advisory.
+    with open(tp, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": _iso(now_dt), "content": "resume now"}) + "\n")
+    payload_json = json.dumps(
+        {
+            "conversationId": conv_id,
+            "cwd": str(tmp_path),
+            "lastUserInput": "resume now",
+            "initialNumSteps": 4,
+            "transcriptPath": str(tp),
+        }
+    )
+
+    class FailingFlush(io.StringIO):
+        def flush(self) -> None:
+            raise OSError("pipe broken")
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO(payload_json))
+    monkeypatch.setattr(sys, "stdout", FailingFlush())
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    hook_pre_invoke.main()
+    assert len(hook_state.peek_advisories(conv_id)) == 1
+
+    # 3. Successful stdout.flush() delivers AND acks the advisory once.
+    ok_buf = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(payload_json))
+    monkeypatch.setattr(sys, "stdout", ok_buf)
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    hook_pre_invoke.main()
+    emitted = json.loads(ok_buf.getvalue())
+    delivered_txt = "\n".join(s["systemMessage"]["systemMessage"] for s in (emitted.get("injectSteps") or []))
+    assert "[omo-native edit-recovery]" in delivered_txt
+    assert hook_state.peek_advisories(conv_id) == []
+
+    # 4. Post-flush ack OSError never emits duplicate JSON to stdout.
+    hook_state.queue_advisory(conv_id, "edit_recovery", "[omo-native edit-recovery] Second notice.")
+
+    def _boom_adv(_cid: str, _items: object) -> None:  # noqa: OBJECT_OK
+        raise OSError("adv unlink failed")
+
+    monkeypatch.setattr(hook_state, "ack_advisories", _boom_adv)
+    out2, err2 = io.StringIO(), io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(payload_json))
+    monkeypatch.setattr(sys, "stdout", out2)
+    monkeypatch.setattr(sys, "stderr", err2)
+    hook_pre_invoke.main()
+    lines = [ln for ln in out2.getvalue().splitlines() if ln.strip()]
+    assert len(lines) == 1
+    assert "[omo-native edit-recovery] Second notice." in lines[0]
+    assert "adv unlink failed" in err2.getvalue()
+
+
+def test_peek_and_ack_advisories_preserves_concurrent_same_tag_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    surf = tmp_path / "surf"
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setattr(hook_state, "SURFACE_BASE", str(surf))
+    hook_state._READY_CONV_DIRS.clear()
+
+    cid = "race-adv-conv"
+    adv_path = hook_state.queue_advisory(cid, "syntax", "old syntax error")
+    peeked = hook_state.peek_advisories(cid)
+    assert len(peeked) == 1
+    old_name, old_hash, old_text = peeked[0]
+    assert old_text == "old syntax error"
+
+    # Case A: Same-filename in-place replacement between peek and ack -> hash mismatch MUST preserve new file!
+    hook_state.atomic_write_json(adv_path, {"tag": "syntax", "text": "new syntax error", "ts": time.time()})
+    hook_state.ack_advisories(cid, [(old_name, old_hash)])
+    after_inplace = hook_state.peek_advisories(cid)
+    assert len(after_inplace) == 1
+    new_name, new_hash, new_text = after_inplace[0]
+    assert new_name == old_name and new_hash != old_hash and new_text == "new syntax error"
+
+    # Case B: Concurrent queue_advisory same-tag replacement (new filename) -> old ack preserves replacement!
+    hook_state.queue_advisory(cid, "syntax", "newer syntax error")
+    hook_state.ack_advisories(cid, [(new_name, new_hash)])
+    after_replace = hook_state.peek_advisories(cid)
+    assert len(after_replace) == 1 and after_replace[0][2] == "newer syntax error"
+
+    # Matching hash ack cleanly removes it
+    hook_state.ack_advisories(cid, [(after_replace[0][0], after_replace[0][1])])
+    assert hook_state.peek_advisories(cid) == []
+
+
+def test_is_subagent_session_and_pre_invoke_suppresses_parent_todo_and_state_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import dori_handshake  # noqa: PLC0415
+    import omo_memory_bridge  # noqa: PLC0415
+
+    surf = tmp_path / "surf"
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setattr(hook_state, "SURFACE_BASE", str(surf))
+    hook_state._READY_CONV_DIRS.clear()
+    for env_k in ("OMO_SUBAGENT", "AGY_SUBAGENT", "FAP_DRIVERS_THREAD"):
+        monkeypatch.delenv(env_k, raising=False)
+
+    # Canonical predicate checks
+    assert dori_handshake.is_subagent_session({}) is False
+    assert dori_handshake.is_subagent_session({"conversationId": "c1", "agentRole": "main"}) is False
+    assert dori_handshake.is_subagent_session({"isSubagent": True}) is True
+    assert dori_handshake.is_subagent_session({"parentConversationId": "parent-1"}) is True
+    assert dori_handshake.is_subagent_session({"parent_conversation_id": "parent-2"}) is True
+    assert dori_handshake.is_subagent_session({"subagent": "explore"}) is True
+    assert dori_handshake.is_subagent_session({"agentRole": "worker"}) is True
+    assert dori_handshake.is_subagent_session({"nonInteractive": True}) is True
+    assert dori_handshake.is_subagent_session({}, env={"OMO_SUBAGENT": "1"}) is True
+    assert dori_handshake.is_subagent_session({}, env={"AGY_SUBAGENT": "1"}) is True
+    assert dori_handshake.is_subagent_session({"surface": "subagent"}) is True
+
+    # Setup workspace with unfinished todo + active boulder plan
+    ws = tmp_path / "repo"
+    (ws / ".omo" / "plans").mkdir(parents=True)
+    (ws / ".omo" / "plans" / "p.md").write_text("- [ ] Parent task\n", encoding="utf-8")
+    cid_sub = "sub-conv-1"
+    (ws / ".omo" / "boulder.json").write_text(
+        json.dumps({"active_plan": ".omo/plans/p.md", "plan_name": "p", "status": "active", "session_ids": [cid_sub]}),
+        encoding="utf-8",
+    )
+    todo_resume.persist_todos(
+        cid_sub,
+        json.dumps([{"title": "Parent unfinished step", "status": "in_progress"}]),
+        cwd=str(ws),
+        step_idx=2,
+    )
+
+    seen_mem_kwargs: list[tuple[bool, bool]] = []
+
+    def _capture_mem(
+        _cwd: str, _cid: str, _prompt: str, _st: object, _comp: bool,  # noqa: OBJECT_OK
+        is_new_turn: bool = True, is_subagent: bool = False, is_interactive: Optional[bool] = None,
+    ) -> list[str]:
+        seen_mem_kwargs.append((is_new_turn, is_subagent))
+        return []
+
+    monkeypatch.setattr(omo_memory_bridge, "collect_turn_memory", _capture_mem)
+
+    out_sub = hook_pre_invoke.process_pre_invoke(
+        {
+            "conversationId": cid_sub,
+            "parentConversationId": "parent-root-conv",
+            "cwd": str(ws),
+            "workspacePaths": [str(ws)],
+            "lastUserInput": "run scoped task",
+            "initialNumSteps": 5,
+            "invocationNum": 0,
+        }
+    )
+    sub_txt = "\n".join(s["systemMessage"]["systemMessage"] for s in (out_sub.get("injectSteps") or []))
+    assert "[omo-native todo-resume]" not in sub_txt
+    assert "Parent unfinished step" not in sub_txt
+    assert "Parent task" not in sub_txt
+    assert seen_mem_kwargs == [(True, True)]
+
+    # Root interactive session with the same resume condition DOES receive todo-resume
+    cid_root = "root-conv-1"
+    todo_resume.persist_todos(
+        cid_root,
+        json.dumps([{"title": "Root unfinished step", "status": "in_progress"}]),
+        cwd=str(ws),
+        step_idx=2,
+    )
+    out_root = hook_pre_invoke.process_pre_invoke(
+        {
+            "conversationId": cid_root,
+            "cwd": str(ws),
+            "workspacePaths": [str(ws)],
+            "lastUserInput": "continue root",
+            "initialNumSteps": 5,
+            "invocationNum": 0,
+        }
+    )
+    root_txt = "\n".join(s["systemMessage"]["systemMessage"] for s in (out_root.get("injectSteps") or []))
+    assert "[omo-native todo-resume]" in root_txt and "Root unfinished step" in root_txt
+    assert seen_mem_kwargs[-1] == (True, False)
+

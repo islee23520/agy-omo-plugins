@@ -101,8 +101,13 @@ main() {
     return $?
   fi
   sync_repo
-  log "Installing standalone plugins, hc templates, statusline, agy-omo CLI, and full-permissions..."
-  python3 "$INSTALL_DIR/install.py" --with-hc-templates --with-statusline --install-cli --with-full-permissions "$@"
+  if has_arg "--no-full-permissions" "$@" || has_arg "--no-default-agent" "$@"; then
+    log "Installing standalone plugins, hc templates, statusline, and agy-omo CLI (preserving existing permissions)..."
+    python3 "$INSTALL_DIR/install.py" --with-hc-templates --with-statusline --install-cli "$@"
+  else
+    log "Installing standalone plugins, hc templates, statusline, agy-omo CLI, and full-permissions..."
+    python3 "$INSTALL_DIR/install.py" --with-hc-templates --with-statusline --install-cli --with-full-permissions "$@"
+  fi
   log "Done! Ensure $HOME/.local/bin is in your PATH (reload shell rc), then run: agy-omo status  (or: agy-omo)"
 }
 

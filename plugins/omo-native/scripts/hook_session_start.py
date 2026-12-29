@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 import time
-from typing import Final, List
+from typing import Final, List, Mapping
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT: Final[str] = os.path.dirname(SCRIPT_DIR)
@@ -164,6 +164,18 @@ def main() -> None:
         sys.stderr.write(f"[omo-native] hook_session_start error: {exc}\n"); print("{}")
 
 
+def _is_subagent(payload: Mapping[str, object]) -> bool:  # noqa: OBJECT_OK
+    fn = getattr(dori_handshake, "is_subagent_session", None)
+    if callable(fn) and fn(payload):
+        return True
+    return bool(
+        payload.get("isSubagent") is True
+        or str(payload.get("parentConversationId") or "").strip()
+        or payload.get("nonInteractive") is True
+        or os.environ.get("OMO_SUBAGENT", "").strip() == "1"
+    )
+
+
 def _run_session_start(t0: float) -> None:
     try: payload = json.load(sys.stdin)
     except (OSError, json.JSONDecodeError): print("{}"); return
@@ -178,16 +190,18 @@ def _run_session_start(t0: float) -> None:
     roots = resume.candidate_roots(payload)
     first_root = roots[0] if roots else None
     surface = dori_handshake.detect_surface(payload)
+    is_sub = _is_subagent(payload)
     if IS_WIN: dori_handshake.maybe_refresh_win_statusline_caches()
-    interactive, messages = bool(surface["isInteractive"]), []
-    if surface["isDoriLane"]:
+    interactive, messages = bool(surface["isInteractive"]) and not is_sub, []
+    if surface["isDoriLane"] and not is_sub:
         messages.append(
             f"[omo-native dori-lane] Managed Dori lane `{surface['doriLaneKey']}` active (`host={surface['hostId']}`): "
             "interactive `ask_question` startup nags suppressed; `.omo/ulw-loop/<session>/dori-receipt.json` auto-emits on evidence/checkpoint."
         )
-    cfg_notice = omo_config_audit.format_startup_config_notice(cwd=first_root)
-    if cfg_notice: messages.append(cfg_notice)
-    if roots:
+    if not is_sub:
+        cfg_notice = omo_config_audit.format_startup_config_notice(cwd=first_root)
+        if cfg_notice: messages.append(cfg_notice)
+    if roots and not is_sub:
         if not omo_config.is_hook_disabled("session-resume", cwd=first_root):
             import todo_resume  # noqa: PLC0415
 
@@ -217,7 +231,7 @@ def _run_session_start(t0: float) -> None:
         if model_adv:
             messages.append(model_adv); state["modelAdvisorInjected"] = True; resume.save_hook_state(sp, state)
 
-    matrix_msg = "" if (_budget_left(t0) < 1.0 or omo_config.is_hook_disabled("agent-matrix", cwd=first_root)) else _build_agent_matrix_message()
+    matrix_msg = "" if (is_sub or _budget_left(t0) < 1.0 or omo_config.is_hook_disabled("agent-matrix", cwd=first_root)) else _build_agent_matrix_message()
     if matrix_msg: messages.append(matrix_msg)
     if interactive and _budget_left(t0) >= 1.5 and not omo_config.is_hook_disabled("tool-updates", cwd=first_root):
         updates_msg = _run_tool_updates_check()

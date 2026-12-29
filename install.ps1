@@ -52,7 +52,8 @@ if (Test-Path (Join-Path $InstallDir ".git")) {
 }
 
 $pyArgs = @((Join-Path $InstallDir "install.py"), "--with-hc-templates", "--with-statusline", "--install-cli")
-if (-not $NoFullPermissions) { $pyArgs += "--with-full-permissions" }
+if ($NoFullPermissions) { $pyArgs += "--no-full-permissions" }
+elseif (-not $NoDefaultAgent) { $pyArgs += "--with-full-permissions" }
 if ($NoDefaultAgent) { $pyArgs += "--no-default-agent" }
 if ($NoFleet) { $pyArgs += "--no-fleet" }
 if ($Lite) { $pyArgs += "--lite" }

@@ -437,6 +437,7 @@ def test_install_auto_installs_hc_templates_when_hc_present_unless_opted_out(
     monkeypatch.setattr(installer, "_copy_plugin_tree", lambda *_a, **_kw: None)
     monkeypatch.setattr(installer, "probe_usable_agents", lambda: {})
     monkeypatch.setattr(installer.fp, "apply_local_default_agent", lambda: {})
+    monkeypatch.setattr(installer.fp, "apply_local_full_permissions", lambda: {})
     monkeypatch.setattr(installer.subprocess, "run", lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, "{}", ""))
 
     monkeypatch.setattr(sys, "argv", ["install.py", "--no-hc-templates"])
@@ -561,3 +562,71 @@ def test_remote_write_retries_transient_windows_access_denied(monkeypatch: pytes
     monkeypatch.setattr(hc_fleet_transport, "run_hc", _fake_run_hc)
     hc_fleet_transport.remote_write("windows", "scripts/fap_installer.py", b"ok")
     assert attempts == [1, 2, 3]
+
+
+def test_install_target_home_honors_permission_opt_outs_and_merge_agy_configs_preserve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def run_isolated(name: str, *extra: str) -> tuple[Path, dict[str, object]]:  # noqa: OBJECT_OK
+        home = tmp_path / name
+        home.mkdir()
+        env = {
+            "HOME": str(home),
+            "USERPROFILE": str(home),
+            "OMO_AI_ROOT": str(tmp_path / "missing-omo"),
+            "PATH": os.environ.get("PATH", ""),
+        }
+        proc = subprocess.run(
+            [
+                sys.executable, "-X", "utf8", "-I", str(REPO_ROOT / "install.py"),
+                "--target-home", str(home), "--lite", "--no-fleet", "--no-hc-templates", "--no-permissions-prompt",
+                *extra,
+            ],
+            capture_output=True, text=True, env=env, timeout=45,
+        )
+        assert proc.returncode == 0, f"{name} failed: stdout={proc.stdout}\nstderr={proc.stderr}"
+        return home, json.loads(proc.stdout)
+
+    h_def, rep_def = run_isolated("home_default")
+    settings_def = json.loads((h_def / ".gemini" / "antigravity-cli" / "settings.json").read_text(encoding="utf-8"))
+    assert settings_def["toolPermission"] == "always-proceed"
+    assert os.path.realpath(str(h_def)) in settings_def["trustedWorkspaces"]
+    assert "full_permissions" in rep_def["extras"]  # type: ignore[operator]
+    assert (h_def / ".claude" / "settings.json").is_file()
+
+    h_nofp, rep_nofp = run_isolated("home_no_fp", "--no-full-permissions")
+    settings_nofp = json.loads((h_nofp / ".gemini" / "antigravity-cli" / "settings.json").read_text(encoding="utf-8"))
+    assert "toolPermission" not in settings_nofp
+    assert "trustedWorkspaces" not in settings_nofp
+    assert not (h_nofp / ".claude" / "settings.json").exists()
+    assert "default_agent" in rep_nofp["extras"] and "full_permissions" not in rep_nofp["extras"]  # type: ignore[operator]
+
+    h_nodef, rep_nodef = run_isolated("home_no_def", "--no-default-agent")
+    assert not (h_nodef / ".gemini" / "antigravity-cli" / "settings.json").exists()
+    assert not (h_nodef / ".claude" / "settings.json").exists()
+    assert "full_permissions" not in rep_nodef["extras"] and "default_agent" not in rep_nodef["extras"]  # type: ignore[operator]
+
+    import hc_fleet_transport
+
+    remote_files: dict[str, bytes] = {
+        ".gemini/antigravity-cli/settings.json": json.dumps({
+            "toolPermission": "ask",
+            "enableTerminalSandbox": True,
+            "allowNonWorkspaceAccess": False,
+            "trustedWorkspaces": ["/kept"],
+        }).encode("utf-8"),
+        ".gemini/config/config.json": json.dumps({"userSettings": {"permissionPreset": "CUSTOM"}}).encode("utf-8"),
+    }
+    monkeypatch.setattr(hc_fleet_transport, "remote_read", lambda _m, rel: remote_files.get(rel))
+    monkeypatch.setattr(hc_fleet_transport, "remote_write", lambda _m, rel, data: remote_files.__setitem__(rel, data))
+    sl_cfg = {"type": "command", "command": "~/.gemini/antigravity-cli/statusline.py", "enabled": True, "stack_with_default": True}
+    hc_fleet_config.merge_agy_configs("peer-p", sl_cfg, preserve_permissions=True, remote_home=str(tmp_path / "remote-peer"))
+    rem_settings = json.loads(remote_files[".gemini/antigravity-cli/settings.json"])
+    assert rem_settings["toolPermission"] == "ask"
+    assert rem_settings["enableTerminalSandbox"] is True
+    assert rem_settings["allowNonWorkspaceAccess"] is False
+    assert rem_settings["trustedWorkspaces"] == ["/kept"]
+    assert rem_settings["statusLine"] == sl_cfg
+    rem_cfg = json.loads(remote_files[".gemini/config/config.json"])
+    assert rem_cfg["userSettings"] == {"permissionPreset": "CUSTOM"}
+    assert rem_cfg["plugins"]["omo-native"]["enabled"] is True

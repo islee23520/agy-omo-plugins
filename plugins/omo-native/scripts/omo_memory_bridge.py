@@ -2,18 +2,10 @@
 """Bridge helper for `omo-memory` memfs projection and post-edit comment checks inside `omo-native`."""
 from __future__ import annotations
 
-import datetime
-import json
-import os
-import re
-import subprocess
-import sys
-import tempfile
+import datetime, json, os, re, subprocess, sys, tempfile, time  # noqa: E401
 from typing import Dict, Final, List, Optional, Tuple, Union
 
-import omo_comment_checker as cc
-import omo_config
-import omo_paths
+import hook_state, omo_comment_checker as cc, omo_config, omo_paths  # noqa: E401
 
 HOME: Final[str] = os.path.expanduser("~")
 PLUGIN_ROOT: str = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -116,9 +108,15 @@ def _project_with_identity(mem_core: object, identity: Dict[str, Union[str, bool
     return None
 
 
+def _memory_cfg(cwd: str) -> Dict[str, object]:  # noqa: OBJECT_OK
+    cfg, _ = omo_config.load_omo_config(cwd=cwd)
+    mcfg = cfg.get("memory")
+    return mcfg if isinstance(mcfg, dict) else {}
+
+
 def project_memfs(cwd: str, state: dict, compacted: bool) -> Optional[str]:
     """Project git-backed `omo-memory` XML blocks into `PreInvocation` when initialized or compacted."""
-    if _is_lite_profile(): return None
+    if _is_lite_profile() or _memory_cfg(cwd).get("enabled") is False: return None
     if compacted: state.pop("omoMemoryKey", None)
     libs = _load_mem_libs()
     if libs is None: return None
@@ -158,76 +156,92 @@ def _dream_overdue(dream_state: dict, min_hours: float) -> bool:
     except ValueError: return True
 
 
+def _load_advised(path: str) -> Dict[str, float]:
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f: data = json.load(f)
+        return {str(k): float(v) for k, v in data.items() if isinstance(v, (int, float))} if isinstance(data, dict) else {}
+    except (OSError, ValueError, TypeError): return {}
+
+
+def _can_emit_auto_nudges(is_subagent: bool, is_interactive: Optional[bool] = None) -> bool:
+    if is_subagent or is_interactive is False: return False
+    import dori_handshake  # noqa: PLC0415
+
+    sub_fn = getattr(dori_handshake, "is_subagent_session", None)
+    return not (callable(sub_fn) and sub_fn(None)) and bool(dori_handshake.is_interactive_session())
+
+
 def _signals_with_identity(
     mem_core: object, mem_recall: object, identity: Dict[str, Union[str, bool]], sha: str,  # noqa: OBJECT_OK
     cwd: str, conv_id: str, prompt_text: str, state: dict, compacted: bool,
+    mcfg: Optional[Dict[str, object]] = None, is_new_turn: bool = True, is_subagent: bool = False, is_interactive: Optional[bool] = None,  # noqa: OBJECT_OK
 ) -> List[str]:
-    cfg, _ = omo_config.load_omo_config(cwd=cwd)
-    mcfg = cfg.get("memory") if isinstance(cfg.get("memory"), dict) else {}
-    if mcfg.get("enabled") is False:
-        return []
-    mem_key = f"{identity['agent_id']}:{sha}"
-    out: List[str] = []
-    if compacted:
-        state.pop("agreementsAlertKey", None)
+    cfg_m = _memory_cfg(cwd) if mcfg is None else mcfg
+    if cfg_m.get("enabled") is False: return []
+    mem_key, out = f"{identity['agent_id']}:{sha}", []
+    if compacted: state.pop("agreementsAlertKey", None)
 
-    rcfg = mcfg.get("recall") if isinstance(mcfg.get("recall"), dict) else {}
+    rcfg = cfg_m.get("recall") if isinstance(cfg_m.get("recall"), dict) else {}
     if rcfg.get("enabled", True) is not False and not omo_config.is_hook_disabled("kibitzer-recall", cwd=cwd):
-        try:
-            out.extend(mem_recall.collect_recalled_memories(identity, conv_id, prompt_text, max_items=2, sha=sha))
-        except (ImportError, OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as exc:
-            sys.stderr.write(f"omo-native memfs recall skipped: {exc}\n")
+        try: out.extend(mem_recall.collect_recalled_memories(identity, conv_id, prompt_text, max_items=2, sha=sha))
+        except _MEM_ERRS as exc: sys.stderr.write(f"omo-native memfs recall skipped: {exc}\n")
 
     if state.get("agreementsAlertKey") != mem_key:
         try:
             out.extend(mem_recall.find_needs_human_agreements(identity, sha=sha))
             state["agreementsAlertKey"] = mem_key
-        except (ImportError, OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as exc:
-            sys.stderr.write(f"omo-native memfs agreements skipped: {exc}\n")
+        except _MEM_ERRS as exc: sys.stderr.write(f"omo-native memfs agreements skipped: {exc}\n")
 
-    ncfg = mcfg.get("nudge") if isinstance(mcfg.get("nudge"), dict) else {}
+    if cfg_m.get("auto_nudges") is not True or not _can_emit_auto_nudges(is_subagent, is_interactive=is_interactive):
+        return out
+
+    has_turn = bool(is_new_turn and prompt_text.strip())
+    ncfg = cfg_m.get("nudge") if isinstance(cfg_m.get("nudge"), dict) else {}
     every = max(1, int(ncfg.get("every_user_turns") or 10))
     if sha and state.get("memLastHead") != sha:
         state["memLastHead"], state["memTurnsSinceSave"] = sha, 0
-    if prompt_text.strip():
+    if has_turn:
         turns = int(state.get("memTurnsSinceSave") or 0) + 1
         state["memTurnsSinceSave"] = turns
         if ncfg.get("enabled", True) is not False and turns % every == 0:
             out.append(f"- {turns} user turns since your last memory save. Save durable facts now, or decide nothing qualifies.")
 
-    rfcfg = mcfg.get("reflection") if isinstance(mcfg.get("reflection"), dict) else {}
+    rfcfg = cfg_m.get("reflection") if isinstance(cfg_m.get("reflection"), dict) else {}
     if rfcfg.get("enabled", True) is not False:
         tcfg = rfcfg.get("trigger") if isinstance(rfcfg.get("trigger"), dict) else {}
         sc = int(tcfg["step_count"]) if isinstance(tcfg.get("step_count"), int) else 25
         on_c = tcfg.get("on_compaction", True) is not False
-        steps = int(state.get("memStepsSinceReflection") or 0) + 1
-        if (compacted and on_c) or (sc > 0 and steps >= sc):
+        steps = int(state.get("memStepsSinceReflection") or 0) + (1 if has_turn else 0)
+        if (compacted and on_c) or (has_turn and sc > 0 and steps >= sc):
             state["memStepsSinceReflection"] = 0
             out.append("[omo-native memory-lifecycle] Reflection trigger due: call `omo_memory_prepare_run(persona='reflection')` then `invoke_subagent(TypeName='reflection')` in the background.")
-        else:
+        elif has_turn:
             state["memStepsSinceReflection"] = steps
 
-    dcfg = mcfg.get("dream") if isinstance(mcfg.get("dream"), dict) else {}
+    dcfg = cfg_m.get("dream") if isinstance(cfg_m.get("dream"), dict) else {}
     if dcfg.get("enabled", True) is not False and not state.get("dreamAdvised") and sha:
         try:
-            ledgers = mem_recall.load_runtime_ledgers(identity)
-            if _dream_overdue(ledgers.get("dream_state") or {}, float(dcfg.get("min_hours_between") or 24)):
-                if hasattr(mem_core, "quick_memory_counts"):
-                    total_notes, sys_tok = mem_core.quick_memory_counts(identity, sha)
-                else:
-                    st = mem_core.memory_status(identity, include_log=False)
-                    total_notes, sys_tok = int(st.get("total_notes") or 0), int(st.get("system_tokens_est") or 0)
-                if total_notes >= 8 or sys_tok >= 4000:
-                    state["dreamAdvised"] = True
-                    out.append("[omo-native memory-lifecycle] Dream consolidation overdue: run `omo_memory_prepare_run(persona='dream')` -> `invoke_subagent(TypeName='dream')` to consolidate & audit memfs.")
-        except (ImportError, OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as exc:
-            sys.stderr.write(f"omo-native memfs dream check skipped: {exc}\n")
+            min_h = max(1.0, float(dcfg.get("min_hours_between") or 24))
+            adv_p, now = os.path.join(os.path.dirname(str(identity["repo"])), "advised.json"), time.time()
+            advised = _load_advised(adv_p)
+            if (now - float(advised.get("dream_ts") or 0.0)) >= min_h * 3600.0:
+                ledgers = mem_recall.load_runtime_ledgers(identity)
+                if _dream_overdue(ledgers.get("dream_state") or {}, min_h):
+                    total_notes, sys_tok = mem_core.quick_memory_counts(identity, sha) if hasattr(mem_core, "quick_memory_counts") else (int((st := mem_core.memory_status(identity, include_log=False)).get("total_notes") or 0), int(st.get("system_tokens_est") or 0))
+                    if total_notes >= 8 or sys_tok >= 4000:
+                        state["dreamAdvised"], advised["dream_ts"] = True, now
+                        hook_state.atomic_write_json(adv_p, advised)
+                        out.append("[omo-native memory-lifecycle] Dream consolidation overdue: run `omo_memory_prepare_run(persona='dream')` -> `invoke_subagent(TypeName='dream')` to consolidate & audit memfs.")
+        except _MEM_ERRS as exc: sys.stderr.write(f"omo-native memfs dream check skipped: {exc}\n")
     return out
 
 
-def collect_memory_turn_signals(cwd: str, conv_id: str, prompt_text: str, state: dict, compacted: bool) -> List[str]:
-    """Emit Kibitzer recall, agreement alerts, save nudges, and sleeptime advisories for a turn."""
-    if _is_lite_profile(): return []
+def collect_memory_turn_signals(
+    cwd: str, conv_id: str, prompt_text: str, state: dict, compacted: bool, is_new_turn: bool = True, is_subagent: bool = False, is_interactive: Optional[bool] = None
+) -> List[str]:
+    """Emit Kibitzer recall, agreement alerts, and opt-in sleeptime advisories for a turn."""
+    mcfg = _memory_cfg(cwd)
+    if _is_lite_profile() or mcfg.get("enabled") is False: return []
     if compacted: state.pop("agreementsAlertKey", None)
     libs = _load_mem_libs()
     if libs is None: return []
@@ -236,14 +250,17 @@ def collect_memory_turn_signals(cwd: str, conv_id: str, prompt_text: str, state:
         identity = _resolve_active_identity(mem_core, cwd, auto_create=False)
         if not identity: return []
         sha = _resolve_head_sha(mem_core, str(identity["repo"])) or ""
-        return _signals_with_identity(mem_core, mem_recall, identity, sha, cwd, conv_id, prompt_text, state, compacted)
+        return _signals_with_identity(mem_core, mem_recall, identity, sha, cwd, conv_id, prompt_text, state, compacted, mcfg=mcfg, is_new_turn=is_new_turn, is_subagent=is_subagent, is_interactive=is_interactive)
     except _MEM_ERRS as exc:
         sys.stderr.write(f"omo-native memfs signals skipped: {exc}\n"); return []
 
 
-def collect_turn_memory(cwd: str, conv_id: str, prompt_text: str, state: dict, compacted: bool) -> List[str]:
+def collect_turn_memory(
+    cwd: str, conv_id: str, prompt_text: str, state: dict, compacted: bool, is_new_turn: bool = True, is_subagent: bool = False, is_interactive: Optional[bool] = None
+) -> List[str]:
     """Resolve memfs identity + HEAD once and return combined projection and turn signals."""
-    if _is_lite_profile(): return []
+    mcfg = _memory_cfg(cwd)
+    if _is_lite_profile() or mcfg.get("enabled") is False: return []
     if compacted:
         state.pop("omoMemoryKey", None); state.pop("agreementsAlertKey", None)
     libs = _load_mem_libs()
@@ -262,17 +279,21 @@ def collect_turn_memory(cwd: str, conv_id: str, prompt_text: str, state: dict, c
     except _MEM_ERRS as exc:
         sys.stderr.write(f"omo-native memfs projection skipped: {exc}\n")
     try:
-        out.extend(_signals_with_identity(mem_core, mem_recall, identity, sha or "", cwd, conv_id, prompt_text, state, compacted))
+        out.extend(_signals_with_identity(mem_core, mem_recall, identity, sha or "", cwd, conv_id, prompt_text, state, compacted, mcfg=mcfg, is_new_turn=is_new_turn, is_subagent=is_subagent, is_interactive=is_interactive))
     except _MEM_ERRS as exc:
         sys.stderr.write(f"omo-native memfs signals skipped: {exc}\n")
     return out
 
 
-def check_ai_slop_comments(files: List[str], old_text: Optional[str] = None, new_text: Optional[str] = None) -> Optional[str]:
-    """Detect redundant narrating comments in recently edited code files (binary-first, regex fallback)."""
-    return cc.check_ai_slop_comments(files, old_text=old_text, new_text=new_text, find_bin=_find_comment_checker_bin)
+def check_ai_slop_comments(
+    files: List[str], old_text: Optional[str] = None, new_text: Optional[str] = None, edit_pairs: Optional[List[Tuple[str, str]]] = None
+) -> Optional[str]:
+    """Detect redundant narrating comments in recently edited code files (opt-in binary, diff-only regex fallback)."""
+    return cc.check_ai_slop_comments(files, old_text=old_text, new_text=new_text, find_bin=_find_comment_checker_bin, edit_pairs=edit_pairs)
 
 
-def check_ai_slop_comments_once(conv_id: str, target: str, old_text: Optional[str] = None, new_text: Optional[str] = None) -> Optional[str]:
-    """Run `check_ai_slop_comments` at most once per file per user turn (matching OmO `comment-checker`)."""
-    return cc.check_ai_slop_comments_once(conv_id, target, old_text=old_text, new_text=new_text, find_bin=_find_comment_checker_bin)
+def check_ai_slop_comments_once(
+    conv_id: str, target: Union[str, List[str]], old_text: Optional[str] = None, new_text: Optional[str] = None, edit_pairs: Optional[List[Tuple[str, str]]] = None
+) -> Optional[str]:
+    """Run `check_ai_slop_comments` at most once per `(file, diff_or_file_hash)` per user turn."""
+    return cc.check_ai_slop_comments_once(conv_id, target, old_text=old_text, new_text=new_text, find_bin=_find_comment_checker_bin, edit_pairs=edit_pairs)

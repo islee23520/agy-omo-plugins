@@ -304,6 +304,7 @@ fn text_has_non_mutating_marker(text: &str) -> bool {
     has_json_bool_kv(&low, "applied", false)
         || has_json_bool_kv(&low, "ok", false)
         || has_json_bool_kv(&low, "success", false)
+        || has_json_bool_kv(&low, "passed", false)
         || has_json_bool_kv(&low, "dry_run", true)
         || has_json_bool_kv(&low, "dryrun", true)
         || has_json_bool_kv(&low, "patch_only", true)
@@ -461,7 +462,7 @@ fn object_rejects_mutation(obj: &serde_json::Map<String, Value>) -> bool {
     {
         return true;
     }
-    if ["applied", "ok", "success", "modified"]
+    if ["applied", "ok", "success", "passed", "modified"]
         .iter()
         .any(|k| obj.get(*k).and_then(Value::as_bool) == Some(false))
     {
@@ -993,6 +994,153 @@ pub fn queue_nested_agents_md(
     Ok(queued)
 }
 
+const EXEMPT_DOOM_TOOLS: &[&str] = &["hc_wait", "manage_task", "manage_subagents"];
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(comp.as_os_str());
+                }
+            }
+            _ => out.push(comp.as_os_str()),
+        }
+    }
+    out
+}
+
+fn canonical_normcase_path(path: &Path) -> String {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| {
+        let lex = normalize_lexical(path);
+        let mut cur = lex.as_path();
+        let mut tail = Vec::new();
+        while let Some(parent) = cur.parent() {
+            if let Some(name) = cur.file_name() {
+                tail.push(name.to_os_string());
+            }
+            if let Ok(base) = std::fs::canonicalize(parent) {
+                let mut rebuilt = base;
+                for seg in tail.into_iter().rev() {
+                    rebuilt.push(seg);
+                }
+                return rebuilt;
+            }
+            cur = parent;
+        }
+        lex
+    });
+    let text = canonical_path_string(&resolved);
+    #[cfg(windows)]
+    {
+        text.replace('/', "\\").to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        text
+    }
+}
+
+/// Return canonical 10-hex `editerr_<sha256(realpath)[:10]>` tag matching Python `doom_loop_guard.editerr_tag`.
+pub fn editerr_tag(target: &Path) -> String {
+    format!(
+        "editerr_{}",
+        sha256_prefix(&canonical_normcase_path(target), 10)
+    )
+}
+
+/// Remove pending `editerr_<hash10>` advisories for `target` without touching unrelated advisories.
+pub fn clear_editerr_advisory(conv_id: &ConvId, target: &Path) -> Result<usize, CoreError> {
+    let adv_dir = conv_dir(conv_id)?.join("advisories");
+    let suffix = format!("_{}.json", editerr_tag(target));
+    let Ok(entries) = std::fs::read_dir(&adv_dir) else {
+        return Ok(0);
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if name_str.ends_with(&suffix) {
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => removed += 1,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(CoreError::Io(err)),
+            }
+        }
+    }
+    Ok(removed)
+}
+
+fn object_is_tool_error(obj: &serde_json::Map<String, Value>) -> bool {
+    if ["isError", "is_error", "errored"]
+        .iter()
+        .any(|k| obj.get(*k).and_then(Value::as_bool) == Some(true))
+    {
+        return true;
+    }
+    if ["ok", "success", "passed", "applied"]
+        .iter()
+        .any(|k| obj.get(*k).and_then(Value::as_bool) == Some(false))
+    {
+        return true;
+    }
+    if obj.get("error").is_some_and(value_is_truthy_error) {
+        return true;
+    }
+    obj.get("status")
+        .and_then(Value::as_str)
+        .is_some_and(|st| FAIL_STATUSES.contains(&st.trim().to_ascii_lowercase().as_str()))
+}
+
+fn value_has_nested_error(val: &Value, depth: u8) -> bool {
+    if depth > 4 {
+        return false;
+    }
+    match val {
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if (trimmed.starts_with('{') || trimmed.starts_with('['))
+                && let Ok(parsed) = serde_json::from_str::<Value>(trimmed)
+            {
+                return value_has_nested_error(&parsed, depth + 1);
+            }
+            false
+        }
+        Value::Array(items) => items
+            .iter()
+            .any(|item| value_has_nested_error(item, depth + 1)),
+        Value::Object(map) => {
+            if object_is_tool_error(map) {
+                return true;
+            }
+            for ek in ENVELOPE_KEYS {
+                if let Some(sub) = map.get(*ek)
+                    && value_has_nested_error(sub, depth + 1)
+                {
+                    return true;
+                }
+            }
+            map.get("output")
+                .is_some_and(|sub| value_has_nested_error(sub, depth + 1))
+        }
+        _ => false,
+    }
+}
+
+fn has_nested_tool_error(inp: &HookInput) -> bool {
+    inp.top_meta
+        .as_ref()
+        .is_some_and(|v| value_has_nested_error(v, 0))
+        || inp
+            .tool_result
+            .as_ref()
+            .is_some_and(|v| value_has_nested_error(v, 0))
+}
+
 /// Handle hot read/lookup and transcript-backed `agent-lsp` `PostToolUse` events natively;
 /// delegate shell/edit/complex tools to Python.
 pub fn handle(inp: &HookInput) -> Result<PostOutcome, CoreError> {
@@ -1012,6 +1160,9 @@ pub fn handle(inp: &HookInput) -> Result<PostOutcome, CoreError> {
             let step_val = read_transcript_step(&inp.transcript_path, inp.step_idx);
             if inp.tool_result.is_some() || inp.top_meta.is_some() || step_val.is_some() {
                 if let Some(target) = classify_lsp_disk_mutation(inp, step_val.as_ref()) {
+                    if !target.starts_with("mcp:") {
+                        let _ = clear_editerr_advisory(&inp.conv_id, Path::new(&target))?;
+                    }
                     let relevant = target.starts_with("mcp:")
                         || is_code_relevant_path(Path::new(&target), &inp.artifact_dir);
                     let _ = record_post_tool_receipt(
@@ -1032,7 +1183,7 @@ pub fn handle(inp: &HookInput) -> Result<PostOutcome, CoreError> {
     }
     match inp.tool_name.as_str() {
         "read_file" | "view_file" => {
-            if !inp.error.is_empty() {
+            if !inp.error.is_empty() || has_nested_tool_error(inp) {
                 bump_tool_watermark(&inp.conv_id, inp.step_idx)?;
                 return Ok(PostOutcome::Handled);
             }
@@ -1049,6 +1200,7 @@ pub fn handle(inp: &HookInput) -> Result<PostOutcome, CoreError> {
             if !roots.is_empty() {
                 let _queued = queue_nested_agents_md(&inp.conv_id, &target, &roots)?;
             }
+            let _ = clear_editerr_advisory(&inp.conv_id, &target)?;
             mark_read_flag(&inp.conv_id, &target)?;
             let _ = record_post_tool_receipt(
                 inp,
@@ -1060,7 +1212,7 @@ pub fn handle(inp: &HookInput) -> Result<PostOutcome, CoreError> {
             Ok(PostOutcome::Handled)
         }
         t if LOOKUP_TOOLS.contains(&t) => {
-            if inp.error.is_empty() {
+            if inp.error.is_empty() && !has_nested_tool_error(inp) {
                 let _ = record_post_tool_receipt(
                     inp,
                     "check",
@@ -1071,7 +1223,14 @@ pub fn handle(inp: &HookInput) -> Result<PostOutcome, CoreError> {
             bump_tool_watermark(&inp.conv_id, inp.step_idx)?;
             Ok(PostOutcome::Handled)
         }
-        _ => {
+        t => {
+            let has_ring =
+                conv_dir(&inp.conv_id).is_ok_and(|dir| dir.join("tool_fail_ring.json").is_file());
+            if !EXEMPT_DOOM_TOOLS.contains(&t)
+                && (!inp.error.is_empty() || has_nested_tool_error(inp) || has_ring)
+            {
+                return Ok(PostOutcome::FallbackPython);
+            }
             bump_tool_watermark(&inp.conv_id, inp.step_idx)?;
             Ok(PostOutcome::Handled)
         }
@@ -1481,6 +1640,164 @@ mod tests {
         }
 
         std::fs::remove_dir_all(conv_dir(&conv)?)?;
+        std::fs::remove_dir_all(&base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn read_file_and_lsp_writer_clear_matching_editerr_advisory_and_respect_nested_errors()
+    -> Result<(), CoreError> {
+        let base = std::env::temp_dir().join(format!(
+            "agy-editerr-clear-{}",
+            crate::state::now_unix_nanos()
+        ));
+        let ws = base.join("ws");
+        std::fs::create_dir_all(&ws)?;
+        let target = ws.join("app.py");
+        std::fs::write(&target, "x = 1\n")?;
+
+        let conv = ConvId::new(&format!("rust-editerr-{}", crate::state::now_unix_nanos()));
+        let adv_dir = conv_dir(&conv)?.join("advisories");
+        let tag = editerr_tag(&target);
+        assert_eq!(tag.len(), "editerr_".len() + 10);
+        let match_file = adv_dir.join(format!("00000000000000000001_1_{tag}.json"));
+        let syntax_file = adv_dir.join(format!(
+            "00000000000000000002_1_syntax_{}.json",
+            &tag["editerr_".len()..]
+        ));
+        let other_file = adv_dir.join("00000000000000000003_1_editerr_deadbeef00.json");
+        std::fs::write(&match_file, r#"{"tag":"editerr","text":"err","ts":1.0}"#)?;
+        std::fs::write(&syntax_file, r#"{"tag":"syntax","text":"syn","ts":1.0}"#)?;
+        std::fs::write(&other_file, r#"{"tag":"editerr","text":"other","ts":1.0}"#)?;
+
+        let mut args = BTreeMap::new();
+        args.insert("Path".to_owned(), target.to_string_lossy().into_owned());
+        let mut failed_read = mk_input(conv.as_str(), "read_file", args.clone(), ws.clone(), 1);
+        failed_read.tool_result = Some(json!({"isError": true, "error": "ENOENT"}));
+        assert_eq!(handle(&failed_read)?, PostOutcome::Handled);
+        assert!(match_file.is_file(), "failed read must not clear editerr");
+
+        let ok_read = mk_input(conv.as_str(), "read_file", args, ws.clone(), 2);
+        assert_eq!(handle(&ok_read)?, PostOutcome::Handled);
+        assert!(!match_file.exists(), "clean read must clear editerr");
+        assert!(syntax_file.is_file(), "clean read must preserve syntax");
+        assert!(other_file.is_file(), "clean read must preserve other path");
+
+        std::fs::write(&match_file, r#"{"tag":"editerr","text":"err","ts":2.0}"#)?;
+        let mut lsp_args = BTreeMap::new();
+        lsp_args.insert("filePath".to_owned(), target.to_string_lossy().into_owned());
+        let mut lsp_fail = mk_input(
+            conv.as_str(),
+            "mcp_omo-native_lsp_safe_edit",
+            lsp_args.clone(),
+            ws.clone(),
+            3,
+        );
+        lsp_fail.tool_result = Some(json!({"applied": false}));
+        assert_eq!(handle(&lsp_fail)?, PostOutcome::Handled);
+        assert!(match_file.is_file(), "rejected lsp edit must keep editerr");
+
+        let mut lsp_ok = mk_input(
+            conv.as_str(),
+            "mcp_omo-native_lsp_safe_edit",
+            lsp_args,
+            ws,
+            4,
+        );
+        lsp_ok.tool_result = Some(json!({"applied": true}));
+        assert_eq!(handle(&lsp_ok)?, PostOutcome::Handled);
+        assert!(!match_file.exists(), "clean lsp edit must clear editerr");
+
+        std::fs::remove_dir_all(conv_dir(&conv)?)?;
+        std::fs::remove_dir_all(&base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn read_file_json_string_error_envelopes_preserve_editerr_and_skip_read_and_receipt()
+    -> Result<(), CoreError> {
+        let base = std::env::temp_dir().join(format!(
+            "agy-json-str-err-{}",
+            crate::state::now_unix_nanos()
+        ));
+        let ws = base.join("ws");
+        std::fs::create_dir_all(&ws)?;
+        let target = ws.join("app.py");
+        std::fs::write(&target, "x = 1\n")?;
+        let target_str = target.to_string_lossy().into_owned();
+
+        let cases: [(&str, Value); 6] = [
+            (
+                "toolResult-json-str",
+                json!({"toolResult": "{\"isError\": true, \"error\": \"boom\"}"}),
+            ),
+            ("output-json-str", json!({"output": "{\"isError\": true}"})),
+            (
+                "nested-output-json-str",
+                json!({"toolResult": {"output": "{\"isError\": true}"}}),
+            ),
+            (
+                "nested-passed-false-str",
+                json!({"toolResult": {"result": "{\"passed\": false}"}}),
+            ),
+            (
+                "applied-false-str",
+                json!({"toolResult": "{\"applied\": false}"}),
+            ),
+            (
+                "array-status-failed-str",
+                json!({"toolResult": "[{\"status\": \"failed\"}]"}),
+            ),
+        ];
+
+        for (idx, (label, mut payload)) in cases.into_iter().enumerate() {
+            let conv = ConvId::new(&format!(
+                "rust-jstr-{label}-{}",
+                crate::state::now_unix_nanos()
+            ));
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert(
+                    "conversationId".to_owned(),
+                    Value::String(conv.as_str().to_owned()),
+                );
+                obj.insert(
+                    "cwd".to_owned(),
+                    Value::String(ws.to_string_lossy().into_owned()),
+                );
+                obj.insert("stepIdx".to_owned(), Value::from(idx + 1));
+                obj.insert(
+                    "toolCall".to_owned(),
+                    json!({"name": "read_file", "args": {"Path": target_str}}),
+                );
+            }
+            let adv_dir = conv_dir(&conv)?.join("advisories");
+            let tag = editerr_tag(&target);
+            let match_file = adv_dir.join(format!("00000000000000000001_1_{tag}.json"));
+            std::fs::write(&match_file, r#"{"tag":"editerr","text":"err","ts":1.0}"#)?;
+
+            let raw = serde_json::to_string(&payload)?;
+            let parsed = crate::types::parse_hook_input(&raw)?
+                .ok_or_else(|| CoreError::InvalidArg(format!("failed to parse case {label}")))?;
+            assert_eq!(handle(&parsed)?, PostOutcome::Handled);
+            assert!(match_file.is_file(), "{label}: cleared editerr");
+            assert!(
+                !crate::state::has_read_flag(&conv, &target),
+                "{label}: marked read"
+            );
+            assert_eq!(
+                std::fs::read_dir(conv_dir(&conv)?.join("receipts"))?.count(),
+                0
+            );
+            std::fs::remove_dir_all(conv_dir(&conv)?)?;
+        }
+
+        let deep = json!({"result": {"result": {"result": {"result": {"result": {"result": {"isError": true}}}}}}});
+        assert!(!value_has_nested_error(&deep, 0));
+        assert!(!value_has_nested_error(
+            &Value::String("{not valid json".to_owned()),
+            0
+        ));
+
         std::fs::remove_dir_all(&base)?;
         Ok(())
     }

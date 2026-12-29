@@ -175,13 +175,13 @@ def run_interactive(cfg_path: Optional[str] = None, settings_path: Optional[str]
     """Interactive terminal configurator for Antigravity 2-phase Orchestrator settings."""
     st = execute_action(["status"], cfg_path=cfg_path, settings_path=settings_path)
     pair, strat = _pair_of(st), str(st["strategy"])
-    preset_keys = ("omo-neon", "omo-orch", "neon-direct", "carbon-max", "carbon-neon", "neon-guide")
+    preset_keys = ("omo-neon", "omo-helium", "omo-orch", "omo-orch-helium", "carbon-max", "neon-guide")
     alt_s = "hc-cross-harness" if strat != "hc-cross-harness" else "auto"
     sys.stdout.write(f"\n=== Antigravity Orchestrator Configurator ===\nActive: Planner={pair['planner']} | Executor={pair['executor']} | Strategy={strat}\n\n")
     for idx, k in enumerate(preset_keys, 1):
         if k in hp.SESSION_BUNDLE_PRESETS:
-            bm, bdm, bpl, bex, bst, _ = hp.SESSION_BUNDLE_PRESETS[k]
-            desc = f"Direct {bdm} (strategy={bst or 'auto'})" if bm == "direct" else f"Planner: {bpl} | Executor: {bex} ({bst or 'auto'})"
+            bm, bdm, bpl, bex, bst, bfl = hp.SESSION_BUNDLE_PRESETS[k]
+            desc = f"Direct {bdm} ({bst or 'auto'}, floor={bfl or 'keep'})" if bm == "direct" else f"Planner: {bpl} | Executor: {bex} ({bst or 'auto'}, floor={bfl or 'keep'})"
             sys.stdout.write(f"  [{idx}] {k:<13} {desc}\n")
         else:
             p = defs.ORCHESTRATOR_PRESETS[k]
@@ -244,9 +244,11 @@ def maybe_handle_orch_command(last_input: str, _conv_id: str, _cwd: str) -> Opti
             f"- mode=`{st.get('sessionMode')}` | direct=`{st.get('directModel')}` | planner=`{pair['planner']}` | executor=`{pair['executor']}` | strategy=`{st['strategy']}` | floor=`{st.get('reasoningFloor')}`\n"
             "- Call `ask_question` immediately (1 focused question) offering presets: "
             "`(Recommended) omo-neon — Direct Gemini Neon (High) + omo-hybrid hc Codex + Neon floor (Carbon reserved for frontier roles)`, "
+            "`omo-helium — Direct Gemini Neon (High) + omo-hybrid hc Codex + Helium floor (unlocks Gemini Helium XHigh/High/Medium for parallel execution/QA/explore)`, "
             "`omo-orch — Neon (High) + Neon (Medium) 2-phase + omo-hybrid hc Codex (No-Helium)`, "
-            "`neon-direct — Direct Gemini Neon (High)`, `carbon-max — Direct Gemini Carbon (High) + omo-hybrid (opt-in)`, "
-            "`carbon-neon — Carbon (High) + Neon (High) 2-phase`, `neon-guide — Neon (High) + Helium (High)`, "
+            "`omo-orch-helium — Neon (High) + Helium (XHigh) 2-phase + omo-hybrid hc Codex + Helium floor`, "
+            "`carbon-max — Direct Gemini Carbon (High) + omo-hybrid (opt-in)`, "
+            "`neon-guide — Neon (High) + Helium (High)`, "
             "or `strategy` switch (`omo-hybrid` / `agy-native-first` / `hc-cross-harness`), then apply via `agy-omo orch <choice>`."
         )
     try:

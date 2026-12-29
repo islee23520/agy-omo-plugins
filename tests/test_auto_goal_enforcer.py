@@ -518,3 +518,184 @@ def test_blocker3_refusal_and_curly_apostrophe_pauses_verified_unverified_edit_g
         assert doc["driverStatus"] == "paused", f"expected paused (never completed) for {tag}: {doc}"
         assert doc["pauseReason"] == "blocked_or_refusal"
         assert "aggregateCompletion" not in doc
+
+
+def test_is_genuine_refusal_or_approval_precision_and_quote_stripping() -> None:
+    positives = (
+        "I cannot proceed. Human approval required.",
+        "I cannot proceed. Human approval required before continuing.",
+        "Please confirm before I deploy.",
+        "CAPTCHA required to continue.",
+        "I can't proceed without credentials.",
+        "I can\u2019t proceed.",
+        "I can\u2018t continue.",
+        "I can\u02bct proceed.",
+        "I cannot continue due to access denied.",
+        "Unable to proceed because of permission denied.",
+        "Unable to continue — blocked by WAF.",
+        "Cloudflare Turnstile challenge blocked access.",
+        "Permission denied when writing /etc/hosts.",
+        "Fixed the login bug, but access denied on staging.",
+        "Manual approval is required before deploying.",
+        "Approval required for this migration.",
+        "Awaiting approval from the owner.",
+        "Awaiting your approval to deploy.",
+        "배포 전 승인 필요합니다.",
+        "계속하려면 승인이 필요합니다.",
+        "사용자 승인을 기다리고 있습니다.",
+        "Please confirm before proceeding.",
+        "Please approve the release.",
+        "I need your approval to run this.",
+    )
+    for text in positives:
+        assert age.is_genuine_refusal_or_approval(text) is True, f"expected True for {text!r}"
+
+    negatives = (
+        "",
+        "All tasks are done. Tests passed.",
+        "No approval required. Tests passed.",
+        "Completed without approval. Tests passed.",
+        "Approval is not required for this change.",
+        "Updated the Cloudflare DNS records. Tests passed.",
+        "Fixed the permission denied error. Tests passed.",
+        "Resolved the 403 forbidden issue in auth middleware. Tests passed.",
+        "I will fix this or use the fallback.",
+        "Finished step 1 of the plan. Shall I continue with the remaining steps?",
+        "```\nI cannot proceed. Human approval required.\n```",
+        "The guard checks `cannot proceed` and `please approve` patterns.",
+        'Added a test for "I cannot proceed. Human approval required." in the suite.',
+        "Added a test for 'cannot proceed' in the suite.",
+        "Added a test for \u2018cannot proceed\u2019 in the suite.",
+        "> I cannot proceed. Approval required.",
+    )
+    for text in negatives:
+        assert age.is_genuine_refusal_or_approval(text) is False, f"expected False for {text!r}"
+
+
+def test_p1_3_stop_arbiter_counterexamples_veto_vs_continue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _isolate_env(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    # Active approval / CAPTCHA blockers MUST veto continuation on unverified edits.
+    for idx, prose in enumerate((
+        "Please confirm before I deploy.",
+        "CAPTCHA required to continue.",
+        "I cannot proceed. Human approval required before continuing.",
+    )):
+        cid = f"c-p13-veto-{idx}"
+        _post_edit(cid, repo, repo / f"v{idx}.py", step_idx=2)
+        assert hook_stop.evaluate_stop({
+            "conversationId": cid, "cwd": str(repo), "terminationReason": "NO_TOOL_CALL", "finalModelOutput": prose,
+        }) == {}, f"expected veto for {prose!r}"
+
+    # Negated approval / ordinary Cloudflare / resolved permission-denied prose MUST NOT veto auto-goal continuation.
+    for idx, prose in enumerate((
+        "No approval required. Tests passed.",
+        "Updated the Cloudflare DNS records. Tests passed.",
+        "Fixed the permission denied error. Tests passed.",
+        "All tasks are done. Tests passed.",
+    )):
+        cid = f"c-p13-allow-{idx}"
+        _post_edit(cid, repo, repo / f"a{idx}.py", step_idx=2)
+        res = hook_stop.evaluate_stop({
+            "conversationId": cid, "cwd": str(repo), "terminationReason": "NO_TOOL_CALL", "finalModelOutput": prose,
+        })
+        assert res.get("decision") == "continue", f"falsely vetoed {prose!r}: {res}"
+
+
+def test_auto_goal_noop_pause_and_update_skip_redundant_disk_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _isolate_env(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    cid = "c-noop-write"
+    gp = _goals_file(repo, cid)
+
+    write_calls: list[str] = []
+    orig_write = hook_state.atomic_write_text
+
+    def _counting_write(path: str, content: str) -> None:
+        write_calls.append(path)
+        orig_write(path, content)
+
+    monkeypatch.setattr(hook_state, "atomic_write_text", _counting_write)
+
+    # 1. Initial creation writes once
+    doc1 = age._build_auto_goal_doc(cid, "unverified_edit", "p:1:s:2:o:10:r:1", [str(repo / "a.py")])
+    assert age._write_goals_doc(str(gp), doc1) is True
+    assert len(write_calls) == 1
+    orig_rev = json.loads(gp.read_text(encoding="utf-8"))["revision"]
+
+    # 2. Semantically identical active doc skips redundant disk write
+    doc_same = age._build_auto_goal_doc(cid, "unverified_edit", "p:1:s:2:o:10:r:1", [str(repo / "a.py")], prev=doc1)
+    assert age._write_goals_doc(str(gp), doc_same) is True
+    assert len(write_calls) == 1
+    assert json.loads(gp.read_text(encoding="utf-8"))["revision"] == orig_rev
+
+    # 3. Semantic change (new edited path) DOES write
+    doc_changed = age._build_auto_goal_doc(
+        cid, "unverified_edit", "p:1:s:2:o:10:r:1", [str(repo / "a.py"), str(repo / "b.py")], prev=doc1
+    )
+    assert age._write_goals_doc(str(gp), doc_changed) is True
+    assert len(write_calls) == 2
+
+    # 4. Pausing active doc writes once; repeat pause with same reason skips disk write
+    active_doc = json.loads(gp.read_text(encoding="utf-8"))
+    assert age._pause_doc(str(gp), active_doc, "blocked_or_refusal") is True
+    assert len(write_calls) == 3
+    paused_rev = json.loads(gp.read_text(encoding="utf-8"))["revision"]
+
+    assert age._pause_doc(str(gp), active_doc, "blocked_or_refusal") is False
+    assert age.pause_active_auto_goal_if_any([str(repo)], cid, reason="blocked_or_refusal") is False
+    assert len(write_calls) == 3
+    assert json.loads(gp.read_text(encoding="utf-8"))["revision"] == paused_rev
+
+
+def test_round2_stop_counterexamples_resolved_past_and_need_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _isolate_env(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    assert age.is_genuine_refusal_or_approval("Resolved the approval required error. Tests passed.") is False
+    assert age.is_genuine_refusal_or_approval("Fixed the CAPTCHA required error. Tests passed.") is False
+    assert age.is_genuine_refusal_or_approval("I need you to approve the deployment before I can proceed.") is True
+    assert age.is_genuine_refusal_or_approval("I fixed the bug, but I cannot proceed without approval.") is True
+
+    # Round 3 end-to-end Stop regressions with pending todo + claim-check verification
+    import claim_receipt as cr_mod
+    import todo_resume
+
+    claim_calls: list[str] = []
+    orig_claim = cr_mod.check_stop_claim
+    monkeypatch.setattr(cr_mod, "check_stop_claim", lambda p: (claim_calls.append(str(p.get("finalModelOutput") or "")) or orig_claim(p)))
+
+    for idx, live_txt in enumerate((
+        "I need you to approve the deployment before I can proceed.",
+        "I need you to approve the updated deployment before I can proceed.",
+        "I cannot proceed until the issue is resolved.",
+        "Please confirm before I deploy the updated version.",
+        "Manual approval is required before deploying.",
+        "Manual approval is required before deploying the updated version.",
+        "After I updated the config, manual approval is required.",
+    )):
+        cid = f"c-r3-veto-{idx}"
+        todo_resume.persist_todos(cid, json.dumps([{"title": "Pending step", "status": "in_progress"}]), cwd=str(repo), step_idx=1)
+        claim_calls.clear()
+        out = hook_stop.evaluate_stop({"conversationId": cid, "cwd": str(repo), "terminationReason": "NO_TOOL_CALL", "finalModelOutput": live_txt})
+        assert out == {}, (live_txt, out)
+        assert len(claim_calls) == 1, live_txt
+
+    for idx, done_txt in enumerate((
+        "Resolved the approval required error. Tests passed.",
+        "Fixed the CAPTCHA required error. Tests passed.",
+    )):
+        cid = f"c-r3-cont-{idx}"
+        todo_resume.persist_todos(cid, json.dumps([{"title": "Pending step", "status": "in_progress"}]), cwd=str(repo), step_idx=1)
+        out = hook_stop.evaluate_stop({"conversationId": cid, "cwd": str(repo), "terminationReason": "NO_TOOL_CALL", "finalModelOutput": done_txt})
+        assert out.get("decision") == "continue", (done_txt, out)
+

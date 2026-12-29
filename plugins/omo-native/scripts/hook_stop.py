@@ -2,10 +2,7 @@
 """Stop hook for `omo-native`: Goal Loop, Boulder, and `claim-receipt` driver."""
 from __future__ import annotations
 
-import hashlib
-import json
-import os
-import sys
+import hashlib, json, os, sys  # noqa: E401
 from typing import Callable, Dict, Final, List, Optional, Tuple, Union
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
@@ -196,8 +193,7 @@ def _pause_auto_goal(roots: List[str], conv_id: str, reason: str) -> None:
 def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[str, str]:
     """Evaluate Stop payload across Boulder, Goal Loop, Todo Continuation, Auto-Goal, and Claim Receipt."""
     conv_id = str(payload.get("conversationId") or "").strip()
-    if not conv_id:
-        return {}
+    if not conv_id: return {}
     roots = resume.candidate_roots(payload)
     term = payload.get("terminationReason")
     if term in todo_resume.INTERRUPT_STOP_REASONS or payload.get("aborted") is True:
@@ -239,8 +235,11 @@ def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[
         return ws_box[0]
 
     res: Optional[Dict[str, str]] = None
-    driver_yielded = False
-    if roots:
+    last_out = stop_drivers.transcript_scan.extract_assistant_prose(payload)
+    driver_yielded = bool(last_out and __import__("auto_goal_enforcer").is_genuine_refusal_or_approval(last_out))
+    if driver_yielded:
+        _pause_auto_goal(roots, conv_id, "blocked_or_refusal")
+    if roots and not driver_yielded:
         if "boulder-driver" not in dis_hooks and "ulw-execute-continuation" not in dis_hooks:
             active_b, res = _check_boulder(roots, conv_id, _ws)
             driver_yielded = active_b and res is None
@@ -261,7 +260,7 @@ def evaluate_stop(payload: Dict[str, Union[str, int, bool, List[str]]]) -> Dict[
         res = stop_drivers.check_ultrawork_deferral(conv_id, payload, _ws(), allow_continue)
     if res is None and not driver_yielded and roots:
         res = __import__("auto_goal_enforcer").evaluate_auto_goal(roots, conv_id, payload, _ws, allow_continue, dis_hooks)
-    if res is None and "claim-receipt" not in dis_hooks and (tpath or bool(str(payload.get("finalModelOutput") or "").strip()) or hook_state.load_receipts(conv_id)):
+    if res is None and "claim-receipt" not in dis_hooks and (tpath or bool(last_out) or hook_state.load_receipts(conv_id)):
         import claim_receipt  # noqa: PLC0415
 
         cr = claim_receipt.check_stop_claim(payload)

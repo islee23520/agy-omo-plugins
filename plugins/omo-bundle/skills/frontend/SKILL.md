@@ -1,6 +1,6 @@
 ---
 name: frontend
-description: "Builds, styles, and refines HTML, CSS, SVG, web UI, dashboards, interactive components, printable HTML reports, and diagrams. Pairs native `generative_ui` (App) and `omo-native_visualize` MCP (offline self-contained HTML) with responsive layout, typography, contrast, and accessibility rigor."
+description: "Build and refine HTML, CSS, SVG, dashboards, interactive UI, and printable reports via generative_ui and omo-native_visualize with a11y rigor."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

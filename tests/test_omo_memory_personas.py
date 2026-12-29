@@ -221,6 +221,8 @@ def test_kibitzer_auto_recall_dedupes_across_turns_and_nudge_mcp_validates(
 def test_usage_ledgers_save_nudge_needs_human_and_sleeptime_signals(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    for key in ("DORI_LANE", "DORI_LANE_KEY", "DORI_LEAD_PANE", "FAP_DRIVERS_THREAD", "AGY_ACP", "AGY_CLI_DISABLE_AUTO_UPDATE", "AGY_NON_INTERACTIVE", "AGY_HEADLESS", "OMO_SUBAGENT", "CI"):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("OMO_MEMORY_HOME", str(tmp_path / "omo-mem"))
     monkeypatch.setenv("OMO_BUNDLE_SCRIPTS_DIR", str(BUNDLE_SCRIPTS))
     cfg = tmp_path / "omo.jsonc"
@@ -256,7 +258,21 @@ def test_usage_ledgers_save_nudge_needs_human_and_sleeptime_signals(
     assert sk_usage["memory-discipline"]["count"] == 1
     assert dream_state.get("lastDreamAt")
 
-    # Turn 1..3: NEEDS-HUMAN alert on first turn, save nudge every 3 turns, reflection advisory on compaction
+    # Default config (without `memory.auto_nudges: true`): NEEDS-HUMAN stays active, automatic nudges stay OFF.
+    st_def: dict[str, str | int | bool] = {}
+    def_msgs = "\n".join(
+        "\n".join(omo_memory_bridge.collect_memory_turn_signals(str(git_proj), "s-def", f"turn {i}", st_def, compacted=(i == 4)))
+        for i in range(1, 5)
+    )
+    assert "Agreement NEEDS-HUMAN (broken x3)" in def_msgs
+    assert "user turns since your last memory save" not in def_msgs
+    assert "Reflection trigger due" not in def_msgs
+
+    # Opt-in `memory.auto_nudges: true`: Turn 1..3 save nudge every 3 turns, reflection advisory on compaction.
+    cfg.write_text(
+        json.dumps({"memory": {"auto_nudges": True, "nudge": {"enabled": True, "every_user_turns": 3}, "reflection": {"enabled": True, "trigger": {"step_count": 25, "on_compaction": True}}}}),
+        encoding="utf-8",
+    )
     state: dict[str, str | int | bool] = {}
     s1 = "\n".join(omo_memory_bridge.collect_memory_turn_signals(str(git_proj), "s-sig", "turn 1", state, False))
     assert "Agreement NEEDS-HUMAN (broken x3)" in s1

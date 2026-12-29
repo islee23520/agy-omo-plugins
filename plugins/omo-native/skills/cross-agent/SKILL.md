@@ -1,6 +1,6 @@
 ---
 name: cross-agent
-description: "Auxiliary Codex, Claude Code, and remote/local `hc` orchestration inside `omo-native` (`ulw`, `agy-dag`, `ulw-execute`, `review-work`). Keeps `Orchestrator (Neon)` + selective `Carbon` frontier and native `agy` subagents primary, while routing auxiliary cross-model/remote tasks via standalone MIT `default_model_chains.json` category matching."
+description: "Orchestrate auxiliary Codex, Claude Code, and `hc` lanes inside `omo-native` using `default_model_chains.json` category matching and cross-fallback."
 ---
 
 # cross-agent — `omo-hybrid` & Multi-Harness `hc` Orchestration (`codex` / `claude` / `hc`)
@@ -56,3 +56,14 @@ Chains resolve from user overrides in `~/.omo/omo.jsonc` / `~/.omo/agy-omo.jsonc
 - Read-only roles (`reviewer`, `architect`, `researcher`) enforce `--sandbox read-only` (Codex) or `--permission-mode plan` (Claude) inside `hc` (or direct CLI fallback on non-`hc` hosts).
 - Write roles (`implementer`, `quick`) isolate concurrent writers with `Workspace="branch"` or separate git worktrees; clean up finished lanes with `hc_kill`.
 - Pass `machine="<hc-machine-name>"` to `run` or `hc_launch` to execute on a capable remote host (`hc run --bg --on <machine>`).
+
+## 5. Concurrency, Fast Tier, Quota Policy & Cognitive Tier Guard
+
+- **Unrestricted External Concurrency (`task.model_concurrency`)**: External GPT/Codex lanes (`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6-luna-fast`) are uncapped by default (`DEFAULT_MODEL_CONCURRENCY = {}`). Positive `task.model_concurrency` limits apply only when explicitly configured (setting `"gpt-6.3-astra": 0` or `"astra": 0` in `~/.omo/agy-omo.jsonc` overrides provider-prefixed caps from `~/.omo/omo.jsonc`). When a cap is reached, `hc_launch("codex-astra")` / `harness="codex"` enforces it while `run(category=...)` (`harness="auto"`) overflows onto `codex-sol` (`gpt-6.2-sol:high`); read-only non-template Codex `hc` launches pass `[PROMPT]` directly.
+- **On-Demand Codex Fast Tier**: Pass `serviceTier="fast"` (or `priority`) to `omo-native_agents` `run`, `--fast` / `--service-tier fast` on CLI, or `hc_launch(template="codex-sol-fast" | "codex-quick-fast")`, or set `cross_harness.codex_service_tier: "fast"` in `~/.omo/agy-omo.jsonc`.
+- **Quota-Aware Allocation**: Disabled (`"quota_balance": false`) so categories stay strictly on their configured models; even if enabled, AGY-first, Claude-first, and `DEFAULT_ASTRA_TARGETS` remain pinned.
+- **Cognitive Tiering & `SubagentModelTierGuard` (`PreToolUse`)**:
+  - `pro` → Carbon-Essential Frontier & Codex-Unavailable Fallbacks (`architect`, `visual-engineering`, `plan-consultant`, `artistry`, plus Codex fallbacks `ultrabrain`, `deep-high`, `plan-reviewer`, `gate-reviewer`, `omo-native-gate-reviewer`, `omo-native-code-reviewer`).
+  - `inherit` → Everyday Neon Balanced (`deep`, `deep-low`, `deep-worker`, `unspecified-high`, `unspecified-low`, `writing`, `multimodal-looker`, `omo-native-qa-executor`, `qa-executor`, `dream`).
+  - `flash` / `flash_lite` → Agile Neon/Hydrogen Discovery (`quick`, `quick-worker`, `reflection`, `librarian`, `explore`, `facts`, `kibitzer`).
+  - Ranks all 21 valid `invoke_subagent` `Model` enum values, enforces `min_tier` and `reasoning_floor` (`"neon"` blocks weak Helium/Hydrogen/`flash` on coding & QA subagents), and prevents accidental `inherit`→Helium downgrades.

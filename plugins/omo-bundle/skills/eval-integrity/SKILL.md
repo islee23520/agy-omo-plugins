@@ -1,6 +1,6 @@
 ---
 name: eval-integrity
-description: "Audits the scientific and engineering integrity of an evaluation, benchmark, metric, A/B test, holdout split, LLM-judge setup, or performance claim. Use whenever deciding whether a measurement, comparison, or claimed improvement is independent, uncontaminated, and trustworthy."
+description: "Audit scientific and engineering integrity of benchmarks, metrics, A/B tests, holdouts, LLM judges, and performance claims for contamination."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

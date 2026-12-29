@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import errno, hashlib, json, os, shutil, subprocess, sys, tempfile, time  # noqa: E401
-from typing import Dict, Final, List, Optional, TypedDict, Union
+from typing import Dict, Final, List, Optional, Sequence, Tuple, TypedDict, Union
 
 SURFACE_BASE: str = os.path.join(tempfile.gettempdir(), "omo-native-surface")
 TTL_SECONDS: Final[int] = 7 * 86400
@@ -48,12 +48,10 @@ def _prune_old_dirs_sync(base_dir: str, max_rm: int = 25) -> int:
     try:
         with os.scandir(base_dir) as it:
             for ent in it:
-                if removed >= max_rm:
-                    break
+                if removed >= max_rm: break
                 if _is_stale_dir(ent, now):
                     shutil.rmtree(ent.path, ignore_errors=True); removed += 1
-    except OSError:
-        return removed
+    except OSError: return removed
     return removed
 
 
@@ -148,29 +146,51 @@ def clear_advisories_for_tag(conv_id: str, tag: str) -> int:
     suffix = f"_{''.join(ch for ch in tag if ch.isalnum() or ch in ('_', '-'))[:48] or 'evt'}.json"
     for name in sorted(os.listdir(adv_dir)):
         if name.endswith(suffix):
-            try:
-                os.unlink(os.path.join(adv_dir, name)); removed += 1
-            except FileNotFoundError:
-                removed += 0
+            try: os.unlink(os.path.join(adv_dir, name)); removed += 1
+            except FileNotFoundError: removed += 0
     return removed
 
 
 def _read_json_file(path: str, unlink: bool = False) -> Optional[Dict[str, object]]:  # noqa: OBJECT_OK
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            data = json.load(f)
+        with open(path, "r", encoding="utf-8", errors="replace") as f: data = json.load(f)
         if unlink: os.unlink(path)
         return data if isinstance(data, dict) else None
     except (OSError, json.JSONDecodeError): return None
 
 
-def drain_advisories(conv_id: str) -> List[str]:
-    adv_dir, texts, seen = os.path.join(conv_dir(conv_id), "advisories"), [], set()
+def peek_advisories(conv_id: str) -> List[Tuple[str, str, str]]:
+    """Read queued advisories as `(filename, sha256_hex, text)` without unlinking."""
+    adv_dir, out = os.path.join(conv_dir(conv_id), "advisories"), []
     for name in sorted(os.listdir(adv_dir)):
-        if name.endswith(".json"):
-            data = _read_json_file(os.path.join(adv_dir, name), unlink=True)
-            text = str(data.get("text") or "").strip() if data else ""
-            if text and text not in seen: seen.add(text); texts.append(text)
+        if not name.endswith(".json"): continue
+        try:
+            with open(os.path.join(adv_dir, name), "rb") as f: raw = f.read()
+            data = json.loads(raw.decode("utf-8", errors="replace"))
+        except (OSError, ValueError): continue
+        text = str(data.get("text") or "").strip() if isinstance(data, dict) else ""
+        if text: out.append((name, hashlib.sha256(raw).hexdigest(), text))
+    return out
+
+
+def ack_advisories(conv_id: str, items: Sequence[Tuple[str, str]]) -> None:
+    """Unlink each `(filename, expected_sha256)` advisory only if its current content hash still matches."""
+    adv_dir = os.path.join(conv_dir(conv_id), "advisories")
+    for name, expected in items:
+        if not name or os.path.basename(name) != name: continue
+        path = os.path.join(adv_dir, name)
+        try:
+            with open(path, "rb") as f: cur = hashlib.sha256(f.read()).hexdigest()
+            if cur == expected: os.unlink(path)
+        except OSError: continue
+
+
+def drain_advisories(conv_id: str) -> List[str]:
+    items = peek_advisories(conv_id)
+    ack_advisories(conv_id, [(n, h) for n, h, _ in items])
+    texts, seen = [], set()
+    for _, _, text in items:
+        if text not in seen: seen.add(text); texts.append(text)
     return texts
 
 
@@ -180,13 +200,11 @@ def record_receipt(conv_id: str, kind: str, detail: ReceiptRecord) -> str:
 
 
 def load_receipts(conv_id: str) -> List[ReceiptRecord]:
-    rec_dir = os.path.join(conv_dir(conv_id), "receipts")
-    out: List[ReceiptRecord] = []
+    rec_dir, out = os.path.join(conv_dir(conv_id), "receipts"), []
     for name in sorted(os.listdir(rec_dir)):
         if name.endswith(".json"):
             loaded = _read_json_file(os.path.join(rec_dir, name))
-            if loaded is not None:
-                out.append(loaded)
+            if loaded is not None: out.append(loaded)
     return out
 
 
@@ -200,8 +218,7 @@ def has_read_flag(conv_id: str, abs_path: str) -> bool:
 
 def mark_read_flag(conv_id: str, abs_path: str) -> str:
     flag = os.path.join(conv_dir(conv_id), "reads", f"{path_hash16(abs_path)}.flag")
-    if not os.path.isfile(flag):
-        atomic_write_text(flag, "")
+    if not os.path.isfile(flag): atomic_write_text(flag, "")
     return flag
 
 
@@ -211,8 +228,7 @@ def read_turn_state(conv_id: str, name: str) -> Optional[Dict[str, JsonScalar]]:
 
 def write_turn_state(conv_id: str, name: str, data: Dict[str, JsonScalar]) -> str:
     path = os.path.join(conv_dir(conv_id), f"{name}.json")
-    if data or os.path.isfile(path):
-        atomic_write_json(path, data)
+    if data or os.path.isfile(path): atomic_write_json(path, data)
     return path
 
 

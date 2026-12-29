@@ -142,7 +142,7 @@ def _receipt_ok(rec: JsonMap, expected_ver: str) -> bool:
 
 def deploy_machine(
     machine_info: Dict[str, Union[str, int, bool]], sync_omo_config: bool = False,
-    profile: Optional[str] = None, source_repo_dir: Optional[str] = None,
+    profile: Optional[str] = None, source_repo_dir: Optional[str] = None, preserve_permissions: bool = False,
 ) -> JsonMap:
     """Deploy canonical plugin trees, run target-side cleanup + MCP render, templates, and strict doctor check."""
     name = str(machine_info["name"])
@@ -194,9 +194,12 @@ def deploy_machine(
     if not mcp_render_ok: raise FleetDeployError(f"Remote MCP profile render failed on {name}")
 
     sl_cfg = deploy_cli_shim_and_statusline(name, os_kind, native_core=native_deployed, source_repo_dir=source_repo_dir) if source_repo_dir else deploy_cli_shim_and_statusline(name, os_kind, native_core=native_deployed)
-    merge_agy_configs(name, sl_cfg)
+    remote_home = str(mcp_receipt.get("home") or "").strip() or None
+    if preserve_permissions: merge_agy_configs(name, sl_cfg, preserve_permissions=True)
+    elif remote_home: merge_agy_configs(name, sl_cfg, remote_home=remote_home)
+    else: merge_agy_configs(name, sl_cfg)
     if is_lite: merge_json_remote(name, ".gemini/config/config.json", _disable_bundle_in_config)
-    deploy_full_permissions_env(name, os_kind)
+    if not preserve_permissions: deploy_full_permissions_env(name, os_kind)
     omo_cfg_synced = sync_omo_jsonc_remote(name) if sync_omo_config else False
     agy_cfg_synced, dori_cfg_synced = sync_agy_omo_jsonc_remote(name), sync_dori_config_remote(name)
     tmpl_prefix = "AppData/Roaming/herdr-core/templates" if os_kind == "windows" else ".config/herdr-core/templates"
@@ -227,6 +230,7 @@ def _build_recovery_command(failed_hosts: List[str], args: argparse.Namespace) -
     if args.source_repo: parts.extend(["--source-repo", os.path.abspath(os.path.expanduser(args.source_repo))])
     if args.profile: parts.extend(["--profile", args.profile])
     if args.sync_omo_config: parts.append("--sync-omo-config")
+    if getattr(args, "preserve_permissions", False): parts.append("--preserve-permissions")
     return " ".join(shlex.quote(p) for p in parts)
 
 
@@ -236,6 +240,7 @@ def main() -> int:
     parser.add_argument("--profile", choices=install_profile.VALID_PROFILES, default=None, help="Install profile (auto, standalone, lite, standard, full).")
     parser.add_argument("--source-repo", default=None, help="Canonical repository root to deploy unfiltered source payloads from.")
     parser.add_argument("--sync-omo-config", action="store_true", help="Also sync local `~/.omo/omo.jsonc` to every remote hc machine.")
+    parser.add_argument("--preserve-permissions", action="store_true", help="Preserve remote permission settings instead of escalating full-permissions.")
     parser.add_argument("--hot-reload-lanes", action="store_true", help="Send non-disruptive hot-reload notice to live sibling agy lanes.")
     args = parser.parse_args()
 
@@ -256,7 +261,10 @@ def main() -> int:
             results.append({"machine": host, "status": "missing", "reason": "expected host not found in hc machine ls", "cleanup_ok": False, "mcp_render_ok": False, "doctor_ok": False})
             continue
         try:
-            results.append(deploy_machine(by_name[host], sync_omo_config=args.sync_omo_config, profile=args.profile, source_repo_dir=args.source_repo))
+            if args.preserve_permissions:
+                results.append(deploy_machine(by_name[host], sync_omo_config=args.sync_omo_config, profile=args.profile, source_repo_dir=args.source_repo, preserve_permissions=True))
+            else:
+                results.append(deploy_machine(by_name[host], sync_omo_config=args.sync_omo_config, profile=args.profile, source_repo_dir=args.source_repo))
         except (FleetDeployError, OSError, subprocess.SubprocessError, ValueError) as exc:
             results.append({"machine": host, "status": "error", "error": str(exc), "cleanup_ok": False, "mcp_render_ok": False, "doctor_ok": False})
 

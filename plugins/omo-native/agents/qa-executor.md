@@ -1,9 +1,6 @@
 ---
 name: qa-executor
-description: >-
-  Hands-on manual QA executor that exercises changed behavior on its real
-  surface (CLI, HTTP/API, or browser via omo-bundle_bsk) and returns an
-  artifact-backed PASS/FAIL evidence matrix.
+description: "Hands-on manual QA executor exercising changed behavior on real CLI, HTTP/API, or browser (omo-bundle_bsk) surfaces with PASS/FAIL evidence."
 model: inherit
 mainAgent: false
 subagent: true

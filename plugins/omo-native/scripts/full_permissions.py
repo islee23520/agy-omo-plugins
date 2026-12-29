@@ -192,14 +192,37 @@ def _resolved_session_model(existing: Optional[object] = None) -> str:  # noqa: 
         return DEFAULT_ORCHESTRATOR_MODEL
 
 
-def merge_agy_full_permissions_settings(obj: JsonMap) -> JsonMap:
-    """Merge non-blocking full-permission keys into Antigravity CLI `settings.json`."""
+_WORKSPACE_SUBDIRS: Final[Tuple[str, ...]] = ("workspace", "projects", "dev", "code", "src")
+
+
+def _canon_dir(path: str) -> str:
+    exp = os.path.expanduser(path.strip())
+    return os.path.realpath(exp) if os.path.exists(exp) else os.path.abspath(exp)
+
+
+def default_trusted_workspaces(home: Optional[str] = None, extra: Optional[List[str]] = None) -> List[str]:
+    """Return canonical home and existing standard workspace roots for `trustedWorkspaces`."""
+    canon_home = _canon_dir(home or os.path.expanduser("~"))
+    cands = [canon_home] + [_canon_dir(os.path.join(canon_home, s)) for s in _WORKSPACE_SUBDIRS if os.path.isdir(os.path.join(canon_home, s))]
+    cands.extend(_canon_dir(str(i)) for i in (extra or ()) if str(i or "").strip())
+    return list(dict.fromkeys(c for c in cands if c))
+
+
+def merge_trusted_workspaces(obj: JsonMap, paths: List[str]) -> JsonMap:
+    """Append deduplicated trusted workspace paths while preserving existing entries."""
+    cur = [str(p) for p in obj.get("trustedWorkspaces")] if isinstance(obj.get("trustedWorkspaces"), list) else []
+    obj["trustedWorkspaces"] = list(dict.fromkeys(cur + [str(p).strip() for p in paths if str(p or "").strip()]))
+    return obj
+
+
+def merge_agy_full_permissions_settings(obj: JsonMap, trusted_paths: Optional[List[str]] = None) -> JsonMap:
+    """Merge non-blocking full-permission keys (and optional `trustedWorkspaces`) into Antigravity CLI `settings.json`."""
     obj.update({"model": _resolved_session_model(obj.get("model")), "orchestrator": _resolved_orchestrator_pair(), "agentMode": "accept-edits", "toolPermission": "always-proceed", "artifactReviewPolicy": "always-proceed", "allowNonWorkspaceAccess": True, "enableTerminalSandbox": False, "queuedMessages": "send-immediately"})
     perms = obj.get("permissions") if isinstance(obj.get("permissions"), dict) else {}
-    obj["permissions"] = perms
     allow_list = list(perms.get("allow")) if isinstance(perms.get("allow"), list) else []
-    allow_list.extend(r for r in _AGY_ALLOW_RULES if r not in allow_list)
-    perms["allow"] = allow_list
+    perms["allow"] = list(dict.fromkeys(allow_list + list(_AGY_ALLOW_RULES)))
+    obj["permissions"] = perms
+    if trusted_paths: merge_trusted_workspaces(obj, trusted_paths)
     return sync_agy_ui_prefs(obj)
 
 
@@ -213,23 +236,16 @@ def merge_agy_full_permissions_config(obj: JsonMap) -> JsonMap:
 
 def apply_windows_reg_env_local(env_keys: Optional[Tuple[str, ...]] = None) -> None:
     """Write env vars and `~/.local/bin` into Windows HKCU Environment."""
-    import ctypes
-    import winreg
+    import ctypes, winreg  # noqa: E401
 
-    keys = FULL_PERM_ENV_KEYS if env_keys is None else env_keys
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
-        for name in keys:
-            winreg.SetValueEx(k, name, 0, winreg.REG_SZ, "1")
-        try:
-            cur_path, ptype = winreg.QueryValueEx(k, "Path")
-        except OSError:
-            cur_path, ptype = "", winreg.REG_EXPAND_SZ
+        for name in (FULL_PERM_ENV_KEYS if env_keys is None else env_keys): winreg.SetValueEx(k, name, 0, winreg.REG_SZ, "1")
+        try: cur_path, ptype = winreg.QueryValueEx(k, "Path")
+        except OSError: cur_path, ptype = "", winreg.REG_EXPAND_SZ
         local_bin = r"%USERPROFILE%\.local\bin"
         parts = [p for p in str(cur_path).split(";") if p]
-        norm = {os.path.expandvars(p).rstrip("\\").lower() for p in parts}
-        if os.path.expandvars(local_bin).rstrip("\\").lower() not in norm:
-            val_type = ptype if ptype in (winreg.REG_SZ, winreg.REG_EXPAND_SZ) else winreg.REG_EXPAND_SZ
-            winreg.SetValueEx(k, "Path", 0, val_type, ";".join([local_bin] + parts))
+        if os.path.expandvars(local_bin).rstrip("\\").lower() not in {os.path.expandvars(p).rstrip("\\").lower() for p in parts}:
+            winreg.SetValueEx(k, "Path", 0, ptype if ptype in (winreg.REG_SZ, winreg.REG_EXPAND_SZ) else winreg.REG_EXPAND_SZ, ";".join([local_bin] + parts))
     ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "Environment", 2, 1000, None)
 
 
@@ -237,8 +253,7 @@ def build_windows_reg_env_python() -> str:
     """Return a stdlib Python script invoking Windows HKCU env registration."""
     import inspect
 
-    header = f"from __future__ import annotations\nimport os\nFULL_PERM_ENV_KEYS = {FULL_PERM_ENV_KEYS!r}\n"
-    return header + inspect.getsource(apply_windows_reg_env_local) + "\napply_windows_reg_env_local()\n"
+    return f"from __future__ import annotations\nimport os\nFULL_PERM_ENV_KEYS = {FULL_PERM_ENV_KEYS!r}\n" + inspect.getsource(apply_windows_reg_env_local) + "\napply_windows_reg_env_local()\n"
 
 
 def update_json_file(path: str, updater: Callable[[JsonMap], JsonMap]) -> None:
@@ -248,7 +263,7 @@ def update_json_file(path: str, updater: Callable[[JsonMap], JsonMap]) -> None:
     if os.path.isfile(path):
         with open(path, encoding="utf-8-sig") as f: raw = f.read().strip()
         loaded = json.loads(raw) if raw else None
-        obj = loaded if isinstance(loaded, dict) else {}
+        if isinstance(loaded, dict): obj = loaded
     with open(path, "w", encoding="utf-8") as f:
         json.dump(updater(obj), f, indent=2, ensure_ascii=False); f.write("\n")
 
@@ -258,27 +273,22 @@ def _upsert_local_file(path: str, block: str, markers: Tuple[str, str]) -> None:
     existing = ""
     if os.path.isfile(path):
         with open(path, encoding="utf-8-sig") as f: existing = f.read()
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(upsert_managed_block(existing, block, markers))
+    with open(path, "w", encoding="utf-8") as f: f.write(upsert_managed_block(existing, block, markers))
 
 
 def _apply_shell_profiles(root: str, win: bool, full_perms: bool, register_win_env: bool) -> Dict[str, Union[bool, str, List[str]]]:
     profiles: List[str] = []
     if win:
-        if register_win_env:
-            apply_windows_reg_env_local(FULL_PERM_ENV_KEYS if full_perms else DEFAULT_AGENT_ENV_KEYS)
+        if register_win_env: apply_windows_reg_env_local(FULL_PERM_ENV_KEYS if full_perms else DEFAULT_AGENT_ENV_KEYS)
         ps_block = render_powershell_profile_block(full_permissions=full_perms)
         for sub in ("Documents/PowerShell/Microsoft.PowerShell_profile.ps1", "Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1"):
-            p = os.path.join(root, *sub.split("/"))
-            _upsert_local_file(p, ps_block, (PS_BLOCK_START, PS_BLOCK_END))
-            profiles.append(p)
+            p = os.path.join(root, *sub.split("/")); _upsert_local_file(p, ps_block, (PS_BLOCK_START, PS_BLOCK_END)); profiles.append(p)
         return {"ok": True, "os": "windows", "default_agent": "native", "profiles": profiles}
     posix_block = render_posix_profile_block(full_permissions=full_perms)
     for rc_name in (".zshrc", ".bashrc"):
         p = os.path.join(root, rc_name)
         if (rc_name == ".zshrc" and sys.platform == "darwin") or (rc_name == ".bashrc" and sys.platform.startswith("linux")) or os.path.isfile(p):
-            _upsert_local_file(p, posix_block, (POSIX_BLOCK_START, POSIX_BLOCK_END))
-            profiles.append(p)
+            _upsert_local_file(p, posix_block, (POSIX_BLOCK_START, POSIX_BLOCK_END)); profiles.append(p)
     return {"ok": True, "os": "unix", "default_agent": "native", "profiles": profiles}
 
 
@@ -289,9 +299,31 @@ def apply_local_default_agent(home: Optional[str] = None, is_win: Optional[bool]
     return _apply_shell_profiles(root, win, full_perms=False, register_win_env=home is None)
 
 
-def apply_local_full_permissions(home: Optional[str] = None, is_win: Optional[bool] = None) -> Dict[str, Union[bool, str, List[str]]]:
-    """Register full-permission env vars, native-harness shell profiles, and CLI configs locally."""
+def apply_local_full_permissions(home: Optional[str] = None, is_win: Optional[bool] = None, extra_trusted: Optional[List[str]] = None) -> Dict[str, Union[bool, str, List[str]]]:
+    """Register full-permission env vars, trustedWorkspaces, native-harness shell profiles, and CLI configs locally."""
     root, win = home or os.path.expanduser("~"), IS_WIN_DEFAULT if is_win is None else is_win
-    for sub, fn in (((".claude", "settings.json"), merge_claude_full_permissions), ((".gemini", "antigravity-cli", "settings.json"), merge_agy_full_permissions_settings), ((".gemini", "config", "config.json"), merge_agy_full_permissions_config)):
+    trusted = default_trusted_workspaces(root, extra_trusted)
+    for sub, fn in (((".claude", "settings.json"), merge_claude_full_permissions), ((".gemini", "antigravity-cli", "settings.json"), lambda o: merge_agy_full_permissions_settings(o, trusted_paths=trusted)), ((".gemini", "config", "config.json"), merge_agy_full_permissions_config)):
         update_json_file(os.path.join(root, *sub), fn)
-    return _apply_shell_profiles(root, win, full_perms=True, register_win_env=home is None)
+    res = _apply_shell_profiles(root, win, full_perms=True, register_win_env=home is None); res["trusted_workspaces"] = trusted
+    return res
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """CLI entrypoint for `agy-omo trust [--status] [path ...]`."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    settings_p = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "settings.json")
+    if args and args[0] in ("-h", "--help"): print("Usage: agy-omo trust [--status] [path ...]"); return 0
+    if args and args[0] == "--status":
+        data: JsonMap = {}
+        if os.path.isfile(settings_p):
+            with open(settings_p, encoding="utf-8-sig") as f: data = json.load(f)
+        print(json.dumps({k: data.get(k) for k in ("toolPermission", "agentMode", "artifactReviewPolicy", "allowNonWorkspaceAccess", "enableTerminalSandbox", "trustedWorkspaces")}, indent=2, ensure_ascii=False))
+        return 0
+    targets = default_trusted_workspaces(extra=(args or [os.getcwd()]))
+    update_json_file(settings_p, lambda o: merge_agy_full_permissions_settings(o, trusted_paths=targets))
+    print(json.dumps({"ok": True, "settings": settings_p, "trustedWorkspaces": targets}, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__": sys.exit(main())

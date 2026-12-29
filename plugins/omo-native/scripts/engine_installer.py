@@ -249,17 +249,25 @@ def doctor_status() -> DoctorReport:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    import hook_state  # noqa: PLC0415
+    import hook_state, macos_permissions  # noqa: E401, PLC0415
 
     hook_state.configure_stdio()
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv[:1] == ["permissions"]:
+        return macos_permissions.main(raw_argv[1:])
     parser = argparse.ArgumentParser(description="Pinned MIT trycua/cua cua-driver installer & doctor.")
     sub = parser.add_subparsers(dest="command")
     p_ins = sub.add_parser("install", help="Download, SHA-256 verify, and install pinned MIT cua-driver.")
     p_ins.add_argument("--version", default=CUA_DRIVER_VERSION); p_ins.add_argument("--if-outdated", action="store_true")
+    p_ins.add_argument("--no-permissions-prompt", action="store_true")
     sub.add_parser("doctor", help="Print JSON desktop MCP readiness report.")
-    args = parser.parse_args(argv)
+    sub.add_parser("permissions", help="Official macOS TCC permissions status & guided grant helper.")
+    args = parser.parse_args(raw_argv)
     if args.command == "install":
-        try: print(json.dumps(install_engine(target_version=args.version, if_outdated=args.if_outdated), ensure_ascii=False)); return 0
+        try:
+            print(json.dumps(install_engine(target_version=args.version, if_outdated=args.if_outdated), ensure_ascii=False))
+            macos_permissions.maybe_prompt_after_install(no_prompt=args.no_permissions_prompt)
+            return 0
         except EngineInstallError as exc: print(json.dumps({"installed": False, "error": str(exc)}, ensure_ascii=False)); return 1
     print(json.dumps(doctor_status(), ensure_ascii=False))
     return 0

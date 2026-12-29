@@ -1,9 +1,6 @@
 ---
 name: multimodal-looker
-description: >-
-  Read-only Context-Firewall Media Distiller. Inspects PDFs, images,
-  screenshots, UI captures, diagrams, audio, and video via `read_file` without
-  bloating the orchestrator's context window.
+description: "Read-only context-firewall media distiller inspecting PDFs, images, screenshots, diagrams, audio, and video via read_file without bloating context."
 model: flash
 mainAgent: false
 subagent: true

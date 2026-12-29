@@ -1,6 +1,6 @@
 ---
 name: ulw-execute
-description: "Executes a written `.omo/plans/*.md` work plan end-to-end with Boulder ledger tracking (`agy-omo ledger`), disjoint-ownership parallel workers, recorded verification evidence, and a mandatory Final Verification Wave. Use when running `ulw-execute` or implementing an existing plan."
+description: "Execute a .omo/plans/*.md work plan end-to-end with Boulder ledger tracking (agy-omo ledger), disjoint parallel workers, and final verification."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

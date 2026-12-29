@@ -45,6 +45,30 @@ def _parent_argv_tokens() -> Tuple[str, ...]:
     return _PARENT_ARGV_CACHE
 
 
+_ROOT_ROLES: Final[frozenset[str]] = frozenset({"", "main", "root", "default", "primary", "orchestrator", "interactive"})
+
+
+def is_subagent_session(
+    payload: Optional[Mapping[str, object]] = None,  # noqa: OBJECT_OK
+    env: Optional[Mapping[str, str]] = None,
+) -> bool:
+    """Return True when the invocation is a child/subagent session rather than a root interactive session."""
+    src_env = os.environ if env is None else env
+    if any(src_env.get(k, "").strip().lower() in ("1", "true", "yes") for k in ("OMO_SUBAGENT", "AGY_SUBAGENT")) or (src_env.get("FAP_DRIVERS_THREAD") or "").strip():
+        return True
+    if not isinstance(payload, Mapping): return False
+    if any(payload.get(k) is True for k in ("isSubagent", "is_subagent", "nonInteractive", "non_interactive")): return True
+    if any(str(payload.get(k) or "").strip() for k in ("parentConversationId", "parent_conversation_id")): return True
+    raw_sub = payload.get("subagent")
+    if (isinstance(raw_sub, bool) and raw_sub) or (not isinstance(raw_sub, bool) and raw_sub and str(raw_sub).strip().lower() not in ("false", "0", "no")):
+        return True
+    if any(str(payload.get(k) or "").strip().lower() not in _ROOT_ROLES for k in ("agentRole", "agent_role", "agentType", "agent_type", "subagentType", "subagent_type")):
+        return True
+    if str(payload.get("surface") or "").strip().lower() in ("subagent", "child", "fap-thread"): return True
+    root_cid, cid = str(payload.get("rootConversationId") or payload.get("root_conversation_id") or "").strip(), str(payload.get("conversationId") or "").strip()
+    return bool(root_cid and cid and root_cid != cid)
+
+
 def detect_surface(
     payload: Optional[Mapping[str, object]] = None,  # noqa: OBJECT_OK
     env: Optional[Mapping[str, str]] = None,
@@ -59,22 +83,20 @@ def detect_surface(
         or src_env.get("AGY_CLI_DISABLE_AUTO_UPDATE", "").strip() == "1"
         or ("acp" in argv[:3])
     )
+    is_sub = is_subagent_session(payload=payload, env=src_env)
     is_headless_flag = (
-        any(src_env.get(k, "").strip() == "1" for k in ("AGY_NON_INTERACTIVE", "AGY_HEADLESS", "OMO_SUBAGENT"))
+        any(src_env.get(k, "").strip() == "1" for k in ("AGY_NON_INTERACTIVE", "AGY_HEADLESS", "OMO_SUBAGENT", "AGY_SUBAGENT"))
         or src_env.get("CI", "").strip().lower() in ("1", "true")
         or ("-p" in argv or "--print" in argv)
     )
-    payload_non_int = isinstance(payload, Mapping) and (
-        payload.get("isSubagent") is True
-        or payload.get("nonInteractive") is True
-        or str(payload.get("clientName") or "").strip().lower() == "acp"
-    )
+    payload_non_int = is_sub or (isinstance(payload, Mapping) and str(payload.get("clientName") or "").strip().lower() == "acp")
     is_managed = bool(dori_lane or fap_thread or src_env.get("DORI_LEAD_PANE", "").strip())
     is_interactive = not (is_managed or is_acp or is_headless_flag or payload_non_int)
     surface = "dori-lane" if dori_lane else ("acp" if is_acp else ("fap-thread" if fap_thread else ("headless" if not is_interactive else "interactive")))
     return {
         "surface": surface,
         "isInteractive": is_interactive,
+        "isSubagent": is_sub,
         "isDoriLane": bool(dori_lane),
         "doriLaneKey": dori_lane or None,
         "isAcp": is_acp,

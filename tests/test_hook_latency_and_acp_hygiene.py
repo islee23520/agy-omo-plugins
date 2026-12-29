@@ -504,8 +504,16 @@ def test_gate_regression_edge_cases(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(mc, "head_sha", real_head)
     monkeypatch.setattr(mn, "head_sha", real_notes_head)
 
+    for _k in ("DORI_LANE", "DORI_LANE_KEY", "DORI_LEAD_PANE", "FAP_DRIVERS_THREAD", "AGY_ACP", "AGY_CLI_DISABLE_AUTO_UPDATE", "AGY_NON_INTERACTIVE", "AGY_HEADLESS", "OMO_SUBAGENT", "CI"):
+        monkeypatch.delenv(_k, raising=False)
     real_render = mc.render_projection
     monkeypatch.setattr(mc, "render_projection", lambda *_a, **_kw: (_ for _ in ()).throw(subprocess.TimeoutExpired(["git"], 1)))
+    st_default_off: dict = {}
+    msgs_default_off = omo_memory_bridge.collect_turn_memory(str(tmp_path / "proj2"), "s-iso-off", "turn text", st_default_off, False)
+    assert isinstance(msgs_default_off, list) and "memTurnsSinceSave" not in st_default_off and "omoMemoryKey" not in st_default_off
+    auto_nudge_cfg = tmp_path / "auto_nudge_omo.jsonc"
+    auto_nudge_cfg.write_text(json.dumps({"memory": {"auto_nudges": True}}), encoding="utf-8")
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(auto_nudge_cfg))
     st_iso: dict = {}
     msgs_iso = omo_memory_bridge.collect_turn_memory(str(tmp_path / "proj2"), "s-iso", "turn text", st_iso, False)
     assert isinstance(msgs_iso, list) and st_iso.get("memTurnsSinceSave") == 1 and "omoMemoryKey" not in st_iso

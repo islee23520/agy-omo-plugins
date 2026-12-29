@@ -18,6 +18,7 @@ DEFAULT_ORCHESTRATOR_PAIR: Final[Dict[str, str]] = {
 
 ORCHESTRATOR_PRESETS: Final[Dict[str, Dict[str, str]]] = {
     "neon-guide": {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (High)"},
+    "neon-helium-xhigh": {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (XHigh)"},
     "neon-heavy": {"planner": "Gemini Neon (XHigh)", "executor": "Gemini Helium (High)"},
     "omo-guide": {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"},
     "daily-heavy": {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"},

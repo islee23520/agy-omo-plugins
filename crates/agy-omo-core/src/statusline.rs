@@ -162,22 +162,88 @@ struct DedupePlan {
     suppress_native_tasks: bool,
 }
 
-fn compute_dedupe(data: &Value, prefs: &Prefs) -> DedupePlan {
-    let model_txt = data
-        .get("model")
-        .and_then(|m| {
-            m.as_str().or_else(|| {
-                m.get("display_name")
-                    .or_else(|| m.get("id"))
-                    .and_then(Value::as_str)
-            })
-        })
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let is_3p = ["claude", "opus", "sonnet", "haiku", "anthropic", "3p"]
+fn classify_explicit_bucket(raw: &str) -> Option<&'static str> {
+    let qb = raw.trim().to_ascii_lowercase();
+    if qb.is_empty() {
+        return None;
+    }
+    if qb.starts_with("3p")
+        || ["claude", "anthropic", "third_party", "third-party"]
+            .iter()
+            .any(|t| qb.contains(t))
+    {
+        return Some("3p");
+    }
+    if ["gemini", "g7d", "g5h", "antigravity", "google"]
         .iter()
-        .any(|tok| model_txt.contains(tok));
-    let fam = if is_3p { "3p" } else { "gemini" };
+        .any(|p| qb.starts_with(p))
+        || qb.contains("gemini")
+        || qb.contains("antigravity")
+    {
+        return Some("gemini");
+    }
+    if ["codex", "openai", "gpt"].iter().any(|t| qb.contains(t)) {
+        return Some("codex");
+    }
+    None
+}
+
+fn classify_model_text(raw: &str) -> Option<&'static str> {
+    let txt = raw.trim().to_ascii_lowercase();
+    if txt.is_empty() {
+        return None;
+    }
+    if ["gemini", "orchestrator", "antigravity"]
+        .iter()
+        .any(|t| txt.contains(t))
+    {
+        return Some("gemini");
+    }
+    if [
+        "claude",
+        "opus",
+        "sonnet",
+        "haiku",
+        "anthropic",
+        "3p",
+        "third_party",
+        "third-party",
+    ]
+    .iter()
+    .any(|t| txt.contains(t))
+    {
+        return Some("3p");
+    }
+    if ["codex", "openai", "gpt"].iter().any(|t| txt.contains(t)) {
+        return Some("codex");
+    }
+    None
+}
+
+pub(crate) fn resolve_model_quota_bucket(model: Option<&Value>) -> &'static str {
+    match model {
+        Some(Value::Object(map)) => map
+            .get("quota_bucket")
+            .and_then(Value::as_str)
+            .and_then(classify_explicit_bucket)
+            .or_else(|| {
+                map.get("id")
+                    .and_then(Value::as_str)
+                    .and_then(classify_model_text)
+            })
+            .or_else(|| {
+                map.get("display_name")
+                    .and_then(Value::as_str)
+                    .and_then(classify_model_text)
+            })
+            .unwrap_or("gemini"),
+        Some(Value::String(s)) => classify_model_text(s).unwrap_or("gemini"),
+        _ => "gemini",
+    }
+}
+
+fn compute_dedupe(data: &Value, prefs: &Prefs) -> DedupePlan {
+    let fam = resolve_model_quota_bucket(data.get("model"));
     let mut plan = DedupePlan {
         active_family: fam,
         ..DedupePlan::default()
@@ -193,9 +259,6 @@ fn compute_dedupe(data: &Value, prefs: &Prefs) -> DedupePlan {
         .and_then(|s| s.get("stack_with_default"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    if !stack {
-        return plan;
-    }
     let hide_active = cfg
         .get("hideActiveItems")
         .and_then(Value::as_bool)
@@ -209,10 +272,11 @@ fn compute_dedupe(data: &Value, prefs: &Prefs) -> DedupePlan {
         }
     }
     plan.suppress_ctx = inds.contains("context");
-    plan.suppress_gemini_quota = inds.contains("quota") && fam == "gemini";
-    plan.suppress_3p_quota = inds.contains("quota") && fam == "3p";
-    plan.suppress_agy_active_reset = inds.contains("reset");
-    plan.suppress_native_meta = true;
+    plan.suppress_gemini_quota = stack && inds.contains("quota") && fam == "gemini";
+    plan.suppress_3p_quota = stack && inds.contains("quota") && fam == "3p";
+    plan.suppress_agy_active_reset =
+        stack && inds.contains("reset") && matches!(fam, "gemini" | "3p");
+    plan.suppress_native_meta = stack;
     plan.suppress_native_tasks = !hide_active;
     plan
 }
@@ -436,18 +500,20 @@ fn render_agy_quotas(
         ""
     };
     let rst_pfx = if dedupe.suppress_agy_active_reset {
-        if dedupe.active_family == "3p" {
-            "3p-"
-        } else {
-            "gemini-"
+        match dedupe.active_family {
+            "3p" => "3p-",
+            "gemini" => "gemini-",
+            _ => "",
         }
     } else {
         ""
     };
-    let mut keys: Vec<String> = ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"]
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect();
+    let base_keys = if dedupe.active_family == "3p" {
+        ["3p-5h", "3p-weekly", "gemini-5h", "gemini-weekly"]
+    } else {
+        ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"]
+    };
+    let mut keys: Vec<String> = base_keys.iter().map(|s| (*s).to_owned()).collect();
     let mut extra: Vec<String> = qmap.keys().filter(|k| !keys.contains(k)).cloned().collect();
     extra.sort();
     keys.extend(extra);
@@ -550,12 +616,21 @@ fn fmt_rate_win(
     format!("{label} {}{rem}%{RESET}{bar}{rst}", pct_rem_color(rem))
 }
 
-fn render_agent_chips(prefs: &Prefs, bw: usize, now: f64, spawned: &mut bool) -> Vec<String> {
+#[allow(clippy::too_many_lines)]
+fn render_agent_chips(
+    prefs: &Prefs,
+    active_bucket: &str,
+    bw: usize,
+    now: f64,
+    spawned: &mut bool,
+) -> Vec<String> {
     if !prefs.show_agents {
         return Vec::new();
     }
     let disabled = disabled_harnesses();
-    let mut chips = Vec::new();
+    let mut codex_chips = Vec::new();
+    let mut claude_chips = Vec::new();
+    let mut other_chips = Vec::new();
 
     if prefs.show_codex && !disabled.contains("codex") {
         let p = cache_path("OMO_CODEX_RATE_LIMITS_PATH", "codex-rate-limits.json");
@@ -587,7 +662,7 @@ fn render_agent_chips(prefs: &Prefs, bw: usize, now: f64, spawned: &mut bool) ->
                     }
                     let lbl = if is_5h { "codex 5h" } else { "codex 7d" };
                     let rs = w.get("resets_at").and_then(Value::as_f64);
-                    chips.push(fmt_rate_win(lbl, used, rs, now, bw, prefs.show_reset));
+                    codex_chips.push(fmt_rate_win(lbl, used, rs, now, bw, prefs.show_reset));
                 }
             }
         }
@@ -613,7 +688,7 @@ fn render_agent_chips(prefs: &Prefs, bw: usize, now: f64, spawned: &mut bool) ->
                         .and_then(Value::as_f64)
                 {
                     let rs = w.get("resets_at").and_then(Value::as_f64);
-                    chips.push(fmt_rate_win(lbl, used, rs, now, bw, prefs.show_reset));
+                    claude_chips.push(fmt_rate_win(lbl, used, rs, now, bw, prefs.show_reset));
                 }
             }
         }
@@ -645,14 +720,23 @@ fn render_agent_chips(prefs: &Prefs, bw: usize, now: f64, spawned: &mut bool) ->
                         } else {
                             String::new()
                         };
-                        chips.push(format!("{DIM}{lbl} {s7}s{tok}{RESET}"));
+                        other_chips.push(format!("{DIM}{lbl} {s7}s{tok}{RESET}"));
                     } else if a.get("configured").and_then(Value::as_bool) == Some(true) {
-                        chips.push(format!("{DIM}{lbl} ready{RESET}"));
+                        other_chips.push(format!("{DIM}{lbl} ready{RESET}"));
                     }
                 }
             }
         }
     }
+    let mut chips = Vec::new();
+    if active_bucket == "3p" {
+        chips.extend(claude_chips);
+        chips.extend(codex_chips);
+    } else {
+        chips.extend(codex_chips);
+        chips.extend(claude_chips);
+    }
+    chips.extend(other_chips);
     chips
 }
 
@@ -764,7 +848,7 @@ pub fn render_payload(data: &Value, now: f64, persist: bool) -> String {
     let acct_part = render_account_chip(avail, now, prefs.show_account, &mut spawned);
     let gui_part = format_gui_bridge_chip(prefs.show_gui, now);
     let quota_chips = render_agy_quotas(data, &prefs, &dedupe, bw, now, &mut spawned);
-    let agent_chips = render_agent_chips(&prefs, bw, now, &mut spawned);
+    let agent_chips = render_agent_chips(&prefs, dedupe.active_family, bw, now, &mut spawned);
 
     let mut sections: Vec<(Vec<String>, &str)> = Vec::new();
     if !state_chips.is_empty() {
@@ -777,11 +861,20 @@ pub fn render_payload(data: &Value, now: f64, persist: bool) -> String {
     if !meta.is_empty() {
         sections.push((meta, PIPE_SEP));
     }
-    if !quota_chips.is_empty() {
-        sections.push((quota_chips, DOT_SEP));
-    }
-    if !agent_chips.is_empty() {
-        sections.push((agent_chips, DOT_SEP));
+    if dedupe.active_family == "codex" {
+        if !agent_chips.is_empty() {
+            sections.push((agent_chips, DOT_SEP));
+        }
+        if !quota_chips.is_empty() {
+            sections.push((quota_chips, DOT_SEP));
+        }
+    } else {
+        if !quota_chips.is_empty() {
+            sections.push((quota_chips, DOT_SEP));
+        }
+        if !agent_chips.is_empty() {
+            sections.push((agent_chips, DOT_SEP));
+        }
     }
     if let Some(c) = cost_part {
         sections.push((vec![c], PIPE_SEP));
@@ -857,5 +950,59 @@ mod tests {
         let parsed: Value = serde_json::from_str(&clean).unwrap_or(Value::Null);
         assert_eq!(parsed["url"], "https://a//b");
         assert_eq!(parsed["x"], 1);
+    }
+
+    #[test]
+    fn resolves_quota_bucket_with_id_over_display_name_precedence() {
+        let cases = [
+            (
+                serde_json::json!({"id": "gemini-4", "display_name": "Custom Model", "quota_bucket": "3p"}),
+                "3p",
+            ),
+            (
+                serde_json::json!({"id": "custom", "display_name": "Gemini", "quota_bucket": "claude"}),
+                "3p",
+            ),
+            (
+                serde_json::json!({"id": "custom", "display_name": "Gemini", "quota_bucket": "third-party"}),
+                "3p",
+            ),
+            (
+                serde_json::json!({"id": "claude-opus-5-5", "display_name": "Claude", "quota_bucket": "g7d"}),
+                "gemini",
+            ),
+            (
+                serde_json::json!({"id": "claude-opus-5-5", "display_name": "Claude", "quota_bucket": "gemini_pro"}),
+                "gemini",
+            ),
+            (
+                serde_json::json!({"id": "gemini-4", "display_name": "Gemini", "quota_bucket": "codex"}),
+                "codex",
+            ),
+            (
+                serde_json::json!({"id": "gemini-4", "display_name": "Claude Wrapper", "quota_bucket": ""}),
+                "gemini",
+            ),
+            (
+                serde_json::json!({"id": "claude-sonnet", "display_name": "Gemini Wrapper", "quota_bucket": "unknown"}),
+                "3p",
+            ),
+            (
+                serde_json::json!({"id": "opaque-id", "display_name": "Claude Opus 5.5"}),
+                "3p",
+            ),
+            (
+                serde_json::json!({"id": "gpt-6.3-astra", "display_name": "Gemini Alias"}),
+                "codex",
+            ),
+        ];
+        for (model, expected) in cases {
+            assert_eq!(
+                resolve_model_quota_bucket(Some(&model)),
+                expected,
+                "model={model}"
+            );
+        }
+        assert_eq!(resolve_model_quota_bucket(None), "gemini");
     }
 }

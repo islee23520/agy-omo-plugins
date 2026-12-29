@@ -1,6 +1,6 @@
 ---
 name: debugging
-description: "Runs a disciplined, hypothesis-driven debugging loop across any language or runtime: deterministic reproduction, narrow localization, orthogonal root-cause verification, minimal fix, and regression test lock. Use for crashes, wrong output, race conditions, hangs, leaks, or flaky tests."
+description: "Hypothesis-driven debugging loop across languages: deterministic repro, narrow localization, root-cause proof, minimal fix, and regression test."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

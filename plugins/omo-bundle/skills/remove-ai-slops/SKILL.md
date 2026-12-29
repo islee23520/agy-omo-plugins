@@ -1,6 +1,6 @@
 ---
 name: remove-ai-slops
-description: "Removes AI-generated code smells, redundant narrating comments, speculative dead wrappers, defensive bloat, and junk tests from branch changes or target files behind regression verification. Use when asked to clean up, deslop, tighten, or prune recent code and test changes."
+description: "Remove AI-generated code smells, narrating comments, speculative dead wrappers, defensive bloat, and junk tests behind regression checks."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

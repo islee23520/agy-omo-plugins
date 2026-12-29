@@ -3,12 +3,7 @@
 from __future__ import annotations
 
 import json, os, sys, time  # noqa: E401
-from typing import Dict, Final, FrozenSet, List, Mapping, Optional, Sequence, Tuple, Union
-
-if sys.version_info >= (3, 8):
-    from typing import TypedDict
-else:  # pragma: no cover
-    from typing_extensions import TypedDict
+from typing import Dict, Final, FrozenSet, List, Mapping, Optional, Sequence, Tuple, TypedDict, Union
 
 _THIS_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
@@ -19,7 +14,9 @@ from statusline_prefs import CYAN, DIM, GREEN, RESET  # noqa: E402
 
 VALID_NATIVE_INDICATORS: Final[Tuple[str, ...]] = ("context", "quota", "reset")
 RECOMMENDED_NATIVE_INDICATORS: Final[Tuple[str, ...]] = ("context", "quota", "reset")
-_THREE_P_TOKENS: Final[Tuple[str, ...]] = ("claude", "opus", "sonnet", "haiku", "anthropic", "3p")
+_THREE_P_TOKENS: Final[Tuple[str, ...]] = ("claude", "opus", "sonnet", "haiku", "anthropic", "3p", "third_party", "third-party")
+_GEMINI_PREFIXES: Final[Tuple[str, ...]] = ("gemini", "g7d", "g5h", "antigravity", "google")
+_CODEX_TOKENS: Final[Tuple[str, ...]] = ("codex", "openai", "gpt")
 _SETTINGS_CACHE: Dict[str, Tuple[float, int, "NativeStatusConfig"]] = {}
 
 Scalar = Union[None, bool, int, float, str]
@@ -95,11 +92,31 @@ def read_native_status_config(path: Optional[str] = None) -> NativeStatusConfig:
     return cfg
 
 
+def _classify_explicit_bucket(raw: JsonVal) -> Optional[str]:
+    qb = raw.strip().lower() if isinstance(raw, str) else ""
+    if not qb: return None
+    if qb.startswith("3p") or any(t in qb for t in ("claude", "anthropic", "third_party", "third-party")): return "3p"
+    if qb.startswith(_GEMINI_PREFIXES) or "gemini" in qb or "antigravity" in qb: return "gemini"
+    return "codex" if any(t in qb for t in _CODEX_TOKENS) else None
+
+
+def _classify_model_text(raw: JsonVal) -> Optional[str]:
+    txt = raw.strip().lower() if isinstance(raw, str) else ""
+    if not txt: return None
+    if any(t in txt for t in ("gemini", "orchestrator", "antigravity")): return "gemini"
+    return "3p" if any(t in txt for t in _THREE_P_TOKENS) else ("codex" if any(t in txt for t in _CODEX_TOKENS) else None)
+
+
+def resolve_model_quota_bucket(model: Union[JsonVal, Mapping[str, JsonVal]]) -> str:
+    """Resolve canonical quota bucket (`'gemini'`, `'3p'`, or `'codex'`) via `quota_bucket` -> `id` -> `display_name`."""
+    if isinstance(model, Mapping):
+        return _classify_explicit_bucket(model.get("quota_bucket")) or _classify_model_text(model.get("id")) or _classify_model_text(model.get("display_name")) or "gemini"
+    return _classify_model_text(model) or "gemini"
+
+
 def active_model_family(data: Mapping[str, JsonVal]) -> str:
-    """Classify the active Antigravity session model as `'3p'` or `'gemini'`."""
-    mdl = data.get("model")
-    hay = (f"{mdl.get('id') or ''} {mdl.get('display_name') or ''}" if isinstance(mdl, dict) else str(mdl or "")).lower()
-    return "3p" if (any(tok in hay for tok in _THREE_P_TOKENS) and "gemini" not in hay and "orchestrator" not in hay) else "gemini"
+    """Classify the active Antigravity session model as `'gemini'`, `'3p'`, or `'codex'`."""
+    return resolve_model_quota_bucket(data.get("model"))
 
 
 def compute_dedupe_plan(data: Mapping[str, JsonVal], prefs: Mapping[str, PrefVal], native_cfg: Optional[NativeStatusConfig] = None) -> DedupePlan:
@@ -110,7 +127,7 @@ def compute_dedupe_plan(data: Mapping[str, JsonVal], prefs: Mapping[str, PrefVal
     if not enabled or not cfg["settings_exists"]:
         return {"enabled": enabled, "settings_exists": cfg["settings_exists"], "stack_with_default": cfg["stack_with_default"], "native_indicators": ordered_inds, "active_family": family, "suppress_ctx": False, "suppress_gemini_quota": False, "suppress_3p_quota": False, "suppress_agy_active_reset": False, "suppress_native_meta": False, "suppress_native_tasks": False, "suppressed": []}
     stack, inds = cfg["stack_with_default"], cfg["usage_indicators"]
-    sup_ctx, sup_rst, sup_meta, sup_tasks = ("context" in inds), (stack and "reset" in inds), stack, (not cfg["hide_active_items"])
+    sup_ctx, sup_rst, sup_meta, sup_tasks = ("context" in inds), (stack and "reset" in inds and family in ("gemini", "3p")), stack, (not cfg["hide_active_items"])
     sup_gem, sup_3p = stack and ("quota" in inds) and family == "gemini", stack and ("quota" in inds) and family == "3p"
     reasons = [lbl for cond, lbl in ((sup_ctx, "ctx(native:context)"), (sup_gem, "gemini-quota(native:quota)"), (sup_3p, "3p-quota(native:quota)"), (sup_rst, f"{family}-reset(native:reset)"), (sup_meta, "mode/sandbox/vim(native:stack)"), (sup_tasks, "bg/subagents(native:ActiveTasks)")) if cond]
     return {"enabled": True, "settings_exists": True, "stack_with_default": stack, "native_indicators": ordered_inds, "active_family": family, "suppress_ctx": sup_ctx, "suppress_gemini_quota": sup_gem, "suppress_3p_quota": sup_3p, "suppress_agy_active_reset": sup_rst, "suppress_native_meta": sup_meta, "suppress_native_tasks": sup_tasks, "suppressed": reasons}

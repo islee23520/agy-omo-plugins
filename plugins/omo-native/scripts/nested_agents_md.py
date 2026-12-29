@@ -148,7 +148,25 @@ def _cap_content(text: str, max_chars: int) -> str:
     if max_chars <= 0: return ""
     if len(text) <= max_chars: return text
     suffix = "\n...[truncated]"
-    return text[:max_chars] if max_chars <= len(suffix) else text[: max_chars - len(suffix)].rstrip() + suffix
+    if max_chars <= len(suffix): return text[:max_chars]
+    budget = max_chars - len(suffix)
+    window, half = text[:budget], budget // 2
+    hdr_cuts = [pos for marker in ("\n## ", "\n### ") for pos in (text.rfind(marker, half, min(len(text), budget + len(marker))),) if pos >= half]
+    if hdr_cuts:
+        cut = max(hdr_cuts)
+    elif text[budget : budget + 1] == "\n":
+        cut = budget
+    else:
+        nl = window.rfind("\n")
+        if nl >= half:
+            cut = nl
+        elif text[budget : budget + 1] in (" ", "\t"):
+            cut = budget
+        else:
+            sp = max(window.rfind(" "), window.rfind("\t"))
+            cut = sp if sp >= half else budget
+    clipped = text[:cut].rstrip() or window.rstrip()
+    return clipped + suffix
 
 
 def _read_queue_entry(path: str) -> Optional[Dict[str, str]]:

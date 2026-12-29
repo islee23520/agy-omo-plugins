@@ -1,6 +1,6 @@
 ---
 name: agy-dag
-description: "Swarm x Dynamic Workflow superset for Antigravity: drives dependency-ordered waves (`run_workflow`), hybrid nodes (`agent`, `hc_lane`, `swarm_group`), live peer board/fork/verifier journaling (`orchestration.json`), `DagCache` SHA-256 fingerprint resume/retry, budget caps, saved workflow library, and `schedule` integration."
+description: "Drive dependency-ordered DAG waves via native run_workflow, hybrid agent/hc_lane/swarm nodes, DagCache SHA-256 resume, budget caps, and /schedule."
 ---
 
 # agy-dag (Swarm × Dynamic Workflow Superset)

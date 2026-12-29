@@ -1,6 +1,6 @@
 ---
 name: orch
-description: "Short alias for `/orchestrator`: switch Antigravity's session mode (Direct Single-Model vs 2-phase Orchestrator), OmO Model Matching presets (`omo-neon`, `omo-orch`, `neon-direct`, `carbon-max`, `carbon-neon`), routing strategy (`omo-hybrid`, `agy-native-first`, `hc-cross-harness`), and hc fleet sync. Don't use for unrelated coding tasks."
+description: "Short alias for /orchestrator: switch session mode (direct vs 2-phase), presets (omo-neon, omo-orch, carbon-max), routing strategy, and hc fleet sync."
 ---
 
 # `/orch` — Instant Antigravity Session Mode & OmO Routing Configurator

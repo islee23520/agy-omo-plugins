@@ -1,6 +1,6 @@
 ---
 name: ulw-cheat
-description: "마법프롬트(`ulwcheat`) 핵심 철학 기반의 레퍼런스 적응형 실행 워크플로. 최종 사용자 중심 이상적 상태 정의, 제공 레퍼런스의 보편 원칙화, 1:1 Gap·위반 감사, 검증 장치 포함 `ulw-plan`, 작은 `quick` 병렬 실행, 엄격한 실표면 QA 및 Before/After PR까지 수행한다. `ulw-cheat`, `ulwcheat`, `마법프롬트` 요청 시 사용한다."
+description: "마법프롬트(ulwcheat) 레퍼런스 적응형 실행 워크플로: 이상적 상태 정의, Gap 감사, ulw-plan, 병렬 실행, 실표면 QA 및 PR (`ulw-cheat`, `마법프롬트`)."
 metadata:
   short-description: 핵심 철학·레퍼런스 적응형 이상적 상태 실행 스킬
 ---

@@ -28,7 +28,8 @@ BUILTIN_SKILLS_DIR: str = BUILTIN_SKILLS_DIRS[0]
 
 MAX_SKILLS_PER_TURN: Final[int] = 4
 INLINE_SKILL_MAX_BYTES: Final[int] = 4096
-TURN_INLINE_BUDGET_BYTES: Final[int] = 6144
+MAX_MOUNT_BYTES: Final[int] = 6144
+TURN_INLINE_BUDGET_BYTES: Final[int] = MAX_MOUNT_BYTES
 POINTER_PREVIEW_CHARS: Final[int] = 900
 
 SKILL_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
@@ -37,37 +38,16 @@ SKILL_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
 )
 
 SKILL_ALIASES: Final[Dict[str, str]] = {
-    "ulw": "ultrawork",
-    "ulwcheat": "ulw-cheat",
-    "mass-ulw": "agy-dag",
-    "massulw": "agy-dag",
-    "ulw-mass": "agy-dag",
-    "ulwmass": "agy-dag",
-    "mulw": "agy-dag",
-    "meth": "agy-dag",
-    "dag": "agy-dag",
-    "ulw-loop": "agy-goal-loop",
-    "ulwloop": "agy-goal-loop",
-    "ulwplan": "ulw-plan",
-    "ulwexecute": "ulw-execute",
-    "ulw-exec": "ulw-execute",
-    "ulwexec": "ulw-execute",
-    "ulwresearch": "ulw-research",
-    "hyper-plan": "hyperplan",
-    "team": "teammode",
-    "team-mode": "teammode",
-    "teamwork-mode": "teammode",
-    "reviewwork": "review-work",
-    "visualqa": "visual-qa",
-    "webreader": "web-reader",
-    "computer": "computer-use",
-    "omo-relay": "omo-relay-native",
-    "omorelay": "omo-relay-native",
-    "bunshin": "omo-relay-native",
-    "remote": "omo-relay-native",
-    "hc": "hc-orchestration",
-    "herdr": "hc-orchestration",
-    "herdr-core": "hc-orchestration",
+    "ulw": "ultrawork", "ulwcheat": "ulw-cheat", "mass-ulw": "agy-dag", "massulw": "agy-dag",
+    "ulw-mass": "agy-dag", "ulwmass": "agy-dag", "mulw": "agy-dag", "meth": "agy-dag", "dag": "agy-dag",
+    "ulw-loop": "agy-goal-loop", "ulwloop": "agy-goal-loop", "ulwplan": "ulw-plan",
+    "ulwexecute": "ulw-execute", "ulw-exec": "ulw-execute", "ulwexec": "ulw-execute",
+    "ulwresearch": "ulw-research", "hyper-plan": "hyperplan",
+    "team": "teammode", "team-mode": "teammode", "teamwork-mode": "teammode",
+    "reviewwork": "review-work", "visualqa": "visual-qa", "webreader": "web-reader",
+    "computer": "computer-use", "omo-relay": "omo-relay-native", "omorelay": "omo-relay-native",
+    "bunshin": "omo-relay-native", "remote": "omo-relay-native",
+    "hc": "hc-orchestration", "herdr": "hc-orchestration", "herdr-core": "hc-orchestration",
     "doriterm": "hc-orchestration", "orch": "orchestrator",
 }
 
@@ -165,13 +145,18 @@ def _policy_redirect(name: str, roots: List[str]) -> Optional[Tuple[str, Optiona
     return None
 
 
-def _render_skill_block(match: SkillMatch, inline_budget_left: int) -> Tuple[str, int]:
-    body_bytes = len(match.body.encode("utf-8", errors="replace"))
-    if body_bytes <= INLINE_SKILL_MAX_BYTES and body_bytes <= inline_budget_left:
-        return (
-            f"[omo-native skill-mount] Mounted `{match.name}` ({match.tier}: `{match.path}`):\n\n{match.body.strip()}",
-            body_bytes,
-        )
+def _utf8_len(text: str) -> int:
+    return len(text.encode("utf-8", errors="replace"))
+
+
+def _render_skill_block(match: SkillMatch, max_bytes: int) -> Optional[str]:
+    if max_bytes <= 0:
+        return None
+    body_bytes = _utf8_len(match.body)
+    if body_bytes <= INLINE_SKILL_MAX_BYTES:
+        inline = f"[omo-native skill-mount] Mounted `{match.name}` ({match.tier}: `{match.path}`):\n\n{match.body.strip()}"
+        if _utf8_len(inline) <= max_bytes:
+            return inline
     snippet = match.body[:POINTER_PREVIEW_CHARS].rstrip()
     last_nl = snippet.rfind("\n")
     if last_nl > 200:
@@ -181,94 +166,110 @@ def _render_skill_block(match: SkillMatch, inline_budget_left: int) -> Tuple[str
         f"- Read full instructions via `read_file(Path=\"{match.path}\")` before executing.\n"
         f"- Summary preview:\n{snippet}"
     )
-    return msg, 0
+    return msg if _utf8_len(msg) <= max_bytes else None
 
 
-def _attach_native_substrate(
-    skill_name: str, mounted: Dict[str, str], budget_left: int, cwd: Optional[str] = None
-) -> Tuple[List[str], int]:
-    """Attach paired Antigravity native harness directive and co-mount builtin skill(s)."""
-    builtin_roots = (BUILTIN_SKILLS_DIR, BUILTIN_SKILLS_DIRS[1])
-    sub = native_substrate.get_substrate(skill_name)
-    if sub is None:
-        return [], budget_left
+def _stage_builtin_mounts(
+    builtin_names: Tuple[str, ...], mounted: Dict[str, str], avail: int, has_prior: bool
+) -> Tuple[List[str], Dict[str, str]]:
     out: List[str] = []
-    note = native_substrate.format_attachment_note(skill_name, builtin_roots, cwd=cwd)
-    if note:
-        out.append(note)
-    for bname in sub.builtin_skills:
+    staged: Dict[str, str] = {}
+    rem = avail
+    for bname in builtin_names:
         bmatch = _lookup_skill("builtin", bname, [])
-        if bmatch is None:
-            continue
+        if bmatch is None: continue
         mkey = f"builtin:{bname}"
-        if mounted.get(mkey) == bmatch.sha16:
-            continue
-        mounted[mkey] = bmatch.sha16
-        rendered, spent = _render_skill_block(bmatch, budget_left)
-        budget_left -= spent
+        if mounted.get(mkey) == bmatch.sha16 or mkey in staged: continue
+        sep = 2 if (has_prior or out) else 0
+        rendered = _render_skill_block(bmatch, rem - sep)
+        if rendered is None: continue
+        rem -= sep + _utf8_len(rendered)
         out.append(rendered)
-    return out, budget_left
+        staged[mkey] = bmatch.sha16
+    return out, staged
+
+
+def _try_commit(blocks: List[str], used: int, cand: List[str], adds_compat: bool) -> Optional[int]:
+    if not cand:
+        return None
+    extra = (2 if blocks else 0) + (_utf8_len(OMO_COMPAT_DELTA) + 2 if adds_compat else 0) + _utf8_len("\n\n".join(cand))
+    if used + extra > MAX_MOUNT_BYTES:
+        return None
+    blocks.extend(cand)
+    return used + extra
 
 
 def resolve_skill_mounts(req: MountRequest) -> Tuple[Optional[str], Dict[str, str]]:
-    """Resolve `/<skill>` & `$<skill>` tokens with Pre-FS ToS guards, budget limits, and native substrate auto-attachment."""
+    """Resolve `/<skill>` & `$<skill>` tokens with Pre-FS ToS guards, aggregate UTF-8 budget, and native substrates."""
     mounted = {} if req.compacted else dict(req.mounted)
     tokens = _extract_tokens(req.last_input)
     if not tokens:
         return None, mounted
 
     blocks: List[str] = []
-    need_compat_header = False
-    budget_left = TURN_INLINE_BUDGET_BYTES
-    processed = 0
+    need_compat_header, used, processed = False, 0, 0
     first_root = req.roots[0] if req.roots else None
+    builtin_roots = (BUILTIN_SKILLS_DIR, BUILTIN_SKILLS_DIRS[1])
 
     for ns, name in tokens:
         if processed >= MAX_SKILLS_PER_TURN:
             break
+        sep_extra = 2 if blocks else 0
         if omo_config.is_skill_disabled(name, cwd=first_root):
-            blocks.append(
-                f"[omo-native skill-disabled] `/{name}` is unavailable: the `{name}` skill is disabled by `disabled_skills` / `enabled_skills` in `omo.jsonc`."
-            )
-            processed += 1
+            nxt = _try_commit(blocks, used, [f"[omo-native skill-disabled] `/{name}` is unavailable: the `{name}` skill is disabled by `disabled_skills` / `enabled_skills` in `omo.jsonc`."], False)
+            if nxt is not None: used, processed = nxt, processed + 1
             continue
         redirect = _policy_redirect(name, req.roots)
         if redirect is not None:
             notice, fallback_match = redirect
-            blocks.append(notice)
-            if fallback_match and mounted.get(fallback_match.name) != fallback_match.sha16:
-                mounted[fallback_match.name] = fallback_match.sha16
-                rendered, spent = _render_skill_block(fallback_match, budget_left)
-                budget_left -= spent
-                blocks.append(rendered)
-            processed += 1
+            nxt = _try_commit(blocks, used, [notice], False)
+            if nxt is not None:
+                used, processed = nxt, processed + 1
+                if fallback_match and mounted.get(fallback_match.name) != fallback_match.sha16:
+                    rendered = _render_skill_block(fallback_match, MAX_MOUNT_BYTES - used - 2)
+                    fb_nxt = _try_commit(blocks, used, [rendered], False) if rendered else None
+                    if fb_nxt is not None:
+                        used = fb_nxt
+                        mounted[fallback_match.name] = fallback_match.sha16
             continue
 
         match = _lookup_skill(ns, name, req.roots)
         if match is None:
-            sub_blocks, budget_left = _attach_native_substrate(name, mounted, budget_left, cwd=first_root)
-            if sub_blocks:
-                blocks.extend(sub_blocks)
-                processed += 1
+            sub = native_substrate.get_substrate(name)
+            if sub is None: continue
+            avail = MAX_MOUNT_BYTES - used - sep_extra
+            note = native_substrate.format_attachment_note(name, builtin_roots, cwd=first_root)
+            stage: List[str] = [note] if (note and _utf8_len(note) <= avail) else []
+            rem = avail - (_utf8_len(stage[0]) if stage else 0)
+            b_blocks, b_mounted = _stage_builtin_mounts(sub.builtin_skills, mounted, rem, bool(stage))
+            stage.extend(b_blocks)
+            nxt = _try_commit(blocks, used, stage, False)
+            if nxt is not None:
+                used, processed = nxt, processed + 1
+                mounted.update(b_mounted)
             continue
         if mounted.get(match.name) == match.sha16:
-            blocks.append(f"[omo-native skill-mount] `{match.name}` already mounted in this session (`{match.path}`).")
-            processed += 1
+            nxt = _try_commit(blocks, used, [f"[omo-native skill-mount] `{match.name}` already mounted in this session (`{match.path}`)."], False)
+            if nxt is not None: used, processed = nxt, processed + 1
             continue
-        mounted[match.name] = match.sha16
-        if match.tier != "builtin":
-            sub_blocks, budget_left = _attach_native_substrate(match.name, mounted, budget_left, cwd=first_root)
-            blocks.extend(sub_blocks)
-        rendered, spent = _render_skill_block(match, budget_left)
-        budget_left -= spent
-        blocks.append(rendered)
-        if match.name in ("git", "git-master"):
-            gm_dir = omo_config_audit.format_git_master_directives(cwd=first_root)
-            if gm_dir:
-                blocks.append(gm_dir)
-        if match.tier == "omo-bundle" and match.name != "browser":
-            need_compat_header = True
-        processed += 1
+
+        adds_compat = match.tier == "omo-bundle" and match.name != "browser" and not need_compat_header
+        avail = MAX_MOUNT_BYTES - used - sep_extra - (_utf8_len(OMO_COMPAT_DELTA) + 2 if adds_compat else 0)
+        sub = native_substrate.get_substrate(match.name) if match.tier != "builtin" else None
+        note = native_substrate.format_attachment_note(match.name, builtin_roots, cwd=first_root) if sub else None
+        gm_dir = omo_config_audit.format_git_master_directives(cwd=first_root) if match.name in ("git", "git-master") else None
+        fixed = (_utf8_len(note) + 2 if note else 0) + (_utf8_len(gm_dir) + 2 if gm_dir else 0)
+        rendered = _render_skill_block(match, avail - fixed)
+        if rendered is None:
+            continue
+        b_blocks, b_mounted = _stage_builtin_mounts(sub.builtin_skills, mounted, avail - fixed - _utf8_len(rendered), True) if sub else ([], {})
+        stage = ([note] if note else []) + b_blocks + [rendered] + ([gm_dir] if gm_dir else [])
+        nxt = _try_commit(blocks, used, stage, adds_compat)
+        if nxt is not None:
+            used, processed = nxt, processed + 1
+            if adds_compat: need_compat_header = True
+            mounted.update(b_mounted)
+            mounted[match.name] = match.sha16
 
     if not blocks:
         return None, mounted

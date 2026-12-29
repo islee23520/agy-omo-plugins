@@ -346,3 +346,8 @@ def test_orchestrator_pair_presets_and_gemini_helium_support(
     assert agy_omo_config.get_orchestrator_pair() == {"planner": "Claude Opus 5.5 (High)", "executor": "Claude Sonnet 5.5 (High)"}
     saved_settings = json.loads(settings_p.read_text(encoding="utf-8"))
     assert saved_settings["orchestrator"] == {"planner": "Claude Opus 5.5 (High)", "executor": "Claude Sonnet 5.5 (High)"}
+
+    res_hx = defs.apply_orchestrator_cli(["neon-helium-xhigh", "--no-fleet"], str(agy_cfg), settings_path=str(settings_p))
+    assert res_hx["ok"] is True
+    assert res_hx["orchestrator"] == {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (XHigh)"}
+    assert defs.ORCHESTRATOR_PRESETS["neon-guide"] == {"planner": "Gemini Neon (High)", "executor": "Gemini Helium (High)"}

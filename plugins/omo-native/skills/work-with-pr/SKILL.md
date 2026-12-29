@@ -1,9 +1,6 @@
 ---
 name: work-with-pr
-description: >-
-  End-to-end pull request workflow: read PR diff/checks via the standalone MIT
-  `agy-omo gh` wrapper, address review feedback with tests, and verify CI safely
-  with `pr-wait` and `--match-head-sha` merges.
+description: "End-to-end PR workflow via agy-omo gh: inspect diffs/checks, fix review feedback with tests, and merge safely with pr-wait and --match-head-sha."
 ---
 
 # Work With PR

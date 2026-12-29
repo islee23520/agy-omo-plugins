@@ -1,11 +1,6 @@
 ---
 name: web-reader
-description: >-
-  Layered, ToS-compliant web, public API, and media reading workflow for
-  Antigravity (agy) using search_web, official public JSON/REST APIs, yt-dlp,
-  user-keyed Jina Reader, and the browser skill (native /browser + standalone
-  MIT omo-bundle_bsk with bsk_assist human handoff). Never uses WAF/CAPTCHA
-  bypass or cookie extraction.
+description: "ToS-compliant web, public API, and media reading via search_web, REST APIs, yt-dlp, Jina, and browser/bsk_assist. Never bypasses WAF/CAPTCHA."
 ---
 
 # Web Reader (Layered Public Web, API & Media Reading)

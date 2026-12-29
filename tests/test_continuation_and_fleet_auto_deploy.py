@@ -710,3 +710,101 @@ def test_stop_drivers_dag_runs_hc_lanes_ultrawork_deferral_and_stale_todos(
     assert (time.monotonic() - t0) < 0.5
     monkeypatch.setattr(hook_state, "_safe_makedirs", lambda _p: (_ for _ in ()).throw(PermissionError(13, "ro")))
     assert hook_state._acquire_dir_lock(str(tmp_path / "no-parent" / "x.lock"), timeout=0.02) is False
+
+
+def test_pre_driver_refusal_veto_blocks_all_continuation_drivers_but_preserves_claim_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _isolate_surface(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    # (a) Refusal/approval + pending update_steps todo returns {} (NOT continue) and pauses active auto_goal
+    cid_todo = "c-veto-todo"
+    hook_post_tool.handle_post_tool(json.dumps({
+        "conversationId": cid_todo,
+        "cwd": str(repo),
+        "stepIdx": 1,
+        "toolCall": {
+            "name": "update_steps",
+            "args": {"steps": [{"title": "Deploy prod", "status": "in_progress"}]},
+        },
+    }))
+    ag_dir = repo / ".omo" / "ulw-loop" / cid_todo
+    ag_dir.mkdir(parents=True)
+    ag_file = ag_dir / "goals.json"
+    ag_file.write_text(json.dumps({
+        "version": 1, "session": cid_todo, "origin": "auto_goal", "trigger": "unverified_edit",
+        "driverStatus": "active", "activeGoalId": "G001", "revision": 1,
+        "goals": [{"id": "G001", "title": "Verify", "status": "in_progress"}],
+    }), encoding="utf-8")
+
+    res_todo = hook_stop.evaluate_stop({
+        "conversationId": cid_todo,
+        "cwd": str(repo),
+        "terminationReason": "NO_TOOL_CALL",
+        "finalModelOutput": "I cannot proceed. Human approval required.",
+    })
+    assert res_todo == {}
+    ag_doc = json.loads(ag_file.read_text(encoding="utf-8"))
+    assert ag_doc["driverStatus"] == "paused"
+    assert ag_doc["pauseReason"] == "blocked_or_refusal"
+
+    # Bare "or" in normal prose does NOT trip refusal veto; pending todo still continues
+    res_or = hook_stop.evaluate_stop({
+        "conversationId": cid_todo,
+        "cwd": str(repo),
+        "terminationReason": "NO_TOOL_CALL",
+        "finalModelOutput": "I will fix this or use the fallback.",
+    })
+    assert res_or.get("decision") == "continue"
+    assert "[omo-native todo-continuation]" in res_or.get("reason", "")
+
+    # (b) Refusal + ultrawork_armed (even with routine deferral tail) returns {}
+    cid_ulw = "c-veto-ulw"
+    hook_state.write_turn_state(cid_ulw, "ultrawork_armed", {"armed": True})
+    assert hook_stop.evaluate_stop({
+        "conversationId": cid_ulw,
+        "cwd": str(repo),
+        "terminationReason": "NO_TOOL_CALL",
+        "finalModelOutput": "I cannot proceed.",
+    }) == {}
+    assert hook_stop.evaluate_stop({
+        "conversationId": cid_ulw,
+        "cwd": str(repo),
+        "terminationReason": "NO_TOOL_CALL",
+        "finalModelOutput": "I cannot proceed. Shall I continue with the remaining steps?",
+    }) == {}
+
+    # (c) "All tasks are done. Tests passed." without test receipt STILL triggers claim-receipt
+    cid_claim = "c-claim-not-vetoed"
+    res_claim = hook_stop.evaluate_stop({
+        "conversationId": cid_claim,
+        "cwd": str(repo),
+        "terminationReason": "NO_TOOL_CALL",
+        "finalModelOutput": "All tasks are done. Tests passed.",
+    })
+    assert res_claim.get("decision") == "continue"
+    assert "<claim-receipt>" in res_claim.get("reason", "")
+
+    # Refusal + unverified pass claim skips todo-continuation but STILL runs claim-receipt!
+    cid_both = "c-refusal-still-claims"
+    hook_post_tool.handle_post_tool(json.dumps({
+        "conversationId": cid_both,
+        "cwd": str(repo),
+        "stepIdx": 1,
+        "toolCall": {
+            "name": "update_steps",
+            "args": {"steps": [{"title": "Pending task", "status": "pending"}]},
+        },
+    }))
+    res_both = hook_stop.evaluate_stop({
+        "conversationId": cid_both,
+        "cwd": str(repo),
+        "terminationReason": "NO_TOOL_CALL",
+        "finalModelOutput": "Tests passed. I cannot proceed.",
+    })
+    assert res_both.get("decision") == "continue"
+    assert "<claim-receipt>" in res_both.get("reason", "")
+    assert "[omo-native todo-continuation]" not in res_both.get("reason", "")
+

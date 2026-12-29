@@ -1,6 +1,6 @@
 ---
 name: data-scientist
-description: "Analyzes CSV, JSON, NDJSON, Parquet, and SQLite datasets using standalone MIT `agy-omo query` (`duckdb` CLI or `uv run --with duckdb`), Polars, and Matplotlib. Use for profiling, joins, aggregations, time series, anomaly checks, data cleaning, and reproducible plots."
+description: "Analyze CSV, JSON, NDJSON, Parquet, and SQLite datasets via agy-omo query (DuckDB), Polars, and Matplotlib for profiling, joins, and plots."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

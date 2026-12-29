@@ -1,6 +1,6 @@
 ---
 name: browser
-description: "Drives browser automation in Antigravity via native `/browser` and standalone MIT Tencent/BrowserSkill (`omo-bundle_bsk` MCP). Use for signed-in Chrome/Edge/Firefox tabs, interactive forms and clicks, JS-rendered pages, screenshots, web QA, extension popups, or human handoff (login/OTP/CAPTCHA). Not for plain web search or unblocked static fetches."
+description: "Drive browser automation via native /browser and MIT omo-bundle_bsk (signed-in tabs, forms, JS pages, screenshots, web QA, bsk_assist handoff)."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

@@ -105,10 +105,10 @@ def _render_ctx_and_tok(cw: BucketMap, width: Number) -> Tuple[str, Optional[str
 
 def _render_quota_chips(
     qobj: BucketMap, bar_width: int = 0, window: str = "weekly", show_gemini: bool = True, show_3p: bool = True,
-    show_reset: bool = True, suppress_quota_prefix: str = "", suppress_reset_prefix: str = "",
+    show_reset: bool = True, suppress_quota_prefix: str = "", suppress_reset_prefix: str = "", active_bucket: str = "gemini",
 ) -> List[str]:
     has_gemini = any(k.startswith("gemini-") for k in qobj)
-    base_order = ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"]
+    base_order = ["3p-5h", "3p-weekly", "gemini-5h", "gemini-weekly"] if active_bucket == "3p" else ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"]
     ordered_keys = base_order + sorted(k for k in qobj if k not in base_order)
 
     quota_items: List[str] = []
@@ -253,27 +253,29 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]], persist_snapshot: bool
     acct_part = statusline_quota_fleet.format_agy_account_chip(avail, now, show_account=bool(prefs.get("show_account", True)))
     gui_part = statusline_native_dedupe.format_gui_bridge_chip(show_gui=bool(prefs.get("show_gui", True)))
     q_dict = statusline_quota_fleet.resolve_agy_quota_dict(data.get("quota"), qmode, now, persist_live=persist_snapshot)
+    active_bucket = dedupe["active_family"]
     q_pfx = "gemini-" if dedupe["suppress_gemini_quota"] else ("3p-" if dedupe["suppress_3p_quota"] else "")
-    rst_pfx = ("3p-" if dedupe["active_family"] == "3p" else "gemini-") if dedupe["suppress_agy_active_reset"] else ""
+    rst_pfx = ("3p-" if active_bucket == "3p" else ("gemini-" if active_bucket == "gemini" else "")) if dedupe["suppress_agy_active_reset"] else ""
     quota_chips = [] if qmode == "off" else _render_quota_chips(
         q_dict, bar_width=bw, window=qwin,
         show_gemini=bool(prefs.get("show_gemini", True)), show_3p=bool(prefs.get("show_3p", True)),
-        show_reset=show_reset, suppress_quota_prefix=q_pfx, suppress_reset_prefix=rst_pfx,
+        show_reset=show_reset, suppress_quota_prefix=q_pfx, suppress_reset_prefix=rst_pfx, active_bucket=active_bucket,
     )
     agent_chips = statusline_agents.render_agent_chips(
         bar_width=bw, window=qwin, show_codex=bool(prefs.get("show_codex", True)),
-        show_claude=bool(prefs.get("show_claude", True)), show_reset=show_reset, prefs=prefs,
+        show_claude=bool(prefs.get("show_claude", True)), show_reset=show_reset, prefs=prefs, active_bucket=active_bucket,
     ) if prefs.get("show_agents", True) else []
 
+    chip_secs = [(agent_chips, statusline_prefs.DOT_SEP), (quota_chips, statusline_prefs.DOT_SEP)] if active_bucket == "codex" else [(quota_chips, statusline_prefs.DOT_SEP), (agent_chips, statusline_prefs.DOT_SEP)]
     state_sec = [(state_chips, statusline_prefs.DOT_SEP)] if state_chips else []
     if qmode == "detail":
         top_items = [p for p in (acct_part, gui_part, ctx_part, tok_part, cost_part) if p is not None]
         head_lines = statusline_prefs.pack_sections([*state_sec, (top_items, statusline_prefs.PIPE_SEP)], avail) if (state_chips or top_items) else []
         if quota_chips or agent_chips:
-            head_lines.extend(statusline_prefs.pack_sections([([f"{CYAN}quota{RESET}"], statusline_prefs.PIPE_SEP), (quota_chips, statusline_prefs.DOT_SEP), (agent_chips, statusline_prefs.DOT_SEP), ([f"{DIM}/sl{RESET}"], statusline_prefs.PIPE_SEP)], avail))
+            head_lines.extend(statusline_prefs.pack_sections([([f"{CYAN}quota{RESET}"], statusline_prefs.PIPE_SEP), *chip_secs, ([f"{DIM}/sl{RESET}"], statusline_prefs.PIPE_SEP)], avail))
     else:
         meta = [p for p in (acct_part, gui_part, ctx_part, tok_part) if p is not None]
-        head_lines = statusline_prefs.pack_sections([*state_sec, (meta, statusline_prefs.PIPE_SEP), (quota_chips, statusline_prefs.DOT_SEP), (agent_chips, statusline_prefs.DOT_SEP), ([cost_part] if cost_part else [], statusline_prefs.PIPE_SEP)], avail)
+        head_lines = statusline_prefs.pack_sections([*state_sec, (meta, statusline_prefs.PIPE_SEP), *chip_secs, ([cost_part] if cost_part else [], statusline_prefs.PIPE_SEP)], avail)
 
     all_lines = [*head_lines, *extra]
     return "\n".join([statusline_prefs.strip_ansi(ln) for ln in all_lines] if statusline_prefs.no_color() else all_lines)

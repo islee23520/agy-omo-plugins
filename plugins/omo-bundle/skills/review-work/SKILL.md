@@ -1,6 +1,6 @@
 ---
 name: review-work
-description: "Post-implementation verification gate: run real-surface manual QA yourself, then launch ONE independent skeptical `gate-reviewer` (never a noisy committee) to audit goal alignment, constraints, code quality, security, missed context, and QA evidence. Use before PR handoff or when asked to review completed work."
+description: "Post-implementation gate: run real-surface manual QA yourself, then launch ONE skeptical gate-reviewer to audit fidelity, security, and evidence."
 ---
 <!-- clean-room: agy-omo-plugins v4.0.0 MIT -->
 

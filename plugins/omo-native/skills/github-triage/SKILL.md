@@ -1,9 +1,6 @@
 ---
 name: github-triage
-description: >-
-  Triage GitHub issues and failing CI workflows using the standalone MIT
-  `agy-omo gh` wrapper, deduplicating root causes and producing actionable
-  reproduction summaries.
+description: "Triage GitHub issues and failing CI runs via standalone MIT agy-omo gh, deduplicating root causes into actionable reproduction summaries."
 ---
 
 # GitHub Triage
