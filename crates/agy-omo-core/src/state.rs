@@ -67,6 +67,11 @@ pub fn has_read_flag(conv_id: &ConvId, path: &Path) -> bool {
     })
 }
 
+pub fn has_memory_persona_marker(conv_id: &ConvId) -> bool {
+    let root = surface_base().join(sha256_prefix(conv_id.as_str(), 24));
+    root.join("memory_persona.json").is_file()
+}
+
 pub fn mark_read_flag(conv_id: &ConvId, path: &Path) -> Result<(), CoreError> {
     let flag = conv_dir(conv_id)?
         .join("reads")

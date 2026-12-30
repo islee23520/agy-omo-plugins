@@ -7,8 +7,6 @@ subagent: true
 commandExecutionPolicy: auto
 tools:
   - read_file
-  - write_file
-  - edit_file
   - send_message
   - finish
 inheritMcp: true

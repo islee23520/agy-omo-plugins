@@ -310,7 +310,7 @@ def test_user_skill_protection_main_agent_statusline_and_hygiene_fixes(tmp_path:
     gem = home / ".gemini" / "config"
     cli = home / ".gemini" / "antigravity-cli"
     plug = gem / "plugins"
-    for d in (gem / "skills" / "logs", gem / "skills" / "sl", cli, plug / "rival" / "agents", plug / "omo-native" / "agents", plug / "omo-bundle" / "skills" / "x-search"):
+    for d in (gem / "skills" / "logs", gem / "skills" / "sl", cli, plug / "rival" / "agents", plug / "omo-native" / "agents", plug / "omo-bundle" / "skills" / "ultimate-browsing"):
         d.mkdir(parents=True, exist_ok=True)
 
     # User-authored /logs skill vs our own /sl skill
@@ -351,7 +351,7 @@ def test_user_skill_protection_main_agent_statusline_and_hygiene_fixes(tmp_path:
     fixed = install_conflicts.apply_conflict_fixes(scan, str(home), str(gem), str(cli), str(plug), is_win=False, backup_root=backup_root)
     assert fixed["ok"] is True
     assert not stale_agent.exists()
-    assert not (plug / "omo-bundle" / "skills" / "x-search").exists()
+    assert not (plug / "omo-bundle" / "skills" / "ultimate-browsing").exists()
     chain = json.loads((cli / "agy-statusline-chain.json").read_text(encoding="utf-8"))
     assert chain["command"] == "~/.local/bin/my-bar"
     if os.name != "nt":

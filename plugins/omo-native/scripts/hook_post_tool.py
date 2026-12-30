@@ -220,9 +220,7 @@ def update_edit_verify_state(conv_id: str, step_idx: int, edited_path: Optional[
     prev = hook_state.read_turn_state(conv_id, "edit_verify_state") or {}
     last_edit, code_edit, last_ver = int(prev.get("last_edit_step") or 0), int(prev.get("code_edit_step") or 0), int(prev.get("last_verified_step") or 0)
     paths: List[str] = [str(p) for p in prev.get("edited_paths")] if isinstance(prev.get("edited_paths"), list) else []
-    if code_relevant and edited_path:
-        last_edit, code_edit = max(last_edit, step_idx), max(code_edit, step_idx)
-        paths = ([p for p in paths if p != edited_path] + [edited_path])[-20:]
+    if code_relevant and edited_path: last_edit, code_edit, paths = max(last_edit, step_idx), max(code_edit, step_idx), ([p for p in paths if p != edited_path] + [edited_path])[-20:]
     if verified_success: last_ver = max(last_ver, step_idx)
     hook_state.write_turn_state(conv_id, "edit_verify_state", {"last_edit_step": last_edit, "code_edit_step": code_edit, "last_verified_step": last_ver, "edited_paths": paths})
 
@@ -235,14 +233,12 @@ def record_post_tool_receipt(conv_id: str, tool_name: str, kind: str, detail: Re
     if kind == "check":
         cats = [str(c) for c in rec.get("categories")] if isinstance(rec.get("categories"), list) else []
         verified = bool(tool_name in ("run_command", "shell_exec") and any(c in VERIFY_CATEGORIES for c in cats) and confirmed_terminal and not rec.get("errored") and not rec.get("bgTaskId"))
-        rec["verified_success"] = verified
-        hook_state.record_receipt(conv_id, "check", rec)
+        rec["verified_success"] = verified; hook_state.record_receipt(conv_id, "check", rec)
         if verified: update_edit_verify_state(conv_id, step_idx, verified_success=True)
     elif kind == "edit":
         hook_state.record_receipt(conv_id, "edit", rec)
         if rec.get("relevant"): update_edit_verify_state(conv_id, step_idx, edited_path=str(rec.get("path") or ""), code_relevant=True)
-    else:
-        hook_state.record_receipt(conv_id, kind, rec)
+    else: hook_state.record_receipt(conv_id, kind, rec)
     return rec
 
 
@@ -273,24 +269,26 @@ def handle_post_tool(raw_stdin: str) -> Dict[str, str]:
         if target := sg.resolve_tool_path(inp.args.get("Path") or inp.args.get("AbsolutePath") or inp.args.get("TargetFile") or inp.args.get("path") or "", inp.cwd):
             nam, ws_raw = __import__("nested_agents_md"), payload.get("workspacePaths")
             nam.enqueue_nested_agents(inp.conv_id, target, nam.extract_workspace_roots([str(w) for w in ws_raw if isinstance(w, str) and w.strip()] if isinstance(ws_raw, list) else [], inp.cwd))
-    if inp.tool_name in ("swarm", "post_message", "run_workflow") and not norm_err:
-        __import__("dag_swarm_observer").observe_tool_event(inp)
+    if inp.tool_name in ("swarm", "post_message", "run_workflow") and not norm_err: __import__("dag_swarm_observer").observe_tool_event(inp)
+    if inp.tool_name == "invoke_subagent" and not norm_err and (persona := str(inp.args.get("TypeName") or "").strip().lower()) in ("dream", "reflection", "facts", "kibitzer"):
+        envs: List[Dict[str, object]] = []  # noqa: OBJECT_OK
+        _collect_envelopes(inp.args.get("_hook_result", ""), envs, 0)
+        if child_cid := next((str(e[k]).strip() for e in envs for k in ("conversationId", "conversation_id") if isinstance(e.get(k), str) and str(e[k]).strip()), ""):
+            aid = __import__("hook_pre_tool")._resolve_agent_id_for_cwd(inp.cwd)
+            __import__("hook_state").write_turn_state(child_cid, "memory_persona", {"persona": persona, "cwd": os.path.realpath(inp.cwd), "agent_id": aid})
     return {}
 
 
 def main() -> None:
     import time  # noqa: PLC0415
 
-    t0 = time.monotonic()
-    __import__("hook_state").configure_stdio()
+    t0 = time.monotonic(); __import__("hook_state").configure_stdio()
     try:
         sys.stdout.write(json.dumps(handle_post_tool(sys.stdin.read()), ensure_ascii=False))
-        elapsed = (time.monotonic() - t0) * 1000.0
-        if elapsed >= 2000.0: __import__("plugin_error_log").log_slow("hook_post_tool", elapsed, 2000.0)
+        if (elapsed := (time.monotonic() - t0) * 1000.0) >= 2000.0: __import__("plugin_error_log").log_slow("hook_post_tool", elapsed, 2000.0)
     except Exception as exc:  # noqa: BROAD_EXCEPT_OK
         __import__("plugin_error_log").log_event("hook_post_tool", "hook_exception", str(exc), exc=exc, elapsed_ms=(time.monotonic() - t0) * 1000.0)
-        sys.stderr.write(f"omo-native hook_post_tool warning: {exc}\n")
-        sys.stdout.write("{}")
+        sys.stderr.write(f"omo-native hook_post_tool warning: {exc}\n"); sys.stdout.write("{}")
 
 
 if __name__ == "__main__":

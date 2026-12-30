@@ -16,6 +16,8 @@ BG_TASK_ID_RE: Final[re.Pattern[str]] = re.compile(r"Tool is running as a backgr
 BG_FAIL_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:failed|killed|cancelled|canceled|timed out|error)\b", re.IGNORECASE)
 INCOMPLETE_CMD_RE: Final[re.Pattern[str]] = re.compile(r"Tool is running as a background task|still running in the background|Command timed out", re.IGNORECASE)
 LSP_DIAG_ERR_RE: Final[re.Pattern[str]] = re.compile(r"(?:^\s*error(?:\[[^\]]*\])?(?:\s*\([^)]*\))?\s+at\s+\d+:\d+:|Files with errors:\s*[1-9]|\bFound [1-9]\d* errors?\b|\berror TS\d+)", re.IGNORECASE | re.MULTILINE)
+_COMPACT_BYTES_RE: Final[re.Pattern[bytes]] = re.compile(rb"checkpoint|compaction|resuming from a compaction|deterministically compacted|context compacted", re.IGNORECASE)
+_COMPACT_PLAIN_RE: Final[re.Pattern[bytes]] = re.compile(rb"context compacted|compaction", re.IGNORECASE)
 PRIOR_READ_RE: Final[re.Pattern[str]] = re.compile(r'"name"\s*:\s*"(?:read_file|view_file)"[^}]{0,400}?"(?:Path|AbsolutePath|TargetFile|path)"\s*:\s*"((?:[^"\\]|\\.)+)"')
 _INT_STR_RE: Final[re.Pattern[str]] = re.compile(r"^-?\d+$")
 _ENVELOPE_KEYS: Final[Tuple[str, ...]] = ("result", "toolResult", "toolResponse", "toolOutput", "response", "data", "structuredContent")
@@ -29,11 +31,13 @@ StopPayload = Dict[str, Union[str, int, bool, List[str]]]
 
 
 def read_aligned_tail_lines(path: str, max_bytes: int = COMPACT_TAIL_BYTES) -> Tuple[int, List[bytes]]:
-    """Read raw byte lines from the last `max_bytes`, discarding any leading mid-line fragment."""
+    """Read raw byte lines from the last `max_bytes`, discarding a leading fragment only if mid-line."""
     start = max(0, os.path.getsize(path) - max_bytes)
     with open(path, "rb") as f:
-        f.seek(start)
-        offset = start + (len(f.readline()) if start > 0 else 0)
+        if start > 0:
+            f.seek(start - 1)
+            offset = start if f.read(1) == b"\n" else (start + len(f.readline()))
+        else: offset = 0
         return offset, f.readlines()
 
 
@@ -49,31 +53,45 @@ def is_compaction_record(obj: Dict[str, object]) -> bool:  # noqa: OBJECT_OK
     return False
 
 
+def _opt_int(val: object, default: int) -> int:  # noqa: OBJECT_OK
+    return val if isinstance(val, int) and not isinstance(val, bool) else default
+
+
 def detect_compaction(transcript_path: str, state: Dict[str, StateVal]) -> bool:
     """Detect new compaction events in `transcript_path` without false-triggering on mid-line seeks."""
     if not transcript_path or not os.path.isfile(transcript_path): return False
     try:
-        size = os.path.getsize(transcript_path)
-        if size <= 0 or size == state.get("lastCompactMarkerSize"): return False
+        size, prev_sz = os.path.getsize(transcript_path), _opt_int(state.get("lastCompactMarkerSize"), 0)
+        if size <= 0 or size == prev_sz: return False
         offset, raw_lines = read_aligned_tail_lines(transcript_path, COMPACT_TAIL_BYTES)
         state["lastCompactMarkerSize"] = size
         latest_step, latest_pos, plain_pos, saw_json = -1, -1, -1, False
-        for raw_bytes in raw_lines:
-            line_pos, offset, s = offset, offset + len(raw_bytes), raw_bytes.strip()
-            if s.startswith(b"{"):
-                try: obj = json.loads(s.decode("utf-8", errors="ignore"))
-                except json.JSONDecodeError: obj = None
-                if isinstance(obj, dict):
-                    saw_json = True
-                    if is_compaction_record(obj):
-                        sidx = obj.get("step_index")
-                        if isinstance(sidx, int) and sidx > latest_step: latest_step = sidx
-                        latest_pos = line_pos
-            elif b"Context compacted" in raw_bytes or b"COMPACTION" in raw_bytes: plain_pos = line_pos
-        if latest_step >= 0 and latest_step > int(state.get("lastCompactStep") or -1):
-            state["lastCompactStep"], state["lastCompactPos"] = latest_step, max(latest_pos, int(state.get("lastCompactPos") or -1)); return True
+        prev_step, prev_pos = _opt_int(state.get("lastCompactStep"), -1), _opt_int(state.get("lastCompactPos"), -1)
+        def _scan_pairs(pairs: List[Tuple[int, bytes]]) -> None:
+            nonlocal latest_step, latest_pos, plain_pos, saw_json
+            for line_pos, raw_bytes in pairs:
+                s = raw_bytes.strip()
+                if s.startswith(b"{"):
+                    try: obj = json.loads(s.decode("utf-8", errors="ignore"))
+                    except json.JSONDecodeError: obj = None
+                    if isinstance(obj, dict):
+                        saw_json = True
+                        if is_compaction_record(obj):
+                            sidx = obj.get("step_index")
+                            if isinstance(sidx, int) and not isinstance(sidx, bool) and sidx > latest_step: latest_step = sidx
+                            latest_pos = max(latest_pos, line_pos)
+                elif _COMPACT_PLAIN_RE.search(raw_bytes): plain_pos = max(plain_pos, line_pos)
+        tail_pairs, cur = [], offset
+        for ln in raw_lines: tail_pairs.append((cur, ln)); cur += len(ln)
+        _scan_pairs(tail_pairs)
+        if latest_step <= prev_step and latest_pos <= prev_pos and plain_pos <= prev_pos and offset > 0 and (size - prev_sz) > COMPACT_TAIL_BYTES:
+            fb_start = max(0, min(max(0, prev_sz - 4096), size - COMPACT_TAIL_BYTES), size - MAX_DEEP_SCAN_BYTES)
+            _scan_pairs(_stream_filtered_window_pairs(transcript_path, fb_start, offset, (), _COMPACT_BYTES_RE)[1])
         eff_pos = latest_pos if saw_json else max(latest_pos, plain_pos)
-        if latest_step < 0 and eff_pos > int(state.get("lastCompactPos") or -1): state["lastCompactPos"] = eff_pos; return True
+        if (latest_step >= 0 and latest_step > prev_step) or eff_pos > prev_pos:
+            if latest_step >= 0: state["lastCompactStep"] = max(latest_step, prev_step)
+            if eff_pos >= 0: state["lastCompactPos"] = max(eff_pos, prev_pos)
+            return True
     except OSError: return False
     return False
 
@@ -87,24 +105,26 @@ def _iter_rev_dicts(raw_lines: List[bytes]) -> Iterator[Dict[str, object]]:  # n
         if isinstance(obj, dict): yield obj
 
 
-def _stream_filtered_window(
-    path: str, start: int, end: int, needles: Tuple[bytes, ...], pat: Optional[re.Pattern[bytes]] = None
-) -> Tuple[int, List[bytes]]:
-    out: List[bytes] = []
+def _stream_filtered_window_pairs(path: str, start: int, end: int, needles: Tuple[bytes, ...], pat: Optional[re.Pattern[bytes]] = None) -> Tuple[int, List[Tuple[int, bytes]]]:
+    out: List[Tuple[int, bytes]] = []
     with open(path, "rb") as f:
-        f.seek(start)
-        if start > 0: f.readline()
+        if start > 0:
+            f.seek(start - 1)
+            if f.read(1) != b"\n": f.readline()
+        else: f.seek(0)
         aligned = f.tell()
-        while f.tell() < end:
-            line = f.readline()
-            if not line: break
-            if all(n in line for n in needles) and (pat is None or pat.search(line) is not None): out.append(line)
+        while (pos := f.tell()) < end and (line := f.readline()):
+            if all(n in line for n in needles) and (pat is None or pat.search(line) is not None): out.append((pos, line))
     return aligned, out
 
 
+def _stream_filtered_window(path: str, start: int, end: int, needles: Tuple[bytes, ...], pat: Optional[re.Pattern[bytes]] = None) -> Tuple[int, List[bytes]]:
+    aligned, pairs = _stream_filtered_window_pairs(path, start, end, needles, pat)
+    return aligned, [ln for _, ln in pairs]
+
+
 def _stream_filtered_lines(path: str, needles: Tuple[bytes, ...], max_bytes: int = MAX_FALLBACK_SCAN_BYTES) -> List[bytes]:
-    size = os.path.getsize(path)
-    return _stream_filtered_window(path, max(0, size - max_bytes), size, needles)[1]
+    return _stream_filtered_window(path, max(0, os.path.getsize(path) - max_bytes), os.path.getsize(path), needles)[1]
 
 
 def _latest_user_step_in_lines(raw_lines: List[bytes]) -> Optional[int]:
@@ -164,15 +184,13 @@ def _parse_ec(val: object) -> Optional[int]:  # noqa: OBJECT_OK
 def _is_truthy_err(val: object) -> bool:  # noqa: OBJECT_OK
     if val is None or val is False: return False
     if isinstance(val, str): return bool(val.strip())
-    if isinstance(val, (int, float)) and not isinstance(val, bool): return val != 0
-    return (len(val) > 0) if isinstance(val, (list, dict)) else True
+    return (val != 0) if (isinstance(val, (int, float)) and not isinstance(val, bool)) else ((len(val) > 0) if isinstance(val, (list, dict)) else True)
 
 
 def _unpack_step(val: object, dicts: List[Dict[str, object]], texts: List[str], depth: int = 0) -> None:  # noqa: OBJECT_OK
     if depth > 6 or val is None: return
     if isinstance(val, str):
-        s = val.strip()
-        if not s: return
+        if not (s := val.strip()): return
         if s.startswith("{"):
             try: sub = json.loads(s)
             except ValueError: sub = None
@@ -194,13 +212,10 @@ def _unpack_step(val: object, dicts: List[Dict[str, object]], texts: List[str], 
 def _inspect_step_lines(raw_lines: List[bytes], step_idx: int) -> Tuple[bool, Optional[str], Optional[str], bool, str]:
     for obj in _iter_rev_dicts(raw_lines):
         if obj.get("step_index") != step_idx: continue
-        dicts: List[Dict[str, object]] = []  # noqa: OBJECT_OK
-        texts: List[str] = []
+        dicts, texts = [], []
         _unpack_step(obj, dicts, texts)
         step_body = json.dumps({k: (v[:4096] if isinstance(v, str) and len(v) > 4096 else v) for k, v in obj.items()}, ensure_ascii=False)
-        err_msg: Optional[str] = None
-        bg_tid: Optional[str] = None
-        pending = saw_zero_ec = explicit_pass = ok_status = False
+        err_msg, bg_tid, pending, saw_zero_ec, explicit_pass, ok_status = None, None, False, False, False, False
         for d in dicts:
             is_tc, st = str(d.get("type") or "").upper() == "TOOL_CALL", str(d.get("status") or "").strip().lower()
             if _is_truthy_err(d.get("error")): err_msg = err_msg or str(d.get("error"))[:120]
@@ -261,8 +276,7 @@ def inspect_step_outcome(transcript_path: str, step_idx: int) -> Optional[str]:
 
 def extract_assistant_prose(payload: StopPayload) -> str:
     """Return final assistant prose from `finalModelOutput` or `<=64 KB` aligned tail of `transcriptPath`."""
-    direct = payload.get("finalModelOutput")
-    if isinstance(direct, str) and direct.strip(): return direct.strip()
+    if isinstance(direct := payload.get("finalModelOutput"), str) and direct.strip(): return direct.strip()
     tpath = str(payload.get("transcriptPath") or "")
     if not tpath or not os.path.isfile(tpath): return ""
     try: _, raw_lines = read_aligned_tail_lines(tpath, COMPACT_TAIL_BYTES)
@@ -270,15 +284,11 @@ def extract_assistant_prose(payload: StopPayload) -> str:
     for obj in _iter_rev_dicts(raw_lines):
         typ, src = str(obj.get("type") or ""), str(obj.get("source") or "")
         if typ == "USER_INPUT" or src in ("USER", "USER_EXPLICIT"): break
-        if typ == "PLANNER_RESPONSE" and src == "MODEL" and not obj.get("tool_calls"):
-            content = str(obj.get("content") or "").strip()
-            if content: return content
+        if typ == "PLANNER_RESPONSE" and src == "MODEL" and not obj.get("tool_calls") and (content := str(obj.get("content") or "").strip()): return content
     return ""
 
 
-def transcript_has_prior_read(
-    transcript_path: str, target: str, cwd: str, resolve_fn: Callable[[str, str], str]
-) -> bool:
+def transcript_has_prior_read(transcript_path: str, target: str, cwd: str, resolve_fn: Callable[[str, str], str]) -> bool:
     """Fallback scan of recent `transcript.jsonl` tail for a prior `read_file`/`view_file` on `target`."""
     if not transcript_path or not os.path.isfile(transcript_path): return False
     norm_target = os.path.normcase(os.path.realpath(target))

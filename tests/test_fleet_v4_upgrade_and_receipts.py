@@ -86,9 +86,9 @@ def test_local_consecutive_upgrades_safe_legacy_cleanup_and_mixed_user_files(
         assert not (templates_dst / "omo-isolated.md").exists()
         assert "omo-isolated.md" not in copied_tmpls
 
-        # All 31 agents and 21 bundle skills copied cleanly
+        # All 31 agents and 23 bundle skills copied cleanly
         assert len(list((native_dst / "agents").glob("*.md"))) == 31
-        assert len(list((bundle_dst / "skills").glob("*/SKILL.md"))) == 21
+        assert len(list((bundle_dst / "skills").glob("*/SKILL.md"))) == 23
 
         # Symlink unlinked without deleting external target; replaced with real directory
         assert not os.path.islink(str(bundle_dst / "skills" / "ast-grep"))
@@ -227,7 +227,7 @@ def test_run_auto_fleet_deploy_forwards_source_repo_and_drops_upgrade_omo(
 def test_collect_bundle_files_includes_all_21_skills_and_excludes_retired() -> None:
     files = hc_fleet_config.collect_bundle_files(str(REPO_ROOT / "plugins" / "omo-bundle"))
     skills = [f for f in files if f.startswith("skills/") and f.endswith("/SKILL.md")]
-    assert len(skills) == 21
+    assert len(skills) == 23
     assert "plugin.json" in files
     assert "assets/logo.svg" in files
     assert "rules/AGENTS.md" in files
@@ -369,7 +369,7 @@ def test_deploy_machine_canonical_source_payload_target_render_and_opt_in_omo_co
     assert not any("omo_sync.py" in " ".join(c) for c in hc_calls)
     assert not any(k.endswith(("link_omo_skills.py", "skill_compiler.py", "omowright_run.mjs")) for k in writes)
     bundle_skill_writes = [k for k in writes if k.startswith(".gemini/config/plugins/omo-bundle/skills/") and k.endswith("/SKILL.md")]
-    assert len(bundle_skill_writes) == 21
+    assert len(bundle_skill_writes) == 23
 
     # Explicit opt-in sync_omo_config=True syncs omo.jsonc
     res_opt = deploy_hc_fleet.deploy_machine(
@@ -670,23 +670,23 @@ def test_doctor_bundle_skills_allows_preserved_user_dir_and_fails_on_missing_ski
     import doctor  # noqa: PLC0415
 
     bundle_dst = tmp_path / "omo-bundle"
-    (bundle_dst / "skills" / "x-search").mkdir(parents=True)
-    (bundle_dst / "skills" / "x-search" / "SKILL.md").write_text("# legacy\n", encoding="utf-8")
-    (bundle_dst / "skills" / "x-search" / "notes.txt").write_text("user notes\n", encoding="utf-8")
+    (bundle_dst / "skills" / "give-me-tips").mkdir(parents=True)
+    (bundle_dst / "skills" / "give-me-tips" / "SKILL.md").write_text("# legacy\n", encoding="utf-8")
+    (bundle_dst / "skills" / "give-me-tips" / "notes.txt").write_text("user notes\n", encoding="utf-8")
 
     install_tree.copy_plugin_tree(str(REPO_ROOT / "plugins" / "omo-bundle"), str(bundle_dst), is_win=False, pname="omo-bundle")
-    assert not (bundle_dst / "skills" / "x-search" / "SKILL.md").exists()
-    assert (bundle_dst / "skills" / "x-search" / "notes.txt").is_file()
+    assert not (bundle_dst / "skills" / "give-me-tips" / "SKILL.md").exists()
+    assert (bundle_dst / "skills" / "give-me-tips" / "notes.txt").is_file()
 
     audit_ok = doctor._audit_bundle_skills(str(bundle_dst), is_lite=False)
     assert audit_ok["ok"] is True
-    assert audit_ok["count"] == 21
-    assert "x-search" not in audit_ok["skills"]  # type: ignore[operator]
+    assert audit_ok["count"] == 23
+    assert "give-me-tips" not in audit_ok["skills"]  # type: ignore[operator]
 
     (bundle_dst / "skills" / "git" / "SKILL.md").unlink()
     audit_missing = doctor._audit_bundle_skills(str(bundle_dst), is_lite=False)
     assert audit_missing["ok"] is False
-    assert audit_missing["count"] == 20
+    assert audit_missing["count"] == 22
 
     (bundle_dst / "skills" / "local-custom").mkdir(parents=True)
     (bundle_dst / "skills" / "local-custom" / "SKILL.md").write_text(
@@ -695,7 +695,7 @@ def test_doctor_bundle_skills_allows_preserved_user_dir_and_fails_on_missing_ski
     )
     audit_masked = doctor._audit_bundle_skills(str(bundle_dst), is_lite=False)
     assert audit_masked["ok"] is False
-    assert audit_masked["count"] == 20
+    assert audit_masked["count"] == 22
     assert any("git" in str(err) for err in audit_masked["errors"])  # type: ignore[union-attr]
 
 

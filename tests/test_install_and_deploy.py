@@ -466,23 +466,25 @@ def test_merge_agy_configs_syncs_ui_prefs_and_agent_decides(
     monkeypatch.setattr(hc_fleet_transport, "remote_read", lambda _m, rel: remote_files.get(rel))
     monkeypatch.setattr(hc_fleet_transport, "remote_write", lambda _m, rel, data: remote_files.__setitem__(rel, data))
 
+    monkeypatch.setenv("AGY_RENDER_CONFIG_PATH", str(tmp_path / "absent-agy-render.json"))
     local_default = tmp_path / "local-default.json"
     local_default.write_text(json.dumps({"model": "Orchestrator (Carbon)"}), encoding="utf-8")
     sl_cfg = {"type": "command", "command": "~/.gemini/antigravity-cli/statusline.py", "enabled": True, "stack_with_default": True}
     hc_fleet_config.merge_agy_configs("mac-host", sl_cfg, local_settings_path=str(local_default))
     synced = json.loads(remote_files[".gemini/antigravity-cli/settings.json"])
-    assert "altScreenMode" not in synced
+    assert synced["altScreenMode"] == "always"
     assert "seasonalThemesOptIn" not in synced
     assert synced["artifactReviewPolicy"] == "always-proceed"
     assert synced["trustedWorkspaces"] == ["/work"]
     assert synced["statusLine"] == sl_cfg
+    assert ".omo/agy-render.json" in remote_files
 
     local_off = tmp_path / "local-off.json"
     local_off.write_text(json.dumps({"seasonalThemesOff": "winter-2026"}), encoding="utf-8")
     hc_fleet_config.merge_agy_configs("mac-host", sl_cfg, local_settings_path=str(local_off))
     synced_off = json.loads(remote_files[".gemini/antigravity-cli/settings.json"])
     assert synced_off["seasonalThemesOff"] == "winter-2026"
-    assert "altScreenMode" not in synced_off
+    assert synced_off["altScreenMode"] == "always"
     assert "seasonalThemesOptIn" not in synced_off
     assert synced_off["artifactReviewPolicy"] == "always-proceed"
     rules_md = (REPO_ROOT / "plugins" / "omo-native" / "rules" / "AGENTS.md").read_text(encoding="utf-8")

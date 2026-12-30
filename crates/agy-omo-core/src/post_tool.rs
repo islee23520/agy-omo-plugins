@@ -1260,6 +1260,7 @@ mod tests {
             artifact_dir: String::new(),
             error: String::new(),
             step_idx,
+            agent_name: String::new(),
             tool_result: None,
             top_meta: None,
         }

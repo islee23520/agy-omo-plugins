@@ -123,7 +123,7 @@ def test_static_customization_token_budget_and_rule_invariants() -> None:
     bundle_skills = sorted((BUNDLE_ROOT / "skills").glob("*/SKILL.md"))
     agents = sorted((NATIVE_ROOT / "agents").glob("*.md"))
     assert len(native_skills) == 40
-    assert len(bundle_skills) == 21
+    assert len(bundle_skills) == 23
     assert len(agents) == 31
 
     skill_violations: List[str] = []

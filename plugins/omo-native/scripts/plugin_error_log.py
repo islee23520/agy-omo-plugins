@@ -64,7 +64,7 @@ def _is_win_lock_err(exc: OSError) -> bool:
     return os.name == "nt" and (isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32))
 
 
-def _acquire_log_lock(lock_dir: str, timeout: float = 0.4) -> bool:
+def _acquire_log_lock(lock_dir: str, timeout: float = 1.0) -> bool:
     deadline = time.monotonic() + timeout
     while True:
         try:

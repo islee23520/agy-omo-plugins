@@ -180,7 +180,7 @@ def _collect_dags(roots: List[str], now: float, conv_id: str) -> Tuple[int, List
                 continue
             doc = _read_json(ent.path)
             nodes, dst = (doc.get("nodes") if doc else None), (str(doc.get("status") or "").lower() if doc else "")
-            if not doc or not isinstance(nodes, dict) or dst in ("completed", "cancelled", "canceled"):
+            if not doc or not isinstance(nodes, dict) or dst in ("completed", "cancelled", "canceled", "superseded"):
                 continue
             owner, doc_ts = str(doc.get("conv_id") or doc.get("conversation_id") or doc.get("session_id") or "").strip(), (_iso_ts(doc.get("updated_at")) or mt)
             if not owner or not _sid_matches(owner, conv_id) or (now - doc_ts) > 1800:

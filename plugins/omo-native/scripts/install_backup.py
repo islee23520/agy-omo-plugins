@@ -61,8 +61,9 @@ def _is_safe_target_path(orig_path: str, allowed_root: Optional[str] = None) -> 
         return False
     if allowed_root is not None:
         try:
-            return os.path.commonpath([os.path.realpath(allowed_root), os.path.abspath(orig_path)]) == os.path.realpath(allowed_root)
-        except ValueError:
+            r_root, r_dst = os.path.realpath(allowed_root), os.path.realpath(orig_path)
+            return os.path.commonpath([r_root, r_dst]) == r_root
+        except (OSError, ValueError):
             return False
     return True
 

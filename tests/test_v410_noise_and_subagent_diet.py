@@ -242,6 +242,9 @@ def test_memory_auto_nudges_default_off_keeps_projection_recall_and_agreements(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _isolate(tmp_path, monkeypatch)
+    cfg = tmp_path / "mem_nudge_off.jsonc"
+    cfg.write_text(json.dumps({"memory": {"enabled": True, "auto_nudges": False}}), encoding="utf-8")
+    monkeypatch.setenv("OMO_CONFIG_PATH", str(cfg))
     proj = tmp_path / "proj_default_off"
     _seed_rich_memory_repo(proj)
 

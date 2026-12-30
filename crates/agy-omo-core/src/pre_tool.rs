@@ -1,7 +1,7 @@
 //! Native fast-path `PreToolUse` evaluator with 100%-parity Python delegation for complex rules.
 
 use crate::shell_parse::{split_segments, strip_quotes};
-use crate::state::has_read_flag;
+use crate::state::{has_memory_persona_marker, has_read_flag};
 use crate::types::{EvalOutcome, HookInput};
 use std::collections::BTreeMap;
 use std::fs;
@@ -233,8 +233,17 @@ fn check_write_existing(inp: &HookInput) -> EvalOutcome {
     EvalOutcome::FallbackPython
 }
 
+fn is_memory_persona(inp: &HookInput) -> bool {
+    let low = inp.agent_name.trim().to_ascii_lowercase();
+    matches!(low.as_str(), "dream" | "reflection" | "facts" | "kibitzer")
+        || has_memory_persona_marker(&inp.conv_id)
+}
+
 /// Evaluate `PreToolUse` natively for provably safe/cached paths; delegate all complex rules to Python.
 pub fn evaluate(inp: &HookInput) -> EvalOutcome {
+    if is_memory_persona(inp) {
+        return EvalOutcome::FallbackPython;
+    }
     if !GUARDED_PRE_TOOLS.contains(&inp.tool_name.as_str()) {
         return EvalOutcome::AllowFastPath;
     }
@@ -287,5 +296,21 @@ mod tests {
         assert!(!is_provably_safe_readonly_shell("hostname evil"));
         assert!(!is_provably_safe_readonly_shell("date -s 2020-01-01"));
         assert!(!is_provably_safe_readonly_shell("env FOO=1 rm -rf /"));
+    }
+
+    #[test]
+    fn memory_persona_always_falls_back_to_python_for_isolation() {
+        let inp = crate::types::parse_hook_input(
+            r#"{"conversationId":"c-dream","agentName":"dream","toolCall":{"name":"mcp_omo-native_relay_relay_write_file","args":{}}}"#,
+        )
+        .ok()
+        .flatten();
+        assert!(inp.is_some());
+        if let Some(hi) = inp {
+            assert_eq!(
+                super::evaluate(&hi),
+                crate::types::EvalOutcome::FallbackPython
+            );
+        }
     }
 }

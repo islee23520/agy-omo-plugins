@@ -154,6 +154,12 @@ def _fresh_install_omo(home: Optional[str] = None, timeout: int = 180) -> Tuple[
         except OSError: pass
 
 
+def _maybe_adapt_upstream(home: Optional[str]) -> Optional[Dict[str, object]]:  # noqa: OBJECT_OK
+    if home is not None: return None
+    try: return __import__("omo_upstream_adapter").adapt()
+    except (ImportError, OSError, ValueError): return None
+
+
 def install_or_update(
     force: bool = False, timeout: int = 180, home: Optional[str] = None, cfg_path: Optional[str] = None,
 ) -> Dict[str, object]:  # noqa: OBJECT_OK
@@ -162,7 +168,8 @@ def install_or_update(
     bin_path, before_ver, latest, method = (before_st.get(k) if isinstance(before_st.get(k), str) else None for k in ("binary", "version", "latest", "method"))
     pre_cmp = omo_paths.compare_semver(before_ver, latest) if (before_ver and latest) else None
     if bin_path and not force and pre_cmp is not None and pre_cmp >= 0:
-        return {**before_st, "ok": True, "action": "up_to_date", "before": before_ver, "after": before_ver}
+        adapted_u = _maybe_adapt_upstream(home)
+        return {**before_st, "ok": True, "action": "up_to_date", "before": before_ver, "after": before_ver, **({"upstream_adapt": adapted_u} if adapted_u else {})}
     try:
         if not bin_path: rc, out, attempted = *_fresh_install_omo(home=home, timeout=timeout), "install"
         else:
@@ -180,7 +187,8 @@ def install_or_update(
     if latest and (post_cmp is None or post_cmp < 0):
         return {**after_st, "ok": False, "action": "error", "before": before_ver, "after": after_ver, "latest": latest, "error": f"omo remained behind latest ({after_ver} < {latest})"}
     action = "installed" if attempted == "install" else ("upgraded" if (before_ver and _is_newer(before_ver, after_ver)) else "up_to_date")
-    return {**after_st, "ok": True, "action": action, "before": before_ver, "after": after_ver, "output": out}
+    adapted = _maybe_adapt_upstream(home)
+    return {**after_st, "ok": True, "action": action, "before": before_ver, "after": after_ver, "output": out, **({"upstream_adapt": adapted} if adapted else {})}
 
 
 def maybe_install_during_setup(

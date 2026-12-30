@@ -79,8 +79,8 @@ def derive_kind(nodes: Mapping[str, JsonVal], board_tail: List[JsonMap], explici
 
 def derive_status(nodes: Mapping[str, JsonVal], current: str = "", budget_exceeded: bool = False) -> str:
     cur, c = str(current or "").strip().lower(), compute_counts(nodes)
-    if cur == "paused":
-        return "paused"
+    if cur in ("paused", "superseded", "cancelled", "canceled"):
+        return cur
     if budget_exceeded or c["failed"] > 0:
         return "failed" if (budget_exceeded or c["running"] == 0) else "running"
     if c["running"] > 0:

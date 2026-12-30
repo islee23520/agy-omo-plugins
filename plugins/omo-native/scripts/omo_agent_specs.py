@@ -17,7 +17,7 @@ WORKER_TOOLS: Final[Tuple[str, ...]] = (
     "send_message",
     "finish",
 )
-MEMORY_TOOLS: Final[Tuple[str, ...]] = ("read_file", "write_file", "edit_file", "send_message", "finish")
+MEMORY_TOOLS: Final[Tuple[str, ...]] = ("read_file", "send_message", "finish")
 STRICT_READ_ONLY_NO_SHELL_TOOLS: Final[Tuple[str, ...]] = ("read_file", "send_message", "finish")
 
 

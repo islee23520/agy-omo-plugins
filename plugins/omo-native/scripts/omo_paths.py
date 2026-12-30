@@ -157,7 +157,7 @@ def resolve_omo_install() -> Tuple[Optional[str], str]:
     runtime_dir = os.path.join(ohome, "binary-runtime")
     meta = _read_json_str(os.path.join(ohome, "install.json"))
     version = meta.get("version", "").strip()
-    if meta.get("method") == "standalone" and version and os.path.isdir(os.path.join(runtime_dir, version, "plugin")):
+    if meta.get("method") in ("standalone", "native") and version and os.path.isdir(os.path.join(runtime_dir, version, "plugin")):
         return (os.path.join(runtime_dir, version), "standalone")
     home = os.path.expanduser("~")
     for rel in _BUN_RELS:
@@ -188,5 +188,7 @@ def resolve_omo_plugin_dir() -> str:
 def resolve_omo_version() -> Optional[str]:
     root, method = resolve_omo_install()
     if root is not None:
-        return _read_json_str(os.path.join(root, "package.json")).get("version") or None
+        pkg_ver = _read_json_str(os.path.join(root, "package.json")).get("version") or None
+        if pkg_ver:
+            return pkg_ver
     return _read_json_str(os.path.join(omo_home(), "install.json")).get("version") or None if method == "standalone" else None

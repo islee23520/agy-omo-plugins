@@ -107,7 +107,7 @@ def test_clean_room_mit_provenance_and_not_gitignored_within_size_limit() -> Non
     all_agent_files = sorted((NATIVE_ROOT / "agents").glob("*.md"))
     all_bundle_skills = sorted((BUNDLE_ROOT / "skills").glob("*/SKILL.md"))
     assert len(all_agent_files) == 31
-    assert len(all_bundle_skills) == 21
+    assert len(all_bundle_skills) == 23
 
     for name in newly_authored_agents:
         p = NATIVE_ROOT / "agents" / f"{name}.md"

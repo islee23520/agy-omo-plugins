@@ -97,56 +97,61 @@ def _extract_tokens(text: str) -> List[Tuple[str, str]]:
 
 
 def _candidate_dirs(ns: str, roots: List[str]) -> List[Tuple[str, str]]:
-    if ns == "omo-native":
-        return [("omo-native", NATIVE_SKILLS_DIR)]
-    if ns == "omo-bundle":
-        return [("omo-bundle", BUNDLE_SKILLS_DIR)]
-    if ns == "builtin":
-        return [("builtin", d) for d in (BUILTIN_SKILLS_DIR, BUILTIN_SKILLS_DIRS[1])]
-    dirs: List[Tuple[str, str]] = []
-    for root in roots:
-        for rel in (".agents/skills", ".agent/skills", ".gemini/skills"):
-            dirs.append(("workspace", os.path.join(root, rel)))
-    for gdir in GLOBAL_SKILL_ROOTS:
-        dirs.append(("global", gdir))
-    dirs.append(("omo-native", NATIVE_SKILLS_DIR))
-    dirs.append(("omo-bundle", BUNDLE_SKILLS_DIR))
-    dirs.append(("builtin", BUILTIN_SKILLS_DIR))
-    dirs.append(("builtin", BUILTIN_SKILLS_DIRS[1]))
-    return dirs
+    if ns == "omo-native": return [("omo-native", NATIVE_SKILLS_DIR)]
+    if ns == "omo-bundle": return [("omo-bundle", BUNDLE_SKILLS_DIR)]
+    if ns == "builtin": return [("builtin", d) for d in (BUILTIN_SKILLS_DIR, BUILTIN_SKILLS_DIRS[1])]
+    dirs: List[Tuple[str, str]] = [("workspace", os.path.join(r, rel)) for r in roots for rel in (".agents/skills", ".agent/skills", ".gemini/skills")]
+    dirs.extend(("global", g) for g in GLOBAL_SKILL_ROOTS)
+    return dirs + [("omo-native", NATIVE_SKILLS_DIR), ("omo-bundle", BUNDLE_SKILLS_DIR), ("builtin", BUILTIN_SKILLS_DIR), ("builtin", BUILTIN_SKILLS_DIRS[1])]
+
+
+def _live_refs_note(name: str) -> Tuple[str, str]:
+    try: refs = __import__("omo_upstream_adapter").resolve_live_skill_references(name)
+    except (ImportError, OSError, ValueError): return "", ""
+    if not refs: return "", ""
+    h = hashlib.sha256()
+    for p in refs:
+        try:
+            with open(p, "rb") as fh: h.update(os.path.basename(p).encode("utf-8") + b"\0" + fh.read() + b"\0")
+        except OSError: continue
+    return f"[omo-live-refs] Live `omo` references for `{name}`: " + ", ".join(f"`{p}`" for p in refs[:6]), h.hexdigest()[:16]
 
 
 def _lookup_skill(ns: str, name: str, roots: List[str]) -> Optional[SkillMatch]:
     for tier, base_dir in _candidate_dirs(ns, roots):
         skill_md = os.path.join(base_dir, name, "SKILL.md")
-        if not os.path.isfile(skill_md):
-            continue
+        if not os.path.isfile(skill_md): continue
         try:
-            with open(skill_md, "r", encoding="utf-8", errors="replace") as f:
-                body = f.read()
-        except OSError:
-            continue
-        sha16 = hashlib.sha256(body.encode("utf-8", errors="replace")).hexdigest()[:16]
-        return SkillMatch(ns, name, skill_md, tier, body, sha16)
+            with open(skill_md, "r", encoding="utf-8", errors="replace") as f: body = f.read()
+        except OSError: continue
+        _, ref_sig = _live_refs_note(name) if tier in ("omo-native", "omo-bundle") else ("", "")
+        return SkillMatch(ns, name, skill_md, tier, body, hashlib.sha256((body + "\n" + ref_sig).encode("utf-8", errors="replace")).hexdigest()[:16])
+    if not ns:
+        try: live_md = __import__("omo_upstream_adapter").resolve_live_skill_md(name)
+        except (ImportError, OSError, ValueError): live_md = None
+        if live_md and os.path.isfile(live_md):
+            try:
+                with open(live_md, "r", encoding="utf-8", errors="replace") as f: body = f.read()
+                _, ref_sig = _live_refs_note(name)
+                return SkillMatch(ns, name, live_md, "omo-live", body, hashlib.sha256((body + "\n" + ref_sig).encode("utf-8", errors="replace")).hexdigest()[:16])
+            except OSError: pass
     return None
 
 
-def _policy_redirect(name: str, roots: List[str]) -> Optional[Tuple[str, Optional[SkillMatch]]]:
-    if name in ("ultimate-browser", "ultimate-browsing"):
-        browser_match = _lookup_skill("omo-bundle", "browser", roots)
-        notice = (
-            "[omo-native policy-redirect] Original `ultimate-browsing` execution is disabled, "
-            "including through hc child lanes or other agents. Use `browser` "
-            "(`omo-bundle_bsk`, `focused: false`, `bsk_assist` human handoff) or `web-reader` "
-            "for permitted access. Stop at access denials, WAF/anti-bot gates, or CAPTCHA; "
-            "do not bypass them or extract/inject credentials."
-        )
-        return notice, browser_match
-    return None
+def _policy_redirect(name: str, roots: List[str]) -> Optional[Tuple[str, List[SkillMatch]]]:
+    if name not in ("ultimate-browser", "ultimate-browsing"): return None
+    fallbacks: List[SkillMatch] = [m for m in (_lookup_skill("omo-bundle", "browser", roots), _lookup_skill("omo-native", "web-reader", roots)) if m is not None]
+    notice = (
+        "[omo-native policy-redirect] Permitted 3-tier browsing active for `ultimate-browsing` "
+        "(cloak/WAF/CAPTCHA bypass and credential extraction remain strictly disabled, including through hc child lanes): "
+        "Tier 1 `search_web`/`web-reader` for fast public/API/media reads -> "
+        "Tier 2 native `/browser` + `omo-bundle_bsk` attached signed-in tabs (`focused: false`, DOM/AX/screenshots) -> "
+        "Tier 3 `bsk_assist` human handoff on login/MFA/WAF/CAPTCHA gates."
+    )
+    return notice, fallbacks
 
 
-def _utf8_len(text: str) -> int:
-    return len(text.encode("utf-8", errors="replace"))
+def _utf8_len(text: str) -> int: return len(text.encode("utf-8", errors="replace"))
 
 
 def _render_skill_block(match: SkillMatch, max_bytes: int) -> Optional[str]:
@@ -221,16 +226,17 @@ def resolve_skill_mounts(req: MountRequest) -> Tuple[Optional[str], Dict[str, st
             continue
         redirect = _policy_redirect(name, req.roots)
         if redirect is not None:
-            notice, fallback_match = redirect
+            notice, fallback_matches = redirect
             nxt = _try_commit(blocks, used, [notice], False)
             if nxt is not None:
                 used, processed = nxt, processed + 1
-                if fallback_match and mounted.get(fallback_match.name) != fallback_match.sha16:
-                    rendered = _render_skill_block(fallback_match, MAX_MOUNT_BYTES - used - 2)
-                    fb_nxt = _try_commit(blocks, used, [rendered], False) if rendered else None
-                    if fb_nxt is not None:
-                        used = fb_nxt
-                        mounted[fallback_match.name] = fallback_match.sha16
+                for fallback_match in fallback_matches:
+                    if mounted.get(fallback_match.name) != fallback_match.sha16:
+                        rendered = _render_skill_block(fallback_match, MAX_MOUNT_BYTES - used - 2)
+                        fb_nxt = _try_commit(blocks, used, [rendered], False) if rendered else None
+                        if fb_nxt is not None:
+                            used = fb_nxt
+                            mounted[fallback_match.name] = fallback_match.sha16
             continue
 
         match = _lookup_skill(ns, name, req.roots)
@@ -248,28 +254,30 @@ def resolve_skill_mounts(req: MountRequest) -> Tuple[Optional[str], Dict[str, st
                 used, processed = nxt, processed + 1
                 mounted.update(b_mounted)
             continue
-        if mounted.get(match.name) == match.sha16:
+        mkey = f"builtin:{match.name}" if match.tier == "builtin" else match.name
+        if mounted.get(mkey) == match.sha16:
             nxt = _try_commit(blocks, used, [f"[omo-native skill-mount] `{match.name}` already mounted in this session (`{match.path}`)."], False)
             if nxt is not None: used, processed = nxt, processed + 1
             continue
 
-        adds_compat = match.tier == "omo-bundle" and match.name != "browser" and not need_compat_header
+        adds_compat = match.tier in ("omo-bundle", "omo-live") and match.name != "browser" and not need_compat_header
         avail = MAX_MOUNT_BYTES - used - sep_extra - (_utf8_len(OMO_COMPAT_DELTA) + 2 if adds_compat else 0)
         sub = native_substrate.get_substrate(match.name) if match.tier != "builtin" else None
         note = native_substrate.format_attachment_note(match.name, builtin_roots, cwd=first_root) if sub else None
         gm_dir = omo_config_audit.format_git_master_directives(cwd=first_root) if match.name in ("git", "git-master") else None
-        fixed = (_utf8_len(note) + 2 if note else 0) + (_utf8_len(gm_dir) + 2 if gm_dir else 0)
+        live_ref_note, _ = _live_refs_note(match.name) if match.tier in ("omo-native", "omo-bundle", "omo-live") else ("", "")
+        fixed = (_utf8_len(note) + 2 if note else 0) + (_utf8_len(gm_dir) + 2 if gm_dir else 0) + (_utf8_len(live_ref_note) + 2 if live_ref_note else 0)
         rendered = _render_skill_block(match, avail - fixed)
         if rendered is None:
             continue
         b_blocks, b_mounted = _stage_builtin_mounts(sub.builtin_skills, mounted, avail - fixed - _utf8_len(rendered), True) if sub else ([], {})
-        stage = ([note] if note else []) + b_blocks + [rendered] + ([gm_dir] if gm_dir else [])
+        stage = ([note] if note else []) + b_blocks + [rendered] + ([live_ref_note] if live_ref_note else []) + ([gm_dir] if gm_dir else [])
         nxt = _try_commit(blocks, used, stage, adds_compat)
         if nxt is not None:
             used, processed = nxt, processed + 1
             if adds_compat: need_compat_header = True
             mounted.update(b_mounted)
-            mounted[match.name] = match.sha16
+            mounted[mkey] = match.sha16
 
     if not blocks:
         return None, mounted

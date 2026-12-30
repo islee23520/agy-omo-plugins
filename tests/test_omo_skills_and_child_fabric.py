@@ -302,7 +302,7 @@ def test_v3_gate_review_regressions(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     cfg_p, set_p = tmp_path / "agy-omo.jsonc", tmp_path / "settings.json"
     monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(cfg_p))
     monkeypatch.setenv("OMO_AGY_SETTINGS_PATH", str(set_p))
-    monkeypatch.setattr(hc_fleet_config, "remote_read", lambda _m, rel: json.dumps({"cross_harness": {"disabled_harnesses": ["codex"]}, "suppress_orchestrator_advisor": False}).encode() if rel.endswith("agy-omo.jsonc") else json.dumps({"toolPermission": "ask", "enableTerminalSandbox": True, "allowNonWorkspaceAccess": False}).encode())
+    monkeypatch.setattr(hc_fleet_config, "remote_read", lambda _m, rel: None if rel.endswith("agy-render.json") else (json.dumps({"cross_harness": {"disabled_harnesses": ["codex"]}, "suppress_orchestrator_advisor": False}).encode() if rel.endswith("agy-omo.jsonc") else json.dumps({"toolPermission": "ask", "enableTerminalSandbox": True, "allowNonWorkspaceAccess": False}).encode()))
     writes: dict[str, bytes] = {}
     monkeypatch.setattr(hc_fleet_config, "remote_write", lambda _m, rel, data: writes.__setitem__(rel, data))
     monkeypatch.setattr(hc_fleet_config, "merge_json_remote", lambda _m, rel, fn: writes.__setitem__(rel, json.dumps(fn({"toolPermission": "ask", "enableTerminalSandbox": True, "allowNonWorkspaceAccess": False})).encode()))

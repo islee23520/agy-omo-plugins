@@ -193,6 +193,11 @@ def _run_session_start(t0: float) -> None:
     is_sub = _is_subagent(payload)
     if IS_WIN: dori_handshake.maybe_refresh_win_statusline_caches()
     interactive, messages = bool(surface["isInteractive"]) and not is_sub, []
+    if not is_sub and not omo_config.is_hook_disabled("render-policy", cwd=first_root):
+        try:
+            __import__("agy_render_policy").reconcile_agy_settings()
+        except (ImportError, OSError, ValueError):
+            pass
     if interactive and not omo_config.is_hook_disabled("hc-orphan-prune", cwd=first_root):
         import hc_lifecycle  # noqa: PLC0415
 
@@ -242,6 +247,9 @@ def _run_session_start(t0: float) -> None:
         if updates_msg: messages.append(updates_msg)
     plugin_msg = "" if (not interactive or _budget_left(t0) < 1.2 or omo_config.is_hook_disabled("plugin-auto-update", cwd=first_root)) else _run_plugin_self_update_check()
     if plugin_msg: messages.append(plugin_msg)
+    if interactive and not omo_config.is_hook_disabled("upstream-adapt", cwd=first_root):
+        up_msg = __import__("omo_upstream_adapter").format_session_start_notice()
+        if up_msg: messages.append(up_msg)
 
     elapsed = (time.monotonic() - t0) * 1000.0
     if elapsed >= 3000.0:

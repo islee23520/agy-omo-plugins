@@ -41,9 +41,12 @@ PY_SCRIPT_MAP: Final[Dict[str, str]] = {
     "lanes": "hc_lifecycle.py",
     "init-deep": "init_deep_advisor.py",
     "omo": "omo_installer.py",
+    "upstream": "omo_upstream_adapter.py",
     "omo-skills": "omo_skills_installer.py",
     "orchestrator": "orchestrator_ctl.py",
     "orch": "orchestrator_ctl.py",
+    "metrics": "orchestrator_metrics.py",
+    "bench": "orchestrator_metrics.py",
     "gui": "gui_hub_ctl.py",
     "logs": "fleet_log_collector.py",
     "conflicts": "install_conflicts.py",
@@ -52,6 +55,10 @@ PY_SCRIPT_MAP: Final[Dict[str, str]] = {
     "dispatch-issue": "maintainer_dispatch.py",
     "permissions": "macos_permissions.py",
     "trust": "full_permissions.py",
+    "render": "agy_render_policy.py",
+    "context": "context_efficiency.py",
+    "capabilities": "runtime_capability_discovery.py",
+    "caps": "runtime_capability_discovery.py",
 }
 
 SHORTCUT_NAMES: Final[frozenset[str]] = frozenset(PY_SCRIPT_MAP.keys()) | frozenset({

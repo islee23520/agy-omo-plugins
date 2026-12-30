@@ -204,10 +204,10 @@ def _scan_root_extras(root: str, notices: List[JsonDict], tracked_plans: set) ->
             except OSError: continue
             run_doc = _read_json(fpath)
             nodes = run_doc.get("nodes") if run_doc else None
-            if not isinstance(nodes, dict) or not nodes:
+            if not isinstance(nodes, dict) or not nodes or str(run_doc.get("status") or "").strip().lower() in ("superseded", "cancelled", "canceled", "completed"):
                 continue
             failed = sum(1 for n in nodes.values() if isinstance(n, dict) and n.get("status") == "failed")
-            pending = sum(1 for n in nodes.values() if isinstance(n, dict) and n.get("status") not in ("completed", "failed"))
+            pending = sum(1 for n in nodes.values() if isinstance(n, dict) and n.get("status") not in ("completed", "failed", "skipped"))
             if failed > 0 or pending > 0:
                 notices.append({"type": "dag-run", "key": run_doc.get("key") or os.path.splitext(fname)[0], "total": len(nodes), "failed": failed, "incomplete": pending})
     drafts_dir = os.path.join(root, ".omo", "drafts")

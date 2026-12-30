@@ -5,7 +5,7 @@
 - `ultimate-browser` / `ultimate-browsing` redirect strictly to permitted `browser` / `web-reader` use. Never use stealth/cloak/WAF/CAPTCHA bypass (including via `hc`), extract passwords/cookies/tokens, or clear profile data; stop at access denials and request human handoff (`bsk_assist`). Always close sessions when done.
 
 ## Standalone v4.1 MIT Skills, AST & Git Memory
-- `omo-bundle` ships 21 clean-room MIT skills on disk with zero proprietary runtime dependency. Run CLI helpers via `agy-omo` (`gh`, `browser`, `sessions`, `query`, `lsp`, `desktop`, `loop`, `ledger`, `dag`, `memory`).
+- `omo-bundle` ships 23 clean-room MIT skills on disk with zero proprietary runtime dependency. Run CLI helpers via `agy-omo` (`gh`, `browser`, `sessions`, `query`, `lsp`, `desktop`, `loop`, `ledger`, `dag`, `memory`).
 - Use `omo-bundle_ast-grep` (`search`, `rewrite`, `scan`) for structural AST queries and preview-first codemods.
 - Local git memory (`~/.omo/memory/agents/<agentId>/repo/`) is managed via `omo-bundle_omo-memory` (`omo_memory*`) and projected automatically; every mutation auto-commits — never store plaintext secrets or tokens.
 

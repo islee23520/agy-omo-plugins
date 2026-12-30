@@ -44,6 +44,7 @@ pub struct HookInput {
     pub artifact_dir: String,
     pub error: String,
     pub step_idx: i64,
+    pub agent_name: String,
     pub tool_result: Option<Value>,
     pub top_meta: Option<Value>,
 }
@@ -218,6 +219,36 @@ pub fn parse_hook_input(raw: &str) -> Result<Option<HookInput>, CoreError> {
             .and_then(Value::as_str)
             .unwrap_or("default"),
     );
+    let is_mem_persona = |s: &str| {
+        matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "dream" | "reflection" | "facts" | "kibitzer"
+        )
+    };
+    let agent_name = [
+        "agentName",
+        "agentType",
+        "subagentName",
+        "subagentType",
+        "persona",
+    ]
+    .iter()
+    .find_map(|k| {
+        obj.get(*k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| is_mem_persona(s))
+    })
+    .map(str::to_owned)
+    .or_else(|| {
+        ["AGY_AGENT_NAME", "OMO_AGENT_NAME"].iter().find_map(|ek| {
+            std::env::var(ek)
+                .ok()
+                .map(|v| v.trim().to_owned())
+                .filter(|s| is_mem_persona(s))
+        })
+    })
+    .unwrap_or_default();
     Ok(Some(HookInput {
         conv_id,
         tool_name,
@@ -236,6 +267,7 @@ pub fn parse_hook_input(raw: &str) -> Result<Option<HookInput>, CoreError> {
             .to_owned(),
         error: extract_error_string(obj.get("error")),
         step_idx: obj.get("stepIdx").and_then(Value::as_i64).unwrap_or(0),
+        agent_name,
         tool_result,
         top_meta: extract_top_meta(obj),
     }))

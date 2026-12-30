@@ -71,9 +71,10 @@ def _normalize_pending_wait(
 
 
 def _is_still_running_timeout(res: dict[str, object]) -> bool:  # noqa: OBJECT_OK
-    st_raw = str(res.get("status") or "").strip().lower()
+    st_raw = hc_lane_runner.extract_status_str(res.get("status")).lower()
     reason = str(res.get("waitReason") or res.get("reason") or "").strip().lower()
-    return reason == "timeout" and st_raw not in ("blocked", "error")
+    rejected = (res.get("sent") is False) or bool(res.get("rejected"))
+    return reason == "timeout" and not rejected and st_raw not in ("blocked", "error", "failed", "rejected")
 
 
 def _handle_hc_lifecycle(name: str, args: dict[str, object], conv_id: str = "") -> tuple[bool, dict[str, object]]:  # noqa: OBJECT_OK
@@ -103,23 +104,28 @@ def _handle_hc_lifecycle(name: str, args: dict[str, object], conv_id: str = "") 
             timeout_seconds=eff_sec,
             output_pattern=out_pat,
         )
-        term_states = ("done", "completed", "failed", "blocked", "idle")
+        term_states = ("done", "completed", "failed", "blocked", "error", "idle")
+        fail_states = ("failed", "blocked", "error")
         if isinstance(res.get("children"), list):
             for ch in res["children"]:
                 if isinstance(ch, dict):
-                    cid, cst = str(ch.get("address") or ch.get("terminal") or ""), str(ch.get("status") or "").strip().lower()
+                    cid, cst = str(ch.get("address") or ch.get("terminal") or ""), hc_lane_runner.extract_status_str(ch.get("status")).lower()
                     if cid and cst in term_states:
                         hook_state.update_hc_lane_state(cid, status=cst, conv_id=conv_id, create=False, owned=False)
-        if _is_still_running_timeout(res):
+        st_raw = hc_lane_runner.extract_status_str(res.get("status")).lower()
+        is_failed = st_raw in fail_states
+        if not is_failed and _is_still_running_timeout(res):
             if addr:
                 hook_state.update_hc_lane_state(addr, status="running", conv_id=conv_id, create=False, owned=False)
             return False, _normalize_pending_wait(res, addr or "", eff_sec, req_sec)
         if addr:
-            st_raw = str(res.get("status") or "").strip().lower()
             is_pat_match = bool(out_pat) or str(res.get("reason") or "").strip().lower() == "output" or res.get("ended") is False
             wait_st = st_raw if st_raw in term_states else ("done" if (res.get("ok") and not is_pat_match) else "")
             if wait_st:
                 hook_state.update_hc_lane_state(addr, status=wait_st, conv_id=conv_id, create=False, owned=False)
+        if is_failed:
+            res = dict(res); res["ok"] = False
+            return True, res
         return not bool(res.get("ok")), res
     if name == "hc_send":
         hc_bin, addr, text = _require_hc(), str(args.get("address") or ""), str(args.get("text") or "")
@@ -137,18 +143,24 @@ def _handle_hc_lifecycle(name: str, args: dict[str, object], conv_id: str = "") 
             if_status=args.get("ifStatus") if isinstance(args.get("ifStatus"), str) else None,
             force=bool(args.get("force", False)),
         )
-        if wait and _is_still_running_timeout(res):
+        st_raw = hc_lane_runner.extract_status_str(res.get("status")).lower()
+        is_rejected = (res.get("sent") is False) or bool(res.get("rejected"))
+        is_failed = st_raw in ("failed", "blocked", "error")
+        if wait and not is_rejected and not is_failed and _is_still_running_timeout(res):
             if addr:
                 hook_state.update_hc_lane_state(addr, status="running", conv_id=conv_id, task=task_lbl, create=True, owned=False)
             return False, _normalize_pending_wait(res, addr, eff_sec, req_sec)
         if wait and addr:
-            st_raw = str(res.get("status") or "").strip().lower()
-            sent_ok = res.get("sent") is not False and not res.get("rejected")
-            eff_st = (st_raw if st_raw in ("done", "completed", "failed", "blocked", "idle") else ("done" if res.get("ok") else "")) if (sent_ok and (res.get("ok") or res.get("ended") is True)) else ""
+            eff_st = (st_raw if is_failed else (st_raw if st_raw in ("done", "completed", "failed", "blocked", "error", "idle") else ("done" if res.get("ok") else ""))) if (not is_rejected and (res.get("ok") or res.get("ended") is True or is_failed)) else ""
             if eff_st:
-                hook_state.update_hc_lane_state(addr, status=eff_st, conv_id=conv_id, task=task_lbl, create=bool(res.get("ok")), owned=False)
-        elif addr and res.get("ok") and res.get("sent") is not False:
+                hook_state.update_hc_lane_state(addr, status=eff_st, conv_id=conv_id, task=task_lbl, create=bool(res.get("ok") and not is_failed), owned=False)
+        elif addr and not is_rejected and not is_failed and res.get("ok"):
             hook_state.update_hc_lane_state(addr, status="running", conv_id=conv_id, task=task_lbl, create=True, owned=False)
+        elif addr and not is_rejected and is_failed:
+            hook_state.update_hc_lane_state(addr, status=st_raw, conv_id=conv_id, task=task_lbl, create=False, owned=False)
+        if is_rejected or is_failed:
+            res = dict(res); res["ok"] = False
+            return True, res
         return not bool(res.get("ok")), res
     if name == "hc_kill":
         hc_bin = _require_hc()

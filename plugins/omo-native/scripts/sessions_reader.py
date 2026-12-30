@@ -259,6 +259,12 @@ def read_opencode_transcript(session_id: str) -> Optional[bytes]:
     return (json.dumps(rows[0], ensure_ascii=False, default=str) + "\n").encode("utf-8") if rows else None
 
 
+def _hc_status(item: JsonDict) -> str:
+    st = item.get("status")
+    val = (st.get("state") or st.get("status")) if isinstance(st, dict) else st
+    return str(val or item.get("state") or "").strip()
+
+
 def _scan_hc() -> Tuple[bool, List[JsonDict]]:
     hc = _hc_bin()
     if not hc: return False, []
@@ -267,7 +273,7 @@ def _scan_hc() -> Tuple[bool, List[JsonDict]]:
         parsed = json.loads(proc.stdout) if (proc.returncode == 0 and proc.stdout.strip()) else None
     except (OSError, subprocess.SubprocessError, ValueError): return True, []
     items = parsed.get("terminals", []) if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
-    return True, [_make_record("hc", str(i.get("address") or i.get("id")).strip(), str(i.get("title") or i.get("name") or i.get("agent") or i.get("address") or i.get("id")), str(i.get("agent") or ""), str(i.get("cwd") or ""), str(i.get("status") or i.get("state") or ""), i.get("updated_at") or i.get("updatedAt") or i.get("created_at"), "", has_t=True) for i in items if isinstance(i, dict) and str(i.get("address") or i.get("id") or "").strip()]
+    return True, [_make_record("hc", str(i.get("address") or i.get("id")).strip(), str(i.get("title") or i.get("name") or i.get("agent") or i.get("address") or i.get("id")), str(i.get("agent") or ""), str(i.get("cwd") or ""), _hc_status(i), i.get("updated_at") or i.get("updatedAt") or i.get("created_at"), "", has_t=True) for i in items if isinstance(i, dict) and str(i.get("address") or i.get("id") or "").strip()]
 
 
 def read_hc_transcript(address: str) -> Optional[bytes]:

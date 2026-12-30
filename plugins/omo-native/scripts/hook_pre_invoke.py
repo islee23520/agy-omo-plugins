@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import hashlib, json, os, re, sys  # noqa: E401
-from typing import Dict, Final, List, Optional, Tuple, Union
+from typing import Callable, Dict, Final, List, Optional, Tuple, Union
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT: Final[str] = os.path.dirname(SCRIPT_DIR)
@@ -90,6 +90,7 @@ def process_pre_invoke(
     payload: Dict[str, RawVal],
     pending_nested_out: Optional[List[str]] = None,
     pending_advisories_out: Optional[List[Tuple[str, str]]] = None,
+    pending_recall_acks_out: Optional[List[Callable[..., None]]] = None,
 ) -> Dict[str, List[InjectStep]]:
     """Build injected system messages for PreInvocation (avoiding agy 1.5.25 metadata map panic)."""
     conv_id, last_input = str(payload.get("conversationId") or "default"), str(payload.get("lastUserInput") or "")
@@ -132,8 +133,7 @@ def process_pre_invoke(
     if reload_msg:
         messages.append(reload_msg)
     elif not handled_reload:
-        if not prev_digest:
-            state["lastBundleDigest"] = cur_digest
+        if not prev_digest: state["lastBundleDigest"] = cur_digest
         elif prev_digest != cur_digest:
             state["lastBundleDigest"], bundle_changed = cur_digest, True
             if not omo_config.is_hook_disabled("hot-reload", cwd=mem_cwd):
@@ -149,7 +149,7 @@ def process_pre_invoke(
             state["lastConfigStat"] = cfg_stat
             if cfg_reload: messages.append(cfg_reload)
 
-    compacted = (isinstance(prev_steps, int) and initial_steps is not None and initial_steps < prev_steps) or _detect_compaction(transcript_path, state)
+    tx_compacted = _detect_compaction(transcript_path, state); compacted = (isinstance(prev_steps, int) and initial_steps is not None and initial_steps < prev_steps) or tx_compacted
     import todo_resume  # noqa: PLC0415
 
     interrupt_reason = todo_resume.consume_interrupted_resume(conv_id, transcript_path, state)
@@ -173,10 +173,11 @@ def process_pre_invoke(
         import omo_memory_bridge as mem_bridge  # noqa: PLC0415
 
         mem_prompt = last_input if ((is_new_turn and not handled_reload) or compacted) else ""
-        try: mem_msgs = mem_bridge.collect_turn_memory(mem_cwd, conv_id, mem_prompt, state, compacted, is_new_turn=is_new_turn, is_subagent=is_sub, is_interactive=is_interactive)
-        except TypeError:
-            try: mem_msgs = mem_bridge.collect_turn_memory(mem_cwd, conv_id, mem_prompt, state, compacted, is_new_turn=is_new_turn, is_subagent=is_sub)
-            except TypeError: mem_msgs = mem_bridge.collect_turn_memory(mem_cwd, conv_id, mem_prompt, state, compacted)
+        mem_kw = {"is_new_turn": is_new_turn, "is_subagent": is_sub, "is_interactive": is_interactive, **({"defer_ack": pending_recall_acks_out} if pending_recall_acks_out is not None else {})}
+        for drop in ((), ("defer_ack",), ("defer_ack", "is_interactive"), ("defer_ack", "is_interactive", "is_subagent", "is_new_turn")):
+            try: mem_msgs = mem_bridge.collect_turn_memory(mem_cwd, conv_id, mem_prompt, state, compacted, **{k: v for k, v in mem_kw.items() if k not in drop}); break
+            except TypeError: continue
+        else: mem_msgs = []
         messages.extend(mem_msgs)
     if resume_reason and roots and not is_sub:
         state_msg = resume.render_compaction_resume_message(resume.collect_resume_snapshot(roots, conv_id), conv_id, resume_reason)
@@ -220,28 +221,29 @@ def process_pre_invoke(
                 state["modelAdvisorInjected"] = True
                 if m_adv: messages.append(m_adv)
         if not omo_config.is_hook_disabled("skill-router", cwd=mem_cwd):
-            sl_msg = None
-            if is_slash_lead:
-                import gui_hub_ctl, orchestrator_ctl, sl_instant  # noqa: E401, PLC0415
-
-                sl_msg = sl_instant.maybe_handle_sl_command(last_input, conv_id, mem_cwd, roots) or orchestrator_ctl.maybe_handle_orch_command(last_input, conv_id, mem_cwd) or gui_hub_ctl.maybe_handle_gui_command(last_input, conv_id, mem_cwd)
-            if sl_msg:
-                messages.append(sl_msg)
+            sl_msg = (__import__("sl_instant").maybe_handle_sl_command(last_input, conv_id, mem_cwd, roots) or __import__("orchestrator_ctl").maybe_handle_orch_command(last_input, conv_id, mem_cwd) or __import__("gui_hub_ctl").maybe_handle_gui_command(last_input, conv_id, mem_cwd)) if is_slash_lead else None
+            if sl_msg: messages.append(sl_msg)
             else:
                 import prompt_router  # noqa: PLC0415
 
-                for m in (prompt_router.route_prompt(last_input, conv_id, cwd=mem_cwd), prompt_router.sync_active_keywords(conv_id, mem_cwd, last_input, roots)):
-                    if m: messages.append(m)
+                messages.extend(m for m in (prompt_router.route_prompt(last_input, conv_id, cwd=mem_cwd), prompt_router.sync_active_keywords(conv_id, mem_cwd, last_input, roots)) if m)
                 if "/" in last_input or "$" in last_input:
                     import skill_resolver  # noqa: PLC0415
 
                     mounted_map = dict(state["mountedSkills"]) if isinstance(state.get("mountedSkills"), dict) else {}
-                    mount_msg, state["mountedSkills"] = skill_resolver.resolve_skill_mounts(skill_resolver.MountRequest(last_input, roots, mounted_map, compacted))
+                    mount_msg, new_mounted = skill_resolver.resolve_skill_mounts(skill_resolver.MountRequest(last_input, roots, mounted_map, compacted))
+                    state["mountedSkills"] = new_mounted
                     if mount_msg: messages.append(mount_msg)
-                elif compacted and isinstance(state.get("mountedSkills"), dict):
-                    state["mountedSkills"] = {}
-    if compacted and isinstance(state.get("mountedSkills"), dict) and not (last_input.strip() and not handled_reload and is_new_turn):
-        state["mountedSkills"] = {}
+                    newly_mounted = [k for k, v in new_mounted.items() if (compacted or mounted_map.get(k) != v) and not k.startswith("builtin:")]
+                    if newly_mounted and not omo_config.is_hook_disabled("memfs-projection", cwd=mem_cwd): __import__("omo_memory_bridge").record_mounted_skills(mem_cwd, newly_mounted)
+                elif compacted and isinstance(state.get("mountedSkills"), dict): state["mountedSkills"] = {}
+        if not is_sub and (cap_adv := __import__("runtime_capability_discovery").format_pre_decision_advisory(last_input, state, cwd=mem_cwd, compacted=compacted)):
+            messages.append(cap_adv)
+    elif compacted:
+        if isinstance(state.get("mountedSkills"), dict): state["mountedSkills"] = {}
+        state["runtimeCapAdvised"] = []
+    if not is_sub and is_interactive and not omo_config.is_hook_disabled("context-efficiency", cwd=mem_cwd) and (ctx_adv := __import__("context_efficiency").maybe_format_context_advisory(conv_id, state, compacted=compacted)):
+        messages.append(ctx_adv)
 
     try: resume.save_hook_state(sp, state)
     except OSError as exc: sys.stderr.write(f"omo-native hook_pre_invoke state warning: {exc}\n")
@@ -264,23 +266,26 @@ def process_pre_invoke(
 def main() -> None:
     import time  # noqa: PLC0415
 
-    t0, emitted = time.monotonic(), False
+    t0, emitted, pending_recall = time.monotonic(), False, []
     hook_state.configure_stdio()
     try:
         payload = json.load(sys.stdin)
-        pending_nested: List[str] = []
-        pending_adv: List[Tuple[str, str]] = []
-        out = process_pre_invoke(payload, pending_nested_out=pending_nested, pending_advisories_out=pending_adv) if isinstance(payload, dict) else {}
-        sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
-        emitted = True
+        pending_nested, pending_adv = [], []
+        out = process_pre_invoke(payload, pending_nested_out=pending_nested, pending_advisories_out=pending_adv, pending_recall_acks_out=pending_recall) if isinstance(payload, dict) else {}
+        sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n"); sys.stdout.flush(); emitted = True
         if isinstance(payload, dict):
             cid = str(payload.get("conversationId") or "default")
             if pending_adv: hook_state.ack_advisories(cid, pending_adv)
             if pending_nested: __import__("nested_agents_md").ack_delivered(cid, pending_nested)
-        elapsed = (time.monotonic() - t0) * 1000.0
-        if elapsed >= 2000.0: __import__("plugin_error_log").log_slow("hook_pre_invoke", elapsed, 2000.0)
+            for ack_fn in pending_recall:
+                try: ack_fn(False)
+                except Exception as ack_exc: sys.stderr.write(f"omo-native recall ack warning: {ack_exc}\n")  # noqa: BROAD_EXCEPT_OK
+        if (elapsed := (time.monotonic() - t0) * 1000.0) >= 2000.0: __import__("plugin_error_log").log_slow("hook_pre_invoke", elapsed, 2000.0)
     except Exception as exc:  # noqa: BROAD_EXCEPT_OK
+        if not emitted:
+            for ack_fn in pending_recall:
+                try: ack_fn(True)
+                except Exception: pass  # noqa: BROAD_EXCEPT_OK
         __import__("plugin_error_log").log_event("hook_pre_invoke", "hook_exception", str(exc), exc=exc, elapsed_ms=(time.monotonic() - t0) * 1000.0)
         sys.stderr.write(f"omo-native hook_pre_invoke warning: {exc}\n")
         if not emitted:

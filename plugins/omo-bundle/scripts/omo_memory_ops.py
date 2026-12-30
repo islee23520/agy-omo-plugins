@@ -9,15 +9,43 @@ import json
 import os
 import re
 import uuid
-from typing import Dict, Final, List, Optional, Union
+from typing import Dict, Final, List, Optional, Tuple, Union
 
 import omo_memory_core as core
+import omo_paths
 from omo_memory_memfs import distill_agy_transcript  # noqa: F401
 
 DEFAULT_SYSTEM_TOKEN_BUDGET: Final[int] = 5000
 DEFAULT_SYSTEM_TOKEN_TARGET: Final[int] = 4000
+MAX_LIVE_PERSONA_CHARS: Final[int] = 2800
 WIKILINK_RE: Final[re.Pattern[str]] = re.compile(r"\[\[([^\[\]\n]+?)\]\]")
 COUNT_RE: Final[re.Pattern[str]] = re.compile(r"\bcount:\s*(\d+)")
+
+
+def _load_live_omo_persona(persona: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    """Read live `omo` `<persona>-persona.md` when installed, falling back to `None` standalone."""
+    key = str(persona or "").strip().lower()
+    if key not in ("kibitzer", "dream", "facts", "reflection"):
+        return None, None, None
+    root, method = omo_paths.resolve_omo_install()
+    if not root or method == "missing":
+        return None, None, None
+    plugin_dir = os.path.join(root, "plugin")
+    ext_dir = os.path.join(plugin_dir, "extensions")
+    cand = os.path.join(ext_dir, f"{key}-persona.md")
+    if os.path.islink(plugin_dir) or os.path.islink(ext_dir) or os.path.islink(cand) or not os.path.isfile(cand):
+        return None, None, None
+    try:
+        base_r, cand_r = os.path.realpath(ext_dir), os.path.realpath(cand)
+        if os.path.commonpath([base_r, cand_r]) != base_r or cand_r == base_r:
+            return None, None, None
+        raw = open(cand_r, "r", encoding="utf-8", errors="replace").read().strip()
+    except (OSError, ValueError):
+        return None, None, None
+    if not raw:
+        return None, None, None
+    excerpt = raw[:MAX_LIVE_PERSONA_CHARS] + ("\n... (truncated; read full file if needed)" if len(raw) > MAX_LIVE_PERSONA_CHARS else "")
+    return omo_paths.resolve_omo_version(), cand_r, excerpt
 
 
 class MemoryOpsError(Exception):
@@ -222,19 +250,28 @@ def prepare_persona_run(
         extra_lines += f"- TARGET_DOC={rel_target_doc}\n"
     if focus and str(focus).strip():
         extra_lines += f"- FOCUS={str(focus).strip()}\n"
+    write_scope = f"- ALLOWED_WRITE_ROOTS={repo} (strictly isolated to $MEMORY_DIR; never modify workspace code)\n" if persona in ("dream", "reflection") else "- ALLOWED_WRITE_ROOTS=NONE (read-only/structured MCP tools only)\n"
+    up_ver, up_path, up_excerpt = _load_live_omo_persona(persona)
+    adapted_block = (
+        f"\n[Live Adapted OmO Persona: `{persona}` from omo {up_ver or 'installed'} ({up_path}) — "
+        f"map `memory`->`omo_memory*`, `nudge`->`omo_memory_nudge`, `read`->`read_file`]\n{up_excerpt}\n"
+        if up_excerpt else ""
+    )
     ctx = (
         f"[OmO Memory Persona Runtime: `{persona}`]\n"
         f"- AGENT_ID: {identity['agent_id']}\n- $MEMORY_DIR={repo}\n- $TRANSCRIPT_PATH={t_path} ({len(entries)} entries)\n"
         f"- $SYSTEM_TOKENS_PATH={sys_path} (totalTokens={total_tokens}, budget={DEFAULT_SYSTEM_TOKEN_BUDGET}, target={DEFAULT_SYSTEM_TOKEN_TARGET})\n"
         f"- $AUDIT_PATH={aud_path}\n- $SKILLS_USAGE_PATH={sk_path}\n- $MEMORY_USAGE_PATH={mem_path}\n"
         f"- $DREAM_STATE_PATH={state_path}\n- $DREAM_POLICY_PATH={pol_path}\n- WORKSPACE_CWD={cwd}\n"
-        + extra_lines
+        + write_scope + extra_lines
         + "Commit memfs mutations via `omo-bundle_omo-memory` (`omo_memory`, `omo_memory_record_fact`, `omo_memory_record_agreement`)."
+        + adapted_block
     )
     return {
         "ok": True, "persona": persona, "agent_id": identity["agent_id"], "memoryDir": repo, "runDir": run_dir,
         "transcriptPath": t_path, "transcriptEntries": len(entries), "systemTokensPath": sys_path,
         "systemTotalTokens": total_tokens, "auditPath": aud_path, "skillsUsagePath": sk_path,
         "memoryUsagePath": mem_path, "dreamStatePath": state_path, "dreamPolicyPath": pol_path,
-        "targetDoc": rel_target_doc, "focus": str(focus).strip() if focus else None, "personaContext": ctx,
+        "targetDoc": rel_target_doc, "focus": str(focus).strip() if focus else None,
+        "upstreamPersonaVersion": up_ver, "upstreamPersonaPath": up_path, "personaContext": ctx,
     }

@@ -476,5 +476,246 @@ def test_dag_and_swarm_block_disabled_claude_reviewer_and_optimize_active_model(
     assert '"claude-reviewer"' not in tm_msg and '"claude-worker"' not in tm_msg
 
 
+def test_deferred_workflow_completion_sidecar_isolation_unique_ack_and_read_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import builtins
+    import hashlib
+    import dag_orchestration as orch
+    import dag_store
+    import dag_swarm_observer as dso
+    import hook_post_tool
+    import hook_state
+
+    surf = tmp_path / "surface"
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setattr(hook_state, "SURFACE_BASE", str(surf))
+    monkeypatch.setattr(orch, "acquire_lock_dir", lambda p, timeout=0.5: False if str(p).endswith(".rwlock") and Path(p).exists() else True)
+    cid = "conv-deferred-wf"
+    mirror = surf / hashlib.sha256(cid.encode("utf-8")).hexdigest()[:24] / "orchestration.json"
+
+    def _post_wf(desc: str) -> None:
+        raw = json.dumps({"conversationId": cid, "cwd": str(tmp_path), "toolCall": {"name": "run_workflow", "args": {"Description": desc}}})
+        assert hook_post_tool.handle_post_tool(raw) == {}
+
+    # 1. Cross-run isolation: Run A queues sidecar while .rwlock is held; Run B publishes to shared mirror;
+    #    Run A still replays its deferred completion while Run B remains running.
+    run_a = dag_store.DagCache("run-a", cwd=str(tmp_path), conv_id=cid)
+    run_a.mark_running("a1", route="quick")
+    a_rwlock = Path(run_a.path + ".rwlock")
+    a_rwlock.mkdir()
+    _post_wf("Finish A")
+    run_b = dag_store.DagCache("run-b", cwd=str(tmp_path), conv_id=cid)
+    run_b.mark_running("b1", route="quick")
+    a_rwlock.rmdir()
+    reopened_a = dag_store.DagCache("run-a", cwd=str(tmp_path), conv_id=cid)
+    assert reopened_a.summary()["nodes"]["a1"]["status"] == "completed"
+    assert run_b.summary()["nodes"]["b1"]["status"] == "running"
+
+    # 2. Authoritative journal snapshot when mirror lags + later retry attempt exclusion
+    run_lag = dag_store.DagCache("run-lag", cwd=str(tmp_path), conv_id=cid)
+    run_lag.mark_running("n1", route="quick")
+    lag_doc = json.loads(mirror.read_text(encoding="utf-8"))
+    lag_doc["nodes"] = {}
+    mirror.write_text(json.dumps(lag_doc), encoding="utf-8")
+    lag_rwlock = Path(run_lag.path + ".rwlock")
+    lag_rwlock.mkdir()
+    _post_wf("Finish Lag")
+    lag_rwlock.rmdir()
+    # Mutate n1 started_at to simulate a later retry -> original attempt signature must NOT complete the newer retry
+    jdoc = json.loads(Path(run_lag.path).read_text(encoding="utf-8"))
+    orig_started = jdoc["nodes"]["n1"]["started_at"]
+    jdoc["nodes"]["n1"]["started_at"] = "2099-01-01T00:00:00+00:00"
+    Path(run_lag.path).write_text(json.dumps(jdoc), encoding="utf-8")
+    reopened_retry = dag_store.DagCache("run-lag", cwd=str(tmp_path), conv_id=cid)
+    assert reopened_retry.summary()["nodes"]["n1"]["status"] == "running"
+    # Restore original started_at and queue fresh completion against lagging mirror -> must complete
+    jdoc["nodes"]["n1"]["started_at"] = orig_started
+    Path(run_lag.path).write_text(json.dumps(jdoc), encoding="utf-8")
+    mirror.write_text(json.dumps(lag_doc), encoding="utf-8")
+    lag_rwlock.mkdir()
+    _post_wf("Finish Lag Exact")
+    lag_rwlock.rmdir()
+    assert dag_store.DagCache("run-lag", cwd=str(tmp_path), conv_id=cid).summary()["nodes"]["n1"]["status"] == "completed"
+
+    # 3. Empty-run deferred completion under busy lock completes cleanly on reopen
+    run_empty = dag_store.DagCache("run-empty", cwd=str(tmp_path), conv_id=cid)
+    empty_rwlock = Path(run_empty.path + ".rwlock")
+    empty_rwlock.mkdir()
+    _post_wf("Finish Empty")
+    empty_rwlock.rmdir()
+    assert dag_store.DagCache("run-empty", cwd=str(tmp_path), conv_id=cid).summary()["status"] == "completed"
+
+    # 4. Unique sidecar filenames: acknowledging Event 1 MUST NOT delete Event 2 written right before ack
+    run_seq = dag_store.DagCache("run-seq", cwd=str(tmp_path), conv_id=cid)
+    run_seq.mark_running("first", route="quick")
+    run_seq.mark_running("second", route="quick")
+    seq_rwlock = Path(run_seq.path + ".rwlock")
+    seq_rwlock.mkdir()
+    # Queue Event 1 targeting only `first`
+    jseq = json.loads(Path(run_seq.path).read_text(encoding="utf-8"))
+    orch.atomic_write_text(
+        dso._wf_sidecar_new_path(run_seq.path),
+        json.dumps({"key": "run-seq", "conv_id": cid, "desc": "Ev1", "now": orch.utc_now(), "targets": {"first": dso._attempt_sig(jseq["nodes"]["first"])}, "empty": False}),
+    )
+    seq_rwlock.rmdir()
+    real_ack = dso.ack_pending_workflow_completion
+    injected = {"done": False}
+
+    def _ack_with_concurrent_ev2(paths):
+        if not injected["done"]:
+            injected["done"] = True
+            orch.atomic_write_text(
+                dso._wf_sidecar_new_path(run_seq.path),
+                json.dumps({"key": "run-seq", "conv_id": cid, "desc": "Ev2", "now": orch.utc_now(), "targets": {"second": dso._attempt_sig(jseq["nodes"]["second"])}, "empty": False}),
+            )
+        return real_ack(paths)
+
+    monkeypatch.setattr(dso, "ack_pending_workflow_completion", _ack_with_concurrent_ev2)
+    after_ev1 = dag_store.DagCache("run-seq", cwd=str(tmp_path), conv_id=cid)
+    assert after_ev1.summary()["nodes"]["first"]["status"] == "completed"
+    assert after_ev1.summary()["nodes"]["second"]["status"] == "running"
+    after_ev2 = dag_store.DagCache("run-seq", cwd=str(tmp_path), conv_id=cid)
+    assert after_ev2.summary()["nodes"]["second"]["status"] == "completed"
+    monkeypatch.setattr(dso, "ack_pending_workflow_completion", real_ack)
+
+    # 5a. Single transient journal read error retries and recovers from authoritative journal
+    run_retry = dag_store.DagCache("run-retry", cwd=str(tmp_path), conv_id=cid)
+    run_retry.mark_running("r1", route="quick")
+    retry_rwlock = Path(run_retry.path + ".rwlock")
+    retry_rwlock.mkdir()
+    real_open = builtins.open
+    fail_once = {"count": 0}
+
+    def _flaky_open(file, *args, **kwargs):
+        if str(file) == run_retry.path and fail_once["count"] == 0:
+            fail_once["count"] += 1
+            raise OSError("transient read error")
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", _flaky_open)
+    _post_wf("Transient Read Recovery")
+    monkeypatch.setattr(builtins, "open", real_open)
+    retry_rwlock.rmdir()
+    assert fail_once["count"] == 1
+    assert dag_store.DagCache("run-retry", cwd=str(tmp_path), conv_id=cid).summary()["nodes"]["r1"]["status"] == "completed"
+
+    # 5b. Persistent journal read error under contention falls back to readable mirror bound to observed attempt
+    run_fb = dag_store.DagCache("run-fb", cwd=str(tmp_path), conv_id=cid)
+    run_fb.mark_running("f1", route="quick")
+    fb_rwlock = Path(run_fb.path + ".rwlock")
+    fb_rwlock.mkdir()
+
+    def _always_fail_journal(file, *args, **kwargs):
+        if str(file) == run_fb.path:
+            raise OSError("persistent read contention")
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", _always_fail_journal)
+    _post_wf("Mirror Fallback Bound")
+    monkeypatch.setattr(builtins, "open", real_open)
+    fb_rwlock.rmdir()
+    # A later attempt with a different started_at MUST NOT be completed by the fallback event
+    fb_doc = json.loads(Path(run_fb.path).read_text(encoding="utf-8"))
+    fb_orig = fb_doc["nodes"]["f1"]["started_at"]
+    fb_doc["nodes"]["f1"]["started_at"] = "2099-02-02T00:00:00+00:00"
+    Path(run_fb.path).write_text(json.dumps(fb_doc), encoding="utf-8")
+    assert dag_store.DagCache("run-fb", cwd=str(tmp_path), conv_id=cid).summary()["nodes"]["f1"]["status"] == "running"
+    # Restore observed attempt -> fallback event completes it cleanly
+    fb_doc["nodes"]["f1"]["started_at"] = fb_orig
+    Path(run_fb.path).write_text(json.dumps(fb_doc), encoding="utf-8")
+    fb_rwlock.mkdir()
+    monkeypatch.setattr(builtins, "open", _always_fail_journal)
+    _post_wf("Mirror Fallback Exact")
+    monkeypatch.setattr(builtins, "open", real_open)
+    fb_rwlock.rmdir()
+    assert dag_store.DagCache("run-fb", cwd=str(tmp_path), conv_id=cid).summary()["nodes"]["f1"]["status"] == "completed"
+
+    # 6. Sidecar filename boundary: `.bak`, trailing newline, and non-ASCII digit siblings MUST survive replay
+    run_bak = dag_store.DagCache("run-bak", cwd=str(tmp_path), conv_id=cid)
+    run_bak.mark_running("k1", route="quick")
+    jbak = json.loads(Path(run_bak.path).read_text(encoding="utf-8"))
+    ev_path = dso._wf_sidecar_new_path(run_bak.path)
+    ev_suffix = ev_path.split(".wf-complete.", 1)[1]
+    assert dso._WF_SIDECAR_SUFFIX_RE.fullmatch(ev_suffix) is not None
+    assert dso._WF_SIDECAR_SUFFIX_RE.fullmatch(ev_suffix + "\n") is None
+    assert dso._WF_SIDECAR_SUFFIX_RE.fullmatch(("\u0660" * 20) + "-1-deadbeef") is None
+    ev_body = json.dumps({"key": "run-bak", "conv_id": cid, "desc": "EvBak", "now": orch.utc_now(), "targets": {"k1": dso._attempt_sig(jbak["nodes"]["k1"])}, "empty": False})
+    orch.atomic_write_text(ev_path, ev_body)
+    bak_path = Path(ev_path + ".bak")
+    uni_path = Path(run_bak.path + ".wf-complete." + ("\u0660" * 20) + "-1-deadbeef")
+    siblings = [bak_path, uni_path]
+    if os.name != "nt":
+        siblings.append(Path(ev_path + "\n"))
+    for sibling in siblings:
+        sibling.write_text(ev_body, encoding="utf-8")
+    assert dag_store.DagCache("run-bak", cwd=str(tmp_path), conv_id=cid).summary()["nodes"]["k1"]["status"] == "completed"
+    assert not Path(ev_path).exists() and all(s.is_file() for s in siblings)
 
 
+def test_workflow_completion_excludes_retry_started_during_real_lock_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    import dag_orchestration as orch
+    import dag_store
+    import hook_post_tool
+    import hook_state
+
+    surf = tmp_path / "surface"
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+    monkeypatch.setattr(hook_state, "SURFACE_BASE", str(surf))
+    cid = "conv-lock-retry-race"
+    run = dag_store.DagCache("run-race", cwd=str(tmp_path), conv_id=cid)
+    run.mark_running("w1", route="quick")
+
+    real_acquire = orch.acquire_lock_dir
+    watch: dict[str, object] = {"target": None, "event": None}
+
+    def _watching_acquire(lock_path: str, timeout: float = 2.0) -> bool:
+        if watch["target"] == lock_path and isinstance(watch["event"], threading.Event):
+            watch["event"].set()
+        return real_acquire(lock_path, timeout=timeout)
+
+    monkeypatch.setattr(orch, "acquire_lock_dir", _watching_acquire)
+
+    def _run_lock_race(held_lock: str, desc: str, release_before_done: bool) -> str:
+        assert real_acquire(held_lock, timeout=1.0)
+        waiting, obs_done = threading.Event(), threading.Event()
+        watch["target"], watch["event"] = held_lock, waiting
+        t = threading.Thread(
+            target=lambda: (
+                hook_post_tool.handle_post_tool(
+                    json.dumps({"conversationId": cid, "cwd": str(tmp_path), "toolCall": {"name": "run_workflow", "args": {"Description": desc}}})
+                ),
+                obs_done.set(),
+            )
+        )
+        t.start()
+        assert waiting.wait(timeout=5.0)
+        watch["target"], watch["event"] = None, None
+        jdoc = json.loads(Path(run.path).read_text(encoding="utf-8"))
+        retry_ts = orch.utc_now()
+        jdoc["nodes"]["w1"]["started_at"] = retry_ts
+        jdoc["nodes"]["w1"]["updated_at"] = retry_ts
+        orch.atomic_write_text(run.path, json.dumps(jdoc, indent=2) + "\n")
+        if release_before_done:
+            orch.release_lock_dir(held_lock)
+            assert obs_done.wait(timeout=5.0)
+        else:
+            assert obs_done.wait(timeout=5.0)
+            orch.release_lock_dir(held_lock)
+        t.join(timeout=5.0)
+        return retry_ts
+
+    rwlock = run.path + ".rwlock"
+    mirror_lock = orch.surface_orchestration_path(cid) + ".lock"
+    for held_lock, desc, release_first in (
+        (rwlock, "Prior Direct Done", True),
+        (rwlock, "Prior Deferred Done", False),
+        (mirror_lock, "Prior Mirror Lock Done", True),
+    ):
+        retry_ts = _run_lock_race(held_lock, desc, release_first)
+        after = dag_store.DagCache("run-race", cwd=str(tmp_path), conv_id=cid).summary()
+        assert after["nodes"]["w1"]["status"] == "running"
+        assert after["nodes"]["w1"]["started_at"] == retry_ts

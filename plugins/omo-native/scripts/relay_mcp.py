@@ -9,6 +9,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import hc_lane_runner  # noqa: E402
 import hc_lifecycle  # noqa: E402
 import hook_state  # noqa: E402
 import mcp_jsonrpc_server as rpc  # noqa: E402
@@ -112,18 +113,22 @@ def _handle_call(name: str, args: dict[str, object], conv_id: str = "") -> tuple
             wait=wait,
             timeout=eff_sec,
         )
-        if wait and str(res.get("reason") or "").strip().lower() == "timeout":
+        st_raw = hc_lane_runner.extract_status_str(res.get("status")).lower()
+        is_rejected = (res.get("sent") is False) or bool(res.get("rejected"))
+        is_failed = st_raw in ("failed", "blocked", "error")
+        if wait and not is_rejected and not is_failed and str(res.get("reason") or "").strip().lower() == "timeout":
             if addr:
                 hook_state.update_hc_lane_state(addr, status="running", conv_id=conv_id, create=False, owned=False)
             out = dict(res)
             out.update({"ok": True, "pending": True, "stillRunning": True, "timedOut": True, "status": "running", "waitedSeconds": eff_sec})
             return False, out
         if addr:
-            st_raw = str(res.get("status") or "").strip().lower()
-            sent_ok = res.get("sent") is not False and not res.get("rejected")
-            eff_st = ((st_raw if st_raw in ("done", "completed", "failed", "blocked", "idle") else ("done" if res.get("ok") else "")) if (sent_ok and (res.get("ok") or res.get("ended") is True)) else "") if wait else ("running" if (res.get("ok") and sent_ok) else "")
+            eff_st = (st_raw if is_failed else ((st_raw if st_raw in ("done", "completed", "failed", "blocked", "error", "idle") else ("done" if res.get("ok") else "")) if (res.get("ok") or res.get("ended") is True) else "")) if (not is_rejected and (wait or is_failed)) else ("running" if (not wait and not is_rejected and not is_failed and res.get("ok")) else "")
             if eff_st:
                 hook_state.update_hc_lane_state(addr, status=eff_st, conv_id=conv_id, create=False, owned=False)
+        if is_rejected or is_failed:
+            res = dict(res); res["ok"] = False
+            return True, res
         return not bool(res.get("ok")), res
     if name == "relay_thread_close":
         res = relay.thread_close(address=str(args.get("address") or ""))

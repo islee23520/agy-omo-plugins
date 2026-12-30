@@ -9,6 +9,7 @@ import full_permissions as fp
 import install_tree
 from full_permissions import JsonMap, StatusLineCfg
 from hc_fleet_transport import HOME, PLUGIN_ROOT, FleetDeployError, detect_remote_home, merge_json_remote, remote_read, remote_write, render_python_commands, run_hc
+_ORIG_RR, _ORIG_RW = remote_read, remote_write
 
 AGY_CLI_ROOT: Final[str] = os.path.join(HOME, ".gemini", "antigravity-cli")
 REPO_ROOT_FALLBACK: Final[str] = os.path.dirname(os.path.dirname(PLUGIN_ROOT))
@@ -275,26 +276,38 @@ def merge_agy_configs(
     preserve_permissions: bool = False, remote_home: Optional[str] = None,
 ) -> None:
     """Merge Antigravity CLI settings/plugins on `name`; `preserve_permissions=True` skips permission escalation."""
+    import agy_render_policy as arp, hc_fleet_transport as hft  # noqa: E401, PLC0415
+
     local_settings = _load_local_agy_settings(local_settings_path)
     trusted_paths = [remote_home] if isinstance(remote_home, str) and remote_home.strip() else None
+    rw = remote_write if remote_write is not _ORIG_RW else hft.remote_write
+    if remote_read is not _ORIG_RR or hft.remote_read is not _ORIG_RR:
+        rr = remote_read if remote_read is not _ORIG_RR else hft.remote_read
+        try: r_bytes = rr(name, ".omo/agy-render.json"); r_status = "missing" if r_bytes is None else "ok"
+        except (FleetDeployError, OSError): r_status, r_bytes = "error", None
+    else: r_status, r_bytes = hft.remote_read_checked(name, ".omo/agy-render.json")
+    rmode, rsrc, seed_pol = arp.resolve_remote_render_mode(r_bytes, remote_status=r_status)
 
     def update_settings(obj: JsonMap) -> JsonMap:
+        had_alt, prev_alt = ("altScreenMode" in obj), obj.get("altScreenMode")
         if preserve_permissions:
-            if isinstance(local_settings, dict):
-                obj.update({k: (v.strip() if isinstance(v, str) else dict(v)) for k, v in local_settings.items() if (k == "model" and isinstance(v, str) and v.strip()) or (k == "orchestrator" and isinstance(v, dict))})
+            if isinstance(local_settings, dict): obj.update({k: (v.strip() if isinstance(v, str) else dict(v)) for k, v in local_settings.items() if (k == "model" and isinstance(v, str) and v.strip()) or (k == "orchestrator" and isinstance(v, dict))})
+            if rmode is not None: obj["altScreenMode"] = rmode
             return fp.merge_agy_statusline(obj, status_line_cfg) if status_line_cfg is not None else obj
-        fp.merge_agy_full_permissions_settings(obj, trusted_paths=trusted_paths)
-        fp.sync_agy_ui_prefs(obj, local_settings)
+        fp.merge_agy_full_permissions_settings(obj, trusted_paths=trusted_paths); fp.sync_agy_ui_prefs(obj, local_settings)
+        if rmode is not None: obj["altScreenMode"] = rmode
+        elif had_alt: obj["altScreenMode"] = prev_alt
+        else: obj.pop("altScreenMode", None)
         return fp.merge_agy_statusline(obj, status_line_cfg) if status_line_cfg is not None else obj
 
     def update_config(obj: JsonMap) -> JsonMap:
         plugins = obj.setdefault("plugins", {}) if isinstance(obj.get("plugins"), dict) else {}
         obj["plugins"] = plugins
         for pname in ("swarm", "omo-native", "omo-bundle"):
-            entry = plugins.get(pname) if isinstance(plugins.get(pname), dict) else {}
-            entry["enabled"] = True; plugins[pname] = entry
+            entry = plugins.get(pname) if isinstance(plugins.get(pname), dict) else {}; entry["enabled"] = True; plugins[pname] = entry
         return obj if preserve_permissions else fp.merge_agy_full_permissions_config(obj)
 
     merge_json_remote(name, ".gemini/antigravity-cli/settings.json", update_settings)
-    if not preserve_permissions or status_line_cfg is not None:
-        merge_json_remote(name, ".gemini/config/config.json", update_config)
+    if seed_pol: rw(name, ".omo/agy-render.json", (json.dumps({"version": 1, "altScreenMode": rmode, "source": rsrc, "updatedAt": arp._now_iso()}, indent=2) + "\n").encode("utf-8"))
+    if not preserve_permissions or status_line_cfg is not None: merge_json_remote(name, ".gemini/config/config.json", update_config)
+    if rmode is None: raise FleetDeployError(f"Remote render policy read/parse failed on {name}; existing altScreenMode preserved")

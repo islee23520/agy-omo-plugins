@@ -39,9 +39,23 @@ def test_missing_browser_does_not_fall_back_to_original_skill(tmp_path: Path, mo
     source.mkdir(parents=True)
     (source / "SKILL.md").write_text("LEGACY_UNRESTRICTED_WORKFLOW", encoding="utf-8")
     monkeypatch.setattr(skill_resolver, "BUNDLE_SKILLS_DIR", str(tmp_path / "bundle"))
+    monkeypatch.setattr(skill_resolver, "NATIVE_SKILLS_DIR", str(tmp_path / "native"))
     message, mounted = skill_resolver.resolve_skill_mounts(
         skill_resolver.MountRequest("/ultimate-browsing read a page", [], {}, False)
     )
     assert message is not None and "disabled" in message
     assert "LEGACY_UNRESTRICTED_WORKFLOW" not in message
     assert mounted == {}
+
+
+def test_lite_profile_mounts_web_reader_when_bundle_absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    web = tmp_path / "native/web-reader"
+    web.mkdir(parents=True)
+    (web / "SKILL.md").write_text("Use ToS-compliant web-reader.", encoding="utf-8")
+    monkeypatch.setattr(skill_resolver, "BUNDLE_SKILLS_DIR", str(tmp_path / "absent-bundle"))
+    monkeypatch.setattr(skill_resolver, "NATIVE_SKILLS_DIR", str(tmp_path / "native"))
+    message, mounted = skill_resolver.resolve_skill_mounts(
+        skill_resolver.MountRequest("/ultimate-browsing read a page", [], {}, False)
+    )
+    assert message is not None and "disabled" in message
+    assert set(mounted) == {"web-reader"}

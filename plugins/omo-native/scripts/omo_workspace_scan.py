@@ -143,7 +143,7 @@ def _scan_dags(omo_dir: str) -> List[Dict[str, Union[str, int, bool]]]:
         fpath = os.path.join(runs_dir, fname)
         doc = _read_json(fpath)
         nodes = doc.get("nodes") if doc else None
-        if not isinstance(nodes, dict) or not nodes:
+        if not isinstance(nodes, dict) or not nodes or str(doc.get("status") or "").strip().lower() in ("superseded", "cancelled", "canceled"):
             continue
         vals = [n for n in nodes.values() if isinstance(n, dict)]
         out.append({
@@ -153,7 +153,7 @@ def _scan_dags(omo_dir: str) -> List[Dict[str, Union[str, int, bool]]]:
             "running": sum(1 for n in vals if n.get("status") == "running"),
             "completed": sum(1 for n in vals if n.get("status") == "completed"),
             "failed": sum(1 for n in vals if n.get("status") == "failed"),
-            "pending": sum(1 for n in vals if n.get("status") not in ("completed", "failed", "running")),
+            "pending": sum(1 for n in vals if n.get("status") not in ("completed", "failed", "running", "skipped")),
         })
     return out
 

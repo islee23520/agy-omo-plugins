@@ -17,7 +17,7 @@ FUTURE_SKEW_SEC: Final[float] = 60.0
 MAX_DAG_FILES_SCAN: Final[int] = 200
 MAX_DAG_FILE_BYTES: Final[int] = 2 * 1024 * 1024
 TERMINAL_DAG_STATUSES: Final[frozenset[str]] = frozenset(
-    {"paused", "completed", "done", "failed", "error", "cancelled", "canceled"}
+    {"paused", "superseded", "completed", "done", "failed", "error", "cancelled", "canceled"}
 )
 TERMINAL_LANE_STATUSES: Final[frozenset[str]] = frozenset(
     {"done", "completed", "failed", "blocked", "idle", "killed", "removed", "stopped", "cancelled", "canceled"}

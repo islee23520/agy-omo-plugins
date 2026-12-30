@@ -57,7 +57,7 @@ def _session_extras(data: JsonMap) -> List[str]:
             if not fn.endswith(".json"):
                 continue
             doc = _read_json_map(os.path.join(rdir, fn))
-            if str(doc.get("conv_id") or "") == cid and str(doc.get("status") or "").lower() not in ("completed", "cancelled", "canceled"):
+            if str(doc.get("conv_id") or "") == cid and str(doc.get("status") or "").lower() not in ("completed", "cancelled", "canceled", "superseded"):
                 dag_n += 1
         if dag_n:
             extras.append(f"dag:{dag_n}")

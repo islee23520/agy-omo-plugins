@@ -258,7 +258,8 @@ def test_usage_ledgers_save_nudge_needs_human_and_sleeptime_signals(
     assert sk_usage["memory-discipline"]["count"] == 1
     assert dream_state.get("lastDreamAt")
 
-    # Default config (without `memory.auto_nudges: true`): NEEDS-HUMAN stays active, automatic nudges stay OFF.
+    # Explicit opt-out (`memory.auto_nudges: false`): NEEDS-HUMAN stays active, automatic nudges stay OFF.
+    cfg.write_text(json.dumps({"memory": {"auto_nudges": False}}), encoding="utf-8")
     st_def: dict[str, str | int | bool] = {}
     def_msgs = "\n".join(
         "\n".join(omo_memory_bridge.collect_memory_turn_signals(str(git_proj), "s-def", f"turn {i}", st_def, compacted=(i == 4)))
@@ -268,9 +269,9 @@ def test_usage_ledgers_save_nudge_needs_human_and_sleeptime_signals(
     assert "user turns since your last memory save" not in def_msgs
     assert "Reflection trigger due" not in def_msgs
 
-    # Opt-in `memory.auto_nudges: true`: Turn 1..3 save nudge every 3 turns, reflection advisory on compaction.
+    # Default / enabled config: Turn 1..3 save nudge every 3 turns, reflection & facts advisories on compaction.
     cfg.write_text(
-        json.dumps({"memory": {"auto_nudges": True, "nudge": {"enabled": True, "every_user_turns": 3}, "reflection": {"enabled": True, "trigger": {"step_count": 25, "on_compaction": True}}}}),
+        json.dumps({"memory": {"enabled": True, "nudge": {"enabled": True, "every_user_turns": 3}, "reflection": {"enabled": True, "trigger": {"step_count": 25, "on_compaction": True}}}}),
         encoding="utf-8",
     )
     state: dict[str, str | int | bool] = {}

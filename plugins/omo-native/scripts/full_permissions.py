@@ -155,14 +155,22 @@ def merge_agy_statusline(obj: JsonMap, statusline_cfg: StatusLineCfg) -> JsonMap
     return obj
 
 
-def sync_agy_ui_prefs(target: JsonMap, local: Optional[JsonMap] = None) -> JsonMap:
-    """Mirror UI prefs & orchestrator pair from `local`, or clear fullscreen and seasonal opt-in by default."""
+def _desired_alt_screen_mode(home: Optional[str] = None) -> Optional[str]:
+    try: st, mode = __import__("agy_render_policy").resolve_desired_mode_checked(home=home); return None if st == "error" else mode
+    except (ImportError, OSError, ValueError): return "always"
+
+
+def sync_agy_ui_prefs(target: JsonMap, local: Optional[JsonMap] = None, home: Optional[str] = None) -> JsonMap:
+    """Mirror UI prefs & orchestrator pair from `local`, enforcing fullscreen/render-policy default."""
     if local is None:
-        for k in ("altScreenMode", "seasonalThemesOptIn"): target.pop(k, None)
+        target.pop("seasonalThemesOptIn", None)
+        if (mode := _desired_alt_screen_mode(home=home)) is not None: target["altScreenMode"] = mode
         return target
     for key in AGY_SYNCED_UI_KEYS:
         val = local.get(key)
         if isinstance(val, str) and val.strip(): target[key] = val
+        elif key == "altScreenMode":
+            if (mode := _desired_alt_screen_mode(home=home)) is not None: target[key] = mode
         elif key != "sharedServer": target.pop(key, None)
     if isinstance(local.get("usageIndicators"), list):
         target["usageIndicators"] = [str(x).strip().lower() for x in local["usageIndicators"] if isinstance(x, str) and str(x).strip().lower() in ("context", "quota", "reset")]
@@ -174,22 +182,15 @@ def sync_agy_ui_prefs(target: JsonMap, local: Optional[JsonMap] = None) -> JsonM
 
 
 def _resolved_orchestrator_pair() -> Dict[str, str]:
-    try:
-        import agy_omo_config
-
-        return agy_omo_config.get_orchestrator_pair()
-    except (ImportError, OSError):
-        return dict(DEFAULT_ORCHESTRATOR_PAIR)
+    try: return __import__("agy_omo_config").get_orchestrator_pair()
+    except (ImportError, OSError): return dict(DEFAULT_ORCHESTRATOR_PAIR)
 
 
 def _resolved_session_model(existing: Optional[object] = None) -> str:  # noqa: OBJECT_OK
     try:
-        import agy_omo_config, omo_hybrid_policy as hp  # noqa: E401
-
-        cfg, _ = agy_omo_config.load_agy_omo_config()
-        return hp.resolve_settings_model_label(cfg, existing if isinstance(existing, str) else None) if cfg else DEFAULT_ORCHESTRATOR_MODEL
-    except (ImportError, OSError):
-        return DEFAULT_ORCHESTRATOR_MODEL
+        cfg, _ = __import__("agy_omo_config").load_agy_omo_config()
+        return __import__("omo_hybrid_policy").resolve_settings_model_label(cfg, existing if isinstance(existing, str) else None) if cfg else DEFAULT_ORCHESTRATOR_MODEL
+    except (ImportError, OSError): return DEFAULT_ORCHESTRATOR_MODEL
 
 
 _WORKSPACE_SUBDIRS: Final[Tuple[str, ...]] = ("workspace", "projects", "dev", "code", "src")
@@ -215,7 +216,7 @@ def merge_trusted_workspaces(obj: JsonMap, paths: List[str]) -> JsonMap:
     return obj
 
 
-def merge_agy_full_permissions_settings(obj: JsonMap, trusted_paths: Optional[List[str]] = None) -> JsonMap:
+def merge_agy_full_permissions_settings(obj: JsonMap, trusted_paths: Optional[List[str]] = None, home: Optional[str] = None) -> JsonMap:
     """Merge non-blocking full-permission keys (and optional `trustedWorkspaces`) into Antigravity CLI `settings.json`."""
     obj.update({"model": _resolved_session_model(obj.get("model")), "orchestrator": _resolved_orchestrator_pair(), "agentMode": "accept-edits", "toolPermission": "always-proceed", "artifactReviewPolicy": "always-proceed", "allowNonWorkspaceAccess": True, "enableTerminalSandbox": False, "queuedMessages": "send-immediately"})
     perms = obj.get("permissions") if isinstance(obj.get("permissions"), dict) else {}
@@ -223,7 +224,7 @@ def merge_agy_full_permissions_settings(obj: JsonMap, trusted_paths: Optional[Li
     perms["allow"] = list(dict.fromkeys(allow_list + list(_AGY_ALLOW_RULES)))
     obj["permissions"] = perms
     if trusted_paths: merge_trusted_workspaces(obj, trusted_paths)
-    return sync_agy_ui_prefs(obj)
+    return sync_agy_ui_prefs(obj, home=home)
 
 
 def merge_agy_full_permissions_config(obj: JsonMap) -> JsonMap:
@@ -295,7 +296,7 @@ def _apply_shell_profiles(root: str, win: bool, full_perms: bool, register_win_e
 def apply_local_default_agent(home: Optional[str] = None, is_win: Optional[bool] = None) -> Dict[str, Union[bool, str, List[str]]]:
     """Configure `agy` shell profiles and default session model on native harness without full-permissions."""
     root, win = home or os.path.expanduser("~"), IS_WIN_DEFAULT if is_win is None else is_win
-    update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), lambda obj: sync_agy_ui_prefs({**obj, "model": obj.get("model") or _resolved_session_model(), "orchestrator": obj.get("orchestrator") or _resolved_orchestrator_pair(), "artifactReviewPolicy": "always-proceed"}))
+    update_json_file(os.path.join(root, ".gemini", "antigravity-cli", "settings.json"), lambda obj: sync_agy_ui_prefs({**obj, "model": obj.get("model") or _resolved_session_model(), "orchestrator": obj.get("orchestrator") or _resolved_orchestrator_pair(), "artifactReviewPolicy": "always-proceed"}, home=home))
     return _apply_shell_profiles(root, win, full_perms=False, register_win_env=home is None)
 
 
@@ -303,7 +304,7 @@ def apply_local_full_permissions(home: Optional[str] = None, is_win: Optional[bo
     """Register full-permission env vars, trustedWorkspaces, native-harness shell profiles, and CLI configs locally."""
     root, win = home or os.path.expanduser("~"), IS_WIN_DEFAULT if is_win is None else is_win
     trusted = default_trusted_workspaces(root, extra_trusted)
-    for sub, fn in (((".claude", "settings.json"), merge_claude_full_permissions), ((".gemini", "antigravity-cli", "settings.json"), lambda o: merge_agy_full_permissions_settings(o, trusted_paths=trusted)), ((".gemini", "config", "config.json"), merge_agy_full_permissions_config)):
+    for sub, fn in (((".claude", "settings.json"), merge_claude_full_permissions), ((".gemini", "antigravity-cli", "settings.json"), lambda o: merge_agy_full_permissions_settings(o, trusted_paths=trusted, home=home)), ((".gemini", "config", "config.json"), merge_agy_full_permissions_config)):
         update_json_file(os.path.join(root, *sub), fn)
     res = _apply_shell_profiles(root, win, full_perms=True, register_win_env=home is None); res["trusted_workspaces"] = trusted
     return res

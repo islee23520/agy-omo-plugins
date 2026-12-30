@@ -218,7 +218,7 @@ def git_show(repo: str, sha: str, rel: str) -> str | None:
 
 
 def git_commit_args(agent_id: str, reason: str) -> list:
-    return ["-c", "user.name=agy", "-c", f"user.email={agent_id}@omo.local", "commit", "-m", reason.strip() or "agy memory update"]
+    return ["-c", "user.name=agy", "-c", f"user.email={agent_id}@omo.local", "commit", "-m", reason.strip() or "agy memory update", "-m", "Omo-Writer: memory-tool"]
 
 
 def list_durable_identities() -> list:

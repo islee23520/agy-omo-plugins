@@ -19,6 +19,7 @@ EXPECTED_BUNDLE_SKILLS: Final[frozenset[str]] = frozenset({
     "ast-grep", "browser", "coding-agent-sessions", "data-scientist", "debugging", "eval-integrity",
     "frontend", "git", "github", "hyperplan", "init-deep", "lsp-setup", "programming", "refactor",
     "remove-ai-slops", "review-work", "ultrawork", "ulw-execute", "ulw-plan", "ulw-research", "visual-qa",
+    "visualize", "x-search",
 })
 EXPECTED_BUNDLE_SKILLS_COUNT: Final[int] = len(EXPECTED_BUNDLE_SKILLS)
 MAX_MD_BYTES: Final[int] = 22800
@@ -27,7 +28,7 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "dag_store", "ulw_loop", "omo_ledger", "omo_state_resume", "agent_cache", "harness_probe", "agent_routing",
     "agy_omo_config_defaults", "agy_omo_config", "omo_hybrid_policy", "omo_session_sync", "orchestrator_ctl",
     "gui_bridge", "gui_handoff", "gui_hub_ctl", "gui_hub_proc", "omo_model_policy", "child_fabric",
-    "dori_handshake", "fabric_subsystems", "omo_installer", "omo_skills_installer", "hc_lanes", "hc_lifecycle", "harness_registry",
+    "dori_handshake", "fabric_subsystems", "omo_installer", "omo_upstream_adapter", "omo_skills_installer", "hc_lanes", "hc_lifecycle", "harness_registry",
     "headless_cli_runner", "external_agents", "external_agents_mcp", "agy_omo", "agy_omo_shortcuts",
     "omo_paths", "plugin_self_update", "engine_installer", "lsp_installer", "gh_shortcut", "query_shortcut",
     "sessions_reader", "sessions_cli", "auto_goal_enforcer", "nested_agents_md", "mcp_stdio_proxy",
@@ -40,7 +41,7 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "hook_post_tool", "hook_pre_invoke", "hook_stop", "stop_drivers", "todo_resume", "proc_liveness", "hot_reload_lanes", "hc_fleet_transport", "hc_fleet_config",
     "deploy_hc_fleet", "install_profile", "install_conflicts", "install_backup", "issue_report_fmt",
     "issue_reporter", "macos_permissions", "maintainer_dispatch", "log_redactor", "log_redactor_core", "log_redactor_shell",
-    "plugin_error_log", "cli_log_scanner", "fleet_log_collector",
+    "plugin_error_log", "cli_log_scanner", "fleet_log_collector", "orchestrator_metrics",
 )
 
 

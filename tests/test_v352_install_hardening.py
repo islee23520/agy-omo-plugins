@@ -229,6 +229,11 @@ def test_p1_1_auto_fleet_deploy_and_deploy_hc_fleet_preserve_lite_profile(
     fleet_kwargs: list[dict[str, object]] = []  # noqa: OBJECT_OK
     fake_home = tmp_path / "inst_home"
     fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    monkeypatch.setenv("OMO_HOME", str(fake_home / ".omo"))
+    monkeypatch.setenv("AGY_RENDER_CONFIG_PATH", str(fake_home / ".omo" / "agy-render.json"))
+    monkeypatch.setenv("OMO_AGY_SETTINGS_PATH", str(fake_home / ".gemini" / "antigravity-cli" / "settings.json"))
     monkeypatch.setattr(installer, "HOME", str(fake_home))
     monkeypatch.setattr(installer, "GEMINI_CFG_DIR", str(fake_home / ".gemini" / "config"))
     monkeypatch.setattr(installer, "PLUGINS_DIR", str(fake_home / ".gemini" / "config" / "plugins"))
@@ -269,7 +274,7 @@ def test_p1_1_auto_fleet_deploy_and_deploy_hc_fleet_preserve_lite_profile(
 
     def fake_run_hc(args: list[str], **_kw: object) -> subprocess.CompletedProcess[bytes]:  # noqa: OBJECT_OK
         hc_execs.append(args)
-        return subprocess.CompletedProcess(args, 0, b'{"ok": true, "plugin_version": "4.1.3"}', b"")
+        return subprocess.CompletedProcess(args, 0, b'{"ok": true, "plugin_version": "4.2.0"}', b"")
 
     monkeypatch.setattr(deploy_hc_fleet, "PLUGIN_ROOT", str(REPO_ROOT / "plugins" / "omo-native"))
     monkeypatch.setattr(deploy_hc_fleet, "TEMPLATES_ROOT", str(REPO_ROOT / "templates" / "herdr-core"))
@@ -320,7 +325,7 @@ def test_p1_1_auto_fleet_deploy_and_deploy_hc_fleet_preserve_lite_profile(
         deploy_hc_fleet,
         "deploy_machine",
         lambda _m, sync_omo_config=False, profile=None, source_repo_dir=None: (
-            seen_profiles.append(profile) or {"machine": "peer-box", "status": "deployed", "version": "4.1.3", "cleanup_ok": True, "mcp_render_ok": True, "doctor_ok": True, "profile": profile or "standalone"}
+            seen_profiles.append(profile) or {"machine": "peer-box", "status": "deployed", "version": "4.2.0", "cleanup_ok": True, "mcp_render_ok": True, "doctor_ok": True, "profile": profile or "standalone"}
         ),
     )
     monkeypatch.setattr(sys, "argv", ["deploy_hc_fleet.py", "--profile", "lite"])

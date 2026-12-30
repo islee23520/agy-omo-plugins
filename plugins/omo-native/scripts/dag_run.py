@@ -261,7 +261,7 @@ def launch(filename: str, cwd: str, timeout: int):
         with tempfile.TemporaryDirectory(prefix="agy-graph-", dir=work) as folder:
             root = Path(folder)
             (root / "input.json").write_text(json.dumps({"key": key, "cwd": str(work), "waves": graph, "kind": str(spec.get("kind") or ""), "budget": budget}), encoding="utf8")
-            for module in ("dag_orchestration.py", "dag_run.py", "dag_store.py", "omo_workspace_scan.py"):
+            for module in ("dag_orchestration.py", "dag_run.py", "dag_store.py", "dag_swarm_observer.py", "omo_workspace_scan.py"):
                 shutil.copyfile(Path(__file__).with_name(module), root / module)
             script = root / "run.py"
             script.write_text(f"import sys\nsys.path.insert(0, {folder!r})\nfrom dag_run import workflow\nawait workflow({folder!r}, agent, parallel, CONVERSATION_ID, tokens_fn=globals().get('tokens_used'))\nprint('DAG completed')\n", encoding="utf8")

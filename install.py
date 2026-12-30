@@ -163,7 +163,7 @@ def _resolve_target_paths(target_home_arg: Optional[str]) -> Tuple[str, str, str
     if env_omo:
         cand = os.path.abspath(os.path.expanduser(env_omo))
         try:
-            if os.path.commonpath([th, cand]) == th: omo_h = cand
+            if os.path.commonpath([os.path.realpath(th), os.path.realpath(cand)]) == os.path.realpath(th): omo_h = cand
         except ValueError: pass
     sub_env = dict(os.environ, HOME=th, USERPROFILE=th, OMO_HOME=omo_h)
     if IS_WIN:
@@ -224,17 +224,15 @@ def main() -> int:
     args = _build_parser().parse_args()
     native_src = os.path.join(REPO_ROOT, "plugins", "omo-native")
     t_home, gem_dir, plug_dir, cli_dir, omo_h, sub_env, isolated = _resolve_target_paths(args.target_home)
-    if args.restore is not None:
-        res = install_backup.restore_backup(install_backup.default_backup_root(t_home), snapshot_id=args.restore)
-        print(json.dumps(res, indent=2, ensure_ascii=False)); return 0 if res.get("ok") else 1
-    if args.check_conflicts:
-        rep = install_conflicts.scan_conflicts(t_home, gem_dir, cli_dir, plug_dir, is_win=IS_WIN, native_src_dir=native_src)
-        print(json.dumps(rep, indent=2, ensure_ascii=False)); return 0 if rep.get("ok") else 1
+    if isolated:
+        import agy_render_policy as _arp  # noqa: PLC0415
 
+        esc = next((p for p in (os.path.join(t_home, ".omo"), install_backup.default_backup_root(t_home), omo_h, gem_dir, cli_dir, os.path.join(cli_dir, "settings.json"), plug_dir, os.path.join(t_home, ".claude")) if not _arp._is_within_real_root(t_home, p)), None)
+        if esc: print(json.dumps({"ok": False, "error": "target_home_symlink_escape", "path": esc}, indent=2, ensure_ascii=False)); return 1
+    if args.restore is not None: res = install_backup.restore_backup(install_backup.default_backup_root(t_home), snapshot_id=args.restore, allowed_root=(t_home if isolated else None)); print(json.dumps(res, indent=2, ensure_ascii=False)); return 0 if res.get("ok") else 1
+    if args.check_conflicts: rep = install_conflicts.scan_conflicts(t_home, gem_dir, cli_dir, plug_dir, is_win=IS_WIN, native_src_dir=native_src); print(json.dumps(rep, indent=2, ensure_ascii=False)); return 0 if rep.get("ok") else 1
     prereqs = check_prereqs(home=t_home)
-    if args.check:
-        print(json.dumps(prereqs, indent=2, ensure_ascii=False)); return 0 if prereqs["ok"] else 1
-
+    if args.check: print(json.dumps(prereqs, indent=2, ensure_ascii=False)); return 0 if prereqs["ok"] else 1
     profile, fallback_msg = install_profile.resolve_profile(args.profile, bool(prereqs.get("omo_ai_installed")), lite_flag=args.lite)
     if fallback_msg: sys.stderr.write(fallback_msg)
     pf = install_profile.preflight_install(t_home, gem_dir, cli_dir, plug_dir, IS_WIN, native_src, args.fix_conflicts, args.skip_conflicting_mcps)
@@ -261,24 +259,28 @@ def main() -> int:
 
     scripts_dir = os.path.join(plug_dir, "omo-native", "scripts")
     if scripts_dir not in sys.path: sys.path.append(scripts_dir)
-    import agy_omo_config, fap_installer, macos_permissions, omo_installer, omo_skills_installer  # noqa: E401
+    import agy_omo_config, agy_render_policy, context_efficiency, fap_installer, macos_permissions, omo_installer, omo_skills_installer  # noqa: E401
 
     cfg_path, cfg_created = agy_omo_config.ensure_default_agy_omo_config(path=os.path.join(omo_h, "agy-omo.jsonc"))
     extras["agy_omo_config"] = {"path": cfg_path, "created": cfg_created}
     want_omo = omo_installer.resolve_setup_omo_policy(with_omo=args.with_omo, no_omo=args.no_omo, cfg_path=cfg_path)
     extras["omo"] = omo_installer.maybe_install_during_setup(with_omo=want_omo, no_omo=not want_omo, cfg_path=cfg_path, home=t_home, isolated=isolated)
     extras["fap_drivers"], extras["omo_skills"] = (fap_installer.install_or_update() if args.with_fap else fap_installer.status()), (omo_skills_installer.install_or_update(wire_fap_defaults=True) if args.with_omo_skills else omo_skills_installer.status())
-    prev_omo_env, preserve_perms = os.environ.get("OMO_HOME"), bool(args.no_full_permissions or (args.no_default_agent and not args.with_full_permissions))
+    prev_omo_env, prev_rp_env, preserve_perms = os.environ.get("OMO_HOME"), os.environ.get("AGY_RENDER_CONFIG_PATH"), bool(args.no_full_permissions or (args.no_default_agent and not args.with_full_permissions))
+    r_pol, r_set = (os.path.join(omo_h, "agy-render.json"), os.path.join(cli_dir, "settings.json")) if isolated else (agy_render_policy.policy_path(), agy_render_policy.settings_path())
     try:
-        if isolated: os.environ["OMO_HOME"] = omo_h
-        if not preserve_perms:
-            extras["full_permissions"] = fp.apply_local_full_permissions(home=t_home, is_win=IS_WIN) if isolated else fp.apply_local_full_permissions()
-        elif not args.no_default_agent:
-            extras["default_agent"] = fp.apply_local_default_agent(home=t_home, is_win=IS_WIN) if isolated else fp.apply_local_default_agent()
+        if isolated: os.environ["OMO_HOME"], os.environ["AGY_RENDER_CONFIG_PATH"] = omo_h, r_pol
+        if not preserve_perms: extras["full_permissions"] = fp.apply_local_full_permissions(home=t_home, is_win=IS_WIN) if isolated else fp.apply_local_full_permissions()
+        elif not args.no_default_agent: extras["default_agent"] = fp.apply_local_default_agent(home=t_home, is_win=IS_WIN) if isolated else fp.apply_local_default_agent()
+        try: os.lstat(r_set); r_st = "present"
+        except FileNotFoundError: r_st = "missing"
+        except OSError as exc: r_st = f"settings_stat_error: {exc}"
+        if r_st not in ("present", "missing"): extras["render_policy"] = {"ok": False, "changed": False, "settings_path": r_set, "policy_path": r_pol, "error": r_st}
+        elif not args.no_default_agent or r_st == "present": extras["render_policy"] = agy_render_policy.reconcile_agy_settings(home=(t_home if isolated else None), settings_file=r_set, policy_file=r_pol)
+        extras["stale_mcp_prune"] = context_efficiency.prune_stale_mcp_caches(home=t_home)
     finally:
         if isolated:
-            if prev_omo_env is None: os.environ.pop("OMO_HOME", None)
-            else: os.environ["OMO_HOME"] = prev_omo_env
+            for k, v in (("OMO_HOME", prev_omo_env), ("AGY_RENDER_CONFIG_PATH", prev_rp_env)): os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
 
     fleet_res = _maybe_run_fleet_deploy(args.no_fleet, bool(prereqs["hc"]), plug_dir, profile, omo_h, sub_env=sub_env, preserve_permissions=preserve_perms, with_omo=want_omo, no_omo=not want_omo)
     if fleet_res is not None:
@@ -289,17 +291,12 @@ def main() -> int:
     usable = probe_usable_agents(plugins_dir=plug_dir, home=t_home, agy_cli_dir=cli_dir) if isolated else probe_usable_agents()
     summary_parts = [f"{k}={'OK' if (usable.get(k) or {}).get('usable') else (usable.get(k) or {}).get('reason', 'off')}" for k in ("omo", "codex", "claude", "agy", "hc")]
     sys.stderr.write("[agy-omo] Usable tools: " + " | ".join(summary_parts) + "\n")
-    fleet_info, omo_info = extras.get("fleet_deploy"), extras.get("omo")
+    fleet_info, omo_info, render_info = extras.get("fleet_deploy"), extras.get("omo"), extras.get("render_policy")
+    bad_extra = (isinstance(omo_info, dict) and omo_info.get("action") == "error") or (isinstance(render_info, dict) and render_info.get("ok") is False)
     fleet_failed = isinstance(fleet_info, dict) and bool(fleet_info.get("ran")) and int(fleet_info.get("returncode") or 0) != 0
-    omo_failed = isinstance(omo_info, dict) and omo_info.get("action") == "error"
-    report: dict[str, object] = {  # noqa: OBJECT_OK
-        "ok": (doc_res.returncode == 0) and not fleet_failed and not omo_failed, "profile": profile, "target_home": t_home,
-        "omo_ai_version": get_omo_version(), "extras": extras, "usable_agents": usable,
-        "doctor": json.loads(doc_res.stdout) if doc_res.stdout.strip().startswith("{") else doc_res.stdout,
-    }
-    print(json.dumps(report, indent=2, ensure_ascii=False))
+    print(json.dumps({"ok": (doc_res.returncode == 0) and not fleet_failed and not bad_extra, "profile": profile, "target_home": t_home, "omo_ai_version": get_omo_version(), "extras": extras, "usable_agents": usable, "doctor": json.loads(doc_res.stdout) if doc_res.stdout.strip().startswith("{") else doc_res.stdout}, indent=2, ensure_ascii=False))
     macos_permissions.maybe_prompt_after_install(isolated=isolated, no_prompt=args.no_permissions_prompt, env=sub_env, home=t_home)
-    return doc_res.returncode if doc_res.returncode != 0 else ((int(fleet_info.get("returncode") or 1) if isinstance(fleet_info, dict) else 1) if fleet_failed else (1 if omo_failed else 0))
+    return doc_res.returncode if doc_res.returncode != 0 else ((int(fleet_info.get("returncode") or 1) if isinstance(fleet_info, dict) else 1) if fleet_failed else (1 if bad_extra else 0))
 
 
 if __name__ == "__main__":

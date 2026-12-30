@@ -162,7 +162,7 @@ def test_carbon_orchestrator_default_and_carbon_flag_in_agy_omo_cli(
     })
     assert merged["model"] == "Orchestrator (Neon)"
     assert merged["artifactReviewPolicy"] == "always-proceed"
-    assert "altScreenMode" not in merged
+    assert merged["altScreenMode"] == "always"
     assert "seasonalThemesOptIn" not in merged
 
     fake_agy = tmp_path / ("agy.cmd" if os.name == "nt" else "agy")
@@ -205,7 +205,7 @@ def test_default_agent_only_profile_preserves_native_harness_without_skip_permis
     res_unix = fp.apply_local_default_agent(home=str(tmp_path), is_win=False)
     assert res_unix["default_agent"] == "native"
     saved_settings = json.loads(cli_settings.read_text(encoding="utf-8"))
-    assert "altScreenMode" not in saved_settings
+    assert saved_settings["altScreenMode"] == "always"
     assert "seasonalThemesOptIn" not in saved_settings
     assert saved_settings["artifactReviewPolicy"] == "always-proceed"
     rc = Path(str(res_unix["profiles"][0]))
@@ -260,20 +260,21 @@ def test_sync_agy_ui_prefs_mirrors_local_and_clears_absent_keys(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("AGY_OMO_CONFIG_PATH", str(tmp_path / "absent-agy-omo.jsonc"))
+    monkeypatch.setenv("AGY_RENDER_CONFIG_PATH", str(tmp_path / "absent-agy-render.json"))
     remote = {
-        "altScreenMode": "always",
+        "altScreenMode": "default",
         "seasonalThemesOptIn": "winter-2026",
         "seasonalThemesOff": "old-season",
         "trustedWorkspaces": ["/work"],
     }
     cleared = fp.sync_agy_ui_prefs(dict(remote), {"model": "Orchestrator (Carbon)"})
-    assert "altScreenMode" not in cleared
+    assert cleared["altScreenMode"] == "always"
     assert "seasonalThemesOptIn" not in cleared
     assert "seasonalThemesOff" not in cleared
     assert cleared["trustedWorkspaces"] == ["/work"]
 
     propagated = fp.sync_agy_ui_prefs(dict(remote), {"seasonalThemesOff": "winter-2026", "orchestrator": {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"}})
-    assert "altScreenMode" not in propagated
+    assert propagated["altScreenMode"] == "always"
     assert "seasonalThemesOptIn" not in propagated
     assert propagated["seasonalThemesOff"] == "winter-2026"
     assert propagated["orchestrator"] == {"planner": "Claude Opus 5.5 (High)", "executor": "Gemini Helium (High)"}
@@ -365,6 +366,11 @@ def test_install_py_permission_precedence_and_fleet_preserve_forwarding(
 
     fake_home = tmp_path / "inst-home"
     fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    monkeypatch.setenv("OMO_HOME", str(fake_home / ".omo"))
+    monkeypatch.setenv("AGY_RENDER_CONFIG_PATH", str(fake_home / ".omo" / "agy-render.json"))
+    monkeypatch.setenv("OMO_AGY_SETTINGS_PATH", str(fake_home / ".gemini" / "antigravity-cli" / "settings.json"))
     monkeypatch.setattr(installer, "HOME", str(fake_home))
     monkeypatch.setattr(installer, "GEMINI_CFG_DIR", str(fake_home / ".gemini" / "config"))
     monkeypatch.setattr(installer, "PLUGINS_DIR", str(fake_home / ".gemini" / "config" / "plugins"))

@@ -129,10 +129,16 @@ def hc_kill(hc_bin: str, address: str, remove: bool = True) -> Dict[str, object]
 
 
 def _hc_read_screen(hc_bin: str, address: str, lines: int = 200) -> str:
-    rc, data, raw = _run_hc_json(hc_bin, ["read", "--json", "--lines", str(int(lines)), address], timeout=15)
-    hit = next((v.strip() for k in ("text", "screen", "content", "output") for v in (data.get(k),) if isinstance(v, str) and v.strip()), "") if data else ""
-    if hit: return hit
-    return (subprocess.run([hc_bin, "read", "--lines", str(int(lines)), address], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, env=_extended_env()).stdout or raw).strip() if (rc == 0 or raw) else ""
+    rc, data, _ = _run_hc_json(hc_bin, ["read", "--json", "--lines", str(int(lines)), address], timeout=15)
+    if rc != 0 or (data and (data.get("ok") is False or data.get("error"))):
+        return ""
+    if data:
+        for k in ("text", "screen", "content", "output"):
+            if isinstance(data.get(k), str): return str(data[k]).strip()
+    try:
+        p = subprocess.run([hc_bin, "read", "--lines", str(int(lines)), address], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, env=_extended_env())
+        return (p.stdout or "").strip() if p.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError): return ""
 
 
 def _is_codex_empty_boot_screen(screen: str) -> bool:
@@ -144,6 +150,7 @@ def _is_codex_empty_boot_screen(screen: str) -> bool:
         if s.startswith(("•", "●")): return False
         low = s.lower()
         if not low.strip("›> ") or low == "codex" or low.startswith(_CODEX_CHROME_PREF) or any(m in low for m in _CODEX_CHROME_SUB): continue
+        if s.startswith(("~/", "/", "~\\")) or (len(s) >= 3 and s[1:3] in (":\\", ":/")): continue
         if "·" in low and any(k in low for k in ("gpt-", "codex", "sandbox", "read-only", "workspace-write", "% left", "% used")): continue
         return False
     return True
@@ -162,9 +169,22 @@ def _wait_ignoring_messages(hc_bin: str, addr: str, deadline: float, cancel_chec
         time.sleep(min(0.1, left))
 
 
-def _get_lane_status(hc_bin: str, addr: str, fallback: str = "") -> str:
+def extract_status_str(raw: object, fallback: object = "") -> str:  # noqa: OBJECT_OK
+    """Normalize a string or dict (`{state, status}`) lane status with optional fallback."""
+    if isinstance(raw, dict):
+        for k in ("state", "status"):
+            v = raw.get(k)
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+    elif isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return extract_status_str(fallback) if fallback else ""
+
+
+def _get_lane_status(hc_bin: str, addr: str, fallback: object = "") -> str:  # noqa: OBJECT_OK
     _, g_data, _ = _run_hc_json(hc_bin, ["get", "--json", addr], timeout=10)
-    return str(((g_data.get("terminal") if isinstance(g_data.get("terminal"), dict) else g_data) or {}).get("status") or fallback or "")
+    term = (g_data.get("terminal") if isinstance(g_data.get("terminal"), dict) else g_data) or {}
+    return extract_status_str(term.get("status"), fallback)
 
 
 def _tmpl_compatible(t: HcTemplateInfo, selected: str, read_only: bool, model: Optional[str], effort: Optional[str], req_tier: str) -> bool:
@@ -199,12 +219,15 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
         s_res = hc_send(hc_bin, resume_id, prompt, wait=True, timeout_seconds=timeout_seconds)
         if str(s_res.get("reason") or "").strip().lower() == "message":
             s_res = _wait_ignoring_messages(hc_bin, resume_id, deadline, cancel_check=cancel_check)
-        is_to, st_raw = str(s_res.get("reason") or "").strip().lower() == "timeout", str(s_res.get("status") or "").strip().lower()
-        sent_ok = s_res.get("sent") is not False and not s_res.get("rejected")
-        res_st = "running" if is_to else ((st_raw if st_raw in ("done", "completed", "failed", "blocked", "idle") else ("done" if s_res.get("ok") else "")) if (sent_ok and (s_res.get("ok") or s_res.get("ended") is True)) else "")
-        if res_st:
+        st_raw = extract_status_str(s_res.get("status")).lower()
+        is_rejected = (s_res.get("sent") is False) or bool(s_res.get("rejected"))
+        is_failed = st_raw in ("failed", "blocked", "error")
+        is_to = (str(s_res.get("reason") or "").strip().lower() == "timeout") and not is_rejected and not is_failed
+        res_ok = (not is_rejected) and (not is_failed) and (bool(s_res.get("ok")) or is_to)
+        res_st = "rejected" if is_rejected else (st_raw if is_failed else ("running" if is_to else (st_raw if st_raw in ("done", "completed", "failed", "blocked", "error", "idle") else ("done" if s_res.get("ok") else ""))))
+        if res_st and res_st != "rejected":
             hook_state.update_hc_lane_state(resume_id, machine=target_machine or "local", status=res_st, cwd=work_dir or "", conv_id=eff_conv, model=res_mdl, task=" ".join(str(prompt or "").split())[:56], category=eff_cat, create=False, owned=False)
-        return {"ok": bool(s_res.get("ok")) or is_to, "executionMode": "hc-lane", "harness": selected, "role": role, "laneAddress": resume_id, "sessionId": resume_id, "machine": target_machine or "local", "cwd": work_dir, "status": res_st or "unknown", "waitReason": ("timeout" if is_to else str(s_res.get("reason") or "")), "output": _hc_read_screen(hc_bin, resume_id, lines=200), "keepLane": keep_lane, "elapsedMs": int((time.monotonic() - t0) * 1000)}
+        return {"ok": res_ok, "executionMode": "hc-lane", "harness": selected, "role": role, "laneAddress": resume_id, "sessionId": resume_id, "machine": target_machine or "local", "cwd": work_dir, "status": res_st or "unknown", "waitReason": ("timeout" if is_to else str(s_res.get("reason") or "")), "output": _hc_read_screen(hc_bin, resume_id, lines=200), "keepLane": keep_lane, "elapsedMs": int((time.monotonic() - t0) * 1000)}
 
     model, service_tier = normalize_codex_model_and_tier(model, service_tier) if selected == "codex" else (model, service_tier)
     catalog = hc_templates_catalog(hc_bin, machine=target_machine) if target_machine else hc_templates_catalog(hc_bin)
@@ -236,35 +259,37 @@ def hc_run_lane(hc_bin: str, selected: str, role: str, prompt: str, work_dir: Op
         if not chosen_tmpl and not inline_codex_prompt:
             _wait_ignoring_messages(hc_bin, addr, min(deadline, time.monotonic() + 45), cancel_check=cancel_check)
             s_res = hc_send(hc_bin, addr, prompt, wait=False)
-            if not s_res.get("ok"):
+            if not s_res.get("ok") or s_res.get("sent") is False or s_res.get("rejected"):
                 scr, k_res = _hc_read_screen(hc_bin, addr, lines=60), hc_kill(hc_bin, addr, remove=True)
                 wait_done = True
                 return {"ok": False, "killed": bool(k_res.get("ok")), "executionMode": "hc-lane", "harness": selected, "laneAddress": addr, "error": s_res.get("error") or "Failed initial hc send", "output": scr, "elapsedMs": int((time.monotonic() - t0) * 1000)}
-        w_res, status, wait_reason, screen, boot_sent, boot_retries = {}, "", "", "", False, 0
+        w_res, status, wait_reason, screen, boot_sent, boot_retries, boot_rejected = {}, "", "", "", False, 0, False
         while True:
             w_res = _wait_ignoring_messages(hc_bin, addr, deadline, cancel_check=cancel_check)
             wait_reason = str(w_res.get("reason") or "")
-            status, screen = _get_lane_status(hc_bin, addr, str(w_res.get("status") or "")), _hc_read_screen(hc_bin, addr, lines=200)
+            w_st = extract_status_str(w_res.get("status")).lower()
+            polled_st, screen = _get_lane_status(hc_bin, addr, w_st), _hc_read_screen(hc_bin, addr, lines=200)
+            status = w_st if w_st in ("blocked", "error", "failed") else polled_st
             rem = deadline - time.monotonic()
             if selected == "codex" and status.lower() == "idle" and wait_reason.lower() not in ("timeout", "cancelled") and (time.monotonic() - t0) < 20.0 and _is_codex_empty_boot_screen(screen) and boot_retries < 2 and rem > 0.5:
                 boot_retries += 1
                 time.sleep(min(1.0, rem * 0.25))
                 st2, scr2 = _get_lane_status(hc_bin, addr), _hc_read_screen(hc_bin, addr, lines=200)
+                if st2.lower() in ("blocked", "error", "failed"): status, screen = st2, scr2; break
                 if st2.lower() in ("working", "running", "busy") or not scr2.strip(): continue
-                if not _is_codex_empty_boot_screen(scr2):
-                    status, screen = st2 or status, scr2; break
+                if not _is_codex_empty_boot_screen(scr2): status, screen = st2 or status, scr2; break
                 if not boot_sent and prompt and prompt.strip() and st2.lower() in ("", "idle"):
-                    boot_sent = True
-                    hc_send(hc_bin, addr, prompt, wait=False, if_status="idle")
-                    left = deadline - time.monotonic()
-                    if left > 0: time.sleep(min(0.2, left))
+                    boot_sent, s2 = True, hc_send(hc_bin, addr, prompt, wait=False, if_status="idle")
+                    if s2.get("ok") is False or s2.get("sent") is False or s2.get("rejected"): boot_rejected = True; break
+                    if (left := deadline - time.monotonic()) > 0: time.sleep(min(0.2, left))
                 continue
             break
         wait_done = True
     finally:
         if not wait_done:
             hc_kill(hc_bin, addr, remove=True)
-    ok = (status not in ("blocked", "error")) and (wait_reason not in ("timeout", "cancelled")) and (bool(w_res.get("ok")) or status in ("idle", "done", "finished"))
+    st_low = status.lower()
+    ok = (st_low not in ("blocked", "error", "failed")) and (wait_reason.lower() not in ("timeout", "cancelled")) and (not boot_rejected) and not (selected == "codex" and (not screen.strip() or _is_codex_empty_boot_screen(screen))) and (bool(w_res.get("ok")) or st_low in ("idle", "done", "finished"))
     should_kill = (wait_reason == "cancelled") or (not keep_lane) or (kill_on_timeout and wait_reason == "timeout")
     kill_res: Optional[Dict[str, object]] = None  # noqa: OBJECT_OK
     if should_kill: kill_res = hc_kill(hc_bin, addr, remove=True)

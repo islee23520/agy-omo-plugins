@@ -58,7 +58,9 @@ class DagCache:
         if not orch.acquire_lock_dir(self._rwlock):
             raise DagStoreError(f"journal lock busy: {self._rwlock}")
         try:
-            self._reload()
+            self._reload(strict=True)
+            if str(self._data.get("status") or "").strip().lower() in ("superseded", "cancelled", "canceled"):
+                raise DagStoreError(f"cannot mutate retired DAG run: {self.key}")
             res = fn(self._data)
             self._save()
             return res
@@ -67,61 +69,61 @@ class DagCache:
 
     def _load_or_init(self, kind: str = "", budget: Optional[JsonMap] = None, read_only: bool = False) -> JsonMap:
         def _run() -> JsonMap:
-            loaded: Optional[JsonMap] = None
-            try:
-                raw = _read_json(self.path)
-                loaded = raw if (isinstance(raw, dict) and isinstance(raw.get("nodes"), dict)) else None
-            except FileNotFoundError:
-                loaded = None
-            except json.JSONDecodeError as exc:
-                sys.stderr.write(f"dag_store cache init fallback ({self.path}): {exc}\n")
-            if loaded is not None:
-                if read_only:
-                    return orch.enrich_run_doc(loaded)
-                set_cid = bool(self.conv_id and (self._explicit_conv or not loaded.get("conv_id")) and loaded.get("conv_id") != self.conv_id)
-                changed = bool((not loaded.get("name")) or set_cid or (kind and loaded.get("kind") != kind) or isinstance(budget, dict))
-                loaded.setdefault("name", self.name)
-                if set_cid:
-                    loaded["conv_id"] = self.conv_id
-                if kind:
-                    loaded["kind"] = kind
-                if isinstance(budget, dict):
-                    orch.update_budget(loaded, max_tokens=budget.get("max_tokens"), max_seconds=budget.get("max_seconds"))
-                orch.enrich_run_doc(loaded)
-                if changed:
-                    _atomic_write_json(self.path, loaded)
-                    orch.mirror_orchestration(loaded)
-                return loaded
+            dso, missing = __import__("dag_swarm_observer"), object()
+            try: raw: object = _read_json(self.path)  # noqa: OBJECT_OK
+            except FileNotFoundError: raw = missing
+            except (json.JSONDecodeError, OSError) as exc: raise DagStoreError(f"corrupt DAG journal ({self.path}): {exc}") from exc
+            if raw is not missing:
+                if not (isinstance(raw, dict) and isinstance(raw.get("nodes"), dict)):
+                    raise DagStoreError(f"invalid DAG journal shape ({self.path})")
+                if read_only or str(raw.get("status") or "").strip().lower() in ("superseded", "cancelled", "canceled"):
+                    return orch.enrich_run_doc(raw)
+                set_cid = bool(self.conv_id and (self._explicit_conv or not raw.get("conv_id")) and raw.get("conv_id") != self.conv_id)
+                changed = bool((not raw.get("name")) or set_cid or (kind and raw.get("kind") != kind) or isinstance(budget, dict))
+                raw.setdefault("name", self.name)
+                if set_cid: raw["conv_id"] = self.conv_id
+                if kind: raw["kind"] = kind
+                if isinstance(budget, dict): orch.update_budget(raw, max_tokens=budget.get("max_tokens"), max_seconds=budget.get("max_seconds"))
+                wf_mut, wf_sc = dso.consume_pending_workflow_completion(raw, self.path)
+                if wf_mut: changed = True
+                if dso.drain_pending_supersede(raw, self.runs_dir, self.path, self.key): changed = True
+                orch.enrich_run_doc(raw)
+                if changed: _atomic_write_json(self.path, raw)
+                if wf_sc: dso.ack_pending_workflow_completion(wf_sc)
+                if changed: orch.mirror_orchestration(raw)
+                return raw
+            try: preds = [] if read_only else dso.snapshot_prior_run_files(self.runs_dir, self.path)
+            except OSError as exc: raise DagStoreError(f"cannot inspect prior DAG runs ({self.runs_dir}): {exc}") from exc
             now = utc_now()
-            data: JsonMap = orch.enrich_run_doc({"key": self.key, "name": self.name, "created_at": now, "updated_at": now, "nodes": {}, **({"conv_id": self.conv_id} if self.conv_id else {}), **({"kind": kind} if kind else {}), **({"budget": orch.normalize_budget(budget)} if isinstance(budget, dict) else {})})
+            data: JsonMap = orch.enrich_run_doc({"key": self.key, "name": self.name, "created_at": now, "updated_at": now, "nodes": {}, **({"conv_id": self.conv_id} if self.conv_id else {}), **({"kind": kind} if kind else {}), **({"budget": orch.normalize_budget(budget)} if isinstance(budget, dict) else {}), **({"pending_supersede": preds} if preds else {})})
             if not read_only:
-                _atomic_write_json(self.path, data)
-                orch.mirror_orchestration(data)
+                _atomic_write_json(self.path, data); orch.mirror_orchestration(data)
+                if dso.drain_pending_supersede(data, self.runs_dir, self.path, self.key): _atomic_write_json(self.path, data)
             return data
 
-        if read_only:
-            return _run()
-        if not orch.acquire_lock_dir(self._rwlock):
-            raise DagStoreError(f"journal lock busy: {self._rwlock}")
-        try:
-            return _run()
-        finally:
-            orch.release_lock_dir(self._rwlock)
+        if read_only: return _run()
+        if not orch.acquire_lock_dir(self._rwlock): raise DagStoreError(f"journal lock busy: {self._rwlock}")
+        try: return _run()
+        finally: orch.release_lock_dir(self._rwlock)
 
-    def _reload(self) -> None:
+    def _reload(self, strict: bool = False) -> None:
         try:
             data = _read_json(self.path)
-            if isinstance(data, dict) and isinstance(data.get("nodes"), dict):
-                self._data = data
-        except FileNotFoundError:
-            return
-        except json.JSONDecodeError as exc:
-            sys.stderr.write(f"dag_store cache reload skipped ({self.path}): {exc}\n")
+        except FileNotFoundError: return
+        except (json.JSONDecodeError, OSError) as exc:
+            if strict: raise DagStoreError(f"corrupt DAG journal ({self.path}): {exc}") from exc
+            sys.stderr.write(f"dag_store cache reload skipped ({self.path}): {exc}\n"); return
+        if isinstance(data, dict) and isinstance(data.get("nodes"), dict): self._data = data
+        elif strict: raise DagStoreError(f"invalid DAG journal shape ({self.path})")
 
     def _save(self) -> None:
+        dso = __import__("dag_swarm_observer")
+        _, wf_sc = dso.consume_pending_workflow_completion(self._data, self.path)
+        dso.drain_pending_supersede(self._data, self.runs_dir, self.path, self.key)
         self._data["updated_at"] = utc_now()
         orch.enrich_run_doc(self._data)
         _atomic_write_json(self.path, self._data)
+        if wf_sc: dso.ack_pending_workflow_completion(wf_sc)
         orch.mirror_orchestration(self._data)
 
     @staticmethod

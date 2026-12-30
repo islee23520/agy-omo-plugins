@@ -13,9 +13,9 @@ STALE_STATUSLINE_FILES: Final[Tuple[str, ...]] = ("statusline_web.py", "statusli
 GLOBAL_SLASH_SKILLS: Final[Tuple[str, ...]] = ("orchestrator", "orch", "sl", "gui", "logs")
 RETIRED_TEMPLATE_NAMES: Final[Tuple[str, ...]] = ("omo-isolated.md",)
 RETIRED_BUNDLE_SCRIPTS: Final[frozenset[str]] = frozenset({"link_omo_skills.py", "skill_compiler.py", "omowright_run.mjs"})
-STALE_SKILL_NAMES: Final[Tuple[str, ...]] = ("ultimate-browsing", "ultimate-browser", "give-me-tips", "onboarding", "mass-ulw", "ulw-loop", "omo-relay", "visualize", "x-search")
+STALE_SKILL_NAMES: Final[Tuple[str, ...]] = ("ultimate-browsing", "ultimate-browser", "give-me-tips", "onboarding", "mass-ulw", "ulw-loop", "omo-relay")
 LEGACY_BUNDLE_DUPES: Final[List[str]] = [
-    "agents", "skills/computer-use", "skills/hc-orchestration", "skills/mass-ulw", "skills/ulw-loop", "skills/omo-relay", "skills/visualize", "skills/ultimate-browsing", "skills/ultimate-browser", "skills/give-me-tips", "skills/onboarding", "skills/x-search",
+    "agents", "skills/computer-use", "skills/hc-orchestration", "skills/mass-ulw", "skills/ulw-loop", "skills/omo-relay", "skills/ultimate-browsing", "skills/ultimate-browser", "skills/give-me-tips", "skills/onboarding",
     "scripts/computer_use_mcp.py", "scripts/lsp_mcp.py", "scripts/sessions_mcp.py", "scripts/dag_store.py", "scripts/ulw_loop.py", "scripts/doctor.py", "scripts/deploy_hc_fleet.py", "scripts/hook_session.py", "scripts/hook_pre_tool.py", "scripts/hook_post_tool.py", "scripts/hook_pre_invoke.py", "scripts/hook_stop.py",
 ]
 STATUSLINE_HELPER_FILES: Final[Tuple[str, ...]] = (

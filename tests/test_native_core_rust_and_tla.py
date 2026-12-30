@@ -68,10 +68,10 @@ def test_native_core_bin_fails_closed_on_build_timeout_stale_version_and_probe(
     assert native_core_bin.detect_remote_target_tag("win-box", "windows") is None
     assert native_core_bin.detect_remote_target_tag("nix-box", "unix") is None
 
-    assert native_core_bin.CORE_VERSION == "4.1.3"
-    assert native_core_bin._version_matches("agy-omo-core 3.10.3\n", "4.1.3") is False
+    assert native_core_bin.CORE_VERSION == "4.2.0"
+    assert native_core_bin._version_matches("agy-omo-core 3.10.3\n", "4.2.0") is False
     assert native_core_bin._version_matches("agy-omo-core 3.5.7\n", None) is False
-    assert native_core_bin._version_matches("agy-omo-core 4.1.3\n", "4.1.3") is True
+    assert native_core_bin._version_matches("agy-omo-core 4.2.0\n", "4.2.0") is True
 
     # Stale 3.10.3 binary is rejected and install_local_native_core falls back cleanly to Python hooks.json
     dst_plug = tmp_path / "stale-plug"

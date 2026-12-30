@@ -58,6 +58,8 @@ STRICT_READ_ONLY_NO_EDIT: Final[frozenset[str]] = frozenset({
     "librarian",
     "plan-consultant",
     "plan-reviewer",
+    "dream",
+    "reflection",
     "facts",
     "kibitzer",
     "multimodal-looker",
@@ -67,7 +69,7 @@ STRICT_READ_ONLY_NO_EDIT: Final[frozenset[str]] = frozenset({
     "qa-executor",
 })
 
-NO_SHELL_AGENTS: Final[frozenset[str]] = frozenset({"facts", "kibitzer", "multimodal-looker"})
+NO_SHELL_AGENTS: Final[frozenset[str]] = frozenset({"dream", "reflection", "facts", "kibitzer", "multimodal-looker"})
 
 FrontmatterValue = Union[str, bool, List[str]]
 

@@ -23,14 +23,28 @@ FM_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^name\s*:", re.MULTILINE)
 LEVEL_RANK: Final[Dict[str, int]] = {"ok": 0, "warn": 1, "fail": 2}
 
 
+def _is_kernel_ledger_lock(path: str, identity: Optional[Dict[str, object]] = None) -> bool:  # noqa: OBJECT_OK
+    if os.path.basename(path).lower() == "runtime-ledger.lock":
+        return True
+    if identity is not None:
+        kpath = os.path.join(str(identity["locks"]), "runtime-ledger.lock")
+        try:
+            if os.path.exists(path) and os.path.exists(kpath) and os.path.samefile(path, kpath):
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def _lock_candidates(identity: Dict[str, object]) -> List[str]:  # noqa: OBJECT_OK
     rt = str(identity["runtime"])
     found: List[str] = []
     locks_dir = str(identity["locks"])
     if os.path.isdir(locks_dir):
         for fn in sorted(os.listdir(locks_dir)):
-            if fn.endswith(".lock"):
-                found.append(os.path.join(locks_dir, fn))
+            fp = os.path.join(locks_dir, fn)
+            if fn.lower().endswith(".lock") and not _is_kernel_ledger_lock(fp, identity):
+                found.append(fp)
     active_lock = os.path.join(rt, "reflection", "active.lock")
     if os.path.isfile(active_lock):
         found.append(active_lock)
@@ -38,6 +52,8 @@ def _lock_candidates(identity: Dict[str, object]) -> List[str]:  # noqa: OBJECT_
 
 
 def _inspect_lock_file(path: str, now_ms: float) -> Dict[str, object]:  # noqa: OBJECT_OK
+    if _is_kernel_ledger_lock(path):
+        return {"path": path, "status": "kernel", "stale": False, "pid": None, "detail": "OS-managed kernel lock"}
     host = platform.node()
     try:
         raw = open(path, "r", encoding="utf-8", errors="replace").read()
@@ -92,6 +108,8 @@ def unlock_lock(identity: Dict[str, object], lock_path: str = "", force: bool = 
         raise core.MemoryError(f"Lock path escapes memory runtime directory: {lock_path}")
     if not os.path.isfile(target):
         raise core.MemoryError(f"Lock file not found: {target}")
+    if _is_kernel_ledger_lock(target, identity):
+        raise core.MemoryError("runtime-ledger.lock is an OS-managed kernel lock and cannot be unlinked.")
     info = _inspect_lock_file(target, now_ms)
     if not info["stale"] and not force:
         raise core.MemoryError(f"Lock is active ({info['detail']}); pass --force to remove anyway.")
