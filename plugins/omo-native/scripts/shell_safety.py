@@ -15,6 +15,7 @@ else:  # pragma: no cover
 from shell_parse import (  # noqa: F401
     GIT_VALUE_FLAGS as _GIT_VALUE_FLAGS,
     SHELL_WRAPPERS,
+    ends_with_background_op,
     extract_git_subcommand,
     split_shell_segments,
     split_shell_segments_meta,

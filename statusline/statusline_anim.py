@@ -43,7 +43,7 @@ MAGENTA = ESC + "35m"
 ULW_FRAMES: Tuple[str, ...] = ("⚡ ultraworking\u2800\u2800\u2800", "⚡ ultraworking.\u2800\u2800", "⚡ ultraworking..\u2800", "⚡ ultraworking...")
 MODE_BADGES: Dict[str, Tuple[str, str]] = {
     "ULW-PLAN": (CYAN, "◇ planning"), "PLAN": (CYAN, "◇ planning"), "GRILL-ME": (CYAN, "◇ planning"),
-    "ULW-RESEARCH": (CYAN, "◎ researching"), "HYPERPLAN": (MAGENTA, "◈ hyperplan"),
+    "ULW-RESEARCH": (CYAN, "◎ researching"), "ULW-CHEAT": (MAGENTA, "★ ulw-cheat"), "HYPERPLAN": (MAGENTA, "◈ hyperplan"),
     "TEAMMODE": (CYAN, "◉ team"), "TEAMWORK": (CYAN, "◉ team"), "SWARM": (CYAN, "◉ team"), "TEAM": (CYAN, "◉ team"),
     "REVIEW-WORK": (GREEN, "✓ reviewing"), "BOOST": (MAGENTA, "✦ boost"),
 }

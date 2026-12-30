@@ -2,6 +2,6 @@
   "name": "omo-bundle",
   "displayName": "OmO Bundle (Standalone MIT MCPs + Skills)",
   "description": "Standalone MIT bundle for Antigravity: Chrome BrowserSkill (`bsk`), `ast-grep`, pure-Python git-backed `omo-memory` MCP servers, and 23 clean-room MIT workflow skills.",
-  "version": "4.5.0",
+  "version": "4.6.0",
   "logo": "assets/logo.svg"
 }

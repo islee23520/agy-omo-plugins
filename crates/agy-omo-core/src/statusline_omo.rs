@@ -155,35 +155,207 @@ fn fmt_exact_dur(sec: f64) -> String {
     }
 }
 
+fn push_kw(out: &mut Vec<String>, raw: &str, max_items: usize) {
+    if out.len() >= max_items {
+        return;
+    }
+    let up = raw.trim().to_ascii_uppercase();
+    if !up.is_empty() && !out.contains(&up) {
+        out.push(up);
+    }
+}
+
+fn extract_keywords_from_doc(doc: &Value, max_items: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(arr) = doc.get("items").and_then(Value::as_array) {
+        for v in arr {
+            if let Some(s) = v.as_str() {
+                push_kw(&mut out, s, max_items);
+            }
+        }
+        return out;
+    }
+    if let Some(arr) = doc.get("keywords").and_then(Value::as_array) {
+        for v in arr {
+            if let Some(s) = v.as_str() {
+                push_kw(&mut out, s, max_items);
+            }
+        }
+    } else if let Some(csv) = doc.get("keywords").and_then(Value::as_str) {
+        for part in csv.split(',') {
+            push_kw(&mut out, part, max_items);
+        }
+    }
+    out
+}
+
+fn ts_within_ttl(doc: &Value, now: f64) -> bool {
+    doc.get("ts").and_then(Value::as_f64).is_some_and(|ts| {
+        ts.is_finite() && ts > 0.0 && (now - ts) >= 0.0 && (now - ts) <= KEYWORD_TTL_SECS
+    })
+}
+
+fn conv_id_matches_opt(doc: &Value, conv_id: &str) -> bool {
+    match doc.get("convId") {
+        None => true,
+        Some(v) => v.as_str() == Some(conv_id),
+    }
+}
+
 fn load_active_keywords(conv_id: &str, now: f64) -> Vec<String> {
     if conv_id.is_empty() {
         return Vec::new();
     }
     let dir = surface_base().join(sha256_prefix(conv_id, 24));
     let mut out = Vec::new();
-    if let Some(doc) = read_json_file(&dir.join("active_keyword.json")) {
-        let ts = doc.get("ts").and_then(Value::as_f64).unwrap_or(0.0);
-        if ts > 0.0
-            && (now - ts) <= KEYWORD_TTL_SECS
-            && let Some(arr) = doc.get("keywords").and_then(Value::as_array)
-        {
-            for v in arr.iter().take(3) {
-                if let Some(s) = v.as_str() {
-                    let up = s.trim().to_ascii_uppercase();
-                    if !up.is_empty() && !out.contains(&up) {
-                        out.push(up);
-                    }
-                }
-            }
-        }
+    if let Some(doc) = read_json_file(&dir.join("active_keyword.json"))
+        && ts_within_ttl(&doc, now)
+        && conv_id_matches_opt(&doc, conv_id)
+    {
+        out = extract_keywords_from_doc(&doc, 4);
     }
     if let Some(doc) = read_json_file(&dir.join("ultrawork_armed.json"))
+        && conv_id_matches_opt(&doc, conv_id)
         && doc.get("armed").and_then(Value::as_bool) == Some(true)
         && !out.iter().any(|k| k == "ULW" || k == "ULTRAWORK")
     {
         out.push("ULW".to_owned());
     }
     out
+}
+
+const STANDARD_CAP_ROLES: [&str; 6] = [
+    "skill_catalog",
+    "knowledge_base",
+    "external_memory",
+    "design_audit",
+    "secrets_vault",
+    "image_gen",
+];
+
+fn clean_goal_loop(val: Option<&Value>) -> &'static str {
+    match val.and_then(Value::as_str).map(str::trim) {
+        Some(s) if s.eq_ignore_ascii_case("running") => "running",
+        Some(s) if s.eq_ignore_ascii_case("stopped") => "stopped",
+        _ => "none",
+    }
+}
+
+fn clean_safe_mode(val: Option<&Value>) -> String {
+    val.and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| {
+            s.len() <= 48
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        })
+        .unwrap_or("")
+        .to_owned()
+}
+
+fn clean_hex_sha(val: Option<&Value>) -> String {
+    val.and_then(Value::as_str)
+        .filter(|s| s.len() <= 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(|s| s.chars().take(12).collect())
+        .unwrap_or_default()
+}
+
+pub fn load_omo_summary(conv_id: &str, now: f64) -> Option<Value> {
+    if conv_id.is_empty() {
+        return None;
+    }
+    let dir = surface_base().join(sha256_prefix(conv_id, 24));
+    let cap_p = dir.join("capabilities_memory.json");
+    let ak_p = dir.join("active_keyword.json");
+    let ak_fresh = read_json_file(&ak_p)
+        .filter(|d| d.is_object() && ts_within_ttl(d, now) && conv_id_matches_opt(d, conv_id))
+        .map(|d| (d, fs::metadata(&ak_p).and_then(|m| m.modified()).ok()));
+    if let Some(doc) = read_json_file(&cap_p)
+        && doc.is_object()
+        && doc.get("schemaVersion").and_then(Value::as_u64) == Some(1)
+        && doc.get("conv_id").and_then(Value::as_str) == Some(conv_id)
+    {
+        let cap_mt = fs::metadata(&cap_p).and_then(|m| m.modified()).ok();
+        let use_ak = ak_fresh
+            .as_ref()
+            .filter(|(_, ak_mt)| matches!((ak_mt, &cap_mt), (Some(a), Some(c)) if a > c))
+            .map(|(d, _)| d);
+        let modes = doc.get("modes").and_then(Value::as_object);
+        let mem = doc.get("memfs").and_then(Value::as_object);
+        let caps = doc.get("capabilities").and_then(Value::as_object);
+        let by_role = caps
+            .and_then(|c| c.get("by_role"))
+            .and_then(Value::as_object);
+        let kib = mem.and_then(|m| m.get("kibitz")).and_then(Value::as_object);
+        let kws = if let Some(ak) = use_ak {
+            extract_keywords_from_doc(ak, 5)
+        } else {
+            let mut out = Vec::new();
+            if let Some(arr) = modes
+                .and_then(|m| m.get("keywords"))
+                .and_then(Value::as_array)
+            {
+                for v in arr {
+                    if let Some(s) = v.as_str() {
+                        push_kw(&mut out, s, 5);
+                    }
+                }
+            }
+            out
+        };
+        let armed = use_ak
+            .and_then(|a| a.get("armed"))
+            .or_else(|| modes.and_then(|m| m.get("armed")))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let goal_loop = clean_goal_loop(
+            use_ak
+                .and_then(|a| a.get("goal_loop"))
+                .or_else(|| modes.and_then(|m| m.get("goal_loop"))),
+        );
+        let compound_mode = clean_safe_mode(
+            use_ak
+                .and_then(|a| a.get("compound_mode"))
+                .or_else(|| modes.and_then(|m| m.get("compound_mode"))),
+        );
+        let mut active_roles: Vec<String> = by_role
+            .map(|m| {
+                m.iter()
+                    .filter(|(k, e)| {
+                        STANDARD_CAP_ROLES.contains(&k.as_str())
+                            && e.get("connected").and_then(Value::as_bool) == Some(true)
+                    })
+                    .map(|(k, _)| k.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        active_roles.sort();
+        return Some(serde_json::json!({
+            "seq": doc.get("seq").and_then(Value::as_u64).unwrap_or(0),
+            "keywords": kws,
+            "armed": armed,
+            "goal_loop": goal_loop,
+            "compound_mode": compound_mode,
+            "memfs_head": clean_hex_sha(mem.and_then(|m| m.get("head_sha"))),
+            "memfs_tokens_est": mem.and_then(|m| m.get("system_tokens_est")).and_then(Value::as_u64).unwrap_or(0),
+            "kibitz_count": kib.and_then(|k| k.get("surfaced_count")).and_then(Value::as_u64).unwrap_or(0),
+            "active_cap_roles": active_roles,
+        }));
+    }
+    if let Some((doc, _)) = ak_fresh {
+        return Some(serde_json::json!({
+            "seq": 0,
+            "keywords": extract_keywords_from_doc(&doc, 5),
+            "armed": doc.get("armed").and_then(Value::as_bool).unwrap_or(false),
+            "goal_loop": clean_goal_loop(doc.get("goal_loop")),
+            "compound_mode": clean_safe_mode(doc.get("compound_mode")),
+            "memfs_head": "",
+            "memfs_tokens_est": 0,
+            "kibitz_count": 0,
+            "active_cap_roles": [],
+        }));
+    }
+    None
 }
 
 fn memfs_id(path: &Path) -> String {
@@ -688,4 +860,96 @@ pub fn render_omo_extra(
         ));
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_keywords_supports_items_array_and_csv_string() {
+        let v_items =
+            serde_json::json!({"keywords": "MASS-ULW,ULW-LOOP", "items": ["MASS-ULW", "ULW-LOOP"]});
+        assert_eq!(
+            extract_keywords_from_doc(&v_items, 4),
+            vec!["MASS-ULW", "ULW-LOOP"]
+        );
+        let v_csv = serde_json::json!({"keywords": "ulw-cheat, teammode"});
+        assert_eq!(
+            extract_keywords_from_doc(&v_csv, 4),
+            vec!["ULW-CHEAT", "TEAMMODE"]
+        );
+        assert!(ts_within_ttl(&serde_json::json!({"ts": 1000.0}), 1200.0));
+        assert!(!ts_within_ttl(&serde_json::json!({"ts": 1000.0}), 5000.0));
+        assert!(!ts_within_ttl(&serde_json::json!({"ts": 5000.0}), 1000.0));
+    }
+
+    #[test]
+    fn load_omo_summary_reads_capabilities_and_active_keyword_fallback() -> std::io::Result<()> {
+        let cid = format!("rust-omo-sum-{}", std::process::id());
+        let dir = surface_base().join(sha256_prefix(&cid, 24));
+        fs::create_dir_all(&dir)?;
+        let cap_p = dir.join("capabilities_memory.json");
+        let ak_p = dir.join("active_keyword.json");
+        fs::write(
+            &cap_p,
+            format!(
+                r#"{{"schemaVersion":1,"conv_id":"{cid}","seq":3,"modes":{{"keywords":["MASS-ULW","ULW-LOOP"],"armed":true,"goal_loop":"running","compound_mode":"mass-ulw-loop"}},"memfs":{{"head_sha":"abc1234","system_tokens_est":420,"kibitz":{{"surfaced_count":2}}}},"capabilities":{{"by_role":{{"skill_catalog":{{"connected":true}},"knowledge_base":{{"connected":false}},"rogue_role":{{"connected":true}}}}}}}}"#
+            ),
+        )?;
+        let s1 = load_omo_summary(&cid, 2000.0);
+        assert_eq!(
+            s1.as_ref()
+                .and_then(|v| v.get("seq"))
+                .and_then(Value::as_u64),
+            Some(3)
+        );
+        assert_eq!(
+            s1.as_ref()
+                .and_then(|v| v.get("active_cap_roles"))
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            Some(1)
+        );
+        assert_eq!(
+            s1.as_ref()
+                .and_then(|v| v.get("compound_mode"))
+                .and_then(Value::as_str),
+            Some("mass-ulw-loop")
+        );
+        assert_eq!(
+            s1.as_ref()
+                .and_then(|v| v.get("kibitz_count"))
+                .and_then(Value::as_u64),
+            Some(2)
+        );
+        fs::remove_file(&cap_p)?;
+        fs::write(
+            &ak_p,
+            r#"{"keywords":"ULW-CHEAT","items":["ULW-CHEAT"],"armed":false,"goal_loop":"none","compound_mode":"","ts":1900.0}"#,
+        )?;
+        let s2 = load_omo_summary(&cid, 2000.0);
+        assert_eq!(
+            s2.as_ref()
+                .and_then(|v| v.get("keywords"))
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            Some(1)
+        );
+        assert!(load_omo_summary(&cid, 9999.0).is_none());
+        fs::write(
+            &ak_p,
+            r#"{"convId":"OTHER","keywords":"ULW-CHEAT","items":["ULW-CHEAT"],"ts":1900.0}"#,
+        )?;
+        assert!(load_active_keywords(&cid, 2000.0).is_empty());
+        assert!(load_omo_summary(&cid, 2000.0).is_none());
+        fs::write(
+            &ak_p,
+            r#"{"convId":null,"keywords":"ULW-CHEAT","items":["ULW-CHEAT"],"ts":1900.0}"#,
+        )?;
+        assert!(load_active_keywords(&cid, 2000.0).is_empty());
+        assert!(load_omo_summary(&cid, 2000.0).is_none());
+        fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
 }

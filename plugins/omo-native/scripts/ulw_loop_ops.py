@@ -156,6 +156,15 @@ def cmd_record_evidence(args):
     return store.envelope(True, "record-evidence", result=res), 0
 
 
+def _current_code_edit_step(session: str) -> int:
+    try:
+        ev = __import__("hook_state").read_turn_state(session, "edit_verify_state") or {}
+        v = ev.get("code_edit_step")
+        return int(v) if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
+    except (ImportError, OSError, ValueError, TypeError):
+        return 0
+
+
 def cmd_checkpoint(args):
     cwd, gp, lp, rev_dir, doc, goal, err = _load_goal(args, "checkpoint")
     if err is not None or doc is None or goal is None:
@@ -172,6 +181,8 @@ def cmd_checkpoint(args):
     goals = doc.get("goals") or []
     if goals and all(isinstance(g, dict) and g.get("status") == "complete" for g in goals):
         doc["driverStatus"] = "completed"
+        doc.pop("pauseReason", None)
+        doc["manualStopEditStep"] = max(int(doc.get("manualStopEditStep") or 0), int(doc.get("triggerEditStep") or 0), _current_code_edit_step(args.session))
         next_actions = ["All goals complete. Deliver final response and stop."]
     else:
         nxt = next((g for g in goals if isinstance(g, dict) and g.get("status") == "pending"), None)
@@ -245,6 +256,10 @@ def cmd_stop(args):
     if err is not None or doc is None:
         return err, 1
     doc["driverStatus"] = args.status
+    doc.pop("pauseReason", None)
+    doc["manualStop"] = True
+    doc["manualStopAt"] = __import__("time").time()
+    doc["manualStopEditStep"] = max(int(doc.get("manualStopEditStep") or 0), int(doc.get("triggerEditStep") or 0), _current_code_edit_step(args.session))
     if args.reason:
         doc["stopReason"] = args.reason
     store.commit_mutation(doc, gp, lp, rev_dir, [{"kind": "loop_stopped", "status": args.status, "message": args.reason or ""}])

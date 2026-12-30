@@ -7,7 +7,9 @@ use crate::statusline_fmt::{
     pct_used_color, prefs_path, read_json_file, render_bar, render_fine_bar, settings_path,
     snapshot_path, spawn_probe_detached, strip_ansi, vis_trunc,
 };
-use crate::statusline_omo::{format_gui_bridge_chip, read_git_branch, render_omo_extra};
+use crate::statusline_omo::{
+    format_gui_bridge_chip, load_omo_summary, read_git_branch, render_omo_extra,
+};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::fs;
@@ -296,6 +298,15 @@ fn maybe_save_snapshot(data: &Value, now: f64) {
     };
     let mut snap = obj.clone();
     snap.insert("ts".to_owned(), Value::from(now));
+    if let Some(cid) = data
+        .get("conversation_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && let Some(summary) = load_omo_summary(cid, now)
+    {
+        snap.insert("omo_summary".to_owned(), summary);
+    }
     if let Ok(bytes) = serde_json::to_vec_pretty(&Value::Object(snap)) {
         let _ok = atomic_write_bytes(&target, &bytes).is_ok();
     }

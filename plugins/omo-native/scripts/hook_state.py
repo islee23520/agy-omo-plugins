@@ -223,7 +223,8 @@ def mark_read_flag(conv_id: str, abs_path: str) -> str:
 
 
 def read_turn_state(conv_id: str, name: str) -> Optional[Dict[str, JsonScalar]]:
-    return _read_json_file(os.path.join(conv_dir(conv_id), f"{name}.json"))
+    d = _read_json_file(os.path.join(conv_dir(conv_id), f"{name}.json"))
+    return None if (isinstance(d, dict) and "convId" in d and (not isinstance(d.get("convId"), str) or d["convId"] != conv_id)) else d
 
 
 def write_turn_state(conv_id: str, name: str, data: Dict[str, JsonScalar]) -> str:

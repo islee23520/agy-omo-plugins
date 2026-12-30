@@ -1223,6 +1223,12 @@ pub fn handle(inp: &HookInput) -> Result<PostOutcome, CoreError> {
             bump_tool_watermark(&inp.conv_id, inp.step_idx)?;
             Ok(PostOutcome::Handled)
         }
+        t if t.starts_with("mcp_")
+            && !t.starts_with("mcp_omo-native_")
+            && !t.starts_with("mcp_omo-bundle_") =>
+        {
+            Ok(PostOutcome::FallbackPython)
+        }
         t => {
             let has_ring =
                 conv_dir(&inp.conv_id).is_ok_and(|dir| dir.join("tool_fail_ring.json").is_file());
@@ -1800,6 +1806,19 @@ mod tests {
         ));
 
         std::fs::remove_dir_all(&base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn direct_external_mcp_falls_back_to_python() -> Result<(), CoreError> {
+        let inp = mk_input(
+            "t-ext-mcp",
+            "mcp_local-skills_load_skill",
+            BTreeMap::new(),
+            PathBuf::from("/workspace/demo"),
+            4,
+        );
+        assert_eq!(handle(&inp)?, PostOutcome::FallbackPython);
         Ok(())
     }
 }

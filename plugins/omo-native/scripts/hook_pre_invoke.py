@@ -93,7 +93,8 @@ def process_pre_invoke(
     pending_recall_acks_out: Optional[List[Callable[..., None]]] = None,
 ) -> Dict[str, List[InjectStep]]:
     """Build injected system messages for PreInvocation (avoiding agy 1.5.25 metadata map panic)."""
-    conv_id, last_input = str(payload.get("conversationId") or "default"), str(payload.get("lastUserInput") or "")
+    raw_conv_id = str(payload.get("conversationId") or "").strip()
+    conv_id, last_input = (raw_conv_id or "default"), str(payload.get("lastUserInput") or "")
     sp = resume.hook_state_path(conv_id)
     state, messages = resume.load_hook_state(sp), []
 
@@ -169,6 +170,7 @@ def process_pre_invoke(
         turn_key = f"{initial_steps if initial_steps is not None else ''}:{prompt_hash}"
         is_new_turn = (inv_num == 0 and state.get("lastTurnKey") != turn_key) if isinstance(inv_num, int) else (state.get("lastPromptHash") != prompt_hash)
 
+    mem_msgs: List[str] = []
     if not omo_config.is_hook_disabled("memfs-projection", cwd=mem_cwd):
         import omo_memory_bridge as mem_bridge  # noqa: PLC0415
 
@@ -239,6 +241,7 @@ def process_pre_invoke(
                 elif compacted and isinstance(state.get("mountedSkills"), dict): state["mountedSkills"] = {}
         if not is_sub and (cap_adv := __import__("runtime_capability_discovery").format_pre_decision_advisory(last_input, state, cwd=mem_cwd, compacted=compacted)):
             messages.append(cap_adv)
+        if not is_sub and raw_conv_id: __import__("capabilities_memory_surface").record_pre_invoke_snapshot(raw_conv_id, mem_cwd, hook_state_dict=state, reflection_triggered=any("Reflection trigger due" in m for m in mem_msgs))
     elif compacted:
         if isinstance(state.get("mountedSkills"), dict): state["mountedSkills"] = {}
         state["runtimeCapAdvised"] = []

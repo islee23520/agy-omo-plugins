@@ -159,6 +159,7 @@ def _evaluate_claim_status(
     latest = checks[-1]
     bg_task_id = str(latest.get("bgTaskId") or "").strip()
     step_raw = latest.get("stepIdx")
+    tr_confirmed, tr_unconfirmed = False, False
     if bg_task_id:
         outcome = transcript_scan.inspect_bg_task_outcome(transcript_path, bg_task_id)
         if outcome:
@@ -167,8 +168,24 @@ def _evaluate_claim_status(
         outcome = inspect_step_outcome(transcript_path, step_raw)
         if outcome:
             return f"latest {claim.kind} check {outcome} (`{latest.get('command', '')}`)"
+        t_err, t_bg, t_ok, t_body = transcript_scan.inspect_step_verification(transcript_path, step_raw)
+        if t_err:
+            return f"latest {claim.kind} check {t_err} (`{latest.get('command', '')}`)"
+        if t_bg:
+            bg_out = transcript_scan.inspect_bg_task_outcome(transcript_path, t_bg)
+            if bg_out:
+                return f"latest {claim.kind} check {bg_out} (`{latest.get('command', '')}`)"
+            tr_confirmed = True
+        elif t_ok:
+            tr_confirmed = True
+        elif t_body:
+            tr_unconfirmed = True
     if latest.get("errored"):
         return f"latest {claim.kind} check failed (`{latest.get('command', '')}`)"
+    if latest.get("pending") and not bg_task_id and not tr_confirmed:
+        return f"latest {claim.kind} check is still pending (`{latest.get('command', '')}`)"
+    if ((latest.get("unconfirmed") and not tr_confirmed) or tr_unconfirmed) and not bg_task_id and claim.kind in ("test", "typecheck", "lint", "build", "done", "run"):
+        return f"latest {claim.kind} check did not confirm terminal success (`{latest.get('command', '')}`)"
     latest_ts = float(latest.get("ts") or 0.0)
     stale_edits = [r for r in receipts if r.get("kind") == "edit" and r.get("relevant") and float(r.get("ts") or 0.0) > latest_ts]
     if stale_edits:

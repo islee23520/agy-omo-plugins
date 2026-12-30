@@ -2,7 +2,7 @@
 """Preferences store, display-width packer, and quota bar renderer for statusline."""
 from __future__ import annotations
 
-import json, os, re, sys, time, unicodedata  # noqa: E401
+import hashlib, json, math, os, re, sys, time, unicodedata  # noqa: E401
 from typing import Dict, List, Mapping, Optional, Tuple, Union
 
 import statusline_anim  # noqa: E402
@@ -206,50 +206,75 @@ def _atomic_write_json(path: str, payload: Mapping[str, JsonVal], retries: int =
 
 def _normalize_prefs(raw: Optional[Mapping[str, JsonVal]]) -> PrefsMap:
     out: PrefsMap = dict(DEFAULTS)
-    if not isinstance(raw, Mapping):
-        return out
-    qm = str(raw.get("quota_mode") or "").strip().lower()
-    if qm in VALID_MODES:
-        out["quota_mode"] = qm
-    qw = str(raw.get("quota_window") or "").strip().lower()
-    if qw in VALID_WINDOWS:
-        out["quota_window"] = qw
-    ps = str(raw.get("pipeline_style") or "").strip().lower()
-    if ps in VALID_PIPELINE_STYLES:
-        out["pipeline_style"] = ps
-    ans = str(raw.get("anim_style") or "").strip().lower()
-    if ans in VALID_ANIM_STYLES:
-        out["anim_style"] = ans
+    if not isinstance(raw, Mapping): return out
+    for k, valid in (("quota_mode", VALID_MODES), ("quota_window", VALID_WINDOWS), ("pipeline_style", VALID_PIPELINE_STYLES), ("anim_style", VALID_ANIM_STYLES)):
+        v = str(raw.get(k) or "").strip().lower()
+        if v in valid: out[k] = v
     bw = raw.get("bar_width")
-    if isinstance(bw, int) and not isinstance(bw, bool):
-        out["bar_width"] = max(0, min(12, bw))
-    elif isinstance(bw, str) and bw.strip().lower() == "auto":
-        out["bar_width"] = 0
+    if isinstance(bw, int) and not isinstance(bw, bool): out["bar_width"] = max(0, min(12, bw))
+    elif isinstance(bw, str) and bw.strip().lower() == "auto": out["bar_width"] = 0
     for k in BOOL_PREF_KEYS:
-        val = raw.get(k)
-        if isinstance(val, bool):
-            out[k] = val
+        if isinstance(val := raw.get(k), bool): out[k] = val
     return out
 
 
 def load_prefs() -> PrefsMap:
     """Load statusline display preferences, falling back cleanly to `DEFAULTS`."""
-    path = prefs_path()
-    if not os.path.isfile(path):
-        return dict(DEFAULTS)
+    if not os.path.isfile(path := prefs_path()): return dict(DEFAULTS)
     try:
-        with open(path, "r", encoding="utf-8", errors="ignore") as f:
-            obj = json.load(f)
+        with open(path, "r", encoding="utf-8", errors="ignore") as f: obj = json.load(f)
         return _normalize_prefs(obj if isinstance(obj, dict) else None)
-    except (OSError, ValueError, TypeError):
-        return dict(DEFAULTS)
+    except (OSError, ValueError, TypeError): return dict(DEFAULTS)
 
 
 def save_prefs(prefs: Mapping[str, JsonVal]) -> PrefsMap:
     """Validate and atomically persist statusline display preferences."""
-    clean = _normalize_prefs(prefs)
-    _atomic_write_json(prefs_path(), clean)
-    return clean
+    clean = _normalize_prefs(prefs); _atomic_write_json(prefs_path(), clean); return clean
+
+
+_SUMMARY_ROLES = frozenset({"skill_catalog", "knowledge_base", "external_memory", "design_audit", "secrets_vault", "image_gen"})
+_HEX_RE, _SAFE_MODE_RE = re.compile(r"^[0-9a-fA-F]{0,40}\Z"), re.compile(r"^[A-Za-z0-9_-]{0,48}\Z")
+
+
+def _safe_nonneg_int(val: object) -> int: return val if isinstance(val, int) and not isinstance(val, bool) and val >= 0 else 0  # noqa: OBJECT_OK
+
+
+def _ts_fresh(raw_ts: object, now: float) -> bool:  # noqa: OBJECT_OK
+    if not isinstance(raw_ts, (int, float)) or isinstance(raw_ts, bool): return False
+    try: return math.isfinite(t := float(raw_ts)) and 0.0 <= (now - t) <= 1800.0
+    except OverflowError: return False
+
+
+def _kw_list_from(doc: Mapping[str, object], limit: int = 5) -> List[str]:  # noqa: OBJECT_OK
+    raw = doc["items"] if isinstance(doc.get("items"), list) else (doc["keywords"] if isinstance(doc.get("keywords"), list) else (doc["keywords"].split(",") if isinstance(doc.get("keywords"), str) else []))
+    return [x.strip().upper() for x in raw if isinstance(x, str) and x.strip() and _SAFE_MODE_RE.match(x.strip())][:limit]
+
+
+def _clean_gl(raw: object) -> str: return raw.strip().lower() if (isinstance(raw, str) and raw.strip().lower() in ("running", "stopped", "none")) else "none"  # noqa: OBJECT_OK
+def _clean_cm(raw: object) -> str: return raw.strip() if (isinstance(raw, str) and _SAFE_MODE_RE.match(raw.strip())) else ""  # noqa: OBJECT_OK
+
+
+def _load_omo_summary(cid: str) -> Optional[JsonMap]:
+    cdir, now = os.path.join(statusline_anim.surface_base(), hashlib.sha256(cid.encode("utf-8", errors="replace")).hexdigest()[:24]), time.time()
+    cap_p, ak_p, ak_doc, ak_mt = os.path.join(cdir, "capabilities_memory.json"), os.path.join(cdir, "active_keyword.json"), None, 0.0
+    if os.path.isfile(ak_p):
+        try:
+            with open(ak_p, "r", encoding="utf-8") as f: d = json.load(f)
+            if isinstance(d, dict) and _ts_fresh(d.get("ts"), now) and ("convId" not in d or (isinstance(d.get("convId"), str) and d["convId"] == cid)): ak_doc, ak_mt = d, os.path.getmtime(ak_p)
+        except (OSError, ValueError, TypeError, OverflowError, UnicodeDecodeError): ak_doc = None
+    if os.path.isfile(cap_p):
+        try:
+            with open(cap_p, "r", encoding="utf-8") as f: doc = json.load(f)
+            if isinstance(doc, dict) and doc.get("schemaVersion") == 1 and not isinstance(doc.get("schemaVersion"), bool) and doc.get("conv_id") == cid:
+                modes, mem, caps = (doc.get("modes") if isinstance(doc.get("modes"), dict) else {}), (doc.get("memfs") if isinstance(doc.get("memfs"), dict) else {}), (doc.get("capabilities") if isinstance(doc.get("capabilities"), dict) else {})
+                by_role, kib = (caps.get("by_role") if isinstance(caps.get("by_role"), dict) else {}), (mem.get("kibitz") if isinstance(mem.get("kibitz"), dict) else {})
+                src = ak_doc if (ak_doc is not None and ak_mt > os.path.getmtime(cap_p)) else modes
+                hsha = mem.get("head_sha") if (isinstance(mem.get("head_sha"), str) and _HEX_RE.match(mem.get("head_sha"))) else ""
+                return {"seq": _safe_nonneg_int(doc.get("seq")), "keywords": _kw_list_from(src, 5), "armed": bool(src.get("armed")) if isinstance(src.get("armed"), bool) else False, "goal_loop": _clean_gl(src.get("goal_loop")), "compound_mode": _clean_cm(src.get("compound_mode")), "memfs_head": hsha[:12], "memfs_tokens_est": _safe_nonneg_int(mem.get("system_tokens_est")), "kibitz_count": _safe_nonneg_int(kib.get("surfaced_count")), "active_cap_roles": sorted(r for r, e in by_role.items() if r in _SUMMARY_ROLES and isinstance(e, dict) and e.get("connected") is True)}
+        except (OSError, ValueError, TypeError, OverflowError, UnicodeDecodeError): pass
+    if ak_doc is not None:
+        return {"seq": 0, "keywords": _kw_list_from(ak_doc, 5), "armed": bool(ak_doc.get("armed")) if isinstance(ak_doc.get("armed"), bool) else False, "goal_loop": _clean_gl(ak_doc.get("goal_loop")), "compound_mode": _clean_cm(ak_doc.get("compound_mode")), "memfs_head": "", "memfs_tokens_est": 0, "kibitz_count": 0, "active_cap_roles": []}
+    return None
 
 
 def maybe_save_snapshot(data: Mapping[str, JsonVal]) -> None:
@@ -276,6 +301,9 @@ def maybe_save_snapshot(data: Mapping[str, JsonVal]) -> None:
                 snap[fk] = data[fk]
         if isinstance(data.get("subagents"), list):
             snap["subagents"] = [{k: s[k] for k in ("name", "role", "status", "model") if k in s} for s in data["subagents"][:16] if isinstance(s, dict)]
+        cid = str(data.get("conversation_id") or "").strip()
+        if cid:
+            if (omo_sum := _load_omo_summary(cid)): snap["omo_summary"] = omo_sum
         _atomic_write_json(sp, snap, retries=1)
     except OSError:
         return

@@ -37,6 +37,12 @@ def _has_any(text: str, needles: tuple[str, ...]) -> bool:
     return any(n in text for n in needles)
 
 
+def _has_mass_compound(cleaned: str) -> bool:
+    if prd.get_pattern("MASS_ULW_RE").search(cleaned): return True
+    pref = prd.get_pattern("_MASS_PREFIX_RE")
+    return any(pref.match(m.group(0)) for p in ("ULW_LOOP_RE", "ULW_PLAN_RE", "ULW_EXEC_RE", "ULW_RESEARCH_RE") for m in prd.get_pattern(p).finditer(cleaned))
+
+
 def _builtin_refs(skill_name: str) -> str:
     import native_substrate  # noqa: PLC0415
 
@@ -91,7 +97,7 @@ def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Op
         and not omo_config.is_hook_disabled("ultrawork", cwd=cwd)
     ):
         was_armed = bool((hook_state.read_turn_state(conv_id, "ultrawork_armed") or {}).get("armed"))
-        hook_state.write_turn_state(conv_id, "ultrawork_armed", {"armed": True})
+        hook_state.write_turn_state(conv_id, "ultrawork_armed", {"armed": True, "convId": conv_id})
         if was_armed:
             matched.append("- `<omo-ultrawork-reminder>`: ultrawork mode is already armed for this session — the ultrawork directive remains binding; continue.")
         else:
@@ -105,7 +111,7 @@ def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Op
     if ("ulw" in low or "마법" in cleaned) and prd.get_pattern("ULW_CHEAT_RE").search(cleaned):
         matched.append("- `ulw-cheat` (`ulwcheat` / 마법프롬트): Load `ulw-cheat/SKILL.md` (`~/.gemini/config/plugins/omo-native/skills/ulw-cheat/SKILL.md`) and selectively mount its modular `references/` (`core-philosophy.md`, `reference-ingestion.md`, `execution-and-parallelism.md`, `qa-and-pr-evidence.md`, `ui-hig-visual-qa.md`, `plan-and-evidence.md`) matched to the user's provided references.")
     if has_ulw_family and "loop" in low and prd.get_pattern("ULW_LOOP_RE").search(cleaned):
-        hook_state.write_turn_state(conv_id, "ultrawork_armed", {"armed": True})
+        hook_state.write_turn_state(conv_id, "ultrawork_armed", {"armed": True, "convId": conv_id})
         matched.append(
             f'- `agy-goal-loop`: Attach to native `/goal`{_builtin_refs("agy-goal-loop")} and layer durable `.omo/ulw-loop/` checkpoints via `{loop_cmd} ... --session "{conv_id}"`.'
         )
@@ -149,7 +155,7 @@ def route_prompt(last_input: str, conv_id: str, cwd: Optional[str] = None) -> Op
     if _has_any(low, ("browser", "bsk")) or "브라우저" in cleaned:
         if prd.get_pattern("BROWSER_RE").search(cleaned):
             matched.append("- `browser`: Attach to native `/browser` and pair with standalone MIT `omo-bundle_bsk` (`focused: false`, `bsk_assist` human handoff; no cloak/CAPTCHA bypass or cookie extraction) for signed-in browser tabs & interactive QA.")
-    if has_ulw_family and prd.get_pattern("MASS_ULW_RE").search(cleaned):
+    if has_ulw_family and _has_mass_compound(cleaned):
         matched.append(
             f'- `agy-dag` (`mass-ulw`): Attach to native `run_workflow`{_builtin_refs("agy-dag")} and layer `dag_store.py` `DagCache` + OmO category routing on top.{_hc()}'
         )
@@ -199,8 +205,10 @@ def extract_active_keywords(last_input: str, cwd: Optional[str] = None) -> List[
         and not omo_config.is_hook_disabled("ultrawork", cwd=cwd)
     ):
         found.append("ULTRAWORK" if ("ultrawork" in low and prd.get_pattern("ULTRAWORK_WORD_RE").search(bare_ulw_text)) else "ULW")
+    if has_ulw_family and _has_mass_compound(cleaned) and "MASS-ULW" not in found:
+        found.append("MASS-ULW")
     for needles, pat_name, label in (
-        (("ulw", "mulw", "meth"), "MASS_ULW_RE", "MASS-ULW"),
+        (("ulw", "마법"), "ULW_CHEAT_RE", "ULW-CHEAT"),
         (("loop",), "ULW_LOOP_RE", "ULW-LOOP"),
         (("plan",), "ULW_PLAN_RE", "ULW-PLAN"),
         (("exec",), "ULW_EXEC_RE", "ULW-EXECUTE"),
@@ -220,7 +228,7 @@ def extract_active_keywords(last_input: str, cwd: Optional[str] = None) -> List[
     for cmd_name in extract_routed_slash_commands(last_input):
         if cmd_name in HIGHLIGHT_SLASH and cmd_name.upper() not in found:
             found.append(cmd_name.upper())
-    return found[:3]
+    return found[:4]
 
 
 def _goal_loop_state(conv_id: str, roots: List[str]) -> str:
@@ -254,14 +262,15 @@ def sync_active_keywords(conv_id: str, cwd: str, last_input: str, roots: List[st
     loop_state = _goal_loop_state(conv_id, roots)
     explicit_ulw = any(k in ("ULW", "ULTRAWORK", "ULW-LOOP") for k in kws)
     if loop_state == "stopped" and not explicit_ulw:
-        hook_state.write_turn_state(conv_id, "ultrawork_armed", {"armed": False})
+        hook_state.write_turn_state(conv_id, "ultrawork_armed", {"armed": False, "convId": conv_id})
     armed = bool((hook_state.read_turn_state(conv_id, "ultrawork_armed") or {}).get("armed"))
     ulw_on = loop_state == "running" or armed
     if kws:
         eff = list(kws) + (["ULTRAWORK"] if (ulw_on and not explicit_ulw) else [])
     else:
         eff = ["ULTRAWORK"] if ulw_on else []
-    payload = {"keywords": ",".join(eff), "ts": time.time(), "convId": conv_id, "cwd": cwd}
+    compound_mode = "mass-ulw-loop" if ("MASS-ULW" in eff and "ULW-LOOP" in eff) else ""
+    payload = {"keywords": ",".join(eff), "items": list(eff), "armed": bool(ulw_on), "goal_loop": loop_state, "compound_mode": compound_mode, "ts": time.time(), "convId": conv_id, "cwd": cwd}
     try:
         hook_state.write_turn_state(conv_id, "active_keyword", payload)
     except OSError as exc:

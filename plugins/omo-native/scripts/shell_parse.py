@@ -51,6 +51,8 @@ def split_shell_segments_meta(cmd: str) -> List[Tuple[List[str], str, int]]:
         if cur_seg:
             segments.append((list(cur_seg), prev_op, seg_start if seg_start >= 0 else i))
             cur_seg.clear()
+        elif next_op == "\n" and prev_op in ("&&", "||", "|"):
+            return
         prev_op, seg_start = next_op, -1
 
     while i < n:
@@ -105,6 +107,31 @@ def split_shell_segments_meta(cmd: str) -> List[Tuple[List[str], str, int]]:
 def split_shell_segments(cmd: str) -> List[List[str]]:
     """Split shell command into unquoted token lists per `;`/`&&`/`||`/`|` segment."""
     return [seg for seg, _, _ in split_shell_segments_meta(cmd)]
+
+
+def ends_with_background_op(cmd: str) -> bool:
+    """Return True when `cmd` ends with an unquoted background `&` (ignoring trailing `#` comments)."""
+    quote: Optional[str] = None
+    last_tok, i, n = "", 0, len(cmd)
+    while i < n:
+        ch = cmd[i]
+        if quote is not None:
+            if ch == "\\" and quote == '"' and i + 1 < n: i += 2; continue
+            if ch == quote: quote = None
+            last_tok = "q"; i += 1; continue
+        if ch == "#" and (i == 0 or cmd[i - 1].isspace() or cmd[i - 1] in ";|&"):
+            nl = cmd.find("\n", i)
+            if nl == -1: break
+            i = nl + 1; continue
+        if ch in ("'", '"'): quote = ch; last_tok = "q"
+        elif ch == "\\" and i + 1 < n: last_tok = "w"; i += 1
+        elif ch == "&":
+            if cmd[i : i + 2] in ("&&", "&>"): last_tok = cmd[i : i + 2]; i += 1
+            elif i > 0 and cmd[i - 1] == ">": last_tok = ">&"
+            else: last_tok = "&"
+        elif not ch.isspace(): last_tok = ch
+        i += 1
+    return last_tok == "&"
 
 
 def strip_env_wrappers(tokens: List[str]) -> List[str]:

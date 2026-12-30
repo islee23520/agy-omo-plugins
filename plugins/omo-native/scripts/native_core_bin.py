@@ -9,7 +9,7 @@ import hc_fleet_transport
 from native_core_hooks import render_hooks_for_os  # noqa: F401
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
-CORE_VERSION: Final[str] = "4.3.0"
+CORE_VERSION: Final[str] = "4.6.0"
 _CARGO_VER_RE: Final[re.Pattern[str]] = re.compile(r'^\s*version\s*=\s*"([^"]+)"\s*$', re.MULTILINE)
 CACHE_ROOT: Final[str] = os.path.join(os.path.expanduser("~"), ".omo", "cache", "native-core")
 

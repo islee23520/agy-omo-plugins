@@ -177,52 +177,53 @@ def inspect_bg_task_outcome(transcript_path: str, task_id: str) -> Optional[str]
 
 
 def _parse_ec(val: object) -> Optional[int]:  # noqa: OBJECT_OK
-    if isinstance(val, int) and not isinstance(val, bool): return val
-    return int(val.strip()) if isinstance(val, str) and _INT_STR_RE.match(val.strip()) else None
+    return val if isinstance(val, int) and not isinstance(val, bool) else (int(val.strip()) if isinstance(val, str) and _INT_STR_RE.match(val.strip()) else None)
 
 
 def _is_truthy_err(val: object) -> bool:  # noqa: OBJECT_OK
     if val is None or val is False: return False
-    if isinstance(val, str): return bool(val.strip())
-    return (val != 0) if (isinstance(val, (int, float)) and not isinstance(val, bool)) else ((len(val) > 0) if isinstance(val, (list, dict)) else True)
+    return bool(val.strip()) if isinstance(val, str) else ((val != 0) if (isinstance(val, (int, float)) and not isinstance(val, bool)) else ((len(val) > 0) if isinstance(val, (list, dict)) else True))
 
 
-def _unpack_step(val: object, dicts: List[Dict[str, object]], texts: List[str], depth: int = 0) -> None:  # noqa: OBJECT_OK
-    if depth > 6 or val is None: return
+def _unpack_step(val: object, dicts: List[Dict[str, object]], texts: List[str], depth: int = 0, depth_hit: Optional[List[bool]] = None) -> None:  # noqa: OBJECT_OK
+    if val is None: return
+    if val is False: dicts.append({"ok": False}); return
+    if depth > 16:
+        if depth_hit is not None: depth_hit.append(True)
+        return
     if isinstance(val, str):
         if not (s := val.strip()): return
-        if s.startswith("{"):
+        if s[0] in "{[":
             try: sub = json.loads(s)
             except ValueError: sub = None
-            if isinstance(sub, dict): _unpack_step(sub, dicts, texts, depth + 1); return
+            if isinstance(sub, (dict, list)): _unpack_step(sub, dicts, texts, depth + 1, depth_hit); return
+        elif s.lower() == "false": dicts.append({"ok": False}); return
         texts.append(s[:4096]); return
+    if isinstance(val, list):
+        for it in val: _unpack_step(it, dicts, texts, depth, depth_hit)
+        return
     if not isinstance(val, dict): return
     dicts.append(val)
     for ek in _ENVELOPE_KEYS:
-        if val.get(ek) is not None: _unpack_step(val[ek], dicts, texts, depth + 1)
-    if str(val.get("type") or "").upper() == "TOOL_CALL": return
-    for ok_key in ("stdout", "output", "content"):
-        ov = val.get(ok_key)
-        if isinstance(ov, (str, dict)): _unpack_step(ov, dicts, texts, depth + 1)
-        elif isinstance(ov, list):
-            for it in ov:
-                if isinstance(it, dict) and isinstance(it.get("text"), str): _unpack_step(it["text"], dicts, texts, depth + 1)
+        if val.get(ek) is not None: _unpack_step(val[ek], dicts, texts, depth + 1, depth_hit)
+    if str(val.get("type") or "").upper() != "TOOL_CALL":
+        for ok_key in ("stdout", "output", "content", "text"):
+            if isinstance(ov := val.get(ok_key), (str, dict, list)): _unpack_step(ov, dicts, texts, depth + 1, depth_hit)
 
 
 def _inspect_step_lines(raw_lines: List[bytes], step_idx: int) -> Tuple[bool, Optional[str], Optional[str], bool, str]:
     for obj in _iter_rev_dicts(raw_lines):
         if obj.get("step_index") != step_idx: continue
-        dicts, texts = [], []
-        _unpack_step(obj, dicts, texts)
+        dicts, texts, depth_hit = [], [], []; _unpack_step(obj, dicts, texts, 0, depth_hit)
         step_body = json.dumps({k: (v[:4096] if isinstance(v, str) and len(v) > 4096 else v) for k, v in obj.items()}, ensure_ascii=False)
-        err_msg, bg_tid, pending, saw_zero_ec, explicit_pass, ok_status = None, None, False, False, False, False
+        err_msg, bg_tid, pending, saw_zero_ec, explicit_pass, ok_status = ("nested step outcome exceeded depth limit" if depth_hit else None), None, False, False, False, False
         for d in dicts:
             is_tc, st = str(d.get("type") or "").upper() == "TOOL_CALL", str(d.get("status") or "").strip().lower()
             if _is_truthy_err(d.get("error")): err_msg = err_msg or str(d.get("error"))[:120]
-            if any(d.get(k) is True for k in ("isError", "is_error", "errored")): err_msg = err_msg or f"step {st or 'errored'}"[:120]
-            if st in _FAIL_STATUSES: err_msg = err_msg or f"step {st}"[:120]
+            if any(d.get(k) is True for k in ("isError", "is_error", "errored", "refused", "dry_run", "dryRun", "patch_only", "patchOnly")): err_msg = err_msg or f"step {st or 'errored'}"[:120]
+            if st in _FAIL_STATUSES or st in ("refused", "rejected", "denied", "blocked", "forbidden", "unauthorized", "dry_run", "preview", "patch_only", "skipped", "noop", "no_op", "no_changes", "unchanged"): err_msg = err_msg or f"step {st}"[:120]
             if not is_tc and any(d.get(k) is False for k in ("ok", "passed", "success")): err_msg = err_msg or "step failed"
-            if st in _PENDING_STATUSES or d.get("background") is True or d.get("pending") is True: pending = True
+            if st in _PENDING_STATUSES or d.get("background") is True or d.get("pending") is True or d.get("stillRunning") is True or (not is_tc and any(d.get(k) is False for k in ("done", "completed", "ended"))): pending = True
             if d_bg := str(d.get("bgTaskId") or d.get("taskId") or "").strip(): bg_tid, pending = (bg_tid or d_bg), True
             if not is_tc and st in _OK_STATUSES: ok_status = True
             if not is_tc and any(d.get(k) is True for k in ("ok", "passed", "success")): explicit_pass = True
@@ -240,7 +241,7 @@ def _inspect_step_lines(raw_lines: List[bytes], step_idx: int) -> Tuple[bool, Op
         if err_msg: return True, err_msg, None, False, step_body
         if pending: return True, (None if bg_tid else "did not finish cleanly (still running in background or timed out)"), bg_tid, False, step_body
         if not saw_zero_ec and any(LSP_DIAG_ERR_RE.search(t) for t in texts): return True, "reported diagnostics errors", None, False, step_body
-        return True, None, None, (saw_zero_ec or explicit_pass or (ok_status and bool(texts))), step_body
+        return True, None, None, (saw_zero_ec or explicit_pass or (ok_status and any(t.strip().lower() not in ("", "false", "null", "none") for t in texts))), ("" if (str(obj.get("type") or "").upper() == "TOOL_CALL" and not any(obj.get(k) is not None for k in _ENVELOPE_KEYS + _EXIT_CODE_KEYS + ("stdout", "output", "content", "text"))) else step_body)
     return False, None, None, False, ""
 
 

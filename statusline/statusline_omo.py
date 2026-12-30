@@ -228,7 +228,8 @@ def render_omo_with_phase(
     subs = [s for s in (data.get("subagents") or []) if isinstance(s, dict) and str(s.get("status") or "").lower() in ("running", "paused")] if (show_subagents and not suppress_native_tasks and isinstance(data.get("subagents"), list)) else []
     task_n = (int(data.get("task_count") or 0) if isinstance(data.get("task_count"), int) else 0) if not suppress_native_tasks else 0
     mem = _memfs_chip(roots, cid, base, max_len=min(16, max(8, avail // 6))) if show_mem else None
-    is_armed = bool((_read_json(os.path.join(base, hashlib.sha256(cid.encode("utf-8", errors="replace")).hexdigest()[:24], "ultrawork_armed.json")) or {}).get("armed")) if cid else False
+    ua = _read_json(os.path.join(base, hashlib.sha256(cid.encode("utf-8", errors="replace")).hexdigest()[:24], "ultrawork_armed.json")) if cid else None
+    is_armed = bool(isinstance(ua, dict) and ua.get("armed") and ("convId" not in ua or (isinstance(ua.get("convId"), str) and ua["convId"] == cid)))
 
     ulw_act = bool(loop) or is_armed or any(k in ("ULW", "ULTRAWORK", "ULW-LOOP") for k in (active_kws or ()))
     any_dag_run = any(d[4] > 0 for d in dags)

@@ -171,7 +171,7 @@ def rainbow_text(text: str) -> str:
     return "".join(out)
 
 
-def _read_kw_file(path: str, now: float) -> Tuple[float, List[str]]:
+def _read_kw_file(path: str, now: float, conv_id: str = "") -> Tuple[float, List[str]]:
     if not os.path.isfile(path):
         return 0.0, []
     try:
@@ -179,29 +179,35 @@ def _read_kw_file(path: str, now: float) -> Tuple[float, List[str]]:
             obj = json.load(f)
         if not isinstance(obj, dict):
             return 0.0, []
-        ts = float(obj.get("ts") or 0.0)
-        if ts <= 0 or (now - ts) > KEYWORD_TTL_SECONDS:
+        if conv_id and "convId" in obj and (not isinstance(obj.get("convId"), str) or obj["convId"] != conv_id):
             return 0.0, []
-        raw = obj.get("keywords")
-        items = raw if isinstance(raw, list) else str(raw or "").split(",")
-        return ts, [str(x).strip().upper() for x in items if str(x).strip()]
-    except (OSError, ValueError, TypeError):
+        raw_ts = obj.get("ts")
+        if not isinstance(raw_ts, (int, float)) or isinstance(raw_ts, bool):
+            return 0.0, []
+        ts = float(raw_ts)
+        if not (ts > 0 and (now - ts) >= 0.0 and (now - ts) <= KEYWORD_TTL_SECONDS):
+            return 0.0, []
+        raw = obj["items"] if isinstance(obj.get("items"), list) else obj.get("keywords")
+        items = raw if isinstance(raw, list) else (raw.split(",") if isinstance(raw, str) else [])
+        return ts, [x.strip().upper() for x in items if isinstance(x, str) and x.strip()]
+    except (OSError, ValueError, TypeError, OverflowError):
         return 0.0, []
 
 
 def _load_active_keywords(data: PayloadMap, max_items: int = 2) -> List[str]:
     base, now = statusline_anim.surface_base(), time.time()
-    conv_cands: List[str] = []
+    conv_cands: List[Tuple[str, str]] = []
     for k in ("conversation_id", "conversationId", "session_id", "sessionId"):
         v = data.get(k)
         if isinstance(v, str) and v.strip():
-            h = hashlib.sha256(v.strip().encode("utf-8", errors="replace")).hexdigest()[:24]
-            conv_cands.append(os.path.join(base, h, "active_keyword.json"))
+            cid = v.strip()
+            h = hashlib.sha256(cid.encode("utf-8", errors="replace")).hexdigest()[:24]
+            conv_cands.append((cid, os.path.join(base, h, "active_keyword.json")))
     if not conv_cands:
         return []
     best_ts, best_kws = 0.0, []
-    for path in conv_cands:
-        ts, kws = _read_kw_file(path, now)
+    for cid, path in conv_cands:
+        ts, kws = _read_kw_file(path, now, conv_id=cid)
         if ts > best_ts:
             best_ts, best_kws = ts, kws
     return best_kws[:max_items]

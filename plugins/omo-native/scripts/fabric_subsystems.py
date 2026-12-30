@@ -8,7 +8,7 @@ from typing import Dict, Final, Iterable, List, Mapping, Optional, Set, Tuple
 
 SUBSYSTEM_OWNERS: Final[Dict[str, Tuple[str, ...]]] = {
     "hooks": (
-        "auto_goal_enforcer.py", "capability_routing.py", "claim_cmd_classify.py", "claim_receipt.py", "dag_swarm_observer.py",
+        "auto_goal_enforcer.py", "capabilities_memory_surface.py", "capability_routing.py", "claim_cmd_classify.py", "claim_receipt.py", "dag_swarm_observer.py",
         "doom_loop_guard.py", "dori_handshake.py", "hook_post_tool.py", "hook_pre_invoke.py",
         "hook_pre_tool.py", "hook_session_start.py", "hook_state.py", "hook_stop.py",
         "init_deep_advisor.py", "init_deep_drift.py", "native_substrate.py", "nested_agents_md.py",

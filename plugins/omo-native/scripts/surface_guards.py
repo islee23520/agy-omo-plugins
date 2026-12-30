@@ -62,7 +62,7 @@ def payload_to_tool_input(payload: PayloadMap) -> HookToolInput:
         flat_args["paths_list"] = "\n".join(str(p) for p in raw_args["paths"] if str(p).strip())
     if tool_name == "call_mcp_tool" and isinstance(raw_args.get("Arguments"), dict):
         nested = raw_args.get("Arguments")
-        for key in ("category", "role", "template", "command", "filePath", "path", "file_path", "file", "uri", "workdir", "apply", "write", "dry_run", "dryRun", "machine"):
+        for key in ("category", "role", "template", "command", "filePath", "path", "file_path", "file", "uri", "workdir", "apply", "write", "dry_run", "dryRun", "machine", "name", "skill", "skill_name", "project", "kb_project"):
             if (val := nested.get(key)) is not None: flat_args[f"mcp_{key}"] = str(val)
         if isinstance(nested.get("paths"), list) and nested["paths"]:
             flat_args["mcp_paths_list"] = "\n".join(str(p) for p in nested["paths"] if str(p).strip())
@@ -258,10 +258,9 @@ def process_post_tool(inp: HookToolInput) -> None:
     if tool in ("run_command", "shell_exec"):
         cc, cmd = __import__("claim_cmd_classify"), inp.args.get("CommandLine") or inp.args.get("command") or ""
         kinds = cc.classify_command(cmd)
-        errored, bg_task_id, confirmed = hpt.evaluate_command_outcome(inp.args, inp.error, inp.transcript_path, inp.step_idx) if (kinds or norm_err or inp.args.get("_hook_result") or inp.args.get("_hook_top_meta")) else (False, None, False)
+        errored, bg_task_id, confirmed = hpt.evaluate_command_outcome(inp.args, norm_err, inp.transcript_path, inp.step_idx) if (kinds or norm_err or inp.args.get("_hook_result") or inp.args.get("_hook_extra_results") or inp.args.get("_hook_top_meta")) else (False, None, False)
         if kinds:
-            rec: hook_state.ReceiptRecord = {"command": cmd[:180], "categories": kinds, "errored": errored, "stepIdx": inp.step_idx}
-            if bg_task_id: rec["bgTaskId"] = bg_task_id
+            rec: hook_state.ReceiptRecord = {"command": cmd[:180], "categories": kinds, "errored": errored, "stepIdx": inp.step_idx, **({"bgTaskId": bg_task_id} if bg_task_id else ({"pending": True} if (not confirmed and not errored and hpt.is_shell_outcome_pending(inp.args, inp.transcript_path, inp.step_idx)) else ({"unconfirmed": True} if (not confirmed and not errored) else {})))}
             record_post_tool_receipt(inp, "check", rec, confirmed_terminal=confirmed)
         elif not errored and cc.is_lookup_command(cmd):
             record_post_tool_receipt(inp, "check", {"command": cmd[:120], "categories": ["lookup"], "errored": False, "stepIdx": inp.step_idx})

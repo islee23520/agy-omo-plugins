@@ -381,6 +381,7 @@ def test_claim_receipt_exists_done_should_pass_reported_and_remote_wrappers(
     hook_post_tool.handle_post_tool(json.dumps({
         "conversationId": "c-done-pass", "cwd": str(tmp_path), "stepIdx": 2,
         "toolCall": {"name": "run_command", "args": {"CommandLine": "hc exec --on windows pytest -q"}},
+        "toolResult": {"exitCode": 0},
     }))
     assert claim_receipt.check_stop_claim({"conversationId": "c-done-pass", "terminationReason": "NO_TOOL_CALL", "transcriptPath": str(tr_done)}) is None
 

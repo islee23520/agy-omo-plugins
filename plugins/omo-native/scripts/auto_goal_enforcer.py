@@ -5,11 +5,7 @@ from __future__ import annotations
 import datetime, json, os, re, time  # noqa: E401
 from typing import Callable, Dict, Final, List, Optional, Set, Tuple, Union
 
-import dori_handshake
-import hook_state
-import omo_state_resume as resume
-import stop_drivers
-import transcript_scan
+import dori_handshake, hook_state, omo_state_resume as resume, stop_drivers, transcript_scan  # noqa: E401
 
 AUTO_GOAL_ORIGIN: Final[str] = "auto_goal"
 STOPPED_STATUSES: Final[frozenset[str]] = frozenset({"completed", "paused", "stopped"})
@@ -27,9 +23,7 @@ _EN_TAIL_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _APOSTROPHE_TRANS: Final[Dict[int, int]] = str.maketrans("\u2019\u2018\u02bc", "'''")
-_SEMANTIC_FIELDS: Final[Tuple[str, ...]] = (
-    "driverStatus", "activeGoalId", "pauseReason", "goals", "trigger", "triggerWorkSig", "editedPaths",
-)
+_SEMANTIC_FIELDS: Final[Tuple[str, ...]] = ("driverStatus", "activeGoalId", "pauseReason", "manualStop", "manualStopEditStep", "goals", "trigger", "triggerWorkSig", "triggerEditStep", "editedPaths")
 _CLAUSE_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"(?:[\n.!?。;]+|,\s*(?:but|however)\b)", re.IGNORECASE)
 _NEGATED_APPROVAL_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:no|without|not|never|doesn't|does\s+not|don't|do\s+not)\s+(?:(?:human|manual|your|explicit|user|further|additional)\s+)?(?:approval|confirmation|captcha|intervention|handoff|verification|login)\b(?:\s+(?:is\s+)?(?:required|needed))?|\b(?:(?:human|manual|your|explicit|user)\s+)?(?:approval|confirmation|captcha)\s+(?:is\s+)?not\s+(?:required|needed)\b|승인(?:이)?\s*(?:필요하지\s*않|불필요)",
@@ -54,12 +48,8 @@ AllowFn = Callable[[str, str, str], bool]
 StopPayload = Dict[str, Union[str, int, bool, List[str]]]
 
 
-def _utc_now() -> str:
-    return datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
-
-
-def _resolve_ws(work_sig: WorkSigArg) -> str:
-    return work_sig() if callable(work_sig) else work_sig
+def _utc_now() -> str: return datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+def _resolve_ws(work_sig: WorkSigArg) -> str: return work_sig() if callable(work_sig) else work_sig
 
 
 def _parse_watermark(sig: str) -> Optional[Tuple[int, int]]:
@@ -73,57 +63,33 @@ def _has_watermark_advanced(cur_sig: str, trigger_sig: str) -> bool:
     return cur is not None and trig is not None and cur[0] >= 0 and cur > trig
 
 
-def _int_val(rec: Dict[str, object], key: str) -> int:  # noqa: OBJECT_OK
-    val = rec.get(key)
-    return int(val) if isinstance(val, int) and not isinstance(val, bool) else 0
-
-
-def _str_list(raw: object) -> List[str]:  # noqa: OBJECT_OK
-    return [str(p) for p in raw if isinstance(p, str) and p.strip()] if isinstance(raw, list) else []
-
-
-def _goals_path(root: str, conv_id: str) -> str:
-    return os.path.join(root, ".omo", "ulw-loop", resume.safe_name(conv_id), "goals.json")
+def _int_val(rec: Dict[str, object], key: str) -> int: return int(val) if isinstance(val := rec.get(key), int) and not isinstance(val, bool) else 0  # noqa: OBJECT_OK
+def _str_list(raw: object) -> List[str]: return [str(p) for p in raw if isinstance(p, str) and p.strip()] if isinstance(raw, list) else []  # noqa: OBJECT_OK
+def _goals_path(root: str, conv_id: str) -> str: return os.path.join(root, ".omo", "ulw-loop", resume.safe_name(conv_id), "goals.json")
 
 
 def _read_json_dict(path: str) -> Optional[Dict[str, object]]:  # noqa: OBJECT_OK
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
-            data = json.load(fh)
+        with open(path, "r", encoding="utf-8", errors="replace") as fh: data = json.load(fh)
         return data if isinstance(data, dict) else None
-    except (OSError, ValueError):
-        return None
+    except (OSError, ValueError): return None
 
 
 def _semantic_fingerprint(doc: Dict[str, object]) -> str:  # noqa: OBJECT_OK
-    snap = {k: doc.get(k) for k in _SEMANTIC_FIELDS}
-    if not snap.get("editedPaths"):
-        snap["editedPaths"] = []
+    snap = {k: (doc.get(k) or []) if k == "editedPaths" else doc.get(k) for k in _SEMANTIC_FIELDS}
     return json.dumps(snap, sort_keys=True, ensure_ascii=False)
 
 
-def _write_goals_doc(
-    gp: str, doc: Dict[str, object], prev_fp: Optional[str] = None  # noqa: OBJECT_OK
-) -> bool:
-    if prev_fp is None and os.path.isfile(gp):
-        existing = _read_json_dict(gp)
-        if existing is not None and _is_auto_goal_doc(existing):
-            prev_fp = _semantic_fingerprint(existing)
-    if prev_fp is not None and _is_auto_goal_doc(doc) and _semantic_fingerprint(doc) == prev_fp:
-        return True
-    try:
-        hook_state.atomic_write_text(gp, json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
-        return True
-    except OSError:
-        return False
+def _write_goals_doc(gp: str, doc: Dict[str, object], prev_fp: Optional[str] = None) -> bool:  # noqa: OBJECT_OK
+    if prev_fp is None and os.path.isfile(gp) and isinstance(ex := _read_json_dict(gp), dict) and _is_auto_goal_doc(ex): prev_fp = _semantic_fingerprint(ex)
+    if prev_fp is not None and _is_auto_goal_doc(doc) and _semantic_fingerprint(doc) == prev_fp: return True
+    try: hook_state.atomic_write_text(gp, json.dumps(doc, indent=2, ensure_ascii=False) + "\n"); return True
+    except OSError: return False
 
 
 def _find_session_goals(roots: List[str], conv_id: str) -> Optional[Tuple[str, str, Dict[str, object]]]:  # noqa: OBJECT_OK
     for root in roots:
-        gp = _goals_path(root, conv_id)
-        if os.path.isfile(gp):
-            doc = _read_json_dict(gp)
-            return root, gp, (doc if doc is not None else {})
+        if os.path.isfile(gp := _goals_path(root, conv_id)): return root, gp, (_read_json_dict(gp) or {})
     return None
 
 
@@ -168,13 +134,13 @@ def _has_defer_suppressor(prose: str) -> bool:
     return bool(stop_drivers._DEFER_BLOCK_RE.search(unwrapped))
 
 
-def _pause_doc(gp: str, doc: Dict[str, object], reason: str) -> bool:  # noqa: OBJECT_OK
-    if str(doc.get("driverStatus") or "").strip().lower() == "paused" and str(doc.get("pauseReason") or "") == reason:
-        return False
+def _pause_doc(gp: str, doc: Dict[str, object], reason: str, edit_step: int = 0, work_sig: str = "") -> bool:  # noqa: OBJECT_OK
+    new_step, prev_ws = max(_int_val(doc, "triggerEditStep"), max(0, int(edit_step))), str(doc.get("triggerWorkSig") or "")
+    new_ws = work_sig if (work_sig and (not prev_ws or _has_watermark_advanced(work_sig, prev_ws))) else prev_ws
+    if str(doc.get("driverStatus") or "").strip().lower() == "paused" and str(doc.get("pauseReason") or "") == reason and _int_val(doc, "triggerEditStep") == new_step and prev_ws == new_ws: return False
     prev_fp = _semantic_fingerprint(doc)
-    doc["driverStatus"], doc["pauseReason"] = "paused", reason
-    if _semantic_fingerprint(doc) == prev_fp:
-        return False
+    doc["driverStatus"], doc["pauseReason"], doc["triggerEditStep"], doc["triggerWorkSig"] = "paused", reason, new_step, new_ws
+    if _semantic_fingerprint(doc) == prev_fp: return False
     doc["revision"], doc["updatedAt"] = _int_val(doc, "revision") + 1, _utc_now()
     return _write_goals_doc(gp, doc, prev_fp=prev_fp)
 
@@ -230,16 +196,15 @@ def _complete_auto_goal(gp: str, doc: Dict[str, object], reason: str) -> None:  
 
 
 def _build_auto_goal_doc(
-    conv_id: str, trigger: str, work_sig: str, edited_paths: List[str], prev: Optional[Dict[str, object]] = None  # noqa: OBJECT_OK
+    conv_id: str, trigger: str, work_sig: str, edited_paths: List[str], prev: Optional[Dict[str, object]] = None, edit_step: int = 0  # noqa: OBJECT_OK
 ) -> Dict[str, object]:  # noqa: OBJECT_OK
-    now = _utc_now()
-    names = ", ".join(os.path.basename(p) for p in edited_paths[-3:] if p)
+    now, names = _utc_now(), ", ".join(os.path.basename(p) for p in edited_paths[-3:] if p)
     title = (f"Verify edited code ({names})" if names else "Verify edited code before stopping") if trigger == "unverified_edit" else "Finish remaining work and verify completion"
     scenario = "Run relevant test/lint/build/typecheck checks on modified files and observe exit code 0" if trigger == "unverified_edit" else "Complete remaining steps and observe verification output"
     crit = {"id": "C001", "scenario": scenario, "userModel": "happy", "expectedEvidence": "Observed passing verification command or completed step output", "essential": True, "capturedEvidence": None, "status": "pending", "capturedAt": None, "artifacts": [], "treeSha": None, "stale": False}
     return {
         "version": 1, "session": conv_id, "origin": AUTO_GOAL_ORIGIN, "trigger": trigger,
-        "triggerWorkSig": work_sig, "triggerTs": time.time(), "driverStatus": "active",
+        "triggerWorkSig": work_sig, "triggerEditStep": max(0, int(edit_step)), "triggerTs": time.time(), "driverStatus": "active",
         "editedPaths": list(edited_paths[-8:]),
         "revision": (_int_val(prev, "revision") if isinstance(prev, dict) else 0) + 1,
         "createdAt": str(prev.get("createdAt") or now) if isinstance(prev, dict) else now,
@@ -268,17 +233,27 @@ def evaluate_auto_goal(
     doc = hit[2] if hit is not None else None
     is_active = bool(doc is not None and str(doc.get("driverStatus") or "").strip().lower() not in STOPPED_STATUSES)
 
-    if "auto-goal" in dis_hooks or not dori_handshake.is_interactive_session(payload):
-        if is_active and doc is not None: _pause_doc(gp, doc, "disabled_or_non_interactive")
-        return None
-
     ev = hook_state.read_turn_state(conv_id, "edit_verify_state") or {}
     code_edit, last_ver = _int_val(ev, "code_edit_step"), _int_val(ev, "last_verified_step")
+    if code_edit > 0 and code_edit > last_ver and (tpath := str(payload.get("transcriptPath") or "")):
+        for r in reversed(hook_state.load_receipts(conv_id)):
+            sidx = r.get("stepIdx")
+            if r.get("kind") != "check" or r.get("errored") or not isinstance(sidx, int) or sidx < code_edit or not any(c in ("test", "lint", "build", "typecheck") for c in (r.get("categories") or [])): continue
+            bg = str(r.get("bgTaskId") or "").strip()
+            if bg: ok = transcript_scan.inspect_bg_task_outcome(tpath, bg) is None
+            else:
+                t_err, t_bg, t_ok, _ = transcript_scan.inspect_step_verification(tpath, sidx)
+                ok = (transcript_scan.inspect_bg_task_outcome(tpath, t_bg) is None) if (t_bg and not t_err) else (not t_err and t_ok)
+            if ok: last_ver = max(last_ver, sidx); __import__("hook_post_tool").update_edit_verify_state(conv_id, last_ver, verified_success=True); break
+    if "auto-goal" in dis_hooks or not dori_handshake.is_interactive_session(payload):
+        if is_active and doc is not None: _pause_doc(gp, doc, "disabled_or_non_interactive", edit_step=code_edit, work_sig=_resolve_ws(work_sig))
+        return None
+
     has_unverified_edit, edited_paths = (code_edit > 0 and code_edit > last_ver), _str_list(ev.get("edited_paths"))
     prose = transcript_scan.extract_assistant_prose(payload)
     has_genuine_blocker = is_genuine_refusal_or_approval(prose)
     if has_genuine_blocker:
-        if is_active and doc is not None: _pause_doc(gp, doc, "blocked_or_refusal")
+        if is_active and doc is not None: _pause_doc(gp, doc, "blocked_or_refusal", edit_step=code_edit, work_sig=_resolve_ws(work_sig))
         return None
     has_deferral = _has_routine_deferral(prose) and not _has_defer_suppressor(prose)
 
@@ -297,12 +272,21 @@ def evaluate_auto_goal(
         ws_now = _resolve_ws(work_sig)
         if not allow_continue(conv_id, "auto-goal", f"{eff_trig}:e{code_edit}:v{last_ver}:{ws_now}"):
             _pause_doc(gp, doc, "anti_spin_cap"); return None
-        if eff_trig != doc.get("trigger") and not _write_goals_doc(gp, _build_auto_goal_doc(conv_id, eff_trig, ws_now, edited_paths, doc), prev_fp=_semantic_fingerprint(doc)):
+        if (eff_trig != doc.get("trigger") or (eff_trig == "unverified_edit" and _int_val(doc, "triggerEditStep") < code_edit)) and not _write_goals_doc(gp, _build_auto_goal_doc(conv_id, eff_trig, ws_now, edited_paths, doc, edit_step=code_edit), prev_fp=_semantic_fingerprint(doc)):
             return None
         return _continue_decision(eff_trig, edited_paths)
 
-    if has_deferral: new_trig = "routine_deferral"
-    elif has_unverified_edit: new_trig = "unverified_edit"
+    st_low = str(doc.get("driverStatus") or "").strip().lower() if isinstance(doc, dict) else ""
+    manual_stop = isinstance(doc, dict) and (bool(doc.get("manualStop")) or (st_low in ("completed", "stopped")) or (st_low == "paused" and not str(doc.get("pauseReason") or "").strip()))
+    stop_wm = max(_int_val(doc, "triggerEditStep"), _int_val(doc, "manualStopEditStep")) if isinstance(doc, dict) else 0
+    if has_deferral:
+        ws_now, mstop_ts = _resolve_ws(work_sig), (float(doc["manualStopAt"]) if (isinstance(doc, dict) and isinstance(doc.get("manualStopAt"), (int, float)) and not isinstance(doc.get("manualStopAt"), bool)) else 0.0)
+        cur_wm, post_stop = _parse_watermark(ws_now), (code_edit > stop_wm or (mstop_ts > 0.0 and any(r.get("kind") == "edit" and float(r.get("ts") or 0.0) > mstop_ts for r in hook_state.load_receipts(conv_id))))
+        if manual_stop and not post_stop and (bool(doc.get("manualStop")) or not _has_watermark_advanced(ws_now, str(doc.get("triggerWorkSig") or "")) or (cur_wm is not None and stop_wm > 0 and cur_wm[0] <= stop_wm)): return None
+        new_trig = "routine_deferral"
+    elif has_unverified_edit:
+        if manual_stop and stop_wm >= code_edit: return None
+        new_trig = "unverified_edit"
     else:
         if doc is not None and str(doc.get("driverStatus") or "").strip().lower() == "paused" and str(doc.get("trigger") or "") == "unverified_edit" and code_edit > 0 and last_ver >= code_edit:
             _complete_auto_goal(gp, doc, "verified_after_pause")
@@ -311,5 +295,5 @@ def evaluate_auto_goal(
     ws_now = _resolve_ws(work_sig)
     if not allow_continue(conv_id, "auto-goal", f"{new_trig}:e{code_edit}:v{last_ver}:{ws_now}"): return None
     prev_fp = _semantic_fingerprint(doc) if doc is not None else None
-    if not _write_goals_doc(gp, _build_auto_goal_doc(conv_id, new_trig, ws_now, edited_paths, doc), prev_fp=prev_fp): return None
+    if not _write_goals_doc(gp, _build_auto_goal_doc(conv_id, new_trig, ws_now, edited_paths, doc, edit_step=code_edit), prev_fp=prev_fp): return None
     return _continue_decision(new_trig, edited_paths)
