@@ -43,6 +43,7 @@ def handle_call(name, args):
         if cmd == "read":
             return core.read_note(identity, fp, args.get("start_line"), args.get("end_line"))
         reason = str(args.get("reason") or ("omo memory %s" % cmd))
+        exp_sha = args["expected_sha256"] if "expected_sha256" in args else (args["base_hash"] if "base_hash" in args else None)
         return core.mutate_memory(
             identity,
             cmd,
@@ -62,6 +63,7 @@ def handle_call(name, args):
             applies=_first(args, "applies", "scope"),
             text=_first(args, "text", "agreement", "fact", "rule", "content"),
             agreement_id=args.get("agreement_id"),
+            expected_sha256=exp_sha,
         )
     if name == "omo_memory_read":
         return core.read_note(identity, _first(args, "file_path", "path", "file", "key"), args.get("start_line"), args.get("end_line"))

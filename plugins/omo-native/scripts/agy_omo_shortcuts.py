@@ -59,6 +59,8 @@ PY_SCRIPT_MAP: Final[Dict[str, str]] = {
     "context": "context_efficiency.py",
     "capabilities": "runtime_capability_discovery.py",
     "caps": "runtime_capability_discovery.py",
+    "wt-prune": "worktree_hygiene.py",
+    "worktree": "worktree_hygiene.py",
 }
 
 SHORTCUT_NAMES: Final[frozenset[str]] = frozenset(PY_SCRIPT_MAP.keys()) | frozenset({

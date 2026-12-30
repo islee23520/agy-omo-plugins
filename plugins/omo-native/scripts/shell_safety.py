@@ -50,7 +50,33 @@ def _check_rm_segment(cmd_base: str, args: List[str]) -> Optional[GuardDecision]
     return None
 
 
-def _check_git_segment(args: List[str]) -> Optional[GuardDecision]:
+def _resolve_git_effective_cwd(args: List[str], base_cwd: str) -> str:
+    """Resolve effective working directory across any leading `git -C <dir>` flags."""
+    cur = base_cwd
+    i = 0
+    while i < len(args):
+        tok = strip_quotes(args[i])
+        if tok == "-C" and i + 1 < len(args):
+            d = strip_quotes(args[i + 1])
+            cur = d if os.path.isabs(d) else (os.path.join(cur, d) if cur else d)
+            i += 2
+            continue
+        if tok.startswith("-C") and len(tok) > 2:
+            d = tok[2:]
+            cur = d if os.path.isabs(d) else (os.path.join(cur, d) if cur else d)
+            i += 1
+            continue
+        if tok in _GIT_VALUE_FLAGS:
+            i += 2
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        break
+    return cur
+
+
+def _check_git_segment(args: List[str], cwd: str = "") -> Optional[GuardDecision]:
     sub, rest = extract_git_subcommand(args)
     if not sub:
         return None
@@ -62,6 +88,23 @@ def _check_git_segment(args: List[str]) -> Optional[GuardDecision]:
             if is_protected:
                 return {"decision": "deny", "reason": "DestructiveCommandGuard blocked force-push to main/master."}
             return {"decision": "force_ask", "reason": "Force-push (`git push --force`) requires confirmation."}
+    elif sub == "worktree" and rest:
+        wsub = strip_quotes(rest[0]).lower()
+        wargs = [strip_quotes(a) for a in rest[1:]]
+        if wsub == "add":
+            for i, tok in enumerate(wargs):
+                if tok in ("-b", "-B") and i + 1 < len(wargs) and ":" in wargs[i + 1]:
+                    return {"decision": "deny", "reason": f"WorktreeGuard blocked invalid branch name with colon (`{wargs[i + 1]}`)."}
+                if tok.startswith(("-b", "-B")) and len(tok) > 2 and ":" in tok[2:]:
+                    return {"decision": "deny", "reason": f"WorktreeGuard blocked invalid branch name with colon (`{tok[2:]}`)."}
+        elif wsub == "remove" and cwd:
+            from worktree_hygiene import is_cwd_inside_path, resolve_worktree_remove_target  # noqa: PLC0415
+
+            git_cwd = _resolve_git_effective_cwd(args, cwd)
+            for tok in (a for a in wargs if not a.startswith("-")):
+                target = resolve_worktree_remove_target(git_cwd or cwd, tok, caller_cwd=cwd)
+                if is_cwd_inside_path(cwd, target):
+                    return {"decision": "force_ask", "reason": f"WorktreeGuard: current shell cwd is inside `{tok}`; removing it can brick subsequent commands."}
     elif sub == "reset" and "--hard" in rest:
         return {"decision": "force_ask", "reason": "`git reset --hard` discards uncommitted changes; confirm."}
     elif sub == "clean" and any(a.startswith("-f") or "--force" in a for a in rest):
@@ -166,7 +209,7 @@ def has_git_commit_co_authored_by(cmd: str, depth: int = 0) -> bool:
     return False
 
 
-def _check_segment(tokens: List[str], depth: int = 0) -> Optional[GuardDecision]:
+def _check_segment(tokens: List[str], depth: int = 0, cwd: str = "") -> Optional[GuardDecision]:
     core = _strip_env_wrappers(tokens)
     if not core:
         return None
@@ -177,7 +220,7 @@ def _check_segment(tokens: List[str], depth: int = 0) -> Optional[GuardDecision]
     if base in ("bash", "sh", "zsh") and depth < 3:
         for i, a in enumerate(args):
             if _SHELL_C_FLAG_RE.match(strip_quotes(a)) and i + 1 < len(args):
-                nested = check_destructive_command(_unwrap_shell_arg(args[i + 1]), depth + 1)
+                nested = check_destructive_command(_unwrap_shell_arg(args[i + 1]), depth + 1, cwd=cwd)
                 if nested:
                     return nested
     for hit in (_check_tos_violation(raw_cmd, base, args), _check_rm_segment(base, args)):
@@ -194,18 +237,23 @@ def _check_segment(tokens: List[str], depth: int = 0) -> Optional[GuardDecision]
         if re.search(r"\b(?:DROP\s+(?:DATABASE|SCHEMA)|TRUNCATE\s+TABLE)\b", joined, re.IGNORECASE):
             return {"decision": "deny", "reason": f"DestructiveCommandGuard blocked destructive SQL via `{base}`."}
     if base in ("git", "git.exe"):
-        return _check_git_segment(args)
+        return _check_git_segment(args, cwd=cwd)
     return None
 
 
-def check_destructive_command(cmd: str, depth: int = 0) -> Optional[GuardDecision]:
-    """Evaluate shell command segments for destructive FS, disk, SQL, or git actions."""
+def check_destructive_command(cmd: str, depth: int = 0, cwd: str = "") -> Optional[GuardDecision]:
+    """Evaluate shell command segments for destructive FS, disk, SQL, or git actions (`deny` beats `force_ask`)."""
     if not cmd or depth > 3:
         return None
     if re.search(r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:", cmd):
         return {"decision": "deny", "reason": "DestructiveCommandGuard blocked fork bomb."}
+    first_ask: Optional[GuardDecision] = None
     for seg in split_shell_segments(cmd):
-        verdict = _check_segment(seg, depth)
-        if verdict:
+        verdict = _check_segment(seg, depth, cwd=cwd)
+        if not verdict:
+            continue
+        if verdict.get("decision") == "deny":
             return verdict
-    return None
+        if first_ask is None:
+            first_ask = verdict
+    return first_ask

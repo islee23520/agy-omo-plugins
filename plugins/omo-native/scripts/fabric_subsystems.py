@@ -31,7 +31,7 @@ SUBSYSTEM_OWNERS: Final[Dict[str, Tuple[str, ...]]] = {
         "agy_omo_config_defaults.py", "agy_print_runner.py", "ast_grep_mcp.py", "ast_grep_runner.py",
         "bsk_mcp.py", "bundle_mcp_stdio.py", "child_fabric.py", "computer_use_mcp.py",
         "dag_orchestration.py", "dag_run.py", "dag_store.py", "external_agents.py",
-        "external_agents_mcp.py", "external_agents_mcp_tools.py", "fap_installer.py", "fap_mcp.py",
+        "external_agents_mcp.py", "external_agents_mcp_tools.py", "failure_envelope.py", "fap_installer.py", "fap_mcp.py",
         "harness_probe.py", "harness_registry.py", "hc_lane_runner.py", "hc_lanes.py", "hc_lifecycle.py",
         "headless_cli_runner.py", "lsp_mcp.py", "mcp_jsonrpc_server.py", "mcp_stdio_proxy.py",
         "omo_effective_models.py", "omo_hybrid_policy.py", "omo_ledger.py", "omo_model_policy.py",
@@ -40,7 +40,7 @@ SUBSYSTEM_OWNERS: Final[Dict[str, Tuple[str, ...]]] = {
         "sessions_reader.py", "ulw_loop.py", "ulw_loop_ops.py", "ulw_loop_store.py",
     ),
     "ops": (
-        "agy_omo.py", "agy_omo_shortcuts.py", "agy_render_policy.py", "cli_log_scanner.py", "context_efficiency.py", "deploy_hc_fleet.py", "doctor.py",
+        "agy_omo.py", "agy_omo_shortcuts.py", "agy_render_policy.py", "cli_log_scanner.py", "context_breakdown.py", "context_efficiency.py", "deploy_hc_fleet.py", "doctor.py",
         "engine_installer.py", "evidence_retention.py", "fabric_subsystems.py", "fleet_log_collector.py",
         "full_permissions.py", "gh_shortcut.py", "gui_bridge.py", "gui_handoff.py", "gui_hub_ctl.py",
         "gui_hub_proc.py", "hc_fleet_config.py", "hc_fleet_transport.py", "hot_reload_lanes.py",
@@ -49,7 +49,7 @@ SUBSYSTEM_OWNERS: Final[Dict[str, Tuple[str, ...]]] = {
         "log_redactor_shell.py", "lsp_installer.py", "macos_permissions.py", "maintainer_dispatch.py", "native_core_bin.py", "native_core_hooks.py",
         "omo_installer.py", "omo_upstream_adapter.py", "orchestrator_ctl.py", "orchestrator_metrics.py", "orchestrator_telemetry.py", "palace_diff_render.py", "plugin_error_log.py",
         "plugin_self_update.py", "proc_liveness.py", "query_shortcut.py", "sl_instant.py",
-        "tool_updates.py", "tool_updates_fleet.py", "visualize_lint.py", "visualize_mcp.py",
+        "tool_updates.py", "tool_updates_fleet.py", "visualize_lint.py", "visualize_mcp.py", "worktree_hygiene.py",
     ),
 }
 

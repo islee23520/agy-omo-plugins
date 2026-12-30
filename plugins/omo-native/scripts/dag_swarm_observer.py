@@ -85,7 +85,9 @@ _WF_SIDECAR_SUFFIX_RE = re.compile(r"[0-9]{20}-[0-9]+-[0-9a-f]{8}")
 
 
 def _attempt_sig(ent: Mapping[str, object]) -> str:  # noqa: OBJECT_OK
-    return str(ent.get("started_at") or ent.get("updated_at") or "")
+    ts = str(ent.get("started_at") or ent.get("updated_at") or "")
+    gen = ent.get("generation")
+    return f"g{gen}:{ts}" if (isinstance(gen, int) and not isinstance(gen, bool) and gen > 0) else ts
 
 
 def _parse_ts(val: object) -> Optional[datetime]:  # noqa: OBJECT_OK
@@ -98,7 +100,7 @@ def _parse_ts(val: object) -> Optional[datetime]:  # noqa: OBJECT_OK
 
 
 def _started_after(ent: Mapping[str, object], event_now: str) -> bool:  # noqa: OBJECT_OK
-    ev, st = _parse_ts(event_now), _parse_ts(_attempt_sig(ent))
+    ev, st = _parse_ts(event_now), _parse_ts(ent.get("started_at") or ent.get("updated_at") or "")
     return bool(ev is not None and st is not None and st > ev)
 
 
@@ -150,7 +152,14 @@ def consume_pending_workflow_completion(doc: JsonMap, jpath: str = "") -> Tuple[
             with open(sc, "r", encoding="utf-8", errors="replace") as fh: pend = json.load(fh)
         except (OSError, ValueError): continue
         if not isinstance(pend, dict) or str(pend.get("key") or "") != key or str(pend.get("conv_id") or "") != cid: continue
-        targets = pend.get("targets") if isinstance(pend.get("targets"), dict) else None
+        raw_targets = pend.get("targets")
+        if "targets" in pend and not isinstance(raw_targets, dict):
+            consumed.append(sc)
+            continue
+        targets = raw_targets if isinstance(raw_targets, dict) else None
+        if targets is None and any(isinstance(ent, dict) and isinstance(ent.get("generation"), int) and not isinstance(ent.get("generation"), bool) and int(ent["generation"]) > 0 for ent in (doc.get("nodes") or {}).values()):
+            consumed.append(sc)
+            continue
         if apply_workflow_completion_to_doc(doc, str(pend.get("desc") or "workflow").strip()[:80], str(pend.get("now") or utc_now()), target_attempts=targets, allow_empty=bool(pend.get("empty"))): mutated = True
         consumed.append(sc)
     return mutated, consumed

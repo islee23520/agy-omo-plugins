@@ -39,3 +39,6 @@ Instruct the reviewer to audit across 6 axes and return `APPROVE` or `REQUEST CH
 - Fix every blocker and legitimate issue found by the gate reviewer.
 - Re-run impacted tests and real-surface checks after the final edit.
 - If substantive code changed, re-run the gate reviewer on the updated diff until `APPROVE` is earned. Never fabricate or self-sign a gate pass.
+
+## Optional Structured Findings Envelope (for `/reflect`)
+When closing a substantive review with recurring lessons, append a trailing `## Structured Findings` fenced JSON block (`{"findings": [{"check": "...", "severity": "high|medium|low", "file_path": "...", "evidence": "...", "suggested_action": "..."}], "checks_run": [...], "summary": "..."}`) without emitting `recurrence` or `risk_level` (computed downstream by `/reflect`).

@@ -134,7 +134,7 @@ def check_git_commit_attribution(cmd: str, cwd: Optional[str] = None) -> Optiona
 def check_shell_command_policy(cmd: str, cwd: Optional[str] = None) -> Optional[GuardDecision]:
     """Enforce DestructiveCommandGuard, ToSGuard, and GitMasterAttributionGuard on a shell command."""
     ss = __import__("shell_safety")
-    verdict = ss.check_destructive_command(cmd)
+    verdict = ss.check_destructive_command(cmd, cwd=cwd or "")
     if verdict or not ss.has_git_commit_co_authored_by(cmd): return verdict
     return None if __import__("omo_config").is_hook_disabled("git-master-attribution", cwd=cwd) else check_git_commit_attribution(cmd, cwd=cwd)
 

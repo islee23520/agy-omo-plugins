@@ -156,10 +156,14 @@ class DagCache:
 
     def mark_running(self, node_id: str, route: str = "", model: str = "", wave: Optional[int] = None, deps: Optional[List[str]] = None, mode: str = "", channel: str = "", lane_address: str = "", conversation_id: str = "") -> JsonMap:
         def _op(d: JsonMap) -> JsonMap:
-            nodes, now = d.setdefault("nodes", {}), utc_now()
-            prev = {k: v for k, v in (nodes.get(str(node_id)) if isinstance(nodes.get(str(node_id)), dict) else {}).items() if k not in ("lane_address", "conversation_id", "channel", "completed_at", "error")}
-            nodes[str(node_id)] = {**prev, "status": "running", "route": str(route or prev.get("route") or ""), "model": str(model or prev.get("model") or ""), "mode": orch.normalize_mode(mode or str(prev.get("mode") or "")), "wave": prev.get("wave") if wave is None else wave, "cached": False, "started_at": now, "updated_at": now, **({"deps": [str(x) for x in deps]} if deps is not None else {}), **{k: str(v) for k, v in (("channel", channel), ("lane_address", lane_address), ("conversation_id", conversation_id)) if v}}
-            return nodes[str(node_id)]
+            nodes, gens, now, nid = d.setdefault("nodes", {}), d.setdefault("node_generations", {}), utc_now(), str(node_id)
+            raw_prev = nodes.get(nid) if isinstance(nodes.get(nid), dict) else {}
+            _g = lambda v: v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+            next_gen = max(_g(raw_prev.get("generation")), _g(gens.get(nid) if isinstance(gens, dict) else 0)) + 1
+            if isinstance(gens, dict): gens[nid] = next_gen
+            prev = {k: v for k, v in raw_prev.items() if k not in ("lane_address", "conversation_id", "channel", "completed_at", "error")}
+            nodes[nid] = {**prev, "status": "running", "generation": next_gen, "route": str(route or prev.get("route") or ""), "model": str(model or prev.get("model") or ""), "mode": orch.normalize_mode(mode or str(prev.get("mode") or "")), "wave": prev.get("wave") if wave is None else wave, "cached": False, "started_at": now, "updated_at": now, **({"deps": [str(x) for x in deps]} if deps is not None else {}), **{k: str(v) for k, v in (("channel", channel), ("lane_address", lane_address), ("conversation_id", conversation_id)) if v}}
+            return nodes[nid]
         return self._mutate(_op)
 
     def set(self, node_id: str, fingerprint: str, result: JsonVal, status: str = "completed", error: Optional[str] = None, route: Optional[str] = None, model: Optional[str] = None, wave: Optional[int] = None, deps: Optional[List[str]] = None, mode: Optional[str] = None, cached: bool = False, conversation_id: Optional[str] = None, lane_address: Optional[str] = None, channel: Optional[str] = None) -> JsonMap:
@@ -258,17 +262,13 @@ def cmd_show(args: argparse.Namespace) -> JsonMap:
 
 def _run_cache_cmd(args: argparse.Namespace) -> JsonVal:
     cache = DagCache(args.key, cwd=args.cwd, name=getattr(args, "name", None), read_only=(args.command in ("status", "node-check")))
-    if args.command in ("status", "run-init"):
-        return cache.summary()
+    if args.command in ("status", "run-init"): return cache.summary()
     if args.command == "node-check":
         hit, value = cache.get(args.id, args.fingerprint)
         return {"hit": hit, "id": args.id, "fingerprint": args.fingerprint, "result": value}
-    if args.command == "node-set":
-        return {"id": args.id, "entry": cache.set(args.id, args.fingerprint, json.loads(args.result_json), status=args.status, error=args.error)}
-    if args.command == "board":
-        return {"event": cache.append_board_event(args.sender, args.text, channel=args.channel, kind=args.kind), "summary": cache.summary()}
-    if args.command == "fork":
-        return {"id": args.id, "entry": cache.fork_node(args.source, args.id, channel=args.channel), "summary": cache.summary()}
+    if args.command == "node-set": return {"id": args.id, "entry": cache.set(args.id, args.fingerprint, json.loads(args.result_json), status=args.status, error=args.error)}
+    if args.command == "board": return {"event": cache.append_board_event(args.sender, args.text, channel=args.channel, kind=args.kind), "summary": cache.summary()}
+    if args.command == "fork": return {"id": args.id, "entry": cache.fork_node(args.source, args.id, channel=args.channel), "summary": cache.summary()}
     return {"removed": cache.invalidate([n.strip() for n in args.nodes.split(",") if n.strip()] if args.nodes else None, args.failed_only), "summary": cache.summary()}
 
 

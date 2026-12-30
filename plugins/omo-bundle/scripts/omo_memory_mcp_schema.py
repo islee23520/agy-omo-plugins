@@ -32,6 +32,7 @@ MEMORY_TOOLS = [
                 "applies": {"type": "string", "enum": ["global", "project"]},
                 "text": {"type": "string"},
                 "agreement_id": {"type": "string"},
+                "expected_sha256": {"type": "string", "description": "Optional optimistic-concurrency SHA-256 (full or >=8 hex prefix) from omo_memory_read; mutation fails closed if note changed."},
                 "cwd": {"type": "string"},
                 "agent_id": {"type": "string"},
             },

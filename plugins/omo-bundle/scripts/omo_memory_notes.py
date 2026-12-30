@@ -2,6 +2,7 @@
 """Read, search, people-card lookup, and status queries for OmO git memory."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -45,7 +46,7 @@ def read_note(identity: dict, file_path: str, start_line: int | None = None, end
         recall.record_usage(identity, rel)
     except (ImportError, OSError, ValueError, TypeError) as exc:
         sys.stderr.write(f"omo-memory usage record warning: {exc}\n")
-    return {"agent_id": identity["agent_id"], "file_path": rel, "frontmatter": meta, "total_lines": len(lines), "content": content[:MAX_READ_BYTES]}
+    return {"agent_id": identity["agent_id"], "file_path": rel, "sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(), "frontmatter": meta, "total_lines": len(lines), "content": content[:MAX_READ_BYTES]}
 
 
 def search_notes(identity: dict, query: str, all_agents: bool = False, limit: int = 25) -> dict:  # noqa: DICT_OK

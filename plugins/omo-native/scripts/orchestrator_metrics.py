@@ -236,26 +236,34 @@ def build_recommendations(err_m: Dict[str, object], mem_m: Dict[str, object], sn
 
 
 def collect_metrics(cwd: Optional[str] = None, log_path: Optional[str] = None) -> Dict[str, object]:  # noqa: OBJECT_OK
-    """Collect error logs, memory usage, context health, policy/work snapshot, and recommendations."""
-    import context_efficiency  # noqa: PLC0415
+    """Collect error logs, memory usage, context health, context breakdown, policy/work snapshot, and recommendations."""
+    import context_breakdown, context_efficiency  # noqa: E401, PLC0415
 
     err_m, mem_m, snap = collect_error_log_metrics(log_path=log_path), collect_memory_usage_metrics(cwd=cwd), collect_policy_and_work_snapshot(cwd=cwd)
     ctx_h, h_tel = context_efficiency.audit_context_health(cwd=cwd), orchestrator_telemetry.collect_harness_telemetry()
+    ctx_b = context_breakdown.analyze_context_breakdown()
     recs = build_recommendations(err_m, mem_m, snap)
-    ctx_recs = [log_redactor.redact_text(str(r)) for r in (ctx_h.get("recommendations") or []) if str(r).strip()]
-    if ctx_recs:
-        recs = [r for r in recs if r != "No recurring error hotspots, slow paths, or overdue maintenance detected."] + ctx_recs
-    return {"ok": True, "error_logs": err_m, "memory_usage": mem_m, "context_health": ctx_h, "harness_telemetry": h_tel, "policy_and_work": snap, "recommendations": recs}
+    extra_recs = [log_redactor.redact_text(str(r)) for r in (*(ctx_h.get("recommendations") or []), *(ctx_b.get("recommendations") or [])) if str(r).strip()]
+    if extra_recs:
+        recs = [r for r in recs if r != "No recurring error hotspots, slow paths, or overdue maintenance detected."] + extra_recs
+    return {"ok": True, "error_logs": err_m, "memory_usage": mem_m, "context_health": ctx_h, "context_breakdown": ctx_b, "harness_telemetry": h_tel, "policy_and_work": snap, "recommendations": recs}
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """CLI entrypoint for `agy-omo metrics|bench [status|recommend]`."""
+    """CLI entrypoint for `agy-omo metrics|bench [status|recommend|context]`."""
     hook_state.configure_stdio()
     parser = argparse.ArgumentParser(prog="agy-omo metrics", description="Orchestrator metrics and recommendations.")
-    parser.add_argument("command", nargs="?", choices=("status", "recommend"), default="status")
+    parser.add_argument("command", nargs="?", choices=("status", "recommend", "context"), default="status")
     parser.add_argument("--cwd", default=None, help="Target workspace directory.")
     parser.add_argument("--log-path", default=None, help="Override error JSONL log path.")
+    parser.add_argument("--transcript", default=None, help="Specific transcript.jsonl path for `context` breakdown.")
+    parser.add_argument("--max-sessions", type=int, default=5, help="Max recent sessions to scan for `context` breakdown.")
     args = parser.parse_args(argv)
+    if args.command == "context":
+        import context_breakdown  # noqa: PLC0415
+
+        print(json.dumps({"ok": True, **context_breakdown.analyze_context_breakdown(transcript_path=args.transcript, max_sessions=args.max_sessions)}, indent=2, ensure_ascii=False))
+        return 0
     data = collect_metrics(cwd=args.cwd, log_path=args.log_path)
     pol_work = data["policy_and_work"]
     out = {"ok": True, "policy": pol_work.get("policy") if isinstance(pol_work, dict) else {}, "recommendations": data["recommendations"]} if args.command == "recommend" else data

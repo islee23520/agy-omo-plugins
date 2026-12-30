@@ -101,6 +101,19 @@ def _op_create(repo: str, params: dict) -> list:
     return [rel]
 
 
+def _verify_expected_sha256(full: str, rel: str, params: dict) -> None:
+    if "expected_sha256" not in params or params.get("expected_sha256") is None: return
+    raw = params.get("expected_sha256")
+    if not isinstance(raw, str): raise MemoryError(f"invalid base_hash for {rel}: expected hex string")
+    expected = raw.strip().lower()
+    if not (8 <= len(expected) <= 64) or any(c not in "0123456789abcdef" for c in expected):
+        raise MemoryError(f"invalid base_hash for {rel}: must be 8..64 hex characters")
+    if not os.path.isfile(full): raise MemoryError(f"base_hash mismatch for {rel}: target file does not exist")
+    with open(full, "r", encoding="utf-8", errors="replace") as f: actual = hashlib.sha256(f.read().encode("utf-8")).hexdigest()
+    if not actual.startswith(expected):
+        raise MemoryError(f"base_hash mismatch for {rel}: expected {expected[:16]}, actual {actual[:16]} (re-read before mutating)")
+
+
 def _op_str_replace(repo: str, params: dict) -> list:
     rel, full = safe_rel_path(repo, params.get("file_path"))
     old, new = params.get("old_string"), params.get("new_string")
@@ -109,6 +122,7 @@ def _op_str_replace(repo: str, params: dict) -> list:
     check_no_secrets(new, params.get("user_quote"))
     if not os.path.isfile(full):
         raise MemoryError(f"File not found: {rel}")
+    _verify_expected_sha256(full, rel, params)
     with open(full, "r", encoding="utf-8", errors="replace") as f:
         text = f.read()
     count = text.count(old)
@@ -127,6 +141,7 @@ def _op_insert(repo: str, params: dict) -> list:
     check_no_secrets(ins_text)
     if not os.path.isfile(full):
         raise MemoryError(f"File not found: {rel}")
+    _verify_expected_sha256(full, rel, params)
     with open(full, "r", encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()
     idx = max(0, min(len(lines), int(line_no)))
@@ -143,6 +158,7 @@ def _op_update_description(repo: str, params: dict) -> list:
     check_no_secrets(desc)
     if not os.path.isfile(full):
         raise MemoryError(f"File not found: {rel}")
+    _verify_expected_sha256(full, rel, params)
     with open(full, "r", encoding="utf-8", errors="replace") as f:
         text = f.read()
     with open(full, "w", encoding="utf-8") as f:
@@ -154,6 +170,7 @@ def _op_delete(repo: str, params: dict) -> list:
     rel, full = safe_rel_path(repo, params.get("file_path"))
     if not os.path.isfile(full):
         raise MemoryError(f"File not found: {rel}")
+    _verify_expected_sha256(full, rel, params)
     if git_run(repo, ["rm", "-f", "--", rel]).returncode != 0:
         os.remove(full)
         return [rel]
@@ -167,6 +184,7 @@ def _op_rename(repo: str, params: dict) -> list:
         raise MemoryError(f"old_path not found: {old_rel}")
     if os.path.exists(new_full):
         raise MemoryError(f"new_path already exists: {new_rel}")
+    _verify_expected_sha256(old_full, old_rel, params)
     os.makedirs(os.path.dirname(new_full), mode=0o700, exist_ok=True)
     if git_run(repo, ["mv", "--", old_rel, new_rel]).returncode != 0:
         shutil.move(old_full, new_full)
@@ -184,9 +202,11 @@ def _handle_agreements(identity: dict, params: dict, reason: str) -> dict:  # no
         with open(full, "r", encoding="utf-8", errors="replace") as f:
             return {"agreements_raw": f.read()}
     if not os.path.isfile(full):
+        _verify_expected_sha256(full, rel, params)
         os.makedirs(os.path.dirname(full), mode=0o700, exist_ok=True)
         current = "---\ndescription: Working agreements between human and agent\n---\n"
     else:
+        _verify_expected_sha256(full, rel, params)
         with open(full, "r", encoding="utf-8", errors="replace") as f:
             current = f.read()
 
