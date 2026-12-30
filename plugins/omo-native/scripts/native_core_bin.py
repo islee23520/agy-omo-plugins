@@ -6,23 +6,12 @@ import json, os, platform, re, shutil, stat, subprocess  # noqa: E401
 from typing import Final, Optional
 
 import hc_fleet_transport
+from native_core_hooks import render_hooks_for_os  # noqa: F401
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
-CORE_VERSION: Final[str] = "4.2.1"
+CORE_VERSION: Final[str] = "4.3.0"
 _CARGO_VER_RE: Final[re.Pattern[str]] = re.compile(r'^\s*version\s*=\s*"([^"]+)"\s*$', re.MULTILINE)
 CACHE_ROOT: Final[str] = os.path.join(os.path.expanduser("~"), ".omo", "cache", "native-core")
-_PRE_HOOK_RE: Final[re.Pattern[str]] = re.compile(
-    r'("command"\s*:\s*")(?:'
-    r'python3?\s+-X\s+utf8\s+-I\s+\./scripts/hook_pre_tool\.py'
-    r'|(?:\./bin/agy-omo-core|\.\\{1,2}bin\\{1,2}agy-omo-core\.exe)\s+hook\s+pre-tool'
-    r')(")'
-)
-_POST_HOOK_RE: Final[re.Pattern[str]] = re.compile(
-    r'("command"\s*:\s*")(?:'
-    r'python3?\s+-X\s+utf8\s+-I\s+\./scripts/hook_post_tool\.py'
-    r'|(?:\./bin/agy-omo-core|\.\\{1,2}bin\\{1,2}agy-omo-core\.exe)\s+hook\s+post-tool'
-    r')(")'
-)
 
 
 def _decode_out(raw: object) -> str:  # noqa: OBJECT_OK
@@ -178,22 +167,6 @@ def ensure_local_binary(repo_root: str, cache_root: str = CACHE_ROOT) -> Optiona
     if _verify_local_binary(rel_bin, exp_ver):
         return rel_bin
     return cached if _verify_local_binary(cached, exp_ver) else None
-
-
-def render_hooks_for_os(hooks_text: str, os_kind: str, has_native_bin: bool) -> bytes:
-    """Idempotently render `hooks.json` for `os_kind` with native binary or Python fallback."""
-    rendered = hc_fleet_transport.render_python_commands(hooks_text, os_kind).decode("utf-8")
-    py_exe = "python" if os_kind == "windows" else "python3"
-    if has_native_bin:
-        bin_ref = r".\\bin\\agy-omo-core.exe" if os_kind == "windows" else "./bin/agy-omo-core"
-        pre_cmd = f"{bin_ref} hook pre-tool"
-        post_cmd = f"{bin_ref} hook post-tool"
-    else:
-        pre_cmd = f"{py_exe} -X utf8 -I ./scripts/hook_pre_tool.py"
-        post_cmd = f"{py_exe} -X utf8 -I ./scripts/hook_post_tool.py"
-    rendered = _PRE_HOOK_RE.sub(lambda m: f"{m.group(1)}{pre_cmd}{m.group(2)}", rendered)
-    rendered = _POST_HOOK_RE.sub(lambda m: f"{m.group(1)}{post_cmd}{m.group(2)}", rendered)
-    return rendered.encode("utf-8")
 
 
 def detect_remote_target_tag(machine: str, os_kind: str) -> Optional[str]:

@@ -148,6 +148,33 @@ def test_quality_ast_gate_rejects_synthetic_violations(
     assert f"{target}:{expected_line} [{expected_rule}]" in proc.stdout
 
 
+def test_quality_ast_gate_dual_interpreter_fstring_parity(tmp_path: Path) -> None:
+    """Verify both current Python (3.12+) and system /usr/bin/python3 (3.9.x) pass legal f-strings and catch bad ones identically."""
+    good = tmp_path / "good_fstrings.py"
+    good.write_text(
+        'from __future__ import annotations\n'
+        'def fmt(x: str, u: str) -> tuple[str, str, str, str]:\n'
+        '    return f"hello\\n{x}", rf"C:\\Users\\{u}", f"{x:^10}\\tline2", rf"{x:\\>8}"\n',
+        encoding="utf-8",
+    )
+    bad = tmp_path / "bad_fstring.py"
+    bad.write_text('def bad(xs: list[str]) -> str:\n    return f"{\'\\\\n\'.join(xs)}"\n', encoding="utf-8")
+    bad_cont = tmp_path / "bad_fstring_cont.py"
+    bad_cont.write_text('def bad_c(x: int) -> str:\n    return f"{x \\\n}"\n', encoding="utf-8")
+
+    interpreters = [sys.executable]
+    sys_py = Path("/usr/bin/python3")
+    if sys_py.is_file() and os.access(sys_py, os.X_OK) and str(sys_py.resolve()) != str(Path(sys.executable).resolve()):
+        interpreters.append(str(sys_py))
+
+    for interp in interpreters:
+        g_proc = subprocess.run([interp, str(QUALITY_GATE), str(good)], capture_output=True, text=True, timeout=30)
+        assert g_proc.returncode == 0, f"{interp} false positive on legal f-strings:\n{g_proc.stdout}\n{g_proc.stderr}"
+        for bad_f in (bad, bad_cont):
+            b_proc = subprocess.run([interp, str(QUALITY_GATE), str(bad_f)], capture_output=True, text=True, timeout=30)
+            assert b_proc.returncode != 0 and "[PY38_FSTRING_BACKSLASH]" in b_proc.stdout, f"{interp} missed {bad_f.name}:\n{b_proc.stdout}"
+
+
 def test_quality_ast_gate_honors_explicit_noqa_excuses(tmp_path: Path) -> None:
     src = (
         "from __future__ import annotations\n"

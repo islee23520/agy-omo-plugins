@@ -10,6 +10,7 @@ mod state;
 mod statusline;
 mod statusline_fmt;
 mod statusline_omo;
+mod stop;
 mod types;
 
 use std::io::{self, Read, Write};
@@ -39,6 +40,15 @@ fn write_bytes(stream: &mut impl Write, data: &[u8], label: &str) {
 fn write_stdout(text: &str) {
     let mut out = io::stdout();
     write_bytes(&mut out, text.as_bytes(), "stdout");
+}
+
+fn write_stdout_checked(text: &str) -> ExitCode {
+    let mut out = io::stdout();
+    if let Err(err) = out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        eprintln!("agy-omo-core stdout error: {err}");
+        return ExitCode::from(1);
+    }
+    ExitCode::SUCCESS
 }
 
 fn exit_code_from_status(status: ExitStatus) -> ExitCode {
@@ -178,6 +188,75 @@ fn cmd_post_tool() -> ExitCode {
     }
 }
 
+fn delegate_python_inherit(script_name: &str, stdin_text: &str, fallback_out: &str) -> ExitCode {
+    let Some(script) = script_sibling(script_name) else {
+        eprintln!(
+            "agy-omo-core delegate error: sibling script '{}' not found",
+            redact::redact_text(script_name)
+        );
+        write_stdout(fallback_out);
+        return ExitCode::from(1);
+    };
+    let mut cmd = Command::new(python_bin());
+    cmd.args(["-X", "utf8", "-I"])
+        .arg(&script)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::piped());
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(err) => {
+            eprintln!(
+                "agy-omo-core delegate spawn error: {}",
+                redact::redact_text(&err.to_string())
+            );
+            write_stdout(fallback_out);
+            return ExitCode::from(1);
+        }
+    };
+    let mut stdin_err = false;
+    if let Some(mut child_in) = child.stdin.take()
+        && let Err(err) = child_in.write_all(stdin_text.as_bytes())
+    {
+        stdin_err = true;
+        eprintln!("agy-omo-core delegate stdin warning: {err}");
+    }
+    match child.wait_with_output() {
+        Ok(out) => {
+            if !out.stderr.is_empty() {
+                let clean_err = redact::redact_text(&String::from_utf8_lossy(&out.stderr));
+                let mut err_out = io::stderr();
+                write_bytes(&mut err_out, clean_err.as_bytes(), "stderr");
+            }
+            if out.status.success() && !stdin_err {
+                ExitCode::SUCCESS
+            } else {
+                exit_code_from_status(out.status)
+            }
+        }
+        Err(err) => {
+            eprintln!(
+                "agy-omo-core delegate wait error: {}",
+                redact::redact_text(&err.to_string())
+            );
+            write_stdout(fallback_out);
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn cmd_stop() -> ExitCode {
+    let raw = read_stdin_all();
+    match stop::parse_stop_input(&raw) {
+        Ok(None) => write_stdout_checked("{}\n"),
+        Ok(Some(inp)) => match stop::evaluate(&inp) {
+            EvalOutcome::AllowFastPath => write_stdout_checked("{}\n"),
+            EvalOutcome::FallbackPython => delegate_python_inherit("hook_stop.py", &raw, "{}\n"),
+        },
+        Err(_) => delegate_python_inherit("hook_stop.py", &raw, "{}\n"),
+    }
+}
+
 fn cmd_stale_check(conv_arg: Option<&str>) -> ExitCode {
     let cid = ConvId::new(conv_arg.unwrap_or("default"));
     match stale_guard::check_guard_state(&cid) {
@@ -201,6 +280,7 @@ fn main() -> ExitCode {
         }
         ("hook", "pre-tool") => cmd_pre_tool(),
         ("hook", "post-tool") => cmd_post_tool(),
+        ("hook", "stop") => cmd_stop(),
         ("hook", "stale-check") => cmd_stale_check(args.get(2).map(String::as_str)),
         ("redact", _) => {
             let clean = redact::redact_text(&read_stdin_all());
@@ -210,7 +290,7 @@ fn main() -> ExitCode {
         ("statusline", _) => statusline::run(),
         _ => {
             eprintln!(
-                "usage: agy-omo-core <version|hook pre-tool|hook post-tool|hook stale-check [cid]|redact|statusline>"
+                "usage: agy-omo-core <version|hook pre-tool|hook post-tool|hook stop|hook stale-check [cid]|redact|statusline>"
             );
             ExitCode::from(2)
         }

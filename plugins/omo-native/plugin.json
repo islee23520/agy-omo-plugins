@@ -1,8 +1,8 @@
 {
   "name": "omo-native",
   "displayName": "OmO Native",
-  "description": "Standalone v4.2.1 MIT Thin Native Fabric for Antigravity (agy) — zero external omo-ai dependency required, with selective live `omo` adaptation (`omo_upstream_adapter`, shared `~/.omo/memory/` + `Omo-Writer` commit hook parity + ledger locking, live `kibitzer`/`dream`/`facts`/`reflection` personas & tool-boundary write isolation, live skill `references/` overlay), zero-friction `hc` dict-status & Codex boot recovery, local `orchestrator_metrics` telemetry (`agy-omo metrics`), Rust native multicall hot-path binary (`agy-omo-core`), MIT `agent-lsp` / `cua-driver` / `bsk` / `ast-grep` / `gh` integrations, 3-layer `hc` zombie guard (`hc_lifecycle`), 31 clean-room MIT subagents, 40 native skills, 9 MCP servers, SubagentModelTierGuard, claim-receipt gate, durable Goal Loop, DagCache, cross-OS `hc` fleet deploy, and live /reload.",
-  "version": "4.2.1",
+  "description": "Standalone v4.3.0 MIT Thin Native Fabric for Antigravity (agy) — zero external omo-ai dependency required, with selective live `omo` adaptation (`omo_upstream_adapter`, shared `~/.omo/memory/` + `Omo-Writer` commit hook parity + ledger locking, live `kibitzer`/`dream`/`facts`/`reflection` personas & tool-boundary write isolation, live skill `references/` overlay), strict v1 runtime capability routing (`capability_routing`), post-compaction context-efficiency epoch guard, read-only `orchestrator_metrics` + `orchestrator_telemetry` (`agy-omo metrics`), Rust native multicall hot-path binary (`agy-omo-core`: `pre-tool`, `post-tool`, `stop`, `statusline`), MIT `agent-lsp` / `cua-driver` / `bsk` / `ast-grep` / `gh` integrations, 3-layer `hc` zombie guard (`hc_lifecycle`), 31 clean-room MIT subagents, 40 native skills, 9 MCP servers, SubagentModelTierGuard, claim-receipt gate, durable Goal Loop, DagCache, cross-OS `hc` fleet deploy, and live /reload.",
+  "version": "4.3.0",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "/ulw-plan then /ulw-execute: plan and implement a verified multi-file feature",

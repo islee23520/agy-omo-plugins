@@ -2,11 +2,7 @@
 """Context-efficiency diagnostics, stale MCP cache pruner, and one-shot compaction advisor."""
 from __future__ import annotations
 
-import argparse
-import json
-import os
-import shutil
-import sys
+import argparse, json, math, os, shutil, sys, time  # noqa: E401
 from typing import Dict, Final, List, Optional, Sequence, Tuple
 
 _SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
@@ -19,13 +15,8 @@ WARN_PCT: Final[int] = 70
 CRITICAL_PCT: Final[int] = 82
 SYSTEM_MEMFS_TOKEN_CAP: Final[int] = 4000
 STALE_MCP_CACHE_DIRS: Final[Tuple[str, ...]] = (
-    "omo-bundle_omo-bundle-bsk",
-    "omo-bundle_omo-bundle-ast-grep",
-    "omo-bundle_context7",
-    "omo-bundle_sessions",
-    "omo-bundle_grep_app",
-    "omo-bundle_lsp",
-    "omo-bundle_computer",
+    "omo-bundle_omo-bundle-bsk", "omo-bundle_omo-bundle-ast-grep", "omo-bundle_context7",
+    "omo-bundle_sessions", "omo-bundle_grep_app", "omo-bundle_lsp", "omo-bundle_computer",
 )
 
 POLICY_SUMMARY: Final[Dict[str, object]] = {  # noqa: OBJECT_OK
@@ -72,24 +63,36 @@ def classify_context_band(pct: Optional[float]) -> str:
     return "optimal"
 
 
-def read_live_context_pct(conv_id: Optional[str] = None, home: Optional[str] = None) -> Optional[int]:
-    """Read rounded context percentage from `statusline-last.json` (scoped to `conv_id` when given)."""
+def read_live_context_snapshot(conv_id: Optional[str] = None, home: Optional[str] = None) -> Tuple[Optional[int], Optional[float]]:
+    """Read `(used_percentage, snapshot_mtime)` atomically from one open descriptor of `statusline-last.json`."""
     override = os.environ.get("OMO_STATUSLINE_SNAPSHOT_PATH", "").strip()
     snap_p = os.path.abspath(os.path.expanduser(override)) if (override and home is None) else os.path.join(_base_home(home), ".gemini", "antigravity-cli", "statusline-last.json")
-    doc = _read_json_dict(snap_p)
+    if not os.path.isfile(snap_p):
+        return None, None
+    try:
+        with open(snap_p, "r", encoding="utf-8-sig") as fh:
+            snap_mtime: Optional[float] = os.fstat(fh.fileno()).st_mtime
+            doc = json.load(fh)
+    except (OSError, ValueError, RecursionError):
+        return None, None
     if not isinstance(doc, dict):
-        return None
+        return None, None
     if conv_id:
         snap_cid = str(doc.get("conversation_id") or doc.get("conversationId") or "").strip()
         if snap_cid and snap_cid != conv_id:
-            return None
+            return None, None
     ctx = doc.get("context_window")
     raw_pct = (ctx.get("used_percentage") if isinstance(ctx, dict) else None)
     if raw_pct is None:
         raw_pct = doc.get("context_pct")
     if isinstance(raw_pct, (int, float)) and not isinstance(raw_pct, bool):
-        return max(0, min(100, int(round(float(raw_pct)))))
-    return None
+        return max(0, min(100, int(round(float(raw_pct))))), snap_mtime
+    return None, None
+
+
+def read_live_context_pct(conv_id: Optional[str] = None, home: Optional[str] = None) -> Optional[int]:
+    """Read rounded context percentage from `statusline-last.json` (scoped to `conv_id` when given)."""
+    return read_live_context_snapshot(conv_id=conv_id, home=home)[0]
 
 
 def _is_symlink_or_reparse(path: str) -> bool:
@@ -242,14 +245,23 @@ def audit_context_health(home: Optional[str] = None, cwd: Optional[str] = None) 
 def maybe_format_context_advisory(
     conv_id: str, state: Dict[str, object], home: Optional[str] = None, compacted: bool = False,  # noqa: OBJECT_OK
 ) -> Optional[str]:
-    """Emit at most one concise advisory per threshold tier per compaction epoch."""
+    """Emit at most one concise advisory per threshold tier per compaction epoch, suppressing stale pre-compaction snapshots."""
     if compacted:
-        state["lastContextAdvTier"] = ""
-    pct = read_live_context_pct(conv_id=conv_id, home=home)
+        prev_ep = state.get("compactionEpoch")
+        state["compactionEpoch"] = (int(prev_ep) if isinstance(prev_ep, int) and not isinstance(prev_ep, bool) else 0) + 1
+        state["lastCompactionTs"], state["lastContextAdvTier"] = time.time(), ""
+        return None
+    pct, snap_mtime = read_live_context_snapshot(conv_id=conv_id, home=home)
+    last_cmp = state.get("lastCompactionTs")
+    try:
+        v = float(last_cmp) if (isinstance(last_cmp, (int, float)) and not isinstance(last_cmp, bool)) else None
+    except (OverflowError, ValueError):
+        v = None
+    if v is not None and math.isfinite(v) and v > 0.0 and (snap_mtime is None or snap_mtime <= v):
+        return None
     if pct is None or pct < WARN_PCT:
         return None
-    tier = "critical" if pct >= CRITICAL_PCT else "warn"
-    prev = str(state.get("lastContextAdvTier") or "")
+    tier, prev = ("critical" if pct >= CRITICAL_PCT else "warn"), str(state.get("lastContextAdvTier") or "")
     if prev == tier or (prev == "critical" and tier == "warn"):
         return None
     state["lastContextAdvTier"] = tier

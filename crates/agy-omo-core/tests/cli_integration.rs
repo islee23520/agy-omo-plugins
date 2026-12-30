@@ -199,7 +199,7 @@ fn redact_utf8_and_delegate_error_single_json_contract() {
     std::fs::create_dir_all(&surf).expect("mkdir surf");
     std::fs::create_dir_all(&bad_scripts).expect("mkdir scripts");
     let ver = run_bin(&["--version"], "", &surf, None, None);
-    assert_eq!(ver.trim(), "agy-omo-core 4.2.1");
+    assert_eq!(ver.trim(), "agy-omo-core 4.3.0");
     let red = run_bin(
         &["redact"],
         "안녕하세요 Bearer   secret_token_999 token=ghp_1234567890abcdef1234",
@@ -250,5 +250,110 @@ fn redact_utf8_and_delegate_error_single_json_contract() {
     let stderr2 = String::from_utf8(out2.stderr).expect("utf8");
     assert!(!stderr2.contains("abc~secret_999"));
     assert!(stderr2.contains("Bearer [REDACTED]"));
+    cleanup_dir(&tmp);
+}
+
+#[test]
+fn hook_stop_fast_path_and_delegation_parity() {
+    let tmp = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join(format!("agy-core-stop-{}", std::process::id()));
+    cleanup_dir(&tmp);
+    let surf = tmp.join("surface");
+    let mock_scripts = tmp.join("scripts");
+    std::fs::create_dir_all(&surf).expect("mkdir surf");
+    std::fs::create_dir_all(&mock_scripts).expect("mkdir scripts");
+    std::fs::write(
+        mock_scripts.join("hook_stop.py"),
+        "import sys; sys.stdin.read(); print('{\"decision\":\"continue\",\"reason\":\"delegated\"}')\n",
+    )
+    .expect("write mock hook_stop.py");
+
+    let clean_tmp =
+        std::env::temp_dir().join(format!("agy-core-stop-clean-{}", std::process::id()));
+    let omo_parent = std::env::temp_dir().join(format!("agy-core-stop-omo-{}", std::process::id()));
+    let omo_child = omo_parent.join("nested").join("pkg");
+    cleanup_dir(&clean_tmp);
+    cleanup_dir(&omo_parent);
+    std::fs::create_dir_all(&clean_tmp).expect("mkdir clean_tmp");
+    std::fs::create_dir_all(omo_parent.join(".omo")).expect("mkdir explicit .omo");
+    std::fs::create_dir_all(&omo_child).expect("mkdir omo_child");
+
+    // 1. Provably side-effect-free payloads short-circuit in Rust without calling mock hook_stop.py
+    for fast_payload in [
+        json!({"conversationId": ""}),
+        json!({"conversationId": "s1", "terminationReason": "NO_TOOL_CALL", "fullyIdle": false}),
+        json!({"conversationId": "s1", "terminationReason": "NO_TOOL_CALL", "willRetry": true}),
+        json!({"conversationId": "s1", "terminationReason": "NO_TOOL_CALL", "executionNum": 15}),
+        json!({"conversationId": "s1", "terminationReason": "NO_TOOL_CALL", "cwd": clean_tmp.to_string_lossy()}),
+    ] {
+        let out = run_bin(
+            &["hook", "stop"],
+            &fast_payload.to_string(),
+            &surf,
+            None,
+            Some(&mock_scripts),
+        );
+        assert_eq!(
+            out.trim(),
+            "{}",
+            "expected Rust fast-path for {fast_payload}"
+        );
+    }
+
+    // 2. Interrupt-with-retry, numeric conversationId, hasPendingQuestion, prose, explicit ancestor .omo/,
+    //    and deeply nested JSON (>128 depth) MUST delegate to Python.
+    let deep_payload = format!(
+        "{{\"conversationId\":\"s2\",\"terminationReason\":\"NO_TOOL_CALL\",\"finalModelOutput\":\"All tests passed.\",\"extra\":{}0{}}}",
+        "[".repeat(132),
+        "]".repeat(132)
+    );
+    for deleg_raw in [
+        json!({"conversationId": "s2", "terminationReason": "ERROR", "willRetry": true}).to_string(),
+        json!({"conversationId": 7, "terminationReason": "ERROR"}).to_string(),
+        json!({"conversationId": "s2", "terminationReason": "NO_TOOL_CALL", "aborted": true, "fullyIdle": false}).to_string(),
+        json!({"conversationId": "s2", "terminationReason": "NO_TOOL_CALL", "hasPendingQuestion": true}).to_string(),
+        json!({"conversationId": "s2", "terminationReason": "NO_TOOL_CALL", "finalModelOutput": "All tests passed."}).to_string(),
+        json!({"conversationId": "s2", "terminationReason": "NO_TOOL_CALL", "cwd": omo_child.to_string_lossy()}).to_string(),
+        deep_payload,
+    ] {
+        let out = run_bin(
+            &["hook", "stop"],
+            &deleg_raw,
+            &surf,
+            None,
+            Some(&mock_scripts),
+        );
+        let parsed: Value = serde_json::from_str(out.trim()).expect("delegated json");
+        assert_eq!(
+            parsed["decision"], "continue",
+            "expected delegation for {deleg_raw}"
+        );
+    }
+
+    // 3. Relative cwd "." inside a directory with an explicit ancestor .omo/ MUST delegate to Python.
+    let mut rel_cmd = Command::new(env!("CARGO_BIN_EXE_agy-omo-core"));
+    rel_cmd
+        .args(["hook", "stop"])
+        .current_dir(&omo_child)
+        .env("OMO_SURFACE_BASE", &surf)
+        .env("OMO_NATIVE_SCRIPTS_DIR", &mock_scripts)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut rel_child = rel_cmd.spawn().expect("spawn relative stop");
+    if let Some(mut stdin) = rel_child.stdin.take() {
+        stdin
+            .write_all(br#"{"conversationId":"s3","terminationReason":"NO_TOOL_CALL","cwd":"."}"#)
+            .expect("write rel payload");
+    }
+    let rel_out = rel_child.wait_with_output().expect("wait rel stop");
+    assert!(rel_out.status.success());
+    let rel_parsed: Value =
+        serde_json::from_str(String::from_utf8_lossy(&rel_out.stdout).trim()).expect("rel json");
+    assert_eq!(rel_parsed["decision"], "continue");
+
+    cleanup_dir(&clean_tmp);
+    cleanup_dir(&omo_parent);
     cleanup_dir(&tmp);
 }

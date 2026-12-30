@@ -22,6 +22,7 @@ import log_redactor as _red  # noqa: E402
 import omo_paths  # noqa: E402
 
 MAX_LOG_BYTES: Final[int] = 2 * 1024 * 1024
+MAX_ELAPSED_MS: Final[float] = 600_000.0
 JsonVal = _red.JsonVal
 JsonMap = _red.JsonMap
 anonymize_host = _red.anonymize_host
@@ -155,6 +156,17 @@ def _append_line(path: str, line: str) -> bool:
     return rotated and wrote and unlocked
 
 
+def sanitize_elapsed_ms(val: object) -> Optional[float]:  # noqa: OBJECT_OK
+    """Accept finite non-negative durations up to `MAX_ELAPSED_MS`, rejecting bools, overflow, and bogus uptime deltas."""
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    try:
+        out = float(val)
+    except (OverflowError, ValueError):
+        return None
+    return round(out, 1) if (math.isfinite(out) and 0.0 <= out <= MAX_ELAPSED_MS) else None
+
+
 def log_event(
     component: str,
     event: str,
@@ -194,7 +206,9 @@ def log_event(
         if exc is not None:
             rec["traceback"] = redact_text("".join(traceback.format_exception(type(exc), exc, exc.__traceback__)))[-1500:]
         if elapsed_ms is not None:
-            rec["elapsedMs"] = round(float(elapsed_ms), 1)
+            clean_ms = sanitize_elapsed_ms(elapsed_ms)
+            if clean_ms is not None:
+                rec["elapsedMs"] = clean_ms
         clean_extra = _redact_extra(extra)
         if clean_extra:
             rec["extra"] = clean_extra
@@ -210,12 +224,13 @@ def log_slow(
     extra: Optional[Mapping[str, JsonVal]] = None,
     log_path: Optional[str] = None,
 ) -> bool:
-    """Record a `slow_execution` event when `elapsed_ms >= threshold_ms`."""
-    if elapsed_ms < threshold_ms:
+    """Record a `slow_execution` event when `elapsed_ms >= threshold_ms` and within sanity bounds."""
+    clean_ms = sanitize_elapsed_ms(elapsed_ms)
+    if clean_ms is None or clean_ms < threshold_ms:
         return False
     return log_event(
-        component, "slow_execution", f"{component} took {elapsed_ms:.0f}ms (threshold {threshold_ms:.0f}ms)",
-        level="slow", elapsed_ms=elapsed_ms, extra=extra, log_path=log_path,
+        component, "slow_execution", f"{component} took {clean_ms:.0f}ms (threshold {threshold_ms:.0f}ms)",
+        level="slow", elapsed_ms=clean_ms, extra=extra, log_path=log_path,
     )
 
 

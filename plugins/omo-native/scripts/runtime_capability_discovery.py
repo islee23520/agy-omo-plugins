@@ -14,6 +14,7 @@ from typing import Dict, Final, List, Optional, Sequence, Set, Tuple
 _SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path: sys.path.insert(0, _SCRIPT_DIR)
 
+import capability_routing as cap_rt  # noqa: E402
 import omo_config  # noqa: E402
 import omo_paths  # noqa: E402
 
@@ -52,18 +53,7 @@ ROLE_ADVICE: Final[Dict[str, str]] = {
 }
 
 
-def _has_symlink_within(root: str, target: str) -> bool:
-    """Return True if `target` or any ancestor below `root` is a symlink or escapes `root`."""
-    cur, stop = os.path.abspath(target), os.path.abspath(root)
-    try:
-        if os.path.commonpath([stop, cur]) != stop: return True
-    except ValueError: return True
-    while True:
-        if os.path.islink(cur): return True
-        if cur == stop: return False
-        parent = os.path.dirname(cur)
-        if parent == cur: return False
-        cur = parent
+_has_symlink_within = cap_rt.has_symlink_within
 
 
 def _read_json_dict(path: str, root: Optional[str] = None) -> Optional[Dict[str, object]]:  # noqa: OBJECT_OK
@@ -82,10 +72,7 @@ def _mcp_schema_dir(home: Optional[str] = None) -> str:
 
 
 def _routing_config_path(home: Optional[str] = None) -> str:
-    override = os.environ.get("AGY_CAPABILITY_ROUTING_PATH", "").strip()
-    if override and not home: return os.path.abspath(os.path.expanduser(override))
-    base = os.path.join(os.path.abspath(os.path.expanduser(home)), ".omo") if home else omo_paths.omo_home()
-    return os.path.join(base, "capability-routing.json")
+    return cap_rt.routing_config_path(home=home)
 
 
 def _configured_mcp_status(home: Optional[str] = None, cwd: Optional[str] = None) -> Tuple[Set[str], Set[str]]:
@@ -141,12 +128,17 @@ def _classify_server(tools: Sequence[str], descs: Sequence[str]) -> List[str]:
 def discover_external_capabilities(
     home: Optional[str] = None, cwd: Optional[str] = None, mcp_dir: Optional[str] = None,
 ) -> Dict[str, object]:  # noqa: OBJECT_OK
-    """Fail-closed discovery: only active configured external MCPs enter `servers`; unconfigured caches go to `stale_external_caches`."""
+    """Fail-closed discovery: only active configured external MCPs enter `servers`; others go to read-only `unreferenced_in_current_scope`."""
     base = os.path.abspath(os.path.expanduser(home)) if home else os.path.expanduser("~")
     sdir = os.path.abspath(os.path.expanduser(mcp_dir)) if mcp_dir else _mcp_schema_dir(home=home)
     enabled_cfg, disabled_cfg = _configured_mcp_status(home=home, cwd=cwd)
+    rt_cfg = cap_rt.load_routing_config(home=home)
+    disabled_ext = rt_cfg["disabled_external"] if isinstance(rt_cfg.get("disabled_external"), set) else set()
+    role_prio = rt_cfg["role_priorities"] if isinstance(rt_cfg.get("role_priorities"), dict) else {}
+    effective_disabled = disabled_cfg | disabled_ext
+    effective_enabled = enabled_cfg - disabled_ext
     servers: Dict[str, Dict[str, object]] = {}  # noqa: OBJECT_OK
-    stale_caches: List[str] = []
+    unreferenced: List[str] = []
     sdir_ok = os.path.isdir(sdir) and not os.path.islink(sdir) and not os.path.islink(os.path.dirname(sdir))
     if sdir_ok:
         try: sdir_in_base = os.path.commonpath([base, sdir]) == base
@@ -159,44 +151,35 @@ def discover_external_capabilities(
             if not entry or entry.startswith(BUILTIN_SERVER_PREFIXES): continue
             epath = os.path.join(sdir, entry)
             if os.path.islink(epath) or not os.path.isdir(epath): continue
-            if entry in disabled_cfg or entry not in enabled_cfg: stale_caches.append(entry); continue
+            if entry in effective_disabled or entry not in effective_enabled: unreferenced.append(entry); continue
             tools, descs = _inspect_server_dir(epath)
             if not tools: continue
             servers[entry] = {"name": entry, "tools": tools, "roles": _classify_server(tools, descs) or ["external_tool"], "configured": True, "cached": True}
-    for sname in sorted(enabled_cfg - set(servers)):
+    for sname in sorted(effective_enabled - set(servers)):
         servers[sname] = {"name": sname, "tools": [], "roles": ["external_tool"], "configured": True, "cached": False}
     by_role: Dict[str, List[Dict[str, object]]] = {}  # noqa: OBJECT_OK
     for info in servers.values():
         for role in (info.get("roles") or []): by_role.setdefault(str(role), []).append(info)
-    return {"schema_dir": sdir, "servers": servers, "by_role": by_role, "stale_external_caches": stale_caches}
+    for role, ents in by_role.items():
+        order = role_prio.get(role) if isinstance(role_prio.get(role), list) else []
+        idx_map = {name: idx for idx, name in enumerate(order)}
+        ents.sort(key=lambda e: (idx_map.get(str(e.get("name") or ""), len(idx_map)), str(e.get("name") or "")))
+    return {"schema_dir": sdir, "servers": servers, "by_role": by_role, "stale_external_caches": list(unreferenced), "unreferenced_in_current_scope": list(unreferenced), "disabled_external": sorted(disabled_ext)}
 
 
 def load_local_routing_rules(home: Optional[str] = None, path: Optional[str] = None) -> List[Dict[str, object]]:  # noqa: OBJECT_OK
-    """Load optional git-untracked user routing rules from `~/.omo/capability-routing.json`."""
-    rpath = os.path.abspath(os.path.expanduser(path)) if path else _routing_config_path(home=home)
-    base = os.path.abspath(os.path.expanduser(home)) if home else os.path.abspath(os.path.expanduser("~"))
-    if os.path.islink(rpath) or os.path.islink(os.path.dirname(rpath)): return []
-    try: in_base = os.path.commonpath([base, rpath]) == base
-    except ValueError: in_base = False
-    data = _read_json_dict(rpath, root=(base if in_base else None))
-    rules = data.get("rules") if isinstance(data, dict) else None
-    if not isinstance(rules, list): return []
-    out: List[Dict[str, object]] = []  # noqa: OBJECT_OK
-    for idx, item in enumerate(rules[:32]):
-        if not isinstance(item, dict): continue
-        advice = str(item.get("advice") or "").strip()
-        kws = [str(k).strip().lower() for k in (item.get("match_keywords") or []) if isinstance(k, str) and str(k).strip()]
-        srvs = [str(s).strip() for s in (item.get("servers") or []) if isinstance(s, str) and str(s).strip()]
-        if advice and (kws or srvs): out.append({"id": str(item.get("id") or f"rule-{idx}"), "match_keywords": kws, "servers": srvs, "advice": advice[:240]})
-    return out
+    """Load strictly validated user routing rules from `~/.omo/capability-routing.json`."""
+    cfg = cap_rt.load_routing_config(home=home, path=path)
+    rules = cfg.get("rules")
+    return list(rules) if isinstance(rules, list) else []
 
 
-def _format_role_line(role: str, entries: Sequence[Dict[str, object]], suffix: str = "") -> str:  # noqa: OBJECT_OK
+def _format_role_line(role: str, entries: Sequence[Dict[str, object]], suffix: str = "", prompt: str = "") -> str:  # noqa: OBJECT_OK
     pat = next((p for r, p in ROLE_TOOL_PATTERNS if r == role), None)
     parts: List[str] = []
     for ent in entries[:3]:
         raw_tools = [str(t) for t in (ent.get("tools") or [])]
-        ordered = sorted(raw_tools, key=lambda t: (0 if (pat and pat.search(t)) else 1, 0 if any(k in t for k in ("search", "read", "load", "get")) else 1, t))[:4]
+        ordered = cap_rt.rank_role_tools(raw_tools, prompt, pat, limit=3)
         parts.append(f"`{ent['name']}` ({', '.join(ordered)})" if ordered else f"`{ent['name']}`")
     return f"- `{role}` [{'; '.join(parts)}]: {suffix or ROLE_ADVICE.get(role, 'Consult when relevant.')}"
 
@@ -222,18 +205,18 @@ def format_pre_decision_advisory(
     domains, lines, newly = _detect_domains(text), [], []
     if "base" not in advised and (by_role.get("skill_catalog") or by_role.get("knowledge_base")):
         for role in ("skill_catalog", "knowledge_base"):
-            if by_role.get(role): lines.append(_format_role_line(role, by_role[role]))
+            if by_role.get(role): lines.append(_format_role_line(role, by_role[role], prompt=text))
         newly.append("base")
         if "docs_kb" in domains: newly.append("docs_kb")
         if "ui_design" in domains and not by_role.get("design_audit"): newly.append("ui_design")
 
     for dom, role in (("ui_design", "design_audit"), ("docs_kb", "knowledge_base"), ("secrets", "secrets_vault"), ("image", "image_gen")):
         if dom not in domains or dom in advised or dom in newly: continue
-        if by_role.get(role): lines.append(_format_role_line(role, by_role[role])); newly.append(dom)
+        if by_role.get(role): lines.append(_format_role_line(role, by_role[role], prompt=text)); newly.append(dom)
     if "base" not in newly and by_role.get("skill_catalog"):
         shift_doms = [d for d in ("ui_design", "docs_kb") if d in domains and d not in advised]
         if shift_doms:
-            lines.append(_format_role_line("skill_catalog", by_role["skill_catalog"], suffix=f"Task entered `{'/'.join(shift_doms)}` domain — search/load matching domain skills before acting."))
+            lines.append(_format_role_line("skill_catalog", by_role["skill_catalog"], suffix=f"Task entered `{'/'.join(shift_doms)}` domain — search/load matching domain skills before acting.", prompt=text))
             for d in shift_doms:
                 if d not in newly: newly.append(d)
 
@@ -254,19 +237,23 @@ def format_pre_decision_advisory(
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """CLI entrypoint for `agy-omo capabilities [status|route --prompt "..."]`."""
+    """CLI entrypoint for `agy-omo capabilities [status|validate|route --prompt "..."]`."""
     parser = argparse.ArgumentParser(prog="agy-omo capabilities", description="Inspect runtime-discovered local external MCP capabilities.")
-    parser.add_argument("action", nargs="?", default="status", choices=("status", "route"))
+    parser.add_argument("action", nargs="?", default="status", choices=("status", "validate", "route"))
     parser.add_argument("--prompt", default="", help="Sample prompt for `route` simulation.")
     parser.add_argument("--cwd", default=os.getcwd())
     parser.add_argument("--home", default=None)
     args = parser.parse_args(argv)
+    if args.action == "validate":
+        res = cap_rt.validate_routing_config(home=args.home)
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0 if res.get("ok") else 1
     if args.action == "route":
         print(json.dumps({"ok": True, "domains": _detect_domains(args.prompt), "advisory": format_pre_decision_advisory(args.prompt, {}, cwd=args.cwd, home=args.home)}, indent=2, ensure_ascii=False))
         return 0
     disc = discover_external_capabilities(home=args.home, cwd=args.cwd)
-    rules = load_local_routing_rules(home=args.home)
-    print(json.dumps({"ok": True, "schema_dir": disc["schema_dir"], "server_count": len(disc["servers"]), "roles": {r: [e["name"] for e in ents] for r, ents in disc["by_role"].items()}, "stale_external_caches": disc["stale_external_caches"], "local_rules_count": len(rules), "routing_config_path": _routing_config_path(home=args.home)}, indent=2, ensure_ascii=False))
+    val = cap_rt.validate_routing_config(home=args.home)
+    print(json.dumps({"ok": True, "schema_dir": disc["schema_dir"], "server_count": len(disc["servers"]), "roles": {r: [e["name"] for e in ents] for r, ents in disc["by_role"].items()}, "unreferenced_in_current_scope": disc["unreferenced_in_current_scope"], "stale_external_caches": disc["stale_external_caches"], "disabled_external": disc["disabled_external"], "local_rules_count": val["rule_count"], "routing_config_valid": val["ok"], "routing_config_errors": val["errors"], "routing_config_path": val["path"]}, indent=2, ensure_ascii=False))
     return 0
 
 

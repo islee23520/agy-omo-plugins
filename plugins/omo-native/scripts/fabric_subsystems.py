@@ -8,7 +8,7 @@ from typing import Dict, Final, Iterable, List, Mapping, Optional, Set, Tuple
 
 SUBSYSTEM_OWNERS: Final[Dict[str, Tuple[str, ...]]] = {
     "hooks": (
-        "auto_goal_enforcer.py", "claim_cmd_classify.py", "claim_receipt.py", "dag_swarm_observer.py",
+        "auto_goal_enforcer.py", "capability_routing.py", "claim_cmd_classify.py", "claim_receipt.py", "dag_swarm_observer.py",
         "doom_loop_guard.py", "dori_handshake.py", "hook_post_tool.py", "hook_pre_invoke.py",
         "hook_pre_tool.py", "hook_session_start.py", "hook_state.py", "hook_stop.py",
         "init_deep_advisor.py", "init_deep_drift.py", "native_substrate.py", "nested_agents_md.py",
@@ -46,8 +46,8 @@ SUBSYSTEM_OWNERS: Final[Dict[str, Tuple[str, ...]]] = {
         "gui_hub_proc.py", "hc_fleet_config.py", "hc_fleet_transport.py", "hot_reload_lanes.py",
         "install_backup.py", "install_conflicts.py", "install_profile.py", "install_tree.py",
         "issue_report_fmt.py", "issue_reporter.py", "log_redactor.py", "log_redactor_core.py",
-        "log_redactor_shell.py", "lsp_installer.py", "macos_permissions.py", "maintainer_dispatch.py", "native_core_bin.py",
-        "omo_installer.py", "omo_upstream_adapter.py", "orchestrator_ctl.py", "orchestrator_metrics.py", "palace_diff_render.py", "plugin_error_log.py",
+        "log_redactor_shell.py", "lsp_installer.py", "macos_permissions.py", "maintainer_dispatch.py", "native_core_bin.py", "native_core_hooks.py",
+        "omo_installer.py", "omo_upstream_adapter.py", "orchestrator_ctl.py", "orchestrator_metrics.py", "orchestrator_telemetry.py", "palace_diff_render.py", "plugin_error_log.py",
         "plugin_self_update.py", "proc_liveness.py", "query_shortcut.py", "sl_instant.py",
         "tool_updates.py", "tool_updates_fleet.py", "visualize_lint.py", "visualize_mcp.py",
     ),

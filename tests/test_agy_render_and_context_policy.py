@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -98,9 +100,17 @@ def test_session_start_auto_reconciles_render_mode_and_cli_works(
     monkeypatch.setattr(hook_session_start.omo_config, "is_hook_disabled", lambda name, *_a, **_kw: name != "render-policy")
     monkeypatch.setattr(hook_session_start.resume, "save_hook_state", lambda *_a, **_kw: None)
     monkeypatch.setattr(hook_session_start.sys, "stdin", __import__("io").StringIO(json.dumps({"conversationId": "c-render", "cwd": str(tmp_path)})))
-    hook_session_start._run_session_start(0.0)
+    hook_session_start._run_session_start(time.monotonic())
     capsys.readouterr()
     assert json.loads(settings_p.read_text(encoding="utf-8"))["altScreenMode"] == "default"
+
+    # Bogus t0=0.0 or negative t0 must re-anchor and never emit host-uptime slow logs
+    bogus_log = tmp_path / "bogus-slow.jsonl"
+    monkeypatch.setenv("AGY_OMO_ERROR_LOG_PATH", str(bogus_log))
+    monkeypatch.setattr(hook_session_start.sys, "stdin", __import__("io").StringIO(json.dumps({"conversationId": "c-t0", "cwd": str(tmp_path)})))
+    hook_session_start._run_session_start(0.0)
+    capsys.readouterr()
+    assert not bogus_log.exists() or bogus_log.read_text(encoding="utf-8").strip() == ""
 
 
 def test_context_efficiency_bands_advisory_stale_mcp_pruner_and_metrics(
@@ -147,10 +157,23 @@ def test_context_efficiency_bands_advisory_stale_mcp_pruner_and_metrics(
     assert adv2 is not None and "86%" in adv2 and "/compact" in adv2
     assert ce.maybe_format_context_advisory("conv-ctx", state, home=str(tmp_path)) is None
 
-    # Compaction resets tier
+    # Compaction records epoch, suppresses stale pre-compaction 100% across throttled turns, then re-arms on fresh snapshot
+    snap.write_text(json.dumps({"conversation_id": "conv-ctx", "context_window": {"used_percentage": 100}}), encoding="utf-8")
+    stale_t = time.time() - 2.0
+    os.utime(snap, (stale_t, stale_t))
+    assert ce.maybe_format_context_advisory("conv-ctx", state, home=str(tmp_path), compacted=True) is None
+    assert state["compactionEpoch"] == 1 and isinstance(state["lastCompactionTs"], float)
+    # Consecutive turns while statusline throttle holds stale snapshot stay quiet
+    assert ce.maybe_format_context_advisory("conv-ctx", state, home=str(tmp_path)) is None
+    assert ce.maybe_format_context_advisory("conv-ctx", state, home=str(tmp_path)) is None
+    # Fresh post-compaction snapshot re-arms cleanly
     snap.write_text(json.dumps({"conversation_id": "conv-ctx", "context_window": {"used_percentage": 72}}), encoding="utf-8")
-    adv3 = ce.maybe_format_context_advisory("conv-ctx", state, home=str(tmp_path), compacted=True)
+    fresh_t = float(state["lastCompactionTs"]) + 16.0
+    os.utime(snap, (fresh_t, fresh_t))
+    adv3 = ce.maybe_format_context_advisory("conv-ctx", state, home=str(tmp_path))
     assert adv3 is not None and "72%" in adv3
+    # Oversized lastCompactionTs (10**320) must not raise OverflowError
+    assert ce.maybe_format_context_advisory("conv-ctx", {"lastCompactionTs": 10 ** 320}, home=str(tmp_path)) is not None
 
     # Prune removes only stale dir
     pruned = ce.prune_stale_mcp_caches(home=str(tmp_path))
@@ -227,20 +250,28 @@ def test_gate_review_hardening_symlinks_errors_compaction_and_surfaced_ledger(
     assert json.loads(rem_miss[".gemini/antigravity-cli/settings.json"])["altScreenMode"] == "always"
     assert json.loads(rem_miss[".omo/agy-render.json"])["altScreenMode"] == "always"
 
-    # 5. Consecutive PreInvocation calls across ONE genuine CHECKPOINT emit 75% advisory only once
+    # 5. Compaction suppresses stale pre-compaction snapshot, then fresh post-compaction snapshot emits 75% only once
     tx = tmp_path / "transcript.jsonl"
     tx.write_text('{"type": "CHECKPOINT", "step_index": 1}\n', encoding="utf-8")
     snap = tmp_path / "statusline-last.json"
-    snap.write_text(json.dumps({"conversation_id": "conv-once", "context_window": {"used_percentage": 75}}), encoding="utf-8")
+    snap.write_text(json.dumps({"conversation_id": "conv-once", "context_window": {"used_percentage": 100}}), encoding="utf-8")
+    old_t = time.time() - 3.0
+    os.utime(snap, (old_t, old_t))
     monkeypatch.setenv("OMO_STATUSLINE_SNAPSHOT_PATH", str(snap))
     monkeypatch.setattr(hook_pre_invoke.omo_config, "is_hook_disabled", lambda name, *_a, **_kw: name != "context-efficiency")
     monkeypatch.setattr(hook_pre_invoke.resume, "hook_state_path", lambda cid: str(tmp_path / f"{cid}.json"))
     p1 = {"conversationId": "conv-once", "cwd": str(tmp_path), "initialNumSteps": 2, "transcriptPath": str(tx), "lastUserInput": ""}
     (tmp_path / "conv-once.json").write_text(json.dumps({"lastInitialNumSteps": 10, "lastBundleDigest": hook_pre_invoke.resume.compute_bundle_digest(hook_pre_invoke.PLUGIN_ROOT)}), encoding="utf-8")
     out1 = hook_pre_invoke.process_pre_invoke(p1)
+    assert "100%" not in json.dumps(out1)
+    # Fresh snapshot after compaction triggers warn once, then deduplicates
+    snap.write_text(json.dumps({"conversation_id": "conv-once", "context_window": {"used_percentage": 75}}), encoding="utf-8")
+    new_t = time.time() + 16.0
+    os.utime(snap, (new_t, new_t))
     out2 = hook_pre_invoke.process_pre_invoke({**p1, "initialNumSteps": 3})
-    assert "75%" in json.dumps(out1)
-    assert "75%" not in json.dumps(out2)
+    out3 = hook_pre_invoke.process_pre_invoke({**p1, "initialNumSteps": 4})
+    assert "75%" in json.dumps(out2)
+    assert "75%" not in json.dumps(out3)
 
     # 6. Malformed surfaced.json shapes (list, empty {}, non-string hash/at) rejected in strict mode without overwriting
     bscripts = REPO_ROOT / "plugins" / "omo-bundle" / "scripts"

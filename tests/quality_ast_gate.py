@@ -173,11 +173,17 @@ def _check_py38_compat(tree: ast.AST, source: str, path_str: str) -> List[Violat
             isinstance(node, ast.Attribute) and node.attr == "StrEnum"
         ) or (isinstance(node, ast.ImportFrom) and any(alias.name == "StrEnum" for alias in node.names)):
             out.append(Violation(path_str, node.lineno, "PY38_STRENUM", "StrEnum requires Python 3.11+"))
-        elif isinstance(node, ast.JoinedStr):
+        elif sys.version_info >= (3, 12) and isinstance(node, ast.JoinedStr):
             for val in node.values:
                 if isinstance(val, ast.FormattedValue):
-                    seg = ast.get_source_segment(source, val) or ""
-                    if "\\" in seg:
+                    full_seg = ast.get_source_segment(source, val) or ""
+                    if val.format_spec is not None:
+                        spec_seg = ast.get_source_segment(source, val.format_spec) or ""
+                        cut = full_seg.rfind(":" + spec_seg)
+                        expr_seg = full_seg[:cut] if cut >= 0 else (ast.get_source_segment(source, val.value) or "")
+                    else:
+                        expr_seg = full_seg
+                    if "\\" in expr_seg:
                         out.append(Violation(path_str, val.lineno, "PY38_FSTRING_BACKSLASH", "backslash in f-string expression requires Python 3.12+"))
     return out
 
@@ -186,7 +192,10 @@ def check_source(source: str, path: str = "<string>", max_pure_loc: int = DEFAUL
     try:
         tree = ast.parse(source, filename=path, feature_version=(3, 8))
     except SyntaxError as exc:
-        return [Violation(path, exc.lineno or 1, "PY38_SYNTAX", f"Python 3.8 SyntaxError: {exc.msg}")]
+        msg = str(exc.msg or "")
+        if "f-string expression part cannot include a backslash" in msg.lower():
+            return [Violation(path, exc.lineno or 1, "PY38_FSTRING_BACKSLASH", "backslash in f-string expression requires Python 3.12+")]
+        return [Violation(path, exc.lineno or 1, "PY38_SYNTAX", f"Python 3.8 SyntaxError: {msg}")]
 
     lines = source.splitlines()
     violations: List[Violation] = []

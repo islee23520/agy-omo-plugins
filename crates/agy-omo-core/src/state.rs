@@ -24,8 +24,12 @@ pub fn surface_base() -> PathBuf {
     std::env::temp_dir().join("omo-native-surface")
 }
 
+pub fn conv_dir_readonly(conv_id: &ConvId) -> PathBuf {
+    surface_base().join(sha256_prefix(conv_id.as_str(), 24))
+}
+
 pub fn conv_dir(conv_id: &ConvId) -> Result<PathBuf, CoreError> {
-    let root = surface_base().join(sha256_prefix(conv_id.as_str(), 24));
+    let root = conv_dir_readonly(conv_id);
     for sub in ["", "advisories", "receipts", "reads", "wm"] {
         let dir = if sub.is_empty() {
             root.clone()
@@ -60,11 +64,10 @@ pub fn path_hash16(path: &Path) -> String {
 }
 
 pub fn has_read_flag(conv_id: &ConvId, path: &Path) -> bool {
-    conv_dir(conv_id).is_ok_and(|dir| {
-        dir.join("reads")
-            .join(format!("{}.flag", path_hash16(path)))
-            .is_file()
-    })
+    conv_dir_readonly(conv_id)
+        .join("reads")
+        .join(format!("{}.flag", path_hash16(path)))
+        .is_file()
 }
 
 pub fn has_memory_persona_marker(conv_id: &ConvId) -> bool {
@@ -193,7 +196,7 @@ pub fn record_receipt(conv_id: &ConvId, kind: &str, mut detail: Value) -> Result
 }
 
 pub fn read_turn_state(conv_id: &ConvId, name: &str) -> Option<Value> {
-    let path = conv_dir(conv_id).ok()?.join(format!("{name}.json"));
+    let path = conv_dir_readonly(conv_id).join(format!("{name}.json"));
     let text = fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
 }

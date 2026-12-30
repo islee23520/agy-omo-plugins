@@ -172,3 +172,47 @@ def test_h7_orchestrator_metrics_redaction_hotspots_and_cli(tmp_path: Path, monk
     assert rec_json["ok"] is True and secret_tok not in proc.stdout
     assert agy_omo_shortcuts.PY_SCRIPT_MAP.get("metrics") == "orchestrator_metrics.py"
     assert agy_omo_shortcuts.PY_SCRIPT_MAP.get("bench") == "orchestrator_metrics.py"
+
+
+def test_h7_metrics_rejects_bogus_durations_and_reports_p50_and_harness_telemetry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plugin_error_log as pel
+
+    assert pel.sanitize_elapsed_ms(2446887975.3) is None
+    assert pel.sanitize_elapsed_ms(10 ** 320) is None
+    assert pel.sanitize_elapsed_ms(-5.0) is None
+    assert pel.sanitize_elapsed_ms(float("nan")) is None
+    assert pel.sanitize_elapsed_ms(True) is None
+    assert pel.sanitize_elapsed_ms(1250.45) == 1250.5
+
+    log_f = tmp_path / "telemetry.jsonl"
+    rows = [
+        {"component": "hook_session_start", "level": "slow", "event": "slow_execution", "elapsedMs": 2446887975.3},
+        {"component": "hook_session_start", "level": "slow", "event": "slow_execution", "elapsedMs": 10 ** 320},
+        {"component": "hook_session_start", "level": "info", "event": "heartbeat", "elapsedMs": 3.0},
+        {"component": "hook_session_start", "level": "info", "event": "heartbeat", "elapsedMs": 50000.0},
+        {"component": "hook_session_start", "level": "slow", "event": "slow_execution", "elapsedMs": 3200.0},
+        {"component": "hook_session_start", "level": "slow", "event": "slow_execution", "elapsedMs": 3600.0},
+    ]
+    log_f.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    surf = tmp_path / "surf-tel"
+    c1 = surf / "aaaaaaaaaaaaaaaaaaaaaaaa"
+    (c1 / "receipts").mkdir(parents=True)
+    (c1 / "resume_state.json").write_text(json.dumps({"compactionEpoch": 2}), encoding="utf-8")
+    (c1 / "edit_verify_state.json").write_text(json.dumps({"code_edit_step": 10, "last_verified_step": 4}), encoding="utf-8")
+    (c1 / "receipts" / "001_test.json").write_text("{}", encoding="utf-8")
+    (c1 / "stale_restart_guard.json").write_text(json.dumps({"active": True}), encoding="utf-8")
+    monkeypatch.setenv("OMO_SURFACE_BASE", str(surf))
+
+    m = orchestrator_metrics.collect_metrics(cwd=str(tmp_path), log_path=str(log_f))
+    el = m["error_logs"]
+    assert el["latency_scope"] == "slow_and_error_events_only"
+    assert el["slow_events"] == 4
+    ss = el["components"]["hook_session_start"]
+    assert ss["p50_ms"] == 3200.0 and ss["p95_ms"] == 3600.0
+    ht = m["harness_telemetry"]
+    assert ht["available"] is True and ht["conversations_scanned"] == 1
+    assert ht["compaction_epochs_total"] == 2 and ht["edit_verify_pending"] == 1
+    assert ht["claim_receipt_sessions"] == 1 and ht["stale_guard_active_sessions"] == 1

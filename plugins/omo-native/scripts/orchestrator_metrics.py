@@ -10,7 +10,7 @@ _SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
-import agy_omo_config, hook_state, log_redactor, omo_paths  # noqa: E401, E402
+import agy_omo_config, hook_state, log_redactor, omo_paths, orchestrator_telemetry, plugin_error_log  # noqa: E401, E402
 
 _TERM_LANE_STATUSES: Final[Tuple[str, ...]] = ("done", "completed", "failed", "blocked", "error")
 _ALLOWED_LANE_STATUSES: Final[frozenset[str]] = frozenset({"running", "working", "busy", "idle", "done", "completed", "finished", "failed", "blocked", "error", "killed", "rejected", "unknown"})
@@ -36,11 +36,11 @@ def _bundle_scripts_dir() -> str:
     return sibling if os.path.isdir(sibling) else os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "omo-bundle", "scripts")
 
 
-def _p95(values: List[float]) -> Optional[float]:
+def _percentile(values: List[float], pct: float) -> Optional[float]:
     if not values:
         return None
     ordered = sorted(values)
-    return round(ordered[min(len(ordered) - 1, max(0, int(math.ceil(0.95 * len(ordered))) - 1))], 1)
+    return round(ordered[min(len(ordered) - 1, max(0, int(math.ceil(pct * len(ordered))) - 1))], 1)
 
 
 def _parse_iso_epoch(raw: Optional[str]) -> Optional[float]:
@@ -82,21 +82,25 @@ def collect_error_log_metrics(log_path: Optional[str] = None, max_lines: int = 2
             level = log_redactor.redact_text(str(obj.get("level") or "")).strip().lower()
             event = log_redactor.redact_text(str(obj.get("event") or "")).strip().lower()
             bucket = comp_counts.setdefault(comp, {"errors": 0, "slow": 0})
-            if level == "error":
+            is_err = level == "error"
+            is_slow = level == "slow" or event in ("slow_path", "slow_execution")
+            if is_err:
                 errors += 1; bucket["errors"] += 1
-            if level == "slow" or event == "slow_path":
+            if is_slow:
                 slow_events += 1; bucket["slow"] += 1
-            raw_ms = obj.get("elapsed_ms") if obj.get("elapsed_ms") is not None else obj.get("elapsedMs")
-            if isinstance(raw_ms, (int, float)) and not isinstance(raw_ms, bool) and math.isfinite(float(raw_ms)) and float(raw_ms) >= 0.0:
-                comp_ms.setdefault(comp, []).append(float(raw_ms))
+            if is_err or is_slow:
+                raw_ms = obj.get("elapsed_ms") if obj.get("elapsed_ms") is not None else obj.get("elapsedMs")
+                clean_ms = plugin_error_log.sanitize_elapsed_ms(raw_ms)
+                if clean_ms is not None:
+                    comp_ms.setdefault(comp, []).append(clean_ms)
     components: Dict[str, Dict[str, object]] = {}  # noqa: OBJECT_OK
     hotspots: List[Dict[str, object]] = []  # noqa: OBJECT_OK
     for comp, counts in comp_counts.items():
-        p95_val = _p95(comp_ms.get(comp, []))
-        components[comp] = {"errors": counts["errors"], "slow": counts["slow"], "p95_ms": p95_val}
-        hotspots.append({"component": comp, "errors": counts["errors"], "slow": counts["slow"], "p95_ms": p95_val})
+        p50_val, p95_val = _percentile(comp_ms.get(comp, []), 0.50), _percentile(comp_ms.get(comp, []), 0.95)
+        components[comp] = {"errors": counts["errors"], "slow": counts["slow"], "p50_ms": p50_val, "p95_ms": p95_val}
+        hotspots.append({"component": comp, "errors": counts["errors"], "slow": counts["slow"], "p50_ms": p50_val, "p95_ms": p95_val})
     hotspots.sort(key=lambda r: (-(int(r["errors"]) + int(r["slow"])), -(float(r["p95_ms"]) if r["p95_ms"] is not None else -1.0), str(r["component"])))
-    return {"available": available, "total_entries": total, "errors": errors, "slow_events": slow_events, "components": components, "top_hotspots": hotspots[:5]}
+    return {"available": available, "latency_scope": "slow_and_error_events_only", "total_entries": total, "errors": errors, "slow_events": slow_events, "components": components, "top_hotspots": hotspots[:5]}
 
 
 def _valid_iso(raw: object) -> Optional[str]:  # noqa: OBJECT_OK
@@ -236,12 +240,12 @@ def collect_metrics(cwd: Optional[str] = None, log_path: Optional[str] = None) -
     import context_efficiency  # noqa: PLC0415
 
     err_m, mem_m, snap = collect_error_log_metrics(log_path=log_path), collect_memory_usage_metrics(cwd=cwd), collect_policy_and_work_snapshot(cwd=cwd)
-    ctx_h = context_efficiency.audit_context_health(cwd=cwd)
+    ctx_h, h_tel = context_efficiency.audit_context_health(cwd=cwd), orchestrator_telemetry.collect_harness_telemetry()
     recs = build_recommendations(err_m, mem_m, snap)
     ctx_recs = [log_redactor.redact_text(str(r)) for r in (ctx_h.get("recommendations") or []) if str(r).strip()]
     if ctx_recs:
         recs = [r for r in recs if r != "No recurring error hotspots, slow paths, or overdue maintenance detected."] + ctx_recs
-    return {"ok": True, "error_logs": err_m, "memory_usage": mem_m, "context_health": ctx_h, "policy_and_work": snap, "recommendations": recs}
+    return {"ok": True, "error_logs": err_m, "memory_usage": mem_m, "context_health": ctx_h, "harness_telemetry": h_tel, "policy_and_work": snap, "recommendations": recs}
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

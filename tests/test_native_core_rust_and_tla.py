@@ -40,21 +40,27 @@ def test_render_hooks_for_os_idempotent_across_targets() -> None:
     parsed_unix = json.loads(unix_native)
     assert parsed_unix["omo-native-pre-tool"]["PreToolUse"][0]["hooks"][0]["command"] == "./bin/agy-omo-core hook pre-tool"
     assert parsed_unix["omo-native-post-tool"]["PostToolUse"][0]["hooks"][0]["command"] == "./bin/agy-omo-core hook post-tool"
+    assert parsed_unix["omo-native-goal-stop"]["Stop"][0]["command"] == "./bin/agy-omo-core hook stop"
+    assert parsed_unix["omo-native-pre-invoke"]["PreInvocation"][0]["command"] == "python3 -X utf8 -I ./scripts/hook_pre_invoke.py"
 
     win_native = native_core_bin.render_hooks_for_os(unix_native, "windows", has_native_bin=True).decode("utf-8")
     parsed_win = json.loads(win_native)
     assert parsed_win["omo-native-pre-tool"]["PreToolUse"][0]["hooks"][0]["command"] == r".\bin\agy-omo-core.exe hook pre-tool"
     assert parsed_win["omo-native-post-tool"]["PostToolUse"][0]["hooks"][0]["command"] == r".\bin\agy-omo-core.exe hook post-tool"
+    assert parsed_win["omo-native-goal-stop"]["Stop"][0]["command"] == r".\bin\agy-omo-core.exe hook stop"
+    assert parsed_win["omo-native-pre-invoke"]["PreInvocation"][0]["command"] == "python -X utf8 -I ./scripts/hook_pre_invoke.py"
 
     win_py = native_core_bin.render_hooks_for_os(unix_native, "windows", has_native_bin=False).decode("utf-8")
     parsed_win_py = json.loads(win_py)
     assert parsed_win_py["omo-native-pre-tool"]["PreToolUse"][0]["hooks"][0]["command"] == "python -X utf8 -I ./scripts/hook_pre_tool.py"
     assert parsed_win_py["omo-native-post-tool"]["PostToolUse"][0]["hooks"][0]["command"] == "python -X utf8 -I ./scripts/hook_post_tool.py"
+    assert parsed_win_py["omo-native-goal-stop"]["Stop"][0]["command"] == "python -X utf8 -I ./scripts/hook_stop.py"
 
     unix_py = native_core_bin.render_hooks_for_os(win_native, "unix", has_native_bin=False).decode("utf-8")
     parsed_unix_py = json.loads(unix_py)
     assert parsed_unix_py["omo-native-pre-tool"]["PreToolUse"][0]["hooks"][0]["command"] == "python3 -X utf8 -I ./scripts/hook_pre_tool.py"
     assert parsed_unix_py["omo-native-post-tool"]["PostToolUse"][0]["hooks"][0]["command"] == "python3 -X utf8 -I ./scripts/hook_post_tool.py"
+    assert parsed_unix_py["omo-native-goal-stop"]["Stop"][0]["command"] == "python3 -X utf8 -I ./scripts/hook_stop.py"
 
 
 def test_native_core_bin_fails_closed_on_build_timeout_stale_version_and_probe(
@@ -68,10 +74,10 @@ def test_native_core_bin_fails_closed_on_build_timeout_stale_version_and_probe(
     assert native_core_bin.detect_remote_target_tag("win-box", "windows") is None
     assert native_core_bin.detect_remote_target_tag("nix-box", "unix") is None
 
-    assert native_core_bin.CORE_VERSION == "4.2.1"
-    assert native_core_bin._version_matches("agy-omo-core 3.10.3\n", "4.2.1") is False
+    assert native_core_bin.CORE_VERSION == "4.3.0"
+    assert native_core_bin._version_matches("agy-omo-core 4.2.1\n", "4.3.0") is False
     assert native_core_bin._version_matches("agy-omo-core 3.5.7\n", None) is False
-    assert native_core_bin._version_matches("agy-omo-core 4.2.1\n", "4.2.1") is True
+    assert native_core_bin._version_matches("agy-omo-core 4.3.0\n", "4.3.0") is True
 
     # Stale 3.10.3 binary is rejected and install_local_native_core falls back cleanly to Python hooks.json
     dst_plug = tmp_path / "stale-plug"
@@ -620,3 +626,81 @@ def test_deploy_remote_binary_stale_cache_guard_never_clobbers_remote(
     assert rb.returncode == 1
     assert live_exe.is_file() and live_exe.read_bytes() == b"LIVE-V1"
     assert not new_exe.exists()
+
+
+@pytest.mark.skipif(not RUST_BIN.is_file(), reason="Release agy-omo-core binary not built yet")
+def test_rust_and_python_differential_stop_hook_parity(tmp_path: Path) -> None:
+    """Verify 100% output + persisted-state parity between `agy-omo-core hook stop` and `hook_stop.py`."""
+    clean_ws = tmp_path / "clean-ws"
+    clean_ws.mkdir()
+    goal_ws = tmp_path / "goal-ws"
+    gdir = goal_ws / ".omo" / "ulw-loop" / "conv-goal-1"
+    gdir.mkdir(parents=True)
+    (gdir / "goals.json").write_text(
+        json.dumps({
+            "driverStatus": "active",
+            "revision": 1,
+            "goals": [{"id": "G001", "title": "Finish", "status": "in_progress", "successCriteria": []}],
+        }),
+        encoding="utf-8",
+    )
+
+    cases = [
+        ("empty-cid", {"conversationId": ""}),
+        ("not-idle", {"conversationId": "c-idle", "terminationReason": "NO_TOOL_CALL", "fullyIdle": False}),
+        ("will-retry", {"conversationId": "c-retry", "terminationReason": "NO_TOOL_CALL", "willRetry": True}),
+        ("error-with-retry", {"conversationId": "c-err-retry", "terminationReason": "ERROR", "willRetry": True, "cwd": str(clean_ws)}),
+        ("aborted-not-idle", {"conversationId": "c-abort", "terminationReason": "NO_TOOL_CALL", "aborted": True, "fullyIdle": False, "cwd": str(clean_ws)}),
+        ("claim-without-receipt", {"conversationId": "c-claim", "terminationReason": "NO_TOOL_CALL", "finalModelOutput": "All tests passed.", "cwd": str(clean_ws)}),
+        ("deep-nested-claim", {"conversationId": "c-deep", "terminationReason": "NO_TOOL_CALL", "finalModelOutput": "All tests passed.", "extra": json.loads("[" * 132 + "0" + "]" * 132), "cwd": str(clean_ws)}),
+        ("numeric-cid-error", {"conversationId": 7, "terminationReason": "ERROR", "cwd": str(clean_ws)}),
+        ("clean-idle", {"conversationId": "c-clean", "terminationReason": "NO_TOOL_CALL", "cwd": str(clean_ws)}),
+        ("active-goal-loop", {"conversationId": "conv-goal-1", "terminationReason": "NO_TOOL_CALL", "cwd": str(goal_ws)}),
+        ("relative-goal-loop", {"conversationId": "conv-goal-1", "terminationReason": "NO_TOOL_CALL", "cwd": "."}),
+        ("parent-dotdot-goal-loop", {"conversationId": "conv-goal-1", "terminationReason": "NO_TOOL_CALL", "cwd": str(tmp_path / "missing" / ".." / "goal-ws")}),
+        ("pending-question", {"conversationId": "c-pq", "terminationReason": "NO_TOOL_CALL", "hasPendingQuestion": True, "cwd": str(clean_ws)}),
+    ]
+
+    def _norm_state_dir(base: Path) -> dict[str, object]:
+        out: dict[str, object] = {}
+        for p in sorted(base.rglob("*.json")):
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(doc, dict):
+                doc = {k: ("<ts>" if k in ("ts", "updatedAt") else v) for k, v in doc.items()}
+            out[p.relative_to(base).as_posix()] = doc
+        return out
+
+    for idx, (label, payload) in enumerate(cases):
+        s_rust = tmp_path / f"surf-rust-{idx}"
+        s_py = tmp_path / f"surf-py-{idx}"
+        s_rust.mkdir()
+        s_py.mkdir()
+        base_env = dict(os.environ, HOME=str(tmp_path), OMO_NATIVE_SCRIPTS_DIR=str(SCRIPTS_DIR), AGY_OMO_DISABLE_ERROR_LOG="1")
+        raw = json.dumps(payload)
+        run_cwd = str(goal_ws) if label == "relative-goal-loop" else None
+        r_rust = subprocess.run([str(RUST_BIN), "hook", "stop"], input=raw, capture_output=True, text=True, cwd=run_cwd, env={**base_env, "OMO_SURFACE_BASE": str(s_rust)}, timeout=10)
+        r_py = subprocess.run([sys.executable, "-X", "utf8", "-I", str(SCRIPTS_DIR / "hook_stop.py")], input=raw, capture_output=True, text=True, cwd=run_cwd, env={**base_env, "OMO_SURFACE_BASE": str(s_py)}, timeout=10)
+        assert r_rust.returncode == 0 and r_py.returncode == 0, (label, r_rust.stderr, r_py.stderr)
+        rust_out, py_out = json.loads(r_rust.stdout), json.loads(r_py.stdout)
+        assert rust_out == py_out, f"Stop output mismatch on {label}"
+        assert _norm_state_dir(s_rust) == _norm_state_dir(s_py), f"Persisted-state mismatch on {label}"
+        if label in ("active-goal-loop", "relative-goal-loop", "parent-dotdot-goal-loop"):
+            assert rust_out.get("decision") == "continue", f"Expected goal continuation on {label}"
+        if label in ("error-with-retry", "aborted-not-idle", "numeric-cid-error"):
+            assert list(s_rust.rglob("interrupted.json")), f"Missing interrupted.json side effect on {label}"
+
+    # Broken stdout pipe on fast-path MUST propagate non-zero exit status (P2-7)
+    if os.name != "nt":
+        rd_fd, wr_fd = os.pipe()
+        os.close(rd_fd)
+        try:
+            r_pipe = subprocess.run(
+                [str(RUST_BIN), "hook", "stop"],
+                input=b'{"conversationId":""}',
+                stdout=wr_fd,
+                stderr=subprocess.PIPE,
+                timeout=10,
+            )
+            assert r_pipe.returncode != 0
+        finally:
+            os.close(wr_fd)

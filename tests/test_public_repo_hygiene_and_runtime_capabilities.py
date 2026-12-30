@@ -291,3 +291,101 @@ def test_runtime_capability_default_hook_symlink_reject_and_skill_only_dedup(
     tri_mix = rcd.format_pre_decision_advisory("Build a dashboard for architecture docs", st_tri, cwd=str(tri_home), home=str(tri_home))
     assert tri_mix is not None and "tri-design" in tri_mix and "tri-kb" in tri_mix and "tri-skill" in tri_mix
     assert rcd.format_pre_decision_advisory("Polish the dashboard for architecture docs", st_tri, cwd=str(tri_home), home=str(tri_home)) is None
+
+
+def test_capability_routing_v1_strict_validation_priorities_and_non_destructive_scope(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import capability_routing as cap_rt
+
+    # 1. Missing routing config validates ok=True with schema example
+    v_missing = cap_rt.validate_routing_config(home=str(tmp_path))
+    assert v_missing["ok"] is True and v_missing["exists"] is False and "example" in v_missing
+    assert rcd.main(["validate", "--home", str(tmp_path)]) == 0
+    capsys.readouterr()
+
+    # 2. String-as-list bug ("match_keywords": "design") fails closed on validate and never iterates characters
+    rt_path = tmp_path / ".omo" / "capability-routing.json"
+    rt_path.parent.mkdir(parents=True)
+    rt_path.write_text(
+        json.dumps({"version": 1, "rules": [{"id": "bad-str", "match_keywords": "design", "advice": "Bad rule"}]}),
+        encoding="utf-8",
+    )
+    assert rcd.main(["validate", "--home", str(tmp_path)]) == 1
+    bad_out = json.loads(capsys.readouterr().out)
+    assert bad_out["ok"] is False and any("must be a list" in e for e in bad_out["errors"])
+    assert rcd.load_local_routing_rules(home=str(tmp_path)) == []
+    assert rcd.format_pre_decision_advisory("run tests now", {}, cwd=str(tmp_path), home=str(tmp_path)) is None
+
+    # 3. Unknown major version, float version (1.0), explicit null, and >64 disabled_external / >32 rules fail closed
+    for bad_doc in (
+        {"version": 99, "rules": []},
+        {"version": 1.0, "rules": []},
+        {"version": None, "rules": []},
+        {"version": 1, "disabled_external": None},
+        {"version": 1, "disabled_external": [f"srv-{i}" for i in range(65)]},
+        {"version": 1, "rules": [{"id": f"r-{i}", "match_keywords": ["spec"], "advice": "ok"} for i in range(33)]},
+    ):
+        rt_path.write_text(json.dumps(bad_doc), encoding="utf-8")
+        assert rcd.main(["validate", "--home", str(tmp_path)]) == 1, bad_doc
+        capsys.readouterr()
+
+    # 3b. Symlink 3 levels above an outside-home override path fails closed
+    if os.name != "nt":
+        real_deep = tmp_path / "real_deep" / "a" / "b"
+        real_deep.mkdir(parents=True)
+        (real_deep / "routing.json").write_text(json.dumps({"version": 1, "rules": []}), encoding="utf-8")
+        link_root = tmp_path / "link_lvl"
+        link_root.symlink_to(tmp_path / "real_deep")
+        deep_override = link_root / "a" / "b" / "routing.json"
+        v_deep = cap_rt.validate_routing_config(home=str(tmp_path / "other_home"), path=str(deep_override))
+        assert v_deep["ok"] is False
+
+    # 4. Valid v1 config enforces disabled_external, role_priorities, rule priority, and prompt-overlap tool ranking
+    mcp_dir = tmp_path / ".gemini" / "antigravity-cli" / "mcp"
+    for srv, tools in (
+        ("alpha-kb", ("kb_archive", "kb_search_runbook", "kb_put", "kb_list")),
+        ("zeta-kb", ("kb_query", "kb_read_spec")),
+        ("muted-kb", ("kb_query",)),
+        ("repo-b-only", ("kb_query",)),
+    ):
+        (mcp_dir / srv).mkdir(parents=True)
+        for t in tools:
+            (mcp_dir / srv / f"{t}.json").write_text("{}", encoding="utf-8")
+    (tmp_path / ".gemini" / "config").mkdir(parents=True)
+    (tmp_path / ".gemini" / "config" / "mcp_config.json").write_text(
+        json.dumps({"mcpServers": {"alpha-kb": {"command": "m"}, "zeta-kb": {"command": "m"}, "muted-kb": {"command": "m"}}}),
+        encoding="utf-8",
+    )
+    repo_b = tmp_path / "repo-b"
+    (repo_b / ".gemini").mkdir(parents=True)
+    (repo_b / ".gemini" / "mcp_config.json").write_text(json.dumps({"mcpServers": {"repo-b-only": {"command": "m"}}}), encoding="utf-8")
+
+    rt_path.write_text(
+        json.dumps({
+            "version": 1,
+            "disabled_external": ["muted-kb"],
+            "role_priorities": {"knowledge_base": ["zeta-kb", "alpha-kb"]},
+            "rules": [
+                {"id": "low-p", "match_keywords": ["runbook"], "advice": "Low priority.", "priority": 1},
+                {"id": "high-p", "match_keywords": ["runbook"], "advice": "High priority.", "priority": 20},
+            ],
+        }),
+        encoding="utf-8",
+    )
+    assert rcd.main(["validate", "--home", str(tmp_path)]) == 0
+    capsys.readouterr()
+
+    disc_a = rcd.discover_external_capabilities(home=str(tmp_path), cwd=str(tmp_path))
+    assert "muted-kb" not in disc_a["servers"]
+    assert [s["name"] for s in disc_a["by_role"]["knowledge_base"]] == ["zeta-kb", "alpha-kb"]
+    assert "repo-b-only" in disc_a["unreferenced_in_current_scope"]
+    assert (mcp_dir / "repo-b-only" / "kb_query.json").is_file()  # strictly non-destructive!
+    disc_b = rcd.discover_external_capabilities(home=str(tmp_path), cwd=str(repo_b))
+    assert "repo-b-only" in disc_b["servers"]
+
+    adv = rcd.format_pre_decision_advisory("Search the runbook spec", {}, cwd=str(tmp_path), home=str(tmp_path))
+    assert adv is not None
+    assert adv.index("zeta-kb") < adv.index("alpha-kb")
+    assert adv.index("local-rule:high-p") < adv.index("local-rule:low-p")
+    assert "kb_search_runbook" in adv and "muted-kb" not in adv

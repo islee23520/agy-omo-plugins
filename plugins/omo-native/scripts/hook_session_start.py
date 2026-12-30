@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -177,6 +178,12 @@ def _is_subagent(payload: Mapping[str, object]) -> bool:  # noqa: OBJECT_OK
 
 
 def _run_session_start(t0: float) -> None:
+    now_m = time.monotonic()
+    try:
+        t0_f = None if (isinstance(t0, bool) or not isinstance(t0, (int, float))) else float(t0)
+    except (OverflowError, ValueError):
+        t0_f = None
+    t0 = t0_f if (t0_f is not None and math.isfinite(t0_f) and 0.0 < t0_f <= now_m) else now_m
     try: payload = json.load(sys.stdin)
     except (OSError, json.JSONDecodeError): print("{}"); return
 
