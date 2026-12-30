@@ -12,7 +12,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Dict, Final, Optional, Tuple
+from typing import Dict, Final, List, Optional, Tuple, Union
 
 if sys.version_info >= (3, 8):
     from typing import TypedDict
@@ -124,32 +124,90 @@ def detect_desktop_app() -> DesktopAppInfo:
     }
 
 
-def fetch_current_conversation_meta() -> Dict[str, str]:
-    """Query first-party local `ConversationService/GetConversation` (per builtin `conversations` skill)."""
+def _call_conversation_service(method: str, body: Dict[str, object], timeout: float = 4.0) -> Tuple[bool, Dict[str, object], str]:  # noqa: OBJECT_OK
+    """Call local loopback-only `ConversationService/<method>` (per builtin `conversations` skill)."""
     addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
     token = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
-    cid = os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "").strip()
-    if not (addr and token and cid):
-        return {}
+    if not (addr and token):
+        return False, {}, "missing ANTIGRAVITY_LS_ADDRESS or ANTIGRAVITY_CSRF_TOKEN"
     host = addr.rsplit(":", 1)[0].strip("[]").lower() if ":" in addr else addr.lower()
     if host not in _LOCAL_HOSTS:
-        return {}
+        return False, {}, f"refusing non-loopback ConversationService host: {host}"
     req = urllib.request.Request(
-        f"http://{addr}/product.v1.ConversationService/GetConversation",
-        data=json.dumps({"conversationId": cid}).encode("utf-8"),
+        f"http://{addr}/product.v1.ConversationService/{method}",
+        data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json", "Connect-Protocol-Version": "1", "x-antigravity-csrf-token": token},
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=2.0) as resp:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=timeout) as resp:
             doc = json.loads(resp.read().decode("utf-8", errors="replace"))
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return (True, doc, "ok") if isinstance(doc, dict) else (False, {}, "non-object response")
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        return False, {}, str(exc)
+
+
+def fetch_current_conversation_meta(conversation_id: Optional[str] = None) -> Dict[str, object]:  # noqa: OBJECT_OK
+    """Query first-party local `ConversationService/GetConversation` (per builtin `conversations` skill)."""
+    cid = (conversation_id or os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "")).strip()
+    if not cid:
         return {}
-    if not isinstance(doc, dict):
+    ok, doc, _ = _call_conversation_service("GetConversation", {"conversationId": cid}, timeout=2.0)
+    if not ok:
         return {}
     ann = doc.get("annotations") if isinstance(doc.get("annotations"), dict) else {}
     st = doc.get("state") if isinstance(doc.get("state"), dict) else {}
-    return {"title": str(ann.get("title") or "").strip(), "summary": str(st.get("summary") or "").strip(), "runState": str(st.get("runState") or "").strip()}
+    raw_tags = ann.get("tags") if isinstance(ann.get("tags"), list) else []
+    return {
+        "_loaded": True,
+        "title": str(ann.get("title") or "").strip(),
+        "summary": str(st.get("summary") or "").strip(),
+        "runState": str(st.get("runState") or "").strip(),
+        "tags": [str(t).strip() for t in raw_tags if isinstance(t, str) and t.strip()],
+        "pinned": bool(ann.get("pinned")),
+        "starred": bool(ann.get("starred")),
+        "archived": bool(ann.get("archived")),
+    }
+
+
+def update_conversation_annotations(
+    annotations: Dict[str, Union[str, bool, List[str]]], conversation_id: Optional[str] = None
+) -> Dict[str, object]:  # noqa: OBJECT_OK
+    """Update official user-editable annotations via local `ConversationService/UpdateConversation`."""
+    cid = (conversation_id or os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "")).strip()
+    if not cid:
+        return {"ok": False, "error": "missing conversationId (ANTIGRAVITY_CONVERSATION_ID)"}
+    allowed = {k: v for k, v in annotations.items() if k in ("title", "archived", "pinned", "starred", "tags", "conversationGroupId")}
+    if not allowed:
+        return {"ok": False, "error": "no valid annotations provided"}
+    ok, doc, msg = _call_conversation_service("UpdateConversation", {"conversationId": cid, "annotations": allowed})
+    if not ok:
+        return {"ok": False, "conversationId": cid, "error": msg}
+    return {"ok": True, "conversationId": cid, "annotations": doc.get("annotations") if isinstance(doc.get("annotations"), dict) else allowed}
+
+
+def create_continuation_conversation(
+    title: str, prompt_text: str, tags: Optional[List[str]] = None, model: str = ""
+) -> Dict[str, object]:  # noqa: OBJECT_OK
+    """Create a fresh continuation conversation via official local `ConversationService/CreateConversation`."""
+    body: Dict[str, object] = {"prompt": [{"text": prompt_text}]}  # noqa: OBJECT_OK
+    pid = os.environ.get("ANTIGRAVITY_PROJECT_ID", "").strip()
+    if pid:
+        body["projectId"] = pid
+    if title.strip():
+        body["title"] = title.strip()[:140]
+    clean_tags = [str(t).strip() for t in (tags or []) if str(t).strip()][:12]
+    if clean_tags:
+        body["tags"] = clean_tags
+    if model.strip():
+        body["model"] = model.strip()
+    ok, doc, msg = _call_conversation_service("CreateConversation", body, timeout=8.0)
+    if not ok:
+        return {"ok": False, "error": msg}
+    conv = doc.get("conversation") if isinstance(doc.get("conversation"), dict) else doc
+    new_id = str(conv.get("id") or "").strip()
+    return {"ok": bool(new_id), "conversationId": new_id, "title": title.strip()[:140], "projectId": pid, **({} if new_id else {"error": "empty conversation id in response"})}
 
 
 def open_target(target: str = "", app_only: bool = False) -> Tuple[bool, str]:
@@ -182,12 +240,12 @@ def build_handoff_payload(custom_prompt: str = "", cwd: Optional[str] = None, op
     work_dir = os.path.abspath(cwd or os.getcwd())
     cid = os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "").strip()
     meta = fetch_current_conversation_meta()
-    title = meta.get("title") or ""
+    title, summary = str(meta.get("title") or ""), str(meta.get("summary") or "")
     lines = [f"Continue Antigravity CLI session in `{work_dir}`."]
     if cid:
         lines.append(f"- CLI conversation: `{cid}`" + (f" ({title})" if title else ""))
-    if meta.get("summary") and not custom_prompt.strip():
-        lines.append(f"- Context: {meta['summary'][:320]}")
+    if summary and not custom_prompt.strip():
+        lines.append(f"- Context: {summary[:320]}")
     if custom_prompt.strip():
         lines.append(f"- Next task: {custom_prompt.strip()[:600]}")
     else:

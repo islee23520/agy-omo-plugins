@@ -185,7 +185,7 @@ def process_pre_invoke(
         state_msg = resume.render_compaction_resume_message(resume.collect_resume_snapshot(roots, conv_id), conv_id, resume_reason)
         if state_msg: messages.append(state_msg)
     if compacted:
-        for key in ("ultrawork_armed", "todo_fanout_sent", "claim_guard"): hook_state.write_turn_state(conv_id, key, {})
+        for key in ("ultrawork_armed", "todo_fanout_sent", "claim_guard", "compact_request"): hook_state.write_turn_state(conv_id, key, {})
     if resume_reason in ("compaction", "session-resume", "interrupt-resume") and not is_sub:
         todos = todo_resume.load_effective_todos(conv_id, transcript_path)
         if todos:

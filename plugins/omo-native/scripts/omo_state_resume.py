@@ -283,4 +283,14 @@ def collect_resume_snapshot(roots: List[str], conv_id: str) -> JsonDict:
                 else:
                     notices.append({"type": "boulder", "work_id": entry.get("work_id") or wid, "plan_name": pname, "unchecked": counts["unchecked"]})
         _scan_root_extras(root, notices, tracked_plans)
-    return {"own_goal_loop": own_gl, "own_boulder": own_b, "workspace_notices": notices}
+    own_cp: Optional[JsonDict] = None
+    if safe_cid:
+        for root in roots:
+            cp_p = os.path.join(root, ".omo", "checkpoints", f"{safe_cid}.json")
+            cp_doc = _read_json(cp_p) if os.path.isfile(cp_p) else None
+            if cp_doc and str(cp_doc.get("conv_id") or "") in ("", conv_id) and str(cp_doc.get("focus") or "").strip():
+                ts = float(cp_doc.get("ts") or 0.0) if isinstance(cp_doc.get("ts"), (int, float)) else 0.0
+                if ts <= 0.0 or (time.time() - ts) <= (86_400.0 * 7.0):
+                    own_cp = cp_doc
+                    break
+    return {"own_goal_loop": own_gl, "own_boulder": own_b, "own_checkpoint": own_cp, "workspace_notices": notices}

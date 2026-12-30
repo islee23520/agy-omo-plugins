@@ -266,8 +266,8 @@ def maybe_format_context_advisory(
         return None
     state["lastContextAdvTier"] = tier
     if tier == "critical":
-        return f"[omo-native context-budget] Context at {pct}% of auto-compaction ceiling: finish this atomic step and proactively run `/compact <next focus>` (or offload heavy sweeps to subagents) before hitting 100% mid-turn compaction."
-    return f"[omo-native context-budget] Context at {pct}%: approaching optimal ceiling (70%); offload broad searches/logs to subagents and plan a milestone `/compact` soon."
+        return f"[omo-native context-budget] Context at {pct}% of auto-compaction ceiling: save a lossless checkpoint (`agy-omo compact checkpoint --focus \"<next step>\"`) and either invoke fresh continuation (`agy-omo compact rotate --focus \"<next step>\"`) or prompt user to run `/compact <next focus>` before hitting 100% mid-turn compaction."
+    return f"[omo-native context-budget] Context at {pct}%: approaching optimal ceiling (70%); offload broad searches/logs to subagents and prepare `agy-omo compact checkpoint --focus \"<next step>\"` (or `agy-omo compact idle --yes` for idle disk bloat)."
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

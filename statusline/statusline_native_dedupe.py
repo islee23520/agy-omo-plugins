@@ -10,7 +10,7 @@ if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
 import statusline_prefs  # noqa: E402
-from statusline_prefs import CYAN, DIM, GREEN, RESET  # noqa: E402
+from statusline_prefs import CYAN, DIM, GREEN, RESET, YELLOW  # noqa: E402
 
 VALID_NATIVE_INDICATORS: Final[Tuple[str, ...]] = ("context", "quota", "reset")
 RECOMMENDED_NATIVE_INDICATORS: Final[Tuple[str, ...]] = ("context", "quota", "reset")
@@ -282,18 +282,23 @@ def format_gui_bridge_chip(show_gui: bool = True) -> Optional[str]:
     base_cache = os.path.join(os.path.dirname(os.path.abspath(statusline_prefs.prefs_path())), "cache")
     bpath = os.environ.get("OMO_GUI_BRIDGE_STATE_PATH", "").strip() or os.path.join(base_cache, "gui-bridge-state.json")
     hpath = os.environ.get("OMO_GUI_HUB_STATE_PATH", "").strip() or os.path.join(base_cache, "agy-hub-state.json")
-    rc_live, hub_port = False, 0
+    rc_live, rc_skew, hub_port = False, False, 0
     try:
         bdoc = _read_json_dict(bpath, enc="utf-8", errors="ignore")
-        rc_live = bool(bdoc and (time.time() - float(bdoc.get("ts") or 0.0)) < 86400.0 and bdoc.get("remoteControlRunning") and str(bdoc.get("sharedServer") or "off") != "off")
+        b_ts = float(bdoc.get("ts") or 0.0) if bdoc else 0.0
+        age = time.time() - b_ts
+        fresh = b_ts > 0.0 and -300.0 <= age < 86400.0
+        rc_live = bool(bdoc and fresh and bdoc.get("remoteControlRunning") and str(bdoc.get("sharedServer") or "off").lower() != "off")
+        rc_skew = bool(bdoc and fresh and bdoc.get("serverSkew") is True)
     except (OSError, ValueError, TypeError):
-        rc_live = False
+        rc_live, rc_skew = False, False
     try:
         hdoc = _read_json_dict(hpath, enc="utf-8", errors="ignore")
         pid, port = (int(hdoc.get("pid") or 0), int(hdoc.get("port") or 0)) if hdoc else (0, 0)
         hub_port = port if (pid > 0 and port > 0 and _pid_alive(pid)) else 0
     except (OSError, ValueError, TypeError):
         hub_port = 0
-    if rc_live and hub_port:
-        return f"{GREEN}⇄ gui{RESET}{DIM}+{RESET}{CYAN}hub:{hub_port}{RESET}"
-    return f"{GREEN}⇄ gui{RESET}" if rc_live else (f"{CYAN}◈ hub:{hub_port}{RESET}" if hub_port else None)
+    skew_tag = f" {YELLOW}⚠skew{RESET}" if rc_skew else ""
+    if rc_live and hub_port: return f"{GREEN}⇄ gui{RESET}{DIM}+{RESET}{CYAN}hub:{hub_port}{RESET}{skew_tag}"
+    if rc_live: return f"{GREEN}⇄ gui{RESET}{skew_tag}"
+    return f"{CYAN}◈ hub:{hub_port}{RESET}{skew_tag}" if hub_port else (f"{YELLOW}⚠ gui-skew{RESET}" if rc_skew else None)

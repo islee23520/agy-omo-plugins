@@ -14,20 +14,8 @@ SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-import full_permissions as fp  # noqa: E402
-import gui_handoff  # noqa: E402
-import gui_hub_proc  # noqa: E402
-from gui_handoff import (  # noqa: E402, F401
-    MIN_SIDEBAR_APP_STR,
-    MIN_SIDEBAR_APP_VERSION,
-    DesktopAppInfo,
-    HandoffResult,
-    build_handoff_payload,
-    detect_desktop_app,
-    fetch_current_conversation_meta,
-    open_target,
-    parse_semver,
-)
+import full_permissions as fp, gui_handoff, gui_hub_proc  # noqa: E401, E402
+from gui_handoff import MIN_SIDEBAR_APP_STR, MIN_SIDEBAR_APP_VERSION, DesktopAppInfo, HandoffResult, build_handoff_payload, detect_desktop_app, fetch_current_conversation_meta, open_target, parse_semver  # noqa: E402, F401
 
 DEFAULT_HUB_PORT: Final[int] = 4400
 VALID_SHARED_SERVER: Final[Tuple[str, ...]] = ("off", "attach", "auto-start")
@@ -38,6 +26,14 @@ class ServerStatusInfo(TypedDict):
     mode: str
     pid: int
     activeTurns: int
+    activeTurnTitles: List[str]
+    version: str
+    binaryId: str
+    address: str
+    auth: str
+    updateAvailable: bool
+    updateHint: str
+    versionSkew: bool
     raw: str
 
 
@@ -45,6 +41,7 @@ class RemoteControlInfo(TypedDict):
     running: bool
     state: str
     instanceName: str
+    signedIn: bool
     raw: str
 
 
@@ -110,77 +107,65 @@ def find_agy_bin() -> str:
     names = ("agy.exe", "agy.cmd", "agy") if os.name == "nt" else ("agy",)
     extra = [os.path.join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"] if os.name != "nt" else [os.path.join(home, ".local", "bin"), os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local"), "Microsoft", "WinGet", "Links")]
     for nm in names:
-        hit = shutil.which(nm)
-        if hit:
-            return hit
+        if hit := shutil.which(nm): return hit
         for d in extra:
-            cand = os.path.join(d, nm)
-            if os.path.isfile(cand):
-                return cand
+            if os.path.isfile(cand := os.path.join(d, nm)): return cand
     return ""
 
 
 def run_agy(args: List[str], timeout: float = 12.0, agy_bin: str = "") -> Tuple[int, str, str]:
     """Run unmodified official `agy` CLI with bounded timeout and UTF-8 capture."""
     exe = agy_bin or find_agy_bin()
-    if not exe:
-        return 127, "", "agy binary not found"
+    if not exe: return 127, "", "agy binary not found"
     try:
         proc = subprocess.run([exe, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
         return proc.returncode, proc.stdout or "", proc.stderr or ""
-    except (OSError, subprocess.SubprocessError) as exc:
-        return 1, "", str(exc)
+    except (OSError, subprocess.SubprocessError) as exc: return 1, "", str(exc)
 
 
 def parse_server_status(text: str) -> ServerStatusInfo:
-    """Parse `agy server status` plain-text output."""
-    st_m = re.search(r"(?im)^\s*Status:\s*([A-Za-z0-9_-]+)", text or "")
-    md_m = re.search(r"(?im)^\s*Mode:\s*([A-Za-z0-9_-]+)", text or "")
-    pid_m = re.search(r"(?im)^\s*PID:\s*(\d+)", text or "")
-    act_m = re.search(r"(?im)^\s*Active\s+turns?:\s*(\d+)", text or "")
-    return {"status": st_m.group(1).lower() if st_m else "unknown", "mode": md_m.group(1).lower() if md_m else "", "pid": int(pid_m.group(1)) if pid_m else 0, "activeTurns": int(act_m.group(1)) if act_m else 0, "raw": (text or "").strip()}
+    """Parse `agy server status` plain-text output including version skew, auth, and active turns."""
+    raw = (text or "").strip()
+    def _rx(pat: str) -> str: return m.group(1).strip() if (m := re.search(pat, raw, re.IGNORECASE | re.MULTILINE)) else ""
+    st, md, pid_s, act_s, ver, bid, addr, auth, upd_val = (_rx(p) for p in (r"^\s*Status:\s*([A-Za-z0-9_-]+)", r"^\s*Mode:\s*([A-Za-z0-9_-]+)", r"^\s*PID:\s*(\d+)", r"^\s*Active\s+turns?:\s*(\d+)", r"^\s*Version:\s*([^\s]+)", r"^\s*Binary\s+ID:\s*([A-Za-z0-9_-]+)", r"^\s*Address:\s*(https?://[^\s]+)", r"^\s*Auth:\s*([^\r\n]+)", r"^\s*Update:\s*([^\r\n]+)"))
+    upd_avail = bool(upd_val and upd_val.lower().startswith("available"))
+    titles, in_turns = [], False
+    for line in raw.splitlines():
+        if re.match(r"^\s*Active\s+turns?:", line, re.IGNORECASE): in_turns = True; continue
+        if in_turns:
+            if tm := re.match(r"^\s+-\s+(.+?)\s*$", line): titles.append(tm.group(1)[:120])
+            elif line.strip(): in_turns = False
+    return {"status": st.lower() or "unknown", "mode": md.lower(), "pid": int(pid_s) if pid_s else 0, "activeTurns": int(act_s) if act_s else 0, "activeTurnTitles": titles[:10], "version": ver, "binaryId": bid, "address": addr, "auth": auth, "updateAvailable": upd_avail, "updateHint": upd_val if upd_avail else "", "versionSkew": upd_avail, "raw": raw}
 
 
 def parse_remote_control_status(text: str) -> RemoteControlInfo:
-    """Parse physical daemon-state lines from `agy remote-control status` with exact state matching."""
+    """Parse physical daemon-state lines from `agy remote-control status` with clean instanceName."""
     states: set[str] = set()
-    name = ""
+    name, signed_in = "", False
     for line in (text or "").splitlines():
-        m = re.match(r"^\s*Daemon\s+(?:status|state)\s*[:=][ \t]*(.*)$", line, re.IGNORECASE)
-        if m:
+        if m := re.match(r"^\s*Daemon\s+(?:status|state)\s*[:=][ \t]*(.*)$", line, re.IGNORECASE):
             d_val = m.group(1).strip().lower()
-            if d_val in ("running", "active"):
-                states.add("running")
-            elif d_val in ("not running", "stopped", "inactive"):
-                states.add("stopped")
-            else:
-                states.add("unknown")
-            continue
-        im = re.match(r"^\s*Instance\s+name\s*[:=][ \t]*(.*)$", line, re.IGNORECASE)
-        if im and not name:
-            raw_name = im.group(1).strip()
-            if raw_name and not raw_name.lower().startswith("not assigned"):
-                name = raw_name
+            states.add("running" if d_val in ("running", "active") else ("stopped" if d_val in ("not running", "stopped", "inactive") else "unknown"))
+        elif (im := re.match(r"^\s*Instance\s+name\s*[:=][ \t]*(.*)$", line, re.IGNORECASE)) and not name:
+            raw_name = re.sub(r"\s*\(find it at\s+https?://[^)]+\)\s*$", "", im.group(1).strip(), flags=re.IGNORECASE).strip()
+            if raw_name and not raw_name.lower().startswith("not assigned"): name = raw_name
+        elif (sm := re.match(r"^\s*Signed\s+in\s+as\s*[:=][ \t]*(.+)$", line, re.IGNORECASE)) and sm.group(1).strip() and not sm.group(1).strip().lower().startswith("not "):
+            signed_in = True
     state = "running" if states == {"running"} else ("stopped" if states == {"stopped"} else "unknown")
-    return {"running": "running" in states, "state": state, "instanceName": name, "raw": (text or "").strip()}
+    return {"running": "running" in states, "state": state, "instanceName": name, "signedIn": signed_in, "raw": (text or "").strip()}
 
 
 def read_live_hub_state(settings_override: Optional[str] = None) -> HubStatusInfo:
     """Non-mutating read of managed `agy --hub` state verifying live process identity."""
     sp = hub_state_path(settings_override)
     empty: HubStatusInfo = {"running": False, "pid": 0, "port": 0, "urlRedacted": "", "serverVersion": "", "cliVersion": "", "startedAt": 0.0}
-    if not os.path.isfile(sp):
-        return empty
-    try:
-        doc = json.load(open(sp, "r", encoding="utf-8", errors="ignore"))
-    except (OSError, ValueError):
-        return empty
-    if not isinstance(doc, dict):
-        return empty
+    if not os.path.isfile(sp): return empty
+    try: doc = json.load(open(sp, "r", encoding="utf-8", errors="ignore"))
+    except (OSError, ValueError): return empty
+    if not isinstance(doc, dict): return empty
     pid = int(doc["pid"]) if isinstance(doc.get("pid"), int) and not isinstance(doc.get("pid"), bool) else 0
     port = int(doc["port"]) if isinstance(doc.get("port"), int) and not isinstance(doc.get("port"), bool) else 0
-    cmd_hint = str(doc.get("cmdHint") or "")
-    if pid > 0 and gui_hub_proc.verify_hub_process(pid, port, cmd_hint) == "verified":
+    if pid > 0 and gui_hub_proc.verify_hub_process(pid, port, str(doc.get("cmdHint") or "")) == "verified":
         return {"running": True, "pid": pid, "port": port, "urlRedacted": f"http://localhost:{port}/#t=<redacted>" if port else "", "serverVersion": str(doc.get("serverVersion") or ""), "cliVersion": str(doc.get("cliVersion") or ""), "startedAt": float(doc.get("startedAt") or 0.0)}
     return empty
 
@@ -221,13 +206,22 @@ def probe_bridge_status(settings_override: Optional[str] = None, persist_cache: 
     shared_srv = str(_read_settings_dict(s_path).get("sharedServer") or "off").strip().lower()
     agy_bin = find_agy_bin()
     _, v_out, _ = run_agy(["--version"], timeout=5.0, agy_bin=agy_bin) if agy_bin else (127, "", "")
-    _, s_out, s_err = run_agy(["server", "status"], timeout=6.0, agy_bin=agy_bin) if agy_bin else (127, "", "")
+    s_rc, s_out, s_err = run_agy(["server", "status"], timeout=6.0, agy_bin=agy_bin) if agy_bin else (127, "", "")
     _, r_out, r_err = run_agy(["remote-control", "status"], timeout=6.0, agy_bin=agy_bin) if agy_bin else (127, "", "")
     app_info, srv_info, rc_info = detect_desktop_app(), parse_server_status(s_out or s_err), parse_remote_control_status(r_out or r_err)
+    if s_rc != 0 and srv_info["status"] != "stopped":
+        srv_info["status"] = "unknown"
+    cli_ver_str = v_out.strip()
+    cli_sem, srv_sem = parse_semver(cli_ver_str), parse_semver(srv_info["version"])
+    if srv_info["status"] == "running" and (srv_info["updateAvailable"] or (cli_sem and srv_sem and cli_sem != srv_sem)):
+        srv_info["versionSkew"] = True
     hub_info, sess_info = read_live_hub_state(settings_override), probe_current_session(settings_override)
     recs: List[str] = []
     sb_st = app_info["sidebarStatus"]
-    if rc_info["running"] and shared_srv in ("attach", "auto-start") and sb_st in ("supported", "unknown"):
+    if srv_info["versionSkew"]:
+        rec_action = "restart_required"
+        recs.append(f"Shared server binary skew detected (daemon v{srv_info['version'] or '?'} vs CLI {cli_ver_str or '?'}); run `agy-omo gui restart` (or `--force` / `--wait`) when active turns finish.")
+    elif rc_info["running"] and shared_srv in ("attach", "auto-start") and sb_st in ("supported", "unknown"):
         rec_action = "ready"
         recs.append("Remote Control shared server is ready locally (`sharedServer` + `agy remote-control` running); confirm pairing in Antigravity Desktop App v2.43.0+ sidebar or antigravity.google.com.")
         if sb_st == "unknown":
@@ -245,19 +239,20 @@ def probe_bridge_status(settings_override: Optional[str] = None, persist_cache: 
         recs.append("Remote Control shared server is ready locally; open Antigravity App or antigravity.google.com, or run `agy-omo gui hub`.")
     if sess_info["attachment"] == "standalone":
         recs.append("Current session is standalone: run `/remote-control` inside this TUI for a live link now, or `/gui handoff` to open Desktop App with context.")
-    res: BridgeStatus = {"ok": bool(agy_bin), "agyBin": agy_bin, "cliVersion": v_out.strip(), "settingsPath": s_path, "sharedServer": shared_srv, "desktopApp": app_info, "server": srv_info, "remoteControl": rc_info, "hub": hub_info, "currentSession": sess_info, "recommendedAction": rec_action, "recommendations": recs}
+    res: BridgeStatus = {"ok": bool(agy_bin), "agyBin": agy_bin, "cliVersion": cli_ver_str, "settingsPath": s_path, "sharedServer": shared_srv, "desktopApp": app_info, "server": srv_info, "remoteControl": rc_info, "hub": hub_info, "currentSession": sess_info, "recommendedAction": rec_action, "recommendations": recs}
     if persist_cache and (not os.environ.get("PYTEST_CURRENT_TEST", "").strip() or os.environ.get("OMO_GUI_BRIDGE_STATE_PATH", "").strip()):
-        _write_private_json(bridge_state_path(settings_override), {"ts": time.time(), "sharedServer": shared_srv, "remoteControlRunning": rc_info["running"], "instanceName": rc_info["instanceName"], "serverMode": srv_info["mode"], "hubRunning": hub_info["running"], "hubPort": hub_info["port"], "hubPid": hub_info["pid"]})
+        _write_private_json(bridge_state_path(settings_override), {"ts": time.time(), "sharedServer": shared_srv, "remoteControlRunning": rc_info["running"], "instanceName": rc_info["instanceName"], "serverMode": srv_info["mode"], "serverSkew": srv_info["versionSkew"], "serverVersion": srv_info["version"], "cliVersion": cli_ver_str, "activeTurns": srv_info["activeTurns"], "hubRunning": hub_info["running"], "hubPort": hub_info["port"], "hubPid": hub_info["pid"]})
     return res
 
 
 def enable_live_sync(
     name: Optional[str] = None, start_daemon: bool = True, restart_local_server: bool = False, settings_override: Optional[str] = None
 ) -> Dict[str, Union[bool, str, BridgeStatus]]:
-    """Configure `sharedServer=auto-start` and start official `agy remote-control` daemon safely."""
+    """Configure `sharedServer=auto-start` and start official `agy remote-control` daemon safely (rolling back on failure)."""
     s_path, agy_bin = settings_path(settings_override), find_agy_bin()
     if start_daemon and not agy_bin:
         return {"ok": False, "message": "agy binary not found", "status": probe_bridge_status(settings_override)}
+    prev_shared = _read_settings_dict(s_path).get("sharedServer")
     fp.update_json_file(s_path, lambda obj: {**obj, "sharedServer": "auto-start"})
     if not start_daemon:
         return {"ok": True, "message": "sharedServer=auto-start saved (daemon skipped)", "status": probe_bridge_status(settings_override)}
@@ -269,6 +264,8 @@ def enable_live_sync(
         run_agy(["server", "stop"], timeout=10.0, agy_bin=agy_bin)
     rc_args = ["remote-control", "start"] + (["--name", name.strip()] if (name and name.strip()) else [])
     rc_code, rc_out, rc_err = run_agy(rc_args, timeout=20.0, agy_bin=agy_bin)
+    if rc_code != 0:
+        fp.update_json_file(s_path, lambda obj: (obj if obj.get("sharedServer") != "auto-start" else ({**obj, "sharedServer": prev_shared} if prev_shared is not None else {k: v for k, v in obj.items() if k != "sharedServer"})))
     msg = (rc_out or rc_err).strip() or ("remote-control started" if rc_code == 0 else "remote-control start failed")
     return {"ok": rc_code == 0, "message": msg, "status": probe_bridge_status(settings_override)}
 

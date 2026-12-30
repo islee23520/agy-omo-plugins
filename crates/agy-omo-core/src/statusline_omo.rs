@@ -57,21 +57,105 @@ pub fn read_git_branch(cwd: &str) -> Option<String> {
     None
 }
 
+fn hub_pid_alive(pid: u64, port: u16) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    if pid == u64::from(std::process::id()) {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = port;
+        Path::new(&format!("/proc/{pid}")).exists()
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        let _ = port;
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = port;
+        std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .is_ok_and(|out| {
+                out.status.success()
+                    && String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+            })
+    }
+}
+
+fn format_gui_bridge_chip_from_paths(bpath: &Path, hpath: &Path, now: f64) -> Option<String> {
+    let (mut rc_live, mut rc_skew, mut hub_port) = (false, false, 0u16);
+    if let Some(bdoc) = read_json_file(bpath) {
+        let ts = bdoc.get("ts").and_then(Value::as_f64).unwrap_or(0.0);
+        let fresh = ts.is_finite() && ts > 0.0 && (now - ts) < 86_400.0 && (now - ts) >= -300.0;
+        let shared = bdoc
+            .get("sharedServer")
+            .and_then(Value::as_str)
+            .unwrap_or("off");
+        rc_live = fresh
+            && bdoc.get("remoteControlRunning").and_then(Value::as_bool) == Some(true)
+            && !shared.eq_ignore_ascii_case("off");
+        rc_skew = fresh && bdoc.get("serverSkew").and_then(Value::as_bool) == Some(true);
+    }
+    if let Some(hdoc) = read_json_file(hpath) {
+        let pid = hdoc.get("pid").and_then(Value::as_u64).unwrap_or(0);
+        let port = hdoc
+            .get("port")
+            .and_then(Value::as_u64)
+            .and_then(|p| u16::try_from(p).ok())
+            .unwrap_or(0);
+        if pid > 0 && port > 0 && hub_pid_alive(pid, port) {
+            hub_port = port;
+        }
+    }
+    let skew_tag = if rc_skew {
+        format!(" {YELLOW}⚠skew{RESET}")
+    } else {
+        String::new()
+    };
+    if rc_live && hub_port > 0 {
+        Some(format!(
+            "{GREEN}⇄ gui{RESET}{DIM}+{RESET}{CYAN}hub:{hub_port}{RESET}{skew_tag}"
+        ))
+    } else if rc_live {
+        Some(format!("{GREEN}⇄ gui{RESET}{skew_tag}"))
+    } else if hub_port > 0 {
+        Some(format!("{CYAN}◈ hub:{hub_port}{RESET}{skew_tag}"))
+    } else if rc_skew {
+        Some(format!("{YELLOW}⚠ gui-skew{RESET}"))
+    } else {
+        None
+    }
+}
+
 pub fn format_gui_bridge_chip(show_gui: bool, now: f64) -> Option<String> {
     if !show_gui {
         return None;
     }
-    let p = cli_dir().join("gui-bridge.json");
-    let doc = read_json_file(&p)?;
-    if doc.get("active").and_then(Value::as_bool) != Some(true) {
-        return None;
-    }
-    let ts = doc.get("ts").and_then(Value::as_f64).unwrap_or(0.0);
-    if ts > 0.0 && (now - ts) > 43_200.0 {
-        return None;
-    }
-    let mode = doc.get("mode").and_then(Value::as_str).unwrap_or("gui");
-    Some(format!("{CYAN}GUI:{mode}{RESET}"))
+    let cache = cli_dir().join("cache");
+    let bpath = std::env::var("OMO_GUI_BRIDGE_STATE_PATH")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| cache.join("gui-bridge-state.json"), PathBuf::from);
+    let hpath = std::env::var("OMO_GUI_HUB_STATE_PATH")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| cache.join("agy-hub-state.json"), PathBuf::from);
+    format_gui_bridge_chip_from_paths(&bpath, &hpath, now)
 }
 
 pub fn conv_id_from(data: &Value) -> String {
@@ -949,6 +1033,41 @@ mod tests {
         )?;
         assert!(load_active_keywords(&cid, 2000.0).is_empty());
         assert!(load_omo_summary(&cid, 2000.0).is_none());
+        fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn format_gui_bridge_chip_matches_python_cache_schema_and_skew() -> std::io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("rust-gui-chip-{}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        let bp = dir.join("gui-bridge-state.json");
+        let hp = dir.join("agy-hub-state.json");
+        let now = 100_000.0;
+        fs::write(
+            &bp,
+            r#"{"ts":99950.0,"sharedServer":"auto-start","remoteControlRunning":true,"serverSkew":false}"#,
+        )?;
+        let c1 = format_gui_bridge_chip_from_paths(&bp, &hp, now).unwrap_or_default();
+        assert!(c1.contains("⇄ gui") && !c1.contains("⚠skew"));
+        fs::write(
+            &bp,
+            r#"{"ts":99950.0,"sharedServer":"auto-start","remoteControlRunning":true,"serverSkew":true}"#,
+        )?;
+        let c2 = format_gui_bridge_chip_from_paths(&bp, &hp, now).unwrap_or_default();
+        assert!(c2.contains("⇄ gui") && c2.contains("⚠skew"));
+        fs::write(
+            &hp,
+            format!(r#"{{"pid":{},"port":4400}}"#, std::process::id()),
+        )?;
+        let c3 = format_gui_bridge_chip_from_paths(&bp, &hp, now).unwrap_or_default();
+        assert!(c3.contains("⇄ gui") && c3.contains("hub:4400") && c3.contains("⚠skew"));
+        fs::write(
+            &bp,
+            r#"{"ts":100.0,"sharedServer":"auto-start","remoteControlRunning":true,"serverSkew":true}"#,
+        )?;
+        let c4 = format_gui_bridge_chip_from_paths(&bp, &hp, now).unwrap_or_default();
+        assert!(c4.contains("◈ hub:4400") && !c4.contains("⇄ gui") && !c4.contains("⚠skew"));
         fs::remove_dir_all(&dir)?;
         Ok(())
     }

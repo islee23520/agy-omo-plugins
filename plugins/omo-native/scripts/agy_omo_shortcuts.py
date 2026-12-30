@@ -57,6 +57,7 @@ PY_SCRIPT_MAP: Final[Dict[str, str]] = {
     "trust": "full_permissions.py",
     "render": "agy_render_policy.py",
     "context": "context_efficiency.py",
+    "compact": "compact_ctl.py",
     "capabilities": "runtime_capability_discovery.py",
     "caps": "runtime_capability_discovery.py",
     "wt-prune": "worktree_hygiene.py",

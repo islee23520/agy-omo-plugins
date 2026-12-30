@@ -9,8 +9,7 @@ SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-import gui_bridge as gb  # noqa: E402
-import gui_hub_proc as ghp  # noqa: E402
+import gui_bridge as gb, gui_hub_proc as ghp, gui_sync_ops as gso  # noqa: E401, E402
 
 GUI_CMD_RE: Final[re.Pattern[str]] = re.compile(r"^\s*/(?:(?:omo-native|skill):)?(gui|gui-connect|app-connect)(?:\s+(.*))?$", re.IGNORECASE)
 _HUB_URL_RE: Final[re.Pattern[str]] = re.compile(r"(?i)Open\s+in\s+your\s+browser:\s*(http://(?:localhost|127\.0\.0\.1):(\d+)(?:/#t=[^\s]+)?)")
@@ -40,10 +39,8 @@ def _extract_url_from_file(log_path: str, expected_port: int = 0) -> Tuple[str, 
 def _is_port_listening(port: int) -> bool:
     for host in ("127.0.0.1", "::1"):
         try:
-            with socket.create_connection((host, port), timeout=0.2):
-                return True
-        except OSError:
-            continue
+            with socket.create_connection((host, port), timeout=0.2): return True
+        except OSError: continue
     return False
 
 
@@ -225,7 +222,10 @@ def execute_gui_action(argv: List[str], cwd: Optional[str] = None, settings_over
         st = gb.probe_bridge_status(settings_override)
         opened, omsg = (False, "skipped (--no-open)") if ("--no-open" in tail or os.environ.get("PYTEST_CURRENT_TEST", "").strip()) else gb.open_target(app_only=True)
         return {"ok": bool(st["desktopApp"]["installed"]), "opened": opened, "openMessage": omsg, "desktopApp": st["desktopApp"], "status": st}
-    return {"ok": False, "error": f"unknown gui action {head!r}; use status|connect|disconnect|hub|handoff|app"}
+    ext = gso.dispatch_sync_action(head, tail, cwd=cwd, settings_override=settings_override)
+    if ext is not None:
+        return ext
+    return {"ok": False, "error": f"unknown gui action {head!r}; use status|connect|disconnect|restart|pair|unpair|settings|sync-meta|link|fleet|hub|handoff|app"}
 
 
 def maybe_handle_gui_command(last_input: str, _conv_id: str, cwd: str) -> Optional[str]:
@@ -262,8 +262,9 @@ def _format_human(res: JsonMap) -> str:
     if "desktopApp" in res and "remoteControl" in res and "hub" in res:
         app, rc, hub, srv = res["desktopApp"], res["remoteControl"], res["hub"], res["server"]
         app_lbl = f"v{app.get('version')}" if app.get("versionKnown") else ("installed (version unknown)" if app.get("installed") else "not found")
+        skew_txt = " | SKEW:restart_required" if srv.get("versionSkew") else ""
         lines = [
-            f"[agy-omo gui] cli={res.get('cliVersion') or '?'} | sharedServer={res.get('sharedServer')} | server={srv.get('status')}/{srv.get('mode') or '-'} | remote-control={'on' if rc.get('running') else 'off'}({rc.get('instanceName') or '-'}) | hub={'on:' + str(hub.get('port')) if hub.get('running') else 'off'}",
+            f"[agy-omo gui] cli={res.get('cliVersion') or '?'} | sharedServer={res.get('sharedServer')} | server={srv.get('status')}/{srv.get('mode') or '-'}(v{srv.get('version') or '?'}{skew_txt}) | remote-control={'on' if rc.get('running') else 'off'}({rc.get('instanceName') or '-'}) | hub={'on:' + str(hub.get('port')) if hub.get('running') else 'off'}",
             f"  Desktop App: {app_lbl} (sidebar >= {app.get('minSidebarVersion')}: {app.get('sidebarStatus')})",
             *(f"  -> {rec}" for rec in (res.get("recommendations") or [])),
         ]
@@ -273,6 +274,14 @@ def _format_human(res: JsonMap) -> str:
         return f"[agy-omo gui hub] running={res.get('running')} pid={res.get('pid')} {res.get('url') or res.get('urlRedacted') or ''} (server={res.get('serverVersion') or '?'}){extra}\n"
     if "url" in res and str(res["url"]).startswith("antigravity://"):
         return f"[agy-omo gui handoff] opened={res.get('opened')} ({res.get('openMessage')}) title={res.get('title') or '-'} url={str(res['url'])[:120]}\n"
+    if "desktopDeepLink" in res: return f"[agy-omo gui link] attachment={res.get('attachment')} liveSyncReady={res.get('liveSyncReady')} skew={res.get('versionSkew')}\n  remote: {res.get('remoteControlUrl') or '-'}\n  desktop: {res.get('desktopDeepLink') or ''}\n"
+    if "agentViewOnStart" in res: return f"[agy-omo gui settings] sharedServer={res.get('sharedServer')} agentViewOnStart={res.get('agentViewOnStart')} showHeadlessSessions={res.get('showHeadlessSessions')} hostname={res.get('cliRemoteControlHostname') or '-'}\n"
+    if "hosts" in res and isinstance(res.get("hosts"), list):
+        rows = [f"  - {h.get('host')}: cli={h.get('cliVersion') or '?'} srv={h.get('serverVersion') or '-'} rc={h.get('remoteControlRunning')} skew={h.get('versionSkew')}" + (f" err={h.get('error')}" if h.get("error") else "") for h in res["hosts"] if isinstance(h, dict)]
+        d_err = f" discoveryError={res['discoveryError']}" if res.get("discoveryError") else ""
+        return f"[agy-omo gui fleet] hosts={res.get('count')} skewed={res.get('skewedHosts')}{d_err}\n" + "\n".join(rows) + "\n"
+    if "output" in res and str(res.get("output") or "").strip(): return f"{res['output']}\n"
+    if "annotations" in res: return f"[agy-omo gui sync-meta] updated {res.get('conversationId') or '-'}: {json.dumps(res['annotations'], ensure_ascii=False)}\n"
     return f"[agy-omo gui] {res.get('message') or 'ok'}\n"
 
 

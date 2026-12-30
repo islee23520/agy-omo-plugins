@@ -147,6 +147,13 @@ def format_own_state_lines(snapshot: Dict[str, Union[Optional[StateNode], List[S
                 f"{e.get('event')}(task={e.get('task') or '-'})" for e in recent_ex if isinstance(e, dict)
             )
             lines.append(f"  - Recent ulw-execute ledger: {ex_txt}")
+
+    oc = snapshot.get("own_checkpoint")
+    if isinstance(oc, dict) and str(oc.get("focus") or "").strip():
+        br, hd = str(oc.get("git_branch") or ""), str(oc.get("git_head") or "")
+        lines.append(f"- Saved Compaction Checkpoint{f' ({br}@{hd})' if (br or hd) else ''}: next focus -> {str(oc['focus'])[:240]}")
+        if str(oc.get("summary") or "").strip(): lines.append(f"  - Summary: {str(oc['summary'])[:320]}")
+        if isinstance(files := oc.get("files"), list) and files: lines.append("  - Key files: " + ", ".join(f"`{f}`" for f in files[:8]))
     return lines
 
 
