@@ -199,7 +199,7 @@ fn redact_utf8_and_delegate_error_single_json_contract() {
     std::fs::create_dir_all(&surf).expect("mkdir surf");
     std::fs::create_dir_all(&bad_scripts).expect("mkdir scripts");
     let ver = run_bin(&["--version"], "", &surf, None, None);
-    assert_eq!(ver.trim(), "agy-omo-core 4.2.0");
+    assert_eq!(ver.trim(), "agy-omo-core 4.2.1");
     let red = run_bin(
         &["redact"],
         "안녕하세요 Bearer   secret_token_999 token=ghp_1234567890abcdef1234",

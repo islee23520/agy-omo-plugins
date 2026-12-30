@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Set
@@ -39,8 +41,11 @@ ALLOWED_PUBLIC_GITHUB_REPOS: Set[str] = {
     "google-gemini/gemini-cli",
     "oven-sh/bun",
     "rust-lang/rust",
+    "rust-lang/crates.io-index",
 }
-GITHUB_REPO_RE = re.compile(r"https?://(?:raw\.githubusercontent\.com|github\.com)/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)")
+GITHUB_REPO_RE = re.compile(
+    r"(?:https?://(?:www\.)?(?:raw\.githubusercontent\.com|github\.com|api\.github\.com/repos)/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)"
+)
 
 
 def _declared_plugin_mcps() -> Set[str]:
@@ -53,30 +58,24 @@ def _declared_plugin_mcps() -> Set[str]:
     return names
 
 
+def _tracked_text_files() -> list[Path]:
+    out = subprocess.check_output(["git", "ls-files"], cwd=str(REPO_ROOT), text=True)
+    return [REPO_ROOT / line.strip() for line in out.splitlines() if line.strip() and (REPO_ROOT / line.strip()).is_file()]
+
+
 def test_public_repo_github_urls_are_strictly_allowlisted() -> None:
-    scan_paths = [
-        REPO_ROOT / "README.md",
-        REPO_ROOT / "AGENTS.md",
-        REPO_ROOT / "DESIGN.md",
-        *(REPO_ROOT / "docs").rglob("*.md"),
-        *(REPO_ROOT / "plugins").rglob("*.md"),
-        *(REPO_ROOT / "plugins").rglob("*.py"),
-        *(REPO_ROOT / "plugins").rglob("*.json"),
-    ]
     unexpected: list[str] = []
-    for path in scan_paths:
-        if not path.is_file():
-            continue
+    for path in _tracked_text_files():
         text = path.read_text(encoding="utf-8", errors="ignore")
         for m in GITHUB_REPO_RE.finditer(text):
-            slug = m.group(1).rstrip(".").lower()
+            slug = m.group(1).rstrip(".,)").lower()
             if slug.endswith(".git"):
                 slug = slug[:-4]
-            if slug.startswith(("owner/", "org/", "user/", "example/", "your-")):
+            if slug.startswith(("owner/", "org/", "user/", "example/", "your-", "o/")):
                 continue
             if slug not in ALLOWED_PUBLIC_GITHUB_REPOS:
                 unexpected.append(f"{path.relative_to(REPO_ROOT)} -> {slug}")
-    assert not unexpected, f"Unlisted GitHub repo URLs in public files: {unexpected}"
+    assert not unexpected, f"Unlisted GitHub repo URLs in tracked public files: {unexpected}"
 
 
 def test_public_skills_and_rules_reference_only_declared_plugin_mcps() -> None:
@@ -93,77 +92,124 @@ def test_public_skills_and_rules_reference_only_declared_plugin_mcps() -> None:
     assert not unexpected, f"Undeclared MCP server referenced in public skills/rules: {unexpected}"
 
 
-def test_runtime_capability_discovery_zero_output_on_clean_machine(tmp_path: Path) -> None:
+def test_runtime_capability_discovery_fails_closed_when_unconfigured_or_clean(tmp_path: Path) -> None:
     state: dict[str, object] = {}
-    adv = rcd.format_pre_decision_advisory("Build a dashboard and check architecture docs", state, cwd=str(tmp_path), home=str(tmp_path))
-    assert adv is None
+    assert rcd.format_pre_decision_advisory("Build a dashboard and check architecture docs", state, cwd=str(tmp_path), home=str(tmp_path)) is None
     assert state == {}
 
+    orphan = tmp_path / ".gemini" / "antigravity-cli" / "mcp" / "orphan-srv"
+    orphan.mkdir(parents=True)
+    (orphan / "search_docs.json").write_text("{}", encoding="utf-8")
+    disc = rcd.discover_external_capabilities(home=str(tmp_path), cwd=str(tmp_path))
+    assert disc["servers"] == {}
+    assert disc["stale_external_caches"] == ["orphan-srv"]
+    assert rcd.format_pre_decision_advisory("Check project docs", {}, cwd=str(tmp_path), home=str(tmp_path)) is None
 
-def test_runtime_capability_discovery_classifies_routes_dedupes_and_resets_on_compaction(
+
+def test_runtime_capability_discovery_precedence_symlinks_dedup_and_routing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mcp_dir = tmp_path / ".gemini" / "antigravity-cli" / "mcp"
     for srv, tools in (
-        ("local-skills-srv", ("search_skills", "load_skill", "read_skill_file")),
-        ("local-kb-srv", ("kb_search", "kb_grep", "kb_read", "kb_rules")),
-        ("local-design-srv", ("auto_rubric", "check_code", "audit_states")),
-        ("local-secrets-srv", ("secret_get", "secret_list")),
-        ("local-img-srv", ("generate_image", "list_image_models")),
-        ("disabled-kb-srv", ("kb_search", "kb_read")),
-        ("omo-native_visualize", ("visualize_render", "visualize_lint")),
+        ("local-skills-srv", ("search_skills", "load_skill")),
+        ("local-kb-srv", ("kb_query", "search_docs")),
+        ("local-design-srv", ("design_rubric", "visual_audit")),
+        ("local-secrets-srv", ("secret_fetch", "vault_list")),
+        ("local-img-srv", ("create_image", "list_image_models")),
+        ("custom-desc-kb", ("fetch_company_item",)),
+        ("custom-desc-mem", ("fetch_archive_note",)),
+        ("stale-removed-srv", ("create_image",)),
+        ("disabled-kb-srv", ("kb_query",)),
+        ("thirdparty_disabled-by-proj", ("kb_query",)),
+        ("symlinkplug_smuggled", ("kb_query",)),
+        ("omo-native_visualize", ("visualize_render",)),
     ):
         sdir = mcp_dir / srv
         sdir.mkdir(parents=True)
         for tool in tools:
-            (sdir / f"{tool}.json").write_text("{}", encoding="utf-8")
+            body: dict[str, object] = {}
+            if srv == "custom-desc-kb":
+                body = {"name": tool, "description": "Search project documents via AutoRAG knowledge base."}
+            elif srv == "custom-desc-mem":
+                body = {"name": tool, "description": "Recall memories from archive."}
+            (sdir / f"{tool}.json").write_text(json.dumps(body), encoding="utf-8")
+
+    plug_dir = tmp_path / ".gemini" / "config" / "plugins" / "thirdparty"
+    plug_dir.mkdir(parents=True)
+    (plug_dir / "mcp_config.json").write_text(json.dumps({"mcpServers": {"disabled-by-proj": {"command": "mock"}}}), encoding="utf-8")
+    outside_plug = tmp_path / "outside_plug"
+    outside_plug.mkdir()
+    (outside_plug / "mcp_config.json").write_text(json.dumps({"mcpServers": {"smuggled": {"command": "mock"}}}), encoding="utf-8")
+    if os.name != "nt":
+        (tmp_path / ".gemini" / "config" / "plugins" / "symlinkplug").symlink_to(outside_plug)
 
     cfg_p = tmp_path / ".gemini" / "config" / "mcp_config.json"
-    cfg_p.parent.mkdir(parents=True)
-    cfg_p.write_text(json.dumps({"mcpServers": {"disabled-kb-srv": {"disabled": True}}}), encoding="utf-8")
+    cfg_p.write_text(
+        json.dumps({
+            "mcpServers": {
+                "local-skills-srv": {"command": "mock"},
+                "local-kb-srv": {"command": "mock"},
+                "local-design-srv": {"command": "mock"},
+                "local-secrets-srv": {"command": "mock"},
+                "local-img-srv": {"command": "mock"},
+                "custom-desc-kb": {"command": "mock"},
+                "custom-desc-mem": {"command": "mock"},
+                "uncached-new-srv": {"command": "mock"},
+                "disabled-kb-srv": {"command": "mock", "disabled": True},
+            }
+        }),
+        encoding="utf-8",
+    )
+    proj_cfg = tmp_path / ".gemini" / "mcp_config.json"
+    proj_cfg.write_text(json.dumps({"mcpServers": {"thirdparty_disabled-by-proj": {"disabled": True}, "disabled-kb-srv": None}}), encoding="utf-8")
 
     routing_p = tmp_path / ".omo" / "capability-routing.json"
     routing_p.parent.mkdir(parents=True)
     routing_p.write_text(
-        json.dumps({"version": 1, "rules": [{"id": "custom-gov", "match_keywords": ["procurement"], "servers": ["local-kb-srv"], "advice": "Run official procurement checklist."}]}),
+        json.dumps({
+            "version": 1,
+            "rules": [{
+                "id": "custom-gov",
+                "match_keywords": ["procurement"],
+                "servers": ["local-kb-srv", "disabled-kb-srv"],
+                "advice": "Run official procurement checklist.",
+            }],
+        }),
         encoding="utf-8",
     )
 
     disc = rcd.discover_external_capabilities(home=str(tmp_path), cwd=str(tmp_path))
     assert "omo-native_visualize" not in disc["servers"]
     assert "disabled-kb-srv" not in disc["servers"]
+    assert "thirdparty_disabled-by-proj" not in disc["servers"]
+    assert "symlinkplug_smuggled" not in disc["servers"]
+    assert "stale-removed-srv" not in disc["servers"] and "stale-removed-srv" in disc["stale_external_caches"]
+    assert "uncached-new-srv" in disc["servers"] and disc["servers"]["uncached-new-srv"]["cached"] is False
     assert [s["name"] for s in disc["by_role"]["skill_catalog"]] == ["local-skills-srv"]
-    assert [s["name"] for s in disc["by_role"]["knowledge_base"]] == ["local-kb-srv"]
+    assert set(s["name"] for s in disc["by_role"]["knowledge_base"]) == {"local-kb-srv", "custom-desc-kb"}
+    assert [s["name"] for s in disc["by_role"]["external_memory"]] == ["custom-desc-mem"]
     assert [s["name"] for s in disc["by_role"]["design_audit"]] == ["local-design-srv"]
     assert [s["name"] for s in disc["by_role"]["secrets_vault"]] == ["local-secrets-srv"]
     assert [s["name"] for s in disc["by_role"]["image_gen"]] == ["local-img-srv"]
 
-    # Turn 1: general substantive prompt surfaces skill_catalog + knowledge_base once
     state: dict[str, object] = {}
-    adv1 = rcd.format_pre_decision_advisory("Implement the next refactoring milestone", state, cwd=str(tmp_path), home=str(tmp_path))
-    assert adv1 is not None
-    assert "local-skills-srv" in adv1 and "local-kb-srv" in adv1
-    assert "local-design-srv" not in adv1
+    adv1 = rcd.format_pre_decision_advisory("Review the architecture spec document", state, cwd=str(tmp_path), home=str(tmp_path))
+    assert adv1 is not None and "local-skills-srv" in adv1 and "local-kb-srv" in adv1
+    assert rcd.format_pre_decision_advisory("Check the architecture doc again", state, cwd=str(tmp_path), home=str(tmp_path)) is None
 
-    # Turn 2: same general domain emits nothing (deduplicated)
-    assert rcd.format_pre_decision_advisory("Continue implementing the backend module", state, cwd=str(tmp_path), home=str(tmp_path)) is None
-
-    # Turn 3: shift to UI/dashboard emits ONLY design_audit delta
     adv3 = rcd.format_pre_decision_advisory("Build an interactive dashboard UI", state, cwd=str(tmp_path), home=str(tmp_path))
-    assert adv3 is not None and "local-design-srv" in adv3 and "local-skills-srv" not in adv3
+    assert adv3 is not None and "local-design-srv" in adv3 and "local-skills-srv" in adv3 and "ui_design" in adv3
 
-    # Turn 4: custom local routing rule fires on keyword match
     adv4 = rcd.format_pre_decision_advisory("Prepare the procurement submission", state, cwd=str(tmp_path), home=str(tmp_path))
     assert adv4 is not None and "Run official procurement checklist." in adv4
+    assert "local-kb-srv" in adv4 and "disabled-kb-srv" not in adv4
 
-    # Turn 5: compaction resets dedupe state so base capabilities re-surface cleanly
     adv5 = rcd.format_pre_decision_advisory("Resume work after compaction", state, cwd=str(tmp_path), compacted=True, home=str(tmp_path))
     assert adv5 is not None and "local-skills-srv" in adv5 and "local-kb-srv" in adv5
-
-    # Trivial acknowledgments stay silent
     assert rcd.format_pre_decision_advisory("ok", {}, cwd=str(tmp_path), home=str(tmp_path)) is None
 
-    # End-to-end PreInvocation hook injects for main session and stays silent for child subagents
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setenv("AGY_MCP_SCHEMA_DIR", str(mcp_dir))
     monkeypatch.setenv("AGY_CAPABILITY_ROUTING_PATH", str(routing_p))
     monkeypatch.setattr(hook_pre_invoke.omo_config, "is_hook_disabled", lambda name, *_a, **_kw: name != "runtime-capabilities")
@@ -171,5 +217,77 @@ def test_runtime_capability_discovery_classifies_routes_dedupes_and_resets_on_co
     out_main = hook_pre_invoke.process_pre_invoke({"conversationId": "c-cap-main", "cwd": str(tmp_path), "lastUserInput": "Design a new analytics dashboard"})
     assert "[omo-native runtime-capabilities]" in json.dumps(out_main)
     assert "local-design-srv" in json.dumps(out_main)
+    assert "stale-removed-srv" not in json.dumps(out_main)
+    assert "disabled-kb-srv" not in json.dumps(out_main)
     out_sub = hook_pre_invoke.process_pre_invoke({"conversationId": "c-cap-sub", "cwd": str(tmp_path), "isSubagent": True, "lastUserInput": "Design a new analytics dashboard"})
     assert "[omo-native runtime-capabilities]" not in json.dumps(out_sub)
+
+
+def test_runtime_capability_default_hook_symlink_reject_and_skill_only_dedup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if os.name != "nt":
+        real_home = tmp_path / "home_sym"
+        real_home.mkdir()
+        outside_omo = tmp_path / "outside_omo"
+        outside_omo.mkdir()
+        (outside_omo / "capability-routing.json").write_text(
+            json.dumps({"version": 1, "rules": [{"id": "choose", "match_keywords": ["design"], "advice": "Should be ignored"}]}),
+            encoding="utf-8",
+        )
+        (real_home / ".omo").symlink_to(outside_omo)
+        monkeypatch.setenv("HOME", str(real_home))
+        monkeypatch.setenv("USERPROFILE", str(real_home))
+        monkeypatch.delenv("OMO_HOME", raising=False)
+        monkeypatch.delenv("AGY_CAPABILITY_ROUTING_PATH", raising=False)
+        monkeypatch.delenv("AGY_MCP_SCHEMA_DIR", raising=False)
+        monkeypatch.setattr(hook_pre_invoke.omo_config, "is_hook_disabled", lambda name, *_a, **_kw: name != "runtime-capabilities")
+        monkeypatch.setattr(hook_pre_invoke.resume, "hook_state_path", lambda cid: str(tmp_path / f"{cid}.json"))
+        out_sym = hook_pre_invoke.process_pre_invoke({"conversationId": "c-sym", "cwd": str(real_home), "lastUserInput": "Design a new page"})
+        assert "local-rule:choose" not in json.dumps(out_sym)
+
+        outside_mcp = tmp_path / "outside_mcp"
+        (outside_mcp / "ext-srv").mkdir(parents=True)
+        (outside_mcp / "ext-srv" / "search_docs.json").write_text("{}", encoding="utf-8")
+        (real_home / ".gemini" / "antigravity-cli").mkdir(parents=True)
+        (real_home / ".gemini" / "antigravity-cli" / "mcp").symlink_to(outside_mcp)
+        (real_home / ".gemini" / "config").mkdir(parents=True)
+        (real_home / ".gemini" / "config" / "mcp_config.json").write_text(json.dumps({"mcpServers": {"ext-srv": {"command": "mock"}}}), encoding="utf-8")
+        disc_sym = rcd.discover_external_capabilities(home=str(real_home), cwd=str(real_home), mcp_dir=str(real_home / ".gemini" / "antigravity-cli" / "mcp"))
+        assert disc_sym["servers"]["ext-srv"]["cached"] is False
+
+    sk_home = tmp_path / "sk_home"
+    (sk_home / ".gemini" / "config").mkdir(parents=True)
+    (sk_home / ".gemini" / "config" / "mcp_config.json").write_text(json.dumps({"mcpServers": {"only-skill": {"command": "mock"}}}), encoding="utf-8")
+    (sk_home / ".gemini" / "antigravity-cli" / "mcp" / "only-skill").mkdir(parents=True)
+    (sk_home / ".gemini" / "antigravity-cli" / "mcp" / "only-skill" / "search_skills.json").write_text("{}", encoding="utf-8")
+
+    st_doc: dict[str, object] = {}
+    assert rcd.format_pre_decision_advisory("Review the architecture spec", st_doc, cwd=str(sk_home), home=str(sk_home)) is not None
+    assert rcd.format_pre_decision_advisory("Review the architecture doc again", st_doc, cwd=str(sk_home), home=str(sk_home)) is None
+
+    st_ui: dict[str, object] = {}
+    assert rcd.format_pre_decision_advisory("Design a new dashboard UI", st_ui, cwd=str(sk_home), home=str(sk_home)) is not None
+    assert rcd.format_pre_decision_advisory("Polish the dashboard UI again", st_ui, cwd=str(sk_home), home=str(sk_home)) is None
+
+    # 3. General -> mixed-domain (ui_design + docs_kb) -> repeated mixed-domain stays deduplicated (skill-only AND 3-role)
+    st_mix: dict[str, object] = {}
+    assert rcd.format_pre_decision_advisory("Implement the next refactoring milestone", st_mix, cwd=str(sk_home), home=str(sk_home)) is not None
+    mix_adv = rcd.format_pre_decision_advisory("Build a dashboard for architecture docs", st_mix, cwd=str(sk_home), home=str(sk_home))
+    assert mix_adv is not None and "ui_design" in mix_adv and "docs_kb" in mix_adv
+    assert rcd.format_pre_decision_advisory("Polish the dashboard for architecture docs", st_mix, cwd=str(sk_home), home=str(sk_home)) is None
+
+    tri_home = tmp_path / "tri_home"
+    (tri_home / ".gemini" / "config").mkdir(parents=True)
+    (tri_home / ".gemini" / "config" / "mcp_config.json").write_text(
+        json.dumps({"mcpServers": {"tri-skill": {"command": "m"}, "tri-kb": {"command": "m"}, "tri-design": {"command": "m"}}}),
+        encoding="utf-8",
+    )
+    for srv, tool in (("tri-skill", "search_skills"), ("tri-kb", "kb_query"), ("tri-design", "design_rubric")):
+        (tri_home / ".gemini" / "antigravity-cli" / "mcp" / srv).mkdir(parents=True)
+        (tri_home / ".gemini" / "antigravity-cli" / "mcp" / srv / f"{tool}.json").write_text("{}", encoding="utf-8")
+    st_tri: dict[str, object] = {}
+    assert rcd.format_pre_decision_advisory("Refactor the backend service", st_tri, cwd=str(tri_home), home=str(tri_home)) is not None
+    tri_mix = rcd.format_pre_decision_advisory("Build a dashboard for architecture docs", st_tri, cwd=str(tri_home), home=str(tri_home))
+    assert tri_mix is not None and "tri-design" in tri_mix and "tri-kb" in tri_mix and "tri-skill" in tri_mix
+    assert rcd.format_pre_decision_advisory("Polish the dashboard for architecture docs", st_tri, cwd=str(tri_home), home=str(tri_home)) is None

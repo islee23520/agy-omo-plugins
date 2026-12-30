@@ -27,23 +27,28 @@ _AGY_ACCOUNT_RE = re.compile(r"(?i)signed\s+in\s+as\s+([^\s()]+)(?:\s*\(([^)]+)\
 
 def extra_bin_dirs(is_win: bool, home: str) -> List[str]:
     """Return additional OS-specific CLI binary directories for `agy` and `codex`."""
+    import glob  # noqa: PLC0415
+
+    env_extra = [p.strip() for p in os.environ.get("AGY_EXTRA_BIN_DIRS", "").split(os.pathsep) if p.strip()]
     if is_win:
         appdata = os.environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming")
         localapp = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
         dirs = [
+            *env_extra,
             os.path.join(home, ".local", "bin"),
             os.path.join(home, ".bun", "bin"),
             os.path.join(appdata, "npm"),
             os.path.join(localapp, "Programs", "OpenAI", "Codex", "bin"),
             os.path.join(localapp, "Microsoft", "WinGet", "Links"),
         ]
-        import glob  # noqa: PLC0415
         dirs.extend(sorted(glob.glob(os.path.join(localapp, "Microsoft", "WinGet", "Packages", "Google.AntigravityCLI_*"))))
         return dirs
+    state_bins = sorted(glob.glob(os.path.join(home, ".local", "state", "*", "agent-accounts", "bin")))
     return [
+        *env_extra,
         os.path.join(home, ".local", "bin"),
         os.path.join(home, ".bun", "bin"),
-        os.path.join(home, ".local", "state", "omarchy", "agent-accounts", "bin"),
+        *state_bins,
         "/opt/homebrew/bin",
         "/usr/local/bin",
     ]

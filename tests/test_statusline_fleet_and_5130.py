@@ -178,8 +178,12 @@ def test_pull_codex_rate_limits_from_fleet_selects_freshest_active_snapshot(
 def test_find_bin_and_extra_bin_dirs_include_xdg_and_windows_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    posix_dirs = qf.extra_bin_dirs(False, "/home/tester")
-    assert "/home/tester/.local/state/omarchy/agent-accounts/bin" in posix_dirs
+    fake_state_bin = tmp_path / ".local" / "state" / "custom-distro" / "agent-accounts" / "bin"
+    fake_state_bin.mkdir(parents=True)
+    monkeypatch.setenv("AGY_EXTRA_BIN_DIRS", str(tmp_path / "env-bin"))
+    posix_dirs = qf.extra_bin_dirs(False, str(tmp_path))
+    assert str(fake_state_bin) in posix_dirs
+    assert str(tmp_path / "env-bin") in posix_dirs
 
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
     monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
@@ -188,4 +192,5 @@ def test_find_bin_and_extra_bin_dirs_include_xdg_and_windows_paths(
     win_dirs = qf.extra_bin_dirs(True, str(tmp_path))
     assert str(tmp_path / "LocalAppData" / "Programs" / "OpenAI" / "Codex" / "bin") in win_dirs
     assert str(winget_agy) in win_dirs
+    assert str(tmp_path / "env-bin") in win_dirs
     assert qp.pull_codex_rate_limits_from_fleet is qf.pull_codex_rate_limits_from_fleet
