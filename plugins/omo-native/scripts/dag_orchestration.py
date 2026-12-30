@@ -72,7 +72,8 @@ def derive_kind(nodes: Mapping[str, JsonVal], board_tail: List[JsonMap], explici
     for entry in nodes.values():
         if isinstance(entry, Mapping):
             mode = normalize_mode(str(entry.get("mode") or ""))
-            has_swarm = has_swarm or mode == "swarm_group" or bool(entry.get("fork_of") or entry.get("verifier_for") or entry.get("dynamic"))
+            is_wf = str(entry.get("source") or "") == "workflow"
+            has_swarm = has_swarm or mode == "swarm_group" or bool(entry.get("fork_of") or entry.get("verifier_for") or (entry.get("dynamic") and not is_wf))
             has_dag = has_dag or mode in ("agent", "hc_lane") or bool(entry.get("deps")) or (isinstance(entry.get("wave"), int) and int(entry["wave"]) > 1)
     return "hybrid" if (has_swarm and has_dag) else ("swarm" if has_swarm else (exp if exp in VALID_KINDS else "dag"))
 
@@ -176,39 +177,47 @@ def release_lock_dir(lock_path: str) -> None:
         return
 
 
-def _merge_concurrent_mirror(path: str, doc: JsonMap, cid: str) -> Optional[JsonMap]:
+def read_prev_mirror_checked(path: str) -> Tuple[str, Optional[JsonMap]]:
+    """Read existing mirror once under lock; distinguish 'ok', 'absent', 'corrupt', and 'error'."""
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as fh:
             prev = json.load(fh)
-    except (FileNotFoundError, ValueError):
-        return doc
-    except OSError:
-        return None
-    if not isinstance(prev, dict) or str(prev.get("key") or "") not in (str(doc.get("key") or ""), f"swarm-{cid[:8]}"):
-        return doc
+        return ("ok", prev) if isinstance(prev, dict) else ("corrupt", None)
+    except FileNotFoundError: return "absent", None
+    except ValueError: return "corrupt", None
+    except OSError: return "error", None
+
+
+_UNSET_PREV: Final[object] = object()  # noqa: OBJECT_OK
+
+
+def _merge_concurrent_mirror(prev: Optional[JsonMap], doc: JsonMap, cid: str) -> JsonMap:
+    if not isinstance(prev, dict): return doc
+    prev_k, doc_k = str(prev.get("key") or ""), str(doc.get("key") or "")
+    same_family = (prev_k == doc_k) or bool(prev.get("synthetic"))
     merged: JsonMap = dict(doc)
     raw_rem = doc.get("removed_nodes")
     rem_map: Dict[str, str] = {str(k): str(v) for k, v in raw_rem.items()} if isinstance(raw_rem, Mapping) else {str(x): "9999" for x in (raw_rem or []) if str(x)}
     mnodes = dict(doc.get("nodes") or {}) if isinstance(doc.get("nodes"), dict) else {}
-    for nid, pnode in ((prev.get("nodes") or {}).items() if isinstance(prev.get("nodes"), dict) else ()):
-        if nid not in mnodes and isinstance(pnode, dict) and pnode.get("source") == "swarm":
-            del_ts = rem_map.get(str(nid))
-            if not del_ts or str(pnode.get("created_at") or "") > del_ts:
-                mnodes[nid] = pnode
-    merged["nodes"], seen, mtail = mnodes, set(), []
-    for ev in (*(prev.get("board_tail") or []), *(doc.get("board_tail") or [])):
-        if isinstance(ev, Mapping):
-            ne = norm_board_entry(ev)
-            sig = (ne["ts"], ne["sender"], ne["channel"], ne["kind"], ne["text"])
-            if sig not in seen:
-                seen.add(sig)
-                mtail.append(ne)
-    mtail.sort(key=lambda item: str(item.get("ts") or ""))
-    merged["board_tail"] = mtail[-BOARD_TAIL_LIMIT:]
+    if isinstance(prev.get("nodes"), dict):
+        __import__("orchestration_focus").merge_prev_live_nodes(prev["nodes"], mnodes, rem_map, prev_k == doc_k, target_key=doc_k, target_synthetic=bool(doc.get("synthetic")))
+    merged["nodes"] = mnodes
+    p_seen = [str(x) for x in (prev.get("seen_wf_ids") or []) if str(x)] if isinstance(prev.get("seen_wf_ids"), list) else []
+    d_seen = [str(x) for x in (doc.get("seen_wf_ids") or []) if str(x)] if isinstance(doc.get("seen_wf_ids"), list) else []
+    if p_seen or d_seen: merged["seen_wf_ids"] = list(reversed(dict.fromkeys(reversed([*p_seen, *d_seen]))))[-32:]
+    if same_family:
+        seen, mtail = set(), []
+        for ev in (*(prev.get("board_tail") or []), *(doc.get("board_tail") or [])):
+            if isinstance(ev, Mapping):
+                ne = norm_board_entry(ev)
+                sig = (ne["ts"], ne["sender"], ne["channel"], ne["kind"], ne["text"])
+                if sig not in seen: seen.add(sig); mtail.append(ne)
+        mtail.sort(key=lambda item: str(item.get("ts") or ""))
+        merged["board_tail"] = mtail[-BOARD_TAIL_LIMIT:]
     return enrich_run_doc(merged)
 
 
-def mirror_orchestration(doc: JsonMap, merge_existing: bool = True, locked: bool = False) -> Optional[str]:
+def mirror_orchestration(doc: JsonMap, merge_existing: bool = True, locked: bool = False, prev_doc: object = _UNSET_PREV) -> Optional[str]:  # noqa: OBJECT_OK
     """Atomically mirror enriched orchestration state to `orchestration.json` with lock serialization."""
     enriched = enrich_run_doc(doc)
     cid = str(enriched.get("conv_id") or enriched.get("conversation_id") or "").strip()
@@ -216,9 +225,12 @@ def mirror_orchestration(doc: JsonMap, merge_existing: bool = True, locked: bool
     if not path or not (locked or acquire_lock_dir(path + ".lock")):
         return None
     try:
-        payload = _merge_concurrent_mirror(path, enriched, cid) if merge_existing else enriched
-        if payload is None:
-            return None
+        if prev_doc is _UNSET_PREV:
+            prev_status, prev = read_prev_mirror_checked(path)
+            if prev_status == "error": return None
+        else: prev = prev_doc if isinstance(prev_doc, dict) else None
+        payload = _merge_concurrent_mirror(prev, enriched, cid) if merge_existing else enriched
+        __import__("orchestration_focus").stamp_focus_envelope(payload, prev_doc=prev)
         _atomic_write_0600(path, payload)
         return path
     except OSError:

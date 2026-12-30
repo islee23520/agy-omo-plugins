@@ -29,6 +29,7 @@ NATIVE_EDIT_TOOLS: Final[frozenset[str]] = frozenset({"write_file", "write_to_fi
 CODE_IRRELEVANT_EXTS: Final[Tuple[str, ...]] = (".md", ".txt", ".log", ".jsonl", ".csv")
 _TOP_META_KEYS: Final[Tuple[str, ...]] = (
     "isError", "is_error", "errored", "status", "ok", "success", "passed", "applied",
+    "done", "completed", "ended", "stillRunning",
     "dry_run", "dryRun", "refused", "patch_only", "patchOnly", "exitCode", "exit_code", "returncode", "returnCode",
     "background", "pending", "bgTaskId", "taskId", "changes", "edits_applied", "editsApplied", "files_modified", "filesModified", "modified", "stdout",
 )
@@ -65,10 +66,12 @@ def payload_to_tool_input(payload: PayloadMap) -> HookToolInput:
             if (val := nested.get(key)) is not None: flat_args[f"mcp_{key}"] = str(val)
         if isinstance(nested.get("paths"), list) and nested["paths"]:
             flat_args["mcp_paths_list"] = "\n".join(str(p) for p in nested["paths"] if str(p).strip())
+    extra_res: List[Union[str, int, float, bool, list, dict]] = []
     for rk in ("toolResult", "result", "toolResponse", "toolOutput", "output", "response"):
         if (rval := payload.get(rk)) is not None:
-            flat_args["_hook_result"] = json.dumps(rval, ensure_ascii=False) if isinstance(rval, (dict, list)) else str(rval)
-            break
+            if "_hook_result" not in flat_args: flat_args["_hook_result"] = json.dumps(rval, ensure_ascii=False) if isinstance(rval, (dict, list)) else str(rval)
+            else: extra_res.append(rval)
+    if extra_res: flat_args["_hook_extra_results"] = json.dumps(extra_res, ensure_ascii=False)
     top_meta = {k: payload[k] for k in _TOP_META_KEYS if k in payload and payload[k] is not None}
     if top_meta: flat_args["_hook_top_meta"] = json.dumps(top_meta, ensure_ascii=False)
     ws = payload.get("workspacePaths")
@@ -201,8 +204,9 @@ def record_post_tool_receipt(
 
 
 def track_workflow_start(inp: HookToolInput) -> None:
-    """Record active `run_workflow` metadata for statusline tree visualization."""
-    __import__("omo_workspace_scan").track_workflow_start_from_args(hook_state.SURFACE_BASE, inp.conv_id, inp.args)
+    """Record active `run_workflow` metadata for statusline tree visualization and live orchestration mirror."""
+    if __import__("dag_orchestration").surface_orchestration_path(inp.conv_id): __import__("orchestration_focus").mirror_workflow_start(inp.conv_id, inp.args)
+    else: __import__("omo_workspace_scan").track_workflow_start_from_args(hook_state.SURFACE_BASE, inp.conv_id, {**inp.args, "Description": __import__("orchestration_focus").safe_workflow_desc(inp.args)})
 
 
 def process_post_tool(inp: HookToolInput) -> None:
@@ -215,7 +219,10 @@ def process_post_tool(inp: HookToolInput) -> None:
         qtxt = (inp.args.get("questions_json") or inp.args.get("questions") or "").lower()
         if "init-deep" in qtxt or "agents.md" in qtxt: __import__("init_deep_advisor").mark_proposed(inp.cwd, confirmed=True)
         return
-    if tool == "run_workflow": __import__("omo_workspace_scan").update_workflow_state(hook_state.SURFACE_BASE, inp.conv_id, "", status="completed")
+    if tool == "run_workflow" and not __import__("dag_orchestration").surface_orchestration_path(inp.conv_id):
+        ofoc = __import__("orchestration_focus")
+        if (wf_err := ofoc.detect_workflow_failure(inp.args, norm_err)) or not ofoc.is_background_workflow_launch(inp.args):
+            __import__("omo_workspace_scan").update_workflow_state(hook_state.SURFACE_BASE, inp.conv_id, "", status=("failed" if wf_err else "completed"))
     if tool in ("read_file", "view_file"):
         target = _arg_path(inp) if not norm_err else ""
         if target:

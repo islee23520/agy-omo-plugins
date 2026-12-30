@@ -226,54 +226,60 @@ def scan_omo_workspace(cwd: Optional[str] = None) -> ScanResult:
     }
 
 
-def track_workflow_start_from_args(surface_base: str, conv_id: str, args: Dict[str, str]) -> None:
-    """Parse `run_workflow` PreToolUse args and record active workflow phases cleanly."""
-    desc, sp = (args.get("Description") or "").strip(), (args.get("ScriptPath") or "").strip()
-    src = args.get("Script") or _read_head(sp, 16384)
+def parse_workflow_phases(args: Dict[str, str]) -> Tuple[List[str], List[Dict[str, Union[str, List[str]]]]]:
+    """Parse and redact `phase(...)` and `role=...` metadata from `run_workflow` args."""
+    ofoc, sp = __import__("orchestration_focus"), (args.get("ScriptPath") or "").strip()
+    src = str(args.get("Script") or "") or _read_head(sp, 16384)
     matches = list(re.finditer(r"""\bphase\(\s*['"]([^'"]+)['"]""", src))
-    phases = [m.group(1).strip()[:28] for m in matches]
+    phases = [ofoc._redact_text(m.group(1), limit=28, fallback="phase") for m in matches[:6]]
     phase_meta: List[Dict[str, Union[str, List[str]]]] = []
     for idx, m in enumerate(matches[:6]):
         seg = src[m.end() : matches[idx + 1].start() if idx + 1 < len(matches) else len(src)]
         mode = "parallel" if "parallel(" in seg else ("pipeline" if "pipeline(" in seg else "single")
-        roles = [r.strip()[:24] for r in re.findall(r"""\brole\s*=\s*['"]([^'"]+)['"]""", seg)[:4] if r.strip()]
-        phase_meta.append({"name": m.group(1).strip()[:28], "mode": mode, "roles": roles})
-    update_workflow_state(surface_base, conv_id, desc or (os.path.basename(sp) if sp else "workflow"), phases=phases, status="running", phase_meta=phase_meta)
+        roles = [ofoc._redact_text(r, limit=24, fallback="role") for r in re.findall(r"""\brole\s*=\s*['"]([^'"]+)['"]""", seg)[:4] if r.strip()]
+        phase_meta.append({"name": phases[idx], "mode": mode, "roles": roles})
+    return phases, phase_meta
+
+
+def track_workflow_start_from_args(surface_base: str, conv_id: str, args: Dict[str, str]) -> None:
+    """Parse `run_workflow` PreToolUse args and record redacted active workflow phases cleanly."""
+    phases, phase_meta = parse_workflow_phases(args)
+    update_workflow_state(surface_base, conv_id, __import__("orchestration_focus").safe_workflow_desc(args), phases=phases, status="running", phase_meta=phase_meta)
 
 
 def update_workflow_state(
     surface_base: str, conv_id: str, name: str, phases: Optional[List[str]] = None, status: str = "running",
-    phase_meta: Optional[List[Dict[str, Union[str, List[str]]]]] = None,
+    phase_meta: Optional[List[Dict[str, Union[str, List[str]]]]] = None, started_at: Optional[float] = None,
 ) -> None:
-    """Record or clear an active native `run_workflow` run in `_active_workflows.json`."""
-    if not conv_id:
-        return
-    path = os.path.join(surface_base, "_active_workflows.json")
-    now = time.time()
-    doc = _read_json(path) or {}
-    raw_wfs = doc.get("workflows")
-    wfs: Dict[str, Dict[str, Union[str, float, List[str], List[Dict[str, Union[str, List[str]]]]]]] = (
-        {k: v for k, v in raw_wfs.items() if isinstance(v, dict) and (now - float(v.get("ts") or 0.0)) < 1800}
-        if isinstance(raw_wfs, dict)
-        else {}
-    )
-    if status in ("completed", "failed", "removed"):
-        wfs.pop(conv_id, None)
-    else:
-        entry: Dict[str, Union[str, float, List[str], List[Dict[str, Union[str, List[str]]]]]] = {
-            "conv_id": conv_id,
-            "name": (name or "workflow")[:48],
-            "phases": [str(p)[:28] for p in (phases or [])[:6]],
-            "status": "running",
-            "started_at": now,
-            "ts": now,
-        }
-        if phase_meta:
-            entry["phase_meta"] = phase_meta[:6]
-        wfs[conv_id] = entry
+    """Record or clear an active native `run_workflow` run in `_active_workflows.json` under a shared registry lock."""
+    if not conv_id: return
+    path, orch = os.path.join(surface_base, "_active_workflows.json"), __import__("dag_orchestration")
+    lock_p = path + ".lock"
+    if not orch.acquire_lock_dir(lock_p): return
     try:
-        import hook_state  # noqa: PLC0415
-
-        hook_state.atomic_write_text(path, json.dumps({"workflows": wfs}, ensure_ascii=False))
-    except OSError as exc:
-        sys.stderr.write(f"omo_workspace_scan workflow state skipped: {exc}\n")
+        r_st, r_doc = orch.read_prev_mirror_checked(path)
+        if r_st not in ("ok", "absent"): return
+        now, doc = time.time(), (r_doc if isinstance(r_doc, dict) else {})
+        if r_st == "ok" and not isinstance(doc.get("workflows"), dict): return
+        raw_wfs = doc.get("workflows") if r_st == "ok" else {}
+        wfs: Dict[str, Dict[str, Union[str, float, List[str], List[Dict[str, Union[str, List[str]]]]]]] = {}
+        for k, v in raw_wfs.items():
+            if not isinstance(v, dict): return
+            raw_ts = v.get("ts")
+            if not isinstance(raw_ts, (int, float)) or isinstance(raw_ts, bool): return
+            try: ts_val = float(raw_ts)
+            except (TypeError, ValueError, OverflowError): return
+            if not __import__("math").isfinite(ts_val): return
+            if (now - ts_val) < 1800: wfs[k] = v
+        if status in ("completed", "failed", "removed"): wfs.pop(conv_id, None)
+        else:
+            prev_e = wfs.get(conv_id) if isinstance(wfs.get(conv_id), dict) else {}
+            eff_phases = [str(p)[:28] for p in phases[:6]] if phases is not None else list(prev_e.get("phases") or [])[:6]
+            eff_meta = phase_meta[:6] if phase_meta is not None else prev_e.get("phase_meta")
+            eff_started = float(started_at) if isinstance(started_at, (int, float)) else (prev_e.get("started_at") if (phases is None and phase_meta is None and prev_e.get("started_at")) else now)
+            entry: Dict[str, Union[str, float, List[str], List[Dict[str, Union[str, List[str]]]]]] = {"conv_id": conv_id, "name": (name or "workflow")[:48], "phases": eff_phases, "status": "running", "started_at": eff_started, "ts": now}
+            if eff_meta: entry["phase_meta"] = eff_meta
+            wfs[conv_id] = entry
+        try: __import__("hook_state").atomic_write_text(path, json.dumps({"workflows": wfs}, ensure_ascii=False))
+        except OSError as exc: sys.stderr.write(f"omo_workspace_scan workflow state skipped: {exc}\n")
+    finally: orch.release_lock_dir(lock_p)

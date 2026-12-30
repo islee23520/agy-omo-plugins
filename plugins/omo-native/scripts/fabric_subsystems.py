@@ -35,7 +35,7 @@ SUBSYSTEM_OWNERS: Final[Dict[str, Tuple[str, ...]]] = {
         "harness_probe.py", "harness_registry.py", "hc_lane_runner.py", "hc_lanes.py", "hc_lifecycle.py",
         "headless_cli_runner.py", "lsp_mcp.py", "mcp_jsonrpc_server.py", "mcp_stdio_proxy.py",
         "omo_effective_models.py", "omo_hybrid_policy.py", "omo_ledger.py", "omo_model_policy.py",
-        "omo_session_sync.py", "quota_allocator.py", "relay_core.py", "relay_mcp.py",
+        "omo_session_sync.py", "orchestration_focus.py", "quota_allocator.py", "relay_core.py", "relay_mcp.py",
         "relay_mcp_tools.py", "relay_threads.py", "sessions_cli.py", "sessions_mcp.py",
         "sessions_reader.py", "ulw_loop.py", "ulw_loop_ops.py", "ulw_loop_store.py",
     ),

@@ -139,7 +139,7 @@ def normalize_tool_error(tool_name: str, args: Dict[str, str], raw_error: str) -
     for blob in blobs:
         try: _collect_envelopes(json.loads(blob) if blob.lstrip().startswith(("{", "[")) else blob, env_dicts, 0)
         except ValueError: _collect_envelopes(blob, env_dicts, 0)
-    is_shell = tool_name in ("run_command", "shell_exec")
+    is_shell = tool_name in ("run_command", "shell_exec", "run_workflow")
     has_err = any(
         any(d.get(k) is True for k in ("isError", "is_error", "errored")) or _is_truthy_error(d.get("error"))
         or any(d.get(k) is False for k in ("ok", "success", "passed", "applied")) or str(d.get("status") or "").strip().lower() in _FAIL_STATUSES
@@ -269,7 +269,8 @@ def handle_post_tool(raw_stdin: str) -> Dict[str, str]:
         if target := sg.resolve_tool_path(inp.args.get("Path") or inp.args.get("AbsolutePath") or inp.args.get("TargetFile") or inp.args.get("path") or "", inp.cwd):
             nam, ws_raw = __import__("nested_agents_md"), payload.get("workspacePaths")
             nam.enqueue_nested_agents(inp.conv_id, target, nam.extract_workspace_roots([str(w) for w in ws_raw if isinstance(w, str) and w.strip()] if isinstance(ws_raw, list) else [], inp.cwd))
-    if inp.tool_name in ("swarm", "post_message", "run_workflow") and not norm_err: __import__("dag_swarm_observer").observe_tool_event(inp)
+    if inp.tool_name in ("swarm", "post_message") and not norm_err: __import__("dag_swarm_observer").observe_tool_event(inp)
+    elif inp.tool_name == "run_workflow": __import__("dag_swarm_observer").observe_tool_event(inp, norm_err=norm_err)
     if inp.tool_name == "invoke_subagent" and not norm_err and (persona := str(inp.args.get("TypeName") or "").strip().lower()) in ("dream", "reflection", "facts", "kibitzer"):
         envs: List[Dict[str, object]] = []  # noqa: OBJECT_OK
         _collect_envelopes(inp.args.get("_hook_result", ""), envs, 0)

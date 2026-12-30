@@ -3,33 +3,23 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import json
-import os
-import re
-import time
-import uuid
+import json, os, re, time, uuid  # noqa: E401
 from typing import List, Mapping, Optional, Sequence, Tuple, Union
 
 import dag_orchestration as orch
 from dag_orchestration import JsonMap, MAX_SWARM_BATCH, _VALID_ID_RE, utc_now
 
 
-def _load_surface_doc(path: str, conv_id: str, default_kind: str = "swarm") -> Optional[JsonMap]:
-    try:
-        with open(path, "r", encoding="utf-8", errors="replace") as fh: loaded = json.load(fh)
-        if isinstance(loaded, dict) and isinstance(loaded.get("nodes"), dict): return loaded
-    except (FileNotFoundError, ValueError): pass
-    except OSError: return None
-    now, name = utc_now(), ("Live Swarm" if default_kind == "swarm" else "Live Workflow")
-    return {"key": f"{default_kind}-{conv_id[:8]}", "name": name, "conv_id": conv_id, "kind": default_kind, "created_at": now, "updated_at": now, "nodes": {}, "board_tail": []}
+def _new_surface_doc(conv_id: str, is_workflow: bool = False) -> JsonMap:
+    now = utc_now()
+    return {"key": f"{'workflow' if is_workflow else 'swarm'}-{conv_id[:8]}", "name": ("Live Workflow" if is_workflow else "Live Swarm"), "conv_id": conv_id, "kind": ("dag" if is_workflow else "swarm"), "synthetic": True, "created_at": now, "updated_at": now, "nodes": {}, "board_tail": []}
 
 
 def _swarm_batch_names(name: str, args: Mapping[str, str]) -> List[str]:
     cnt = 1
     if str(args.get("tasks_json") or "").strip():
         try:
-            parsed = json.loads(args["tasks_json"])
-            if isinstance(parsed, list) and parsed: cnt = len(parsed)
+            if isinstance((parsed := json.loads(args["tasks_json"])), list) and parsed: cnt = len(parsed)
         except ValueError: cnt = 1
     elif str(args.get("n") or "").isdigit() and int(args["n"]) > 1: cnt = int(args["n"])
     cnt = max(1, min(cnt, MAX_SWARM_BATCH))
@@ -41,13 +31,11 @@ def _is_swarm_owned(entry: object) -> bool:  # noqa: OBJECT_OK
 
 
 def _resolve_channel(args: Mapping[str, str]) -> str:
-    direct = str(args.get("channel") or "").strip()
-    if direct: return direct
+    if (direct := str(args.get("channel") or "").strip()): return direct
     if str(args.get("channels_json") or "").strip():
         try:
             parsed = json.loads(args["channels_json"])
-            first = next((str(c).strip() for c in parsed if str(c).strip()), "") if isinstance(parsed, list) else ""
-            if first: return first
+            if isinstance(parsed, list) and (first := next((str(c).strip() for c in parsed if str(c).strip()), "")): return first
         except ValueError: return "#default"
     return "#default"
 
@@ -56,16 +44,13 @@ def _handle_swarm(doc: JsonMap, args: Mapping[str, str]) -> bool:
     act, name, ch = str(args.get("action") or "").strip().lower(), str(args.get("name") or "").strip(), _resolve_channel(args)
     if act == "title" and args.get("title"):
         doc["name"] = doc["phase"] = str(args["title"]).strip()[:80]
-        orch.append_board_event(doc, "coordinator", f"swarm titled: {doc['name']}", channel=ch, kind="system")
-        return True
+        orch.append_board_event(doc, "coordinator", f"swarm titled: {doc['name']}", channel=ch, kind="system"); return True
     if act == "add" and _VALID_ID_RE.match(name):
         nodes = doc.get("nodes") if isinstance(doc.get("nodes"), dict) else {}
         ver, fk, mutated = ([k for k in nodes if "verifier" not in k] if "verifier" in name.lower() else None), (str(args.get("fork") or "").strip() or None), False
         for nm in _swarm_batch_names(name, args):
-            existing = nodes.get(nm)
-            if existing is not None and not _is_swarm_owned(existing): continue
-            orch.add_dynamic_node(doc, nm, route="swarm", model=str(args.get("model") or ""), mode="swarm_group", channel=ch, fork_of=fk, verifier_for=ver, status="running", source="swarm", allow_overwrite=True)
-            mutated = True
+            if (existing := nodes.get(nm)) is not None and not _is_swarm_owned(existing): continue
+            orch.add_dynamic_node(doc, nm, route="swarm", model=str(args.get("model") or ""), mode="swarm_group", channel=ch, fork_of=fk, verifier_for=ver, status="running", source="swarm", allow_overwrite=True); mutated = True
         return mutated
     if act in ("model", "kill") and name:
         nodes = doc.get("nodes") if isinstance(doc.get("nodes"), dict) else {}
@@ -153,13 +138,10 @@ def consume_pending_workflow_completion(doc: JsonMap, jpath: str = "") -> Tuple[
         except (OSError, ValueError): continue
         if not isinstance(pend, dict) or str(pend.get("key") or "") != key or str(pend.get("conv_id") or "") != cid: continue
         raw_targets = pend.get("targets")
-        if "targets" in pend and not isinstance(raw_targets, dict):
-            consumed.append(sc)
-            continue
+        if "targets" in pend and not isinstance(raw_targets, dict): consumed.append(sc); continue
         targets = raw_targets if isinstance(raw_targets, dict) else None
         if targets is None and any(isinstance(ent, dict) and isinstance(ent.get("generation"), int) and not isinstance(ent.get("generation"), bool) and int(ent["generation"]) > 0 for ent in (doc.get("nodes") or {}).values()):
-            consumed.append(sc)
-            continue
+            consumed.append(sc); continue
         if apply_workflow_completion_to_doc(doc, str(pend.get("desc") or "workflow").strip()[:80], str(pend.get("now") or utc_now()), target_attempts=targets, allow_empty=bool(pend.get("empty"))): mutated = True
         consumed.append(sc)
     return mutated, consumed
@@ -214,19 +196,22 @@ def _persist_workflow_completion(cwd: str, key: str, conv_id: str, desc: str, no
     finally: orch.release_lock_dir(lock_p)
 
 
-def observe_tool_event(inp: object) -> Optional[str]:  # noqa: OBJECT_OK
+def observe_tool_event(inp: object, norm_err: str = "") -> Optional[str]:  # noqa: OBJECT_OK
     """Project live native `swarm`, `post_message`, and `run_workflow` calls into `orchestration.json`."""
-    observed_at = utc_now()
-    tool = str(getattr(inp, "tool_name", "") or "")
-    if getattr(inp, "error", "") or tool not in ("swarm", "post_message", "run_workflow"): return None
+    observed_at, tool = utc_now(), str(getattr(inp, "tool_name", "") or "")
+    if tool not in ("swarm", "post_message", "run_workflow"): return None
+    args, eff_err = (getattr(inp, "args", {}) or {}), str(norm_err or getattr(inp, "error", "") or "").strip()
+    ofoc = __import__("orchestration_focus") if tool == "run_workflow" else None
+    if ofoc is not None: eff_err = ofoc.detect_workflow_failure(args, eff_err)
+    elif eff_err: return None
     conv_id = str(getattr(inp, "conv_id", "") or "").strip()
     path = orch.surface_orchestration_path(conv_id)
-    if not path: return None
-    args, lock_path = getattr(inp, "args", {}) or {}, path + ".lock"
-    if not orch.acquire_lock_dir(lock_path): return None
+    if not path or not orch.acquire_lock_dir(path + ".lock"): return None
     try:
-        doc = _load_surface_doc(path, conv_id, default_kind=("dag" if tool == "run_workflow" else "swarm"))
-        if doc is None: return None
+        prev_st, prev = orch.read_prev_mirror_checked(path)
+        if prev_st == "error": return None
+        has_prev = isinstance(prev, dict) and isinstance(prev.get("nodes"), dict)
+        doc: JsonMap = (dict(prev, nodes=dict(prev["nodes"])) if has_prev else _new_surface_doc(conv_id, is_workflow=(tool == "run_workflow")))
         merge_mirror = False
         if tool == "swarm":
             if not _handle_swarm(doc, args): return None
@@ -234,16 +219,33 @@ def observe_tool_event(inp: object) -> Optional[str]:  # noqa: OBJECT_OK
             msg = next((str(args.get(k) or "").strip() for k in ("text", "message", "Message", "content") if str(args.get(k) or "").strip()), "")
             if not msg: return None
             orch.append_board_event(doc, "coordinator", msg, channel=_resolve_channel(args), kind=("mention" if "@" in msg else "post"))
-        else:
-            desc, dkey = str(args.get("Description") or "workflow").strip()[:80], str(doc.get("key") or "")
-            j_status, jdoc = _persist_workflow_completion(str(getattr(inp, "cwd", "") or ""), dkey, conv_id, desc, observed_at, mirror_doc=doc)
-            if j_status == "persisted" and jdoc is not None: doc, merge_mirror = jdoc, True
-            elif j_status == "absent":
-                if not apply_workflow_completion_to_doc(doc, desc, observed_at): return None
-            else: return None
+        elif ofoc is not None:
+            desc, dkey = ofoc.safe_workflow_desc(args), str(doc.get("key") or "")
+            if eff_err:
+                if not (ofoc.retire_other_dag_workflow(doc, args, observed_at, errored=True) if ofoc.check_workflow_completion_gate(doc, args) == "matched_other_dag" else ofoc.finish_workflow_nodes(doc, desc, args, observed_at, errored=True, error_msg=eff_err)): return None
+            elif ofoc.is_background_workflow_launch(args):
+                bg_doc = ofoc.prepare_bg_workflow_doc(doc, conv_id, args, observed_at)
+                if (out := orch.mirror_orchestration(bg_doc, merge_existing=False, locked=True, prev_doc=prev)): ofoc.sync_active_workflow_registry(conv_id, bg_doc)
+                return out
+            else:
+                if (wf_gate := ofoc.check_workflow_completion_gate(doc, args)) == "unmatched": return None
+                if wf_gate == "matched_other_dag":
+                    if not ofoc.retire_other_dag_workflow(doc, args, observed_at, errored=False): return None
+                else:
+                    j_status, jdoc = _persist_workflow_completion(str(getattr(inp, "cwd", "") or ""), dkey, conv_id, desc, observed_at, mirror_doc=doc)
+                    if j_status == "persisted" and jdoc is not None:
+                        if wf_gate == "matched" and (fin_id := ofoc.finish_workflow_nodes(doc, desc, args, observed_at)) and fin_id in doc["nodes"]: jdoc.setdefault("nodes", {})[fin_id] = doc["nodes"][fin_id]
+                        ofoc._record_seen_wf(jdoc, ofoc.workflow_identity(args)); doc, merge_mirror = jdoc, True
+                    elif j_status in ("absent", "ineligible", "busy") and wf_gate == "matched":
+                        if not ofoc.finish_workflow_nodes(doc, desc, args, observed_at): return None
+                    elif j_status == "absent" and (wf_res := ofoc.finish_workflow_nodes(doc, desc, args, observed_at)) != "" and (wf_res is not None or apply_workflow_completion_to_doc(doc, desc, observed_at)):
+                        ofoc._record_seen_wf(doc, ofoc.workflow_identity(args))
+                    else: return None
         doc["updated_at"] = utc_now()
-        return orch.mirror_orchestration(doc, merge_existing=merge_mirror, locked=True)
-    finally: orch.release_lock_dir(lock_path)
+        if merge_mirror: doc = orch._merge_concurrent_mirror(prev, orch.enrich_run_doc(doc), conv_id)
+        if (out := orch.mirror_orchestration(doc, merge_existing=False, locked=True, prev_doc=prev)) and ofoc is not None: ofoc.sync_active_workflow_registry(conv_id, doc, errored=bool(eff_err))
+        return out
+    finally: orch.release_lock_dir(path + ".lock")
 
 
 _SKIP_SUPERSEDE_STATUSES = frozenset({"paused", "superseded", "cancelled", "canceled", "completed", "failed"})
