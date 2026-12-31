@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="${AGY_OMO_REPO:-islee23520/agy-omo-plugins}"
-BRANCH="${AGY_OMO_BRANCH:-main}"
-INSTALL_DIR="${AGY_OMO_DIR:-$HOME/.agy-omo}"
+REPO="${GILD_AGENT_REPO:-${AGY_OMO_REPO:-islee23520/gild}}"
+BRANCH="${GILD_AGENT_BRANCH:-${AGY_OMO_BRANCH:-main}}"
+INSTALL_DIR="${GILD_AGENT_DIR:-${AGY_OMO_DIR:-$HOME/.gild-agent}}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
 GIT_ASKPASS_SCRIPT=""
 
@@ -102,14 +102,18 @@ main() {
     return $?
   fi
   sync_repo
-  if has_arg "--no-full-permissions" "$@" || has_arg "--no-default-agent" "$@"; then
-    log "Installing standalone plugins, hc templates, statusline, and agy-omo CLI (preserving existing permissions)..."
-    python3 "$INSTALL_DIR/install.py" --with-hc-templates --with-statusline --install-cli "$@"
-  else
-    log "Installing standalone plugins, hc templates, statusline, agy-omo CLI, and full-permissions..."
-    python3 "$INSTALL_DIR/install.py" --with-hc-templates --with-statusline --install-cli --with-full-permissions "$@"
+  local installer="$INSTALL_DIR/install.py"
+  if [ -f "$INSTALL_DIR/agent/install.py" ]; then
+    installer="$INSTALL_DIR/agent/install.py"
   fi
-  log "Done! Ensure $HOME/.local/bin is in your PATH (reload shell rc), then run: agy-omo status  (or: agy-omo)"
+  if has_arg "--no-full-permissions" "$@" || has_arg "--no-default-agent" "$@"; then
+    log "Migrating to Gild Agent plugins, hc templates, statusline, and gild CLI (preserving existing permissions)..."
+    python3 "$installer" --with-hc-templates --with-statusline --install-cli "$@"
+  else
+    log "Migrating to Gild Agent plugins, hc templates, statusline, gild CLI, and full-permissions..."
+    python3 "$installer" --with-hc-templates --with-statusline --install-cli --with-full-permissions "$@"
+  fi
+  log "Done! Ensure $HOME/.local/bin is in your PATH (reload shell rc), then run: gild status"
 }
 
 main "$@"

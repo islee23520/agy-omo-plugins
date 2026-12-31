@@ -12,9 +12,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$Repo = if ($env:AGY_OMO_REPO) { $env:AGY_OMO_REPO } else { "islee23520/agy-omo-plugins" }
-$Branch = if ($env:AGY_OMO_BRANCH) { $env:AGY_OMO_BRANCH } else { "main" }
-$InstallDir = if ($env:AGY_OMO_DIR) { $env:AGY_OMO_DIR } else { Join-Path $env:USERPROFILE ".agy-omo" }
+$Repo = if ($env:GILD_AGENT_REPO) { $env:GILD_AGENT_REPO } elseif ($env:AGY_OMO_REPO) { $env:AGY_OMO_REPO } else { "islee23520/gild" }
+$Branch = if ($env:GILD_AGENT_BRANCH) { $env:GILD_AGENT_BRANCH } elseif ($env:AGY_OMO_BRANCH) { $env:AGY_OMO_BRANCH } else { "main" }
+$InstallDir = if ($env:GILD_AGENT_DIR) { $env:GILD_AGENT_DIR } elseif ($env:AGY_OMO_DIR) { $env:AGY_OMO_DIR } else { Join-Path $env:USERPROFILE ".gild-agent" }
 
 if ($Check) {
     $localInstaller = if ($PSScriptRoot) { Join-Path $PSScriptRoot "install.py" } else { "" }
@@ -53,7 +53,8 @@ if (Test-Path (Join-Path $InstallDir ".git")) {
     }
 }
 
-$pyArgs = @((Join-Path $InstallDir "install.py"), "--with-hc-templates", "--with-statusline", "--install-cli")
+$installerPy = if (Test-Path (Join-Path $InstallDir "agent\install.py")) { Join-Path $InstallDir "agent\install.py" } else { Join-Path $InstallDir "install.py" }
+$pyArgs = @($installerPy, "--with-hc-templates", "--with-statusline", "--install-cli")
 if ($NoFullPermissions) { $pyArgs += "--no-full-permissions" }
 elseif (-not $NoDefaultAgent) { $pyArgs += "--with-full-permissions" }
 if ($NoDefaultAgent) { $pyArgs += "--no-default-agent" }
@@ -66,4 +67,4 @@ if ($TargetHome) { $pyArgs += @("--target-home", $TargetHome) }
 
 python @pyArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Write-Host "[agy-omo install] Done! Run: agy-omo status (or agy-omo)"
+Write-Host "[gild-agent install] Done! Run: gild status"

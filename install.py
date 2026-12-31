@@ -217,11 +217,50 @@ def _build_parser() -> argparse.ArgumentParser:
     for fl in ("--with-hc-templates", "--no-hc-templates", "--with-statusline", "--force-statusline", "--install-cli", "--with-full-permissions", "--no-full-permissions", "--with-fap", "--with-omo-skills", "--with-omo", "--no-omo", "--no-default-agent", "--no-permissions-prompt"):
         p.add_argument(fl, action="store_true")
     p.add_argument("--no-fleet", "--local-only", dest="no_fleet", action="store_true")
+    p.add_argument("--stay-legacy", action="store_true", help="Skip automatic migration to islee23520/gild/agent.")
     return p
+
+
+def _maybe_migrate_to_gild(args: argparse.Namespace) -> Optional[int]:
+    """Automatically migrate existing agy-omo-plugins users to islee23520/gild (agent/)."""
+    if (
+        args.stay_legacy or args.target_home or args.check or args.check_conflicts or args.restore is not None
+        or os.environ.get("PYTEST_CURRENT_TEST", "").strip() or os.environ.get("AGY_OMO_STAY_LEGACY", "").strip() == "1"
+    ):
+        return None
+    repo = os.environ.get("GILD_AGENT_REPO", "").strip() or "islee23520/gild"
+    branch = os.environ.get("GILD_AGENT_BRANCH", "").strip() or "main"
+    tdir = os.path.expanduser(os.environ.get("GILD_AGENT_DIR", "").strip() or os.path.join(HOME, ".gild-agent"))
+    try:
+        if os.path.isdir(os.path.join(tdir, ".git")):
+            subprocess.run(["git", "-C", tdir, "fetch", "origin", branch], check=False, capture_output=True, timeout=45)
+            subprocess.run(["git", "-C", tdir, "pull", "--ff-only", "origin", branch], check=False, capture_output=True, timeout=45)
+        else:
+            os.makedirs(os.path.dirname(os.path.abspath(tdir)), exist_ok=True)
+            cloned = False
+            for url in (f"https://github.com/{repo}.git", f"git@github.com:{repo}.git"):
+                if subprocess.run(["git", "clone", "--branch", branch, "--depth", "1", url, tdir], capture_output=True, timeout=90).returncode == 0:
+                    cloned = True
+                    break
+            if not cloned:
+                return None
+        gild_installer = os.path.join(tdir, "agent", "install.py")
+        if not os.path.isfile(gild_installer):
+            return None
+        sys.stderr.write(f"[agy-omo -> gild] Migrating automatically to {repo} ({tdir}/agent/install.py)...\n")
+        forwarded = [a for a in sys.argv[1:] if a != "--stay-legacy"]
+        res = subprocess.run([sys.executable, "-X", "utf8", "-I", gild_installer, *forwarded], env={**os.environ, "GILD_AGENT_DIR": tdir})
+        return int(res.returncode)
+    except (OSError, subprocess.SubprocessError) as exc:
+        sys.stderr.write(f"[agy-omo -> gild] Automatic migration skipped ({exc}); continuing legacy install.\n")
+        return None
 
 
 def main() -> int:
     args = _build_parser().parse_args()
+    mig_rc = _maybe_migrate_to_gild(args)
+    if mig_rc is not None:
+        return mig_rc
     native_src = os.path.join(REPO_ROOT, "plugins", "omo-native")
     t_home, gem_dir, plug_dir, cli_dir, omo_h, sub_env, isolated = _resolve_target_paths(args.target_home)
     if isolated:

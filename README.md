@@ -13,10 +13,11 @@
 > python3 -B agent/install.py --with-hc-templates --with-statusline --install-cli
 > ```
 >
-> - Primary CLI is now **`gild`** (with **`agy-omo`** automatically installed as a zero-breakage compatibility shim).
+> - **Automatic migration for existing `<= v4.9.0` users**: `v4.9.1` is a zero-touch migration bridge — existing auto-updaters (`agy-omo self-update`) and `install.sh`/`install.ps1` automatically pull `islee23520/gild` into `~/.gild-agent` and upgrade to `gild/agent` (`v5.0.1+`, `gild` CLI).
+> - Primary CLI is now **`gild`** (legacy `agy-omo` shim removed after migration).
 > - All plugin IDs (`omo-native`, `omo-bundle`), MCP server names, and `~/.omo/` data paths remain compatible.
 > - External `@google/gemini-cli` harness templates/routes were retired in favor of Antigravity (`agy`) native Gemini support.
-> - All future releases, issues, and PRs live at **[islee23520/gild](https://github.com/islee23520/gild)**.
+> - All future releases (`agent-v*`, `desktop-v*`, `v*`), issues, and PRs live at **[islee23520/gild](https://github.com/islee23520/gild)**.
 
 ---
 

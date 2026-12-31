@@ -2,7 +2,7 @@
   "name": "omo-native",
   "displayName": "OmO Native",
   "description": "Standalone v4.9.0 MIT Thin Native Fabric for Antigravity (agy) — zero external omo-ai dependency required, with installed-only/active-only CLI updates (`claude`/`codex`/`omo`/`grok`/`gemini`), full xAI `grok` & Google `gemini` CLI orchestration + `hc` templates, per-machine fleet login/update Producer & installer (`agy-omo harnesses status --fleet`, `install`), always-latest plugin auto-update (`agy-omo self-update`), official CLI<->App/Web/Mobile GUI sync (`agy-omo gui`), agent-invocable compaction (`agy-omo compact`), role-classified capability & local memfs surface telemetry, selective live `omo` adaptation, strict v1 runtime capability routing, context-efficiency epoch guard + transcript `context_breakdown`, monotonic orchestration focus envelope, crash-only `failure_envelope`, `git cherry` `worktree_hygiene`, Rust native multicall hot-path binary (`agy-omo-core`), MIT `agent-lsp`/`cua-driver`/`bsk`/`ast-grep`/`gh` integrations, 3-layer `hc` zombie guard, 31 clean-room MIT subagents, 40 native skills, 9 MCP servers, SubagentModelTierGuard, claim-receipt gate, durable Goal Loop, DagCache, cross-OS `hc` fleet deploy, and live /reload.",
-  "version": "4.9.0",
+  "version": "4.9.1",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "/ulw-plan then /ulw-execute: plan and implement a verified multi-file feature",
