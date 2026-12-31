@@ -39,8 +39,7 @@ def _enrich_template(name: str, desc: str, cmd: str) -> HcTemplateInfo:
     return {"name": name, "description": desc, "command": cmd, "harness": harness, "model": model, "effort": effort, "serviceTier": tier, "readOnly": read_only}
 
 
-def _templates_dir() -> str:
-    return os.path.join((os.environ.get("APPDATA") or os.path.join(HOME, "AppData", "Roaming")) if IS_WIN else os.path.join(HOME, ".config"), "herdr-core", "templates")
+def _templates_dir() -> str: return os.path.join((os.environ.get("APPDATA") or os.path.join(HOME, "AppData", "Roaming")) if IS_WIN else os.path.join(HOME, ".config"), "herdr-core", "templates")
 
 
 def hc_templates_catalog(hc_bin: Optional[str] = None, machine: Optional[str] = None) -> List[HcTemplateInfo]:
@@ -72,11 +71,15 @@ def build_interactive_argv(selected: str, model: Optional[str], effort: Optional
         model, service_tier = normalize_codex_model_and_tier(model, service_tier)
         perm = ["--sandbox", "read-only"] if read_only else (["--dangerously-bypass-approvals-and-sandbox"] if unsafe else ["--sandbox", "workspace-write"])
         return ["codex", "--no-daemon", *perm, *(["-m", model] if model else []), *(["-c", f'model_reasoning_effort="{effort}"'] if effort else []), *(["-c", f'service_tier="{service_tier}"'] if service_tier else []), *([initial_prompt] if (initial_prompt and initial_prompt.strip()) else [])]
-    if selected == "claude":
-        return ["claude", "--dangerously-skip-permissions", *(["--permission-mode", "plan"] if read_only else []), *(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
-    if selected == "omo":
-        return ["omo", *(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
-    raise HcLaneError(f"Interactive hc lane only supports codex/claude/omo, got: {selected}")
+    if selected == "claude": return ["claude", "--dangerously-skip-permissions", *(["--permission-mode", "plan"] if read_only else []), *(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
+    if selected == "omo": return ["omo", *(["--model", model] if model else []), *(["--effort", effort] if effort else [])]
+    if selected == "grok":
+        perm = ["--permission-mode", "plan"] if read_only else (["--always-approve"] if unsafe else ["--permission-mode", "acceptEdits"])
+        return ["grok", *perm, *(["-m", model] if model else []), *(["--effort", effort] if effort else []), *([initial_prompt] if (initial_prompt and initial_prompt.strip()) else [])]
+    if selected == "gemini":
+        perm = ["--approval-mode", "plan"] if read_only else (["--yolo"] if unsafe else ["--approval-mode", "auto_edit"])
+        return ["gemini", *perm, *(["-m", model] if model else []), *(["-i", initial_prompt] if (initial_prompt and initial_prompt.strip()) else [])]
+    raise HcLaneError(f"Interactive hc lane only supports codex/claude/omo/grok/gemini, got: {selected}")
 
 
 def _run_hc_json(hc_bin: str, args: List[str], timeout: int) -> Tuple[int, Dict[str, object], str]:  # noqa: OBJECT_OK

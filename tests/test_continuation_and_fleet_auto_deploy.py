@@ -178,9 +178,9 @@ def test_hc_fleet_transport_resolves_windows_userprofile_instead_of_system32(
 
     def fake_run_hc(args: list[str], input_bytes: bytes | None = None, timeout: int = 30) -> subprocess.CompletedProcess[bytes]:
         calls.append(args)
-        if args[:3] == ["exec", "--on", "win-box"] and "uname -s" in args[3]:
+        if args[:3] == ["exec", "--on", "win-box"] and any("uname" in a for a in args[3:]):
             return subprocess.CompletedProcess(args, 1, b"", b"not found")
-        if args[:3] == ["exec", "--on", "win-box"] and "%OS%" in args[3]:
+        if args[:3] == ["exec", "--on", "win-box"] and any("%OS%" in a for a in args[3:]):
             return subprocess.CompletedProcess(args, 0, b"Windows_NT\r\n", b"")
         if args[:3] == ["exec", "--on", "win-box"] and "%USERPROFILE%" in args[3]:
             return subprocess.CompletedProcess(args, 0, b"C:\\Users\\tester\r\n", b"")

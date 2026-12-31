@@ -1,25 +1,14 @@
 #!/usr/bin/env python3
-"""Startup version & update checker for `claude`, `codex`, and optional `omo`."""
+"""Startup version & update checker for installed active CLIs (`claude`, `codex`, `omo`, `grok`, `gemini`)."""
 from __future__ import annotations
 
-import argparse
-import concurrent.futures
-import json
-import os
-import re
-import sys
-import time
-import urllib.error
-import urllib.request
+import argparse, json, os, re, sys, threading, time, urllib.error, urllib.request  # noqa: E401
 from typing import Callable, Dict, Final, List, Optional, Tuple, TypedDict
 
 SCRIPT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
-if SCRIPT_DIR not in sys.path:
-    sys.path.insert(0, SCRIPT_DIR)
+if SCRIPT_DIR not in sys.path: sys.path.insert(0, SCRIPT_DIR)
 
-import harness_probe  # noqa: E402
-import hook_state  # noqa: E402
-import omo_paths  # noqa: E402
+import agy_omo_config, harness_probe, hook_state, omo_paths  # noqa: E401, E402
 
 HOME: Final[str] = os.path.expanduser("~")
 CACHE_PATH: str = os.path.join(HOME, ".gemini", "antigravity-cli", "cache", "tool-updates-state.json")
@@ -29,8 +18,9 @@ CLAUDE_NATIVE_LATEST_URL: Final[str] = (
 )
 CLAUDE_NPM_LATEST_URL: Final[str] = "https://registry.npmjs.org/@anthropic-ai/claude-code/latest"
 CODEX_NPM_LATEST_URL: Final[str] = "https://registry.npmjs.org/@openai/codex/latest"
+GEMINI_NPM_LATEST_URL: Final[str] = "https://registry.npmjs.org/@google/gemini-cli/latest"
 OMO_CHANNEL_LATEST_URL: Final[str] = "https://get.omo.dev/channels/latest"
-TRACKED_TOOLS: Final[Tuple[str, ...]] = ("claude", "codex", "omo")
+TRACKED_TOOLS: Final[Tuple[str, ...]] = ("claude", "codex", "omo", "grok", "gemini")
 _SEMVER_RE: Final[re.Pattern[str]] = re.compile(r"(\d+\.\d+(?:\.\d+)*)")
 _CLAUDE_SHARE_RE: Final[re.Pattern[str]] = re.compile(r"\.local[/\\]share[/\\]claude[/\\]versions[/\\](\d+\.\d+(?:\.\d+)*)")
 _CODEX_STAND_RE: Final[re.Pattern[str]] = re.compile(r"\.codex[/\\]packages[/\\]standalone[/\\]releases[/\\](\d+\.\d+(?:\.\d+)*)")
@@ -95,9 +85,10 @@ def _detect_pkg_method(path_str: str, real_str: str, default_method: str, is_cla
         except OSError as exc:
             sys.stderr.write(f"[omo-native] warning: failed to read {path_str}: {exc}\n")
     for method, needles in (
-        ("homebrew", ("homebrew", "cellar", "caskroom")),
+        ("homebrew", ("cellar", "caskroom")),
         ("bun", (".bun",)),
         ("npm", ("node_modules", "/npm/", "nvm", "npm")),
+        ("homebrew", ("homebrew",)),
     ):
         if any(tok in combined for tok in needles):
             return method
@@ -132,13 +123,30 @@ def _probe_omo_tool() -> Tuple[Optional[str], str, Optional[str]]:
     return ver, method, bin_path
 
 
-def detect_local_tools() -> Dict[str, Tuple[Optional[str], str, Optional[str]]]:
-    """Return `(installed_version, install_method, bin_path)` for `claude`, `codex`, and `omo`."""
-    return {
-        "claude": _probe_cli_tool("claude", _CLAUDE_SHARE_RE, "native", True),
-        "codex": _probe_cli_tool("codex", _CODEX_STAND_RE, "standalone", False),
-        "omo": _probe_omo_tool(),
+def _probe_grok_tool() -> Tuple[Optional[str], str, Optional[str]]:
+    bin_path = harness_probe.find_binary("grok")
+    if not bin_path: return None, "native", None
+    return _extract_version_str(harness_probe._probe_version(bin_path)), "native", bin_path
+
+
+def _probe_gemini_tool() -> Tuple[Optional[str], str, Optional[str]]:
+    bin_path = harness_probe.find_binary("gemini")
+    if not bin_path: return None, "npm", None
+    real_p = os.path.realpath(bin_path)
+    return _extract_version_str(harness_probe._probe_version(bin_path)), _detect_pkg_method(bin_path, real_p, "npm", is_claude=False), bin_path
+
+
+def detect_local_tools(tools: Optional[Tuple[str, ...]] = None) -> Dict[str, Tuple[Optional[str], str, Optional[str]]]:
+    """Return `(installed_version, install_method, bin_path)` for requested tracked external CLIs."""
+    probes: Dict[str, Callable[[], Tuple[Optional[str], str, Optional[str]]]] = {
+        "claude": lambda: _probe_cli_tool("claude", _CLAUDE_SHARE_RE, "native", True),
+        "codex": lambda: _probe_cli_tool("codex", _CODEX_STAND_RE, "standalone", False),
+        "omo": _probe_omo_tool,
+        "grok": _probe_grok_tool,
+        "gemini": _probe_gemini_tool,
     }
+    wanted = tuple(k for k in (tools if tools is not None else TRACKED_TOOLS) if k in probes)
+    return {k: probes[k]() for k in wanted}
 
 
 def _http_get_text(url: str, timeout: float) -> Optional[str]:
@@ -152,41 +160,53 @@ def _http_get_text(url: str, timeout: float) -> Optional[str]:
 
 def _fetch_npm_latest(url: str, timeout: float) -> Optional[str]:
     raw = _http_get_text(url, timeout)
-    if not raw:
-        return None
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        return None
+    if not raw: return None
+    try: data = json.loads(raw)
+    except json.JSONDecodeError: return None
     return _extract_version_str(data.get("version")) if isinstance(data, dict) else None
 
 
-def fetch_latest_versions(timeout: float = 2.0) -> Dict[str, Optional[str]]:
-    """Fetch latest published versions for `claude`, `codex`, and `omo` in parallel."""
-    tasks: Dict[str, Callable[[float], Optional[str]]] = {
+def _fetch_grok_latest(timeout: float) -> Optional[str]:
+    import subprocess  # noqa: PLC0415
+
+    bin_path = harness_probe.find_binary("grok")
+    if not bin_path: return None
+    try:
+        res = subprocess.run([bin_path, "update", "--check", "--json"], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=max(0.05, float(timeout)), env=harness_probe._extended_env())
+        data = json.loads(res.stdout) if (res.returncode == 0 and res.stdout.strip()) else None
+        return _extract_version_str(data.get("latestVersion")) if isinstance(data, dict) else None
+    except (OSError, subprocess.SubprocessError, ValueError): return None
+
+
+def fetch_latest_versions(timeout: float = 2.0, tools: Optional[Tuple[str, ...]] = None) -> Dict[str, Optional[str]]:
+    """Fetch latest published versions in parallel strictly for requested (installed & active) tools."""
+    all_tasks: Dict[str, Callable[[float], Optional[str]]] = {
         "claude": lambda t: _extract_version_str(_http_get_text(CLAUDE_NATIVE_LATEST_URL, t)) or _fetch_npm_latest(CLAUDE_NPM_LATEST_URL, t),
         "codex": lambda t: _fetch_npm_latest(CODEX_NPM_LATEST_URL, t),
         "omo": lambda t: _extract_omo_version_str(_http_get_text(OMO_CHANNEL_LATEST_URL, t)),
+        "grok": _fetch_grok_latest,
+        "gemini": lambda t: _fetch_npm_latest(GEMINI_NPM_LATEST_URL, t),
     }
-    out: Dict[str, Optional[str]] = {k: None for k in TRACKED_TOOLS}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(tasks)) as pool:
-        futs = {pool.submit(fn, timeout): name for name, fn in tasks.items()}
-        for fut, name in futs.items():
-            try:
-                out[name] = fut.result(timeout=timeout + 0.5)
-            except (concurrent.futures.TimeoutError, urllib.error.URLError, OSError, ValueError):
-                out[name] = None
-    return out
+    wanted = tuple(k for k in (tools if tools is not None else TRACKED_TOOLS) if k in all_tasks)
+    out: Dict[str, Optional[str]] = {k: None for k in wanted}
+    if not wanted: return out
+    deadline = time.monotonic() + max(0.05, float(timeout))
+    def _worker(nm: str) -> None:
+        try: out[nm] = all_tasks[nm](max(0.05, deadline - time.monotonic()))
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError): out[nm] = None
+    threads = [threading.Thread(target=_worker, args=(nm,), daemon=True) for nm in wanted]
+    for th in threads: th.start()
+    for th in threads:
+        rem = deadline - time.monotonic()
+        if rem > 0: th.join(timeout=rem)
+    return dict(out)
 
 
 def _read_cache() -> Tuple[int, Dict[str, Optional[str]]]:
     try:
-        with open(CACHE_PATH, encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return 0, {}
-    if not isinstance(data, dict):
-        return 0, {}
+        with open(CACHE_PATH, encoding="utf-8") as f: data = json.load(f)
+    except (OSError, json.JSONDecodeError): return 0, {}
+    if not isinstance(data, dict): return 0, {}
     ts = int(data["checked_at"]) if isinstance(data.get("checked_at"), (int, float)) else 0
     latest_raw = data.get("latest")
     latest = {k: latest_raw[k].strip() for k in TRACKED_TOOLS if isinstance(latest_raw, dict) and isinstance(latest_raw.get(k), str) and latest_raw[k].strip()}
@@ -194,34 +214,32 @@ def _read_cache() -> Tuple[int, Dict[str, Optional[str]]]:
 
 
 def _write_json_atomic(path: str, obj: Dict[str, object]) -> None:  # noqa: OBJECT_OK
-    import hook_state  # noqa: PLC0415
-
     hook_state.atomic_write_text(path, json.dumps(obj, indent=2, ensure_ascii=False))
 
 
-def _write_cache(checked_at: int, latest: Dict[str, Optional[str]]) -> None:
-    _write_json_atomic(CACHE_PATH, {"checked_at": checked_at, "latest": latest})
+def _write_cache(checked_at: int, latest: Dict[str, Optional[str]]) -> None: _write_json_atomic(CACHE_PATH, {"checked_at": checked_at, "latest": latest})
 
 
 def check_all(force_refresh: bool = False, offline: bool = False, timeout: float = 2.0) -> ToolUpdatesReport:
-    """Check installed vs latest versions for `claude`, `codex`, and `omo` with TTL caching."""
-    now = int(time.time())
-    local = detect_local_tools()
-    active_tools = tuple(k for k in TRACKED_TOOLS if k in local)
+    """Check installed vs latest versions strictly for installed & non-disabled external CLIs."""
+    import inspect  # noqa: PLC0415
+
+    now, disabled = int(time.time()), set(agy_omo_config.get_disabled_harnesses())
+    enabled_tools = tuple(k for k in TRACKED_TOOLS if k not in disabled)
+    local = detect_local_tools(enabled_tools) if "tools" in inspect.signature(detect_local_tools).parameters else detect_local_tools()
+    active_tools = tuple(k for k in enabled_tools if k in local and local[k][2])
     cached_ts, cached_latest = _read_cache()
     raw_ttl = os.environ.get("OMO_UPDATE_CHECK_TTL", "").strip()
     ttl = int(raw_ttl) if raw_ttl.isdigit() else DEFAULT_TTL_SECONDS
-    cache_fresh = bool(cached_ts and (now - cached_ts) < ttl and all(cached_latest.get(k) for k in active_tools))
+    cache_fresh = bool(not active_tools or (cached_ts and (now - cached_ts) < ttl and all(cached_latest.get(k) for k in active_tools)))
     from_cache, checked_at, latest = True, (cached_ts or now), dict(cached_latest)
 
-    if not (offline or os.environ.get("OMO_SKIP_UPDATE_CHECK", "").strip() == "1") and (force_refresh or not cache_fresh):
-        fetched = fetch_latest_versions(timeout=timeout)
-        latest.update({k: v for k, v in fetched.items() if v})
+    if active_tools and not (offline or os.environ.get("OMO_SKIP_UPDATE_CHECK", "").strip() == "1") and (force_refresh or not cache_fresh):
+        fetched = fetch_latest_versions(timeout=timeout, tools=active_tools) if "tools" in inspect.signature(fetch_latest_versions).parameters else fetch_latest_versions(timeout=timeout)
+        latest.update({k: v for k, v in fetched.items() if v and k in active_tools})
         from_cache, checked_at = False, now
-        try:
-            _write_cache(checked_at, latest)
-        except OSError as exc:
-            sys.stderr.write(f"[omo-native] warning: failed to write tool-updates cache: {exc}\n")
+        try: _write_cache(checked_at, latest)
+        except OSError as exc: sys.stderr.write(f"[omo-native] warning: failed to write tool-updates cache: {exc}\n")
 
     tools: Dict[str, ToolUpdateEntry] = {}
     for name in active_tools:
@@ -232,21 +250,18 @@ def check_all(force_refresh: bool = False, offline: bool = False, timeout: float
 
 
 def format_session_start_message(report: ToolUpdatesReport, script_cmd_fn: Callable[[str, str], str]) -> Tuple[str, bool]:
-    """Render `[omo-native tool-versions]` and interactive `[omo-native tool-updates-prompt]`."""
-    parts: List[str] = []
-    outdated_lines: List[str] = []
+    """Render `[omo-native tool-versions]` and `[omo-native tool-updates-prompt]` for installed tools only."""
+    parts, outdated_lines = [], []
     for name in TRACKED_TOOLS:
-        if name not in report["tools"]:
-            continue
-        e = report["tools"][name]
+        e = report["tools"].get(name)
+        if not e or not e.get("installed"): continue
         inst, lat = e["installed"], e["latest"]
-        if not inst:
-            parts.append(f"{name}=missing")
-        elif e["update_available"] and lat:
+        if e["update_available"] and lat:
             parts.append(f"{name}={inst}->{lat} ({e['method']})")
             outdated_lines.append(f"- `{name}`: {inst} -> {lat} (method={e['method']})")
         else:
             parts.append(f"{name}={inst} ({'latest' if lat else 'latest=unknown'})")
+    if not parts: return "", False
     lines = [f"[omo-native tool-versions] {', '.join(parts)} [{'cache' if report['from_cache'] else 'live'}]"]
     outdated = report["outdated"]
     if outdated:
@@ -267,13 +282,16 @@ def format_session_start_message(report: ToolUpdatesReport, script_cmd_fn: Calla
 def _run_upgrade_cli(args: argparse.Namespace) -> int:
     import tool_updates_fleet
 
-    wanted = [t for t in args.upgrade if t in TRACKED_TOOLS] if args.upgrade else list(check_all(force_refresh=True, offline=args.offline)["outdated"] or TRACKED_TOOLS)
     use_fleet = bool(args.fleet or (not args.local_only and harness_probe.find_binary("hc") and os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() != "1"))
+    disabled = set(agy_omo_config.get_disabled_harnesses())
+    explicit = [t for t in args.upgrade if t in TRACKED_TOOLS and t not in disabled] if args.upgrade else []
+    if args.upgrade and not explicit: print(json.dumps({"ok": False, "local": {}, "error": f"no eligible enabled tools in {args.upgrade!r}"}, indent=2, ensure_ascii=False)); return 1
     if use_fleet:
-        fleet_res, rc = tool_updates_fleet.run_fleet_upgrade_orchestrated(wanted, only=args.only)
-        print(json.dumps(fleet_res, indent=2, ensure_ascii=False))
-        return rc
-    local_res = {t: tool_updates_fleet.upgrade_local_tool(t) for t in wanted}
+        fleet_res, rc = tool_updates_fleet.run_fleet_upgrade_orchestrated(explicit, only=args.only, **({"offline": True} if args.offline else {}))
+        print(json.dumps(fleet_res, indent=2, ensure_ascii=False)); return rc
+    wanted = explicit if args.upgrade else list(check_all(force_refresh=(not args.offline), offline=bool(args.offline))["outdated"])
+    if not wanted: print(json.dumps({"ok": True, "local": {}, "message": "all installed active tools are up to date"}, indent=2, ensure_ascii=False)); return 0
+    local_res = {t: tool_updates_fleet.upgrade_local_tool(t, **({"offline": True} if args.offline else {})) for t in wanted}
     print(json.dumps({"local": local_res}, indent=2, ensure_ascii=False))
     return 1 if any(v.get("status") == "error" for v in local_res.values()) else 0
 

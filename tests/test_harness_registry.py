@@ -141,7 +141,11 @@ def test_dynamic_fleet_template_discovery_and_5_harness_remote_probe(
     monkeypatch.setattr(hc_lanes.subprocess, "run", fake_run)
     os_kind, probed = hc_lanes._probe_remote_harnesses("/usr/local/bin/hc", "peer-a")
     assert os_kind == "unix"
-    assert probed == {"codex": "/usr/bin/codex", "claude": None, "agy": "/usr/bin/agy", "gemini": "/usr/bin/gemini", "omo": "/usr/bin/omo"}
+    assert probed == {"codex": "/usr/bin/codex", "claude": None, "agy": "/usr/bin/agy", "gemini": "/usr/bin/gemini", "omo": "/usr/bin/omo", "grok": None}
+    unix_with_grok = hr.parse_remote_probe_output("unix", "codex=/usr/bin/codex|claude=|agy=/usr/bin/agy|gemini=|omo=|grok=/usr/bin/grok\n")
+    assert unix_with_grok["grok"] == "/usr/bin/grok"
 
-    win_parsed = hr.parse_remote_probe_output("windows", "C:\\bin\\codex.cmd\n---\n---\nC:\\bin\\agy.exe\n---\nC:\\bin\\gemini.cmd\n---\n")
-    assert win_parsed == {"codex": "C:\\bin\\codex.cmd", "claude": None, "agy": "C:\\bin\\agy.exe", "gemini": "C:\\bin\\gemini.cmd", "omo": None}
+    win_legacy = hr.parse_remote_probe_output("windows", "C:\\bin\\codex.cmd\n---\n---\nC:\\bin\\agy.exe\n---\nC:\\bin\\gemini.cmd\n---\n")
+    assert win_legacy == {"codex": "C:\\bin\\codex.cmd", "claude": None, "agy": "C:\\bin\\agy.exe", "gemini": "C:\\bin\\gemini.cmd", "omo": None, "grok": None}
+    win_grok = hr.parse_remote_probe_output("windows", "C:\\bin\\codex.cmd\n---\n---\nC:\\bin\\agy.exe\n---\n---\n---\nC:\\bin\\grok.exe\n---\n")
+    assert win_grok["grok"] == "C:\\bin\\grok.exe"

@@ -223,13 +223,13 @@ def detect_os(machine: str) -> str:
     cached = _REMOTE_OS_CACHE.get(machine)
     if cached:
         return cached
-    res = run_hc(["exec", "--on", machine, "uname -s"], timeout=15)
+    res = run_hc(["exec", "--on", machine, "--", "uname", "-s"], timeout=15)
     if res.returncode == 0:
         out = res.stdout.decode("utf-8", errors="replace").strip().lower()
         if "darwin" in out or "linux" in out:
             _REMOTE_OS_CACHE[machine] = "unix"
             return "unix"
-    res_win = run_hc(["exec", "--on", machine, "cmd /c echo %OS%"], timeout=15)
+    res_win = run_hc(["exec", "--on", machine, "--", "cmd", "/c", "echo", "%OS%"], timeout=15)
     if res_win.returncode == 0 and "windows_nt" in res_win.stdout.decode("utf-8", errors="replace").lower():
         _REMOTE_OS_CACHE[machine] = "windows"
         return "windows"

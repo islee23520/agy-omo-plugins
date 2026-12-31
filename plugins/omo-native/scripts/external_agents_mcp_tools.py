@@ -11,7 +11,7 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
         {
             "name": "discover",
             "description": (
-                "Check installed coding CLIs (codex, claude, agy, gemini, hc, omo), live `hc templates --json` details, "
+                "Check installed coding CLIs (codex, claude, agy, gemini, grok, hc, omo), live `hc templates --json` details, "
                 "`hc_lane_mode`, and optionally connected remote hc machines."
             ),
             "inputSchema": {
@@ -55,7 +55,7 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
                 "type": "object",
                 "properties": {
                     "category": {"type": "string", "enum": categories},
-                    "harness": {"type": "string", "enum": ["auto", "codex", "claude", "agy", "gemini", "omo"]},
+                    "harness": {"type": "string", "enum": ["auto", "codex", "claude", "agy", "gemini", "grok", "omo"]},
                     "role": {"type": "string", "enum": ["implementer", "reviewer", "architect", "researcher", "quick"]},
                     "prompt": {"type": "string"},
                     "cwd": {"type": "string"},
@@ -78,7 +78,7 @@ def build_agent_mcp_tools(categories: List[str]) -> List[Dict[str, object]]:  # 
             "name": "hc_launch",
             "description": (
                 "Launch a persistent background interactive lane (`hc run --bg`) using an hc worker/reviewer template "
-                "(e.g. codex-sol, codex-sol-fast, codex-quick, codex-quick-fast, codex-astra, codex-reviewer, claude-*). "
+                "(e.g. codex-sol, codex-sol-fast, codex-quick, codex-quick-fast, codex-astra, codex-reviewer, grok, grok-reviewer, gemini, gemini-reviewer, claude-*). "
                 "`agy-orch`/`agy-neon` are blocked unless allowAgyOrchestrator=true with orchestratorReason."
             ),
             "inputSchema": {

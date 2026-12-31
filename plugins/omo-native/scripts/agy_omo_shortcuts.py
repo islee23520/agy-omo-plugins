@@ -64,6 +64,8 @@ PY_SCRIPT_MAP: Final[Dict[str, str]] = {
     "worktree": "worktree_hygiene.py",
     "self-update": "plugin_update_ctl.py",
     "auto-update": "plugin_update_ctl.py",
+    "harnesses": "fleet_harness_ctl.py",
+    "auth": "fleet_harness_ctl.py",
 }
 
 SHORTCUT_NAMES: Final[frozenset[str]] = frozenset(PY_SCRIPT_MAP.keys()) | frozenset({

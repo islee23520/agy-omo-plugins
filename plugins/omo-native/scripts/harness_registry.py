@@ -63,21 +63,30 @@ HARNESS_SPECS: Final[Dict[str, HarnessSpec]] = {
         "explicitOnly": True,
         "envScrubPrefixes": ("PI_", "SENPI_", "OMO_"),
     },
+    "grok": {
+        "name": "grok",
+        "exes": ("grok", "grok.exe", "grok.cmd"),
+        "transport": "hc-tui",
+        "explicitOnly": False,
+        "envScrubPrefixes": ("GROK_",),
+    },
 }
 
 SUPPORTED_DISABLE_HARNESSES: Final[frozenset[str]] = frozenset(HARNESS_SPECS.keys())
-TEMPLATE_COMMAND_HARNESSES: Final[Tuple[str, ...]] = ("codex", "claude", "agy", "gemini", "omo")
-REMOTE_PROBE_HARNESSES: Final[Tuple[str, ...]] = ("codex", "claude", "agy", "gemini", "omo")
+TEMPLATE_COMMAND_HARNESSES: Final[Tuple[str, ...]] = ("codex", "claude", "agy", "gemini", "omo", "grok")
+REMOTE_PROBE_HARNESSES: Final[Tuple[str, ...]] = ("codex", "claude", "agy", "gemini", "omo", "grok")
 HARNESS_EXES: Final[Dict[str, str]] = {
     exe: name for name, spec in HARNESS_SPECS.items() for exe in spec["exes"]
 }
 _AGY_GEMINI_PREFIXES: Final[Tuple[str, ...]] = ("gemini-4-", "gemini-helium-", "gemini-pro-orchestrator")
-_GEMINI_CLI_PREFIXES: Final[Tuple[str, ...]] = ("gemini-cli", "gemini-2.", "gemini-3.", "gemini-researcher", "gemini-worker")
+_GEMINI_CLI_PREFIXES: Final[Tuple[str, ...]] = ("gemini-cli", "gemini-2.", "gemini-3.", "gemini-researcher", "gemini-worker", "gemini-reviewer")
 _OMO_EXACT_TOKENS: Final[frozenset[str]] = frozenset({"omo", "omo.exe", "omo.cmd", "omo-worker", "omo-researcher"})
-_GEMINI_AUTH_ENV: Final[Tuple[str, ...]] = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_GCA")
+_GEMINI_AUTH_KEY_ENV: Final[Tuple[str, ...]] = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
+_GEMINI_AUTH_FLAG_ENV: Final[Tuple[str, ...]] = ("GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_GCA")
 _OMO_AUTH_ENV: Final[Tuple[str, ...]] = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY")
+_GROK_AUTH_ENV: Final[Tuple[str, ...]] = ("XAI_API_KEY", "GROK_API_KEY")
 _TERMINAL_WAIT_STATES: Final[frozenset[str]] = frozenset({"blocked", "error", "done", "completed", "exited"})
-_CODEX_UNSAFE: Final[frozenset[str]] = frozenset({"--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto"})
+_CODEX_UNSAFE: Final[frozenset[str]] = frozenset({"--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto", "--always-approve", "--no-plan"})
 _SHELL_META_RE: Final[re.Pattern[str]] = re.compile(r"(?:[&;|`\n\r]|\$\()")
 
 
@@ -107,7 +116,7 @@ def parse_template_command(cmd_text: str) -> Tuple[str, str, str, str, bool]:
             has_ro, step = True, 1
         elif low == "--sandbox" and harness == "codex" and not bad_val:
             has_ro, has_unsafe = (has_ro or val.lower() == "read-only"), (has_unsafe or val.lower() != "read-only")
-        elif low in ("--permission-mode", "--mode") and harness == "claude" and not bad_val:
+        elif low in ("--permission-mode", "--mode") and harness in ("claude", "grok") and not bad_val:
             has_ro, has_unsafe = (has_ro or val.lower() == "plan"), (has_unsafe or val.lower() != "plan")
         elif low == "--approval-mode" and harness == "gemini" and not bad_val:
             has_ro, has_unsafe = (has_ro or val.lower() == "plan"), (has_unsafe or val.lower() != "plan")
@@ -141,8 +150,8 @@ def harness_from_token(raw: str) -> Optional[str]:
         return "agy"
     if low.startswith(_GEMINI_CLI_PREFIXES):
         return "gemini"
-    if low in _OMO_EXACT_TOKENS:
-        return "omo"
+    if low in _OMO_EXACT_TOKENS: return "omo"
+    if low == "grok" or low.startswith("grok-"): return "grok"
     return None
 
 
@@ -171,45 +180,46 @@ def disabled_check(selected: str, template: Optional[str], disabled: Iterable[st
 
 
 def _json_has_nonempty_dict(path: str) -> bool:
-    if not os.path.isfile(path):
-        return False
+    if not os.path.isfile(path): return False
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
-            data = json.load(fh)
+        with open(path, "r", encoding="utf-8", errors="replace") as fh: data = json.load(fh)
         return isinstance(data, dict) and bool(data)
-    except (OSError, ValueError):
-        return False
+    except (OSError, ValueError): return False
 
 
 def _gemini_settings_has_auth(path: str) -> bool:
-    if not os.path.isfile(path):
-        return False
+    if not os.path.isfile(path): return False
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return False
-    if not isinstance(data, dict):
-        return False
-    if isinstance(data.get("selectedAuthType"), str) and data["selectedAuthType"].strip():
-        return True
+        with open(path, "r", encoding="utf-8", errors="replace") as fh: data = json.load(fh)
+    except (OSError, ValueError): return False
+    if not isinstance(data, dict): return False
+    if isinstance(data.get("selectedAuthType"), str) and data["selectedAuthType"].strip(): return True
     sec = data.get("security")
-    if isinstance(sec, dict):
-        auth = sec.get("auth")
-        if isinstance(auth, dict) and isinstance(auth.get("selectedType"), str) and auth["selectedType"].strip():
-            return True
-    return False
+    auth = sec.get("auth") if isinstance(sec, dict) else None
+    return bool(isinstance(auth, dict) and isinstance(auth.get("selectedType"), str) and auth["selectedType"].strip())
 
 
 def is_gemini_auth_ready(home: Optional[str] = None, env: Optional[Mapping[str, str]] = None) -> bool:
     """Passive `<1ms` auth readiness check for `@google/gemini-cli` (zero subprocess spawns)."""
     e = env if env is not None else os.environ
-    if any(str(e.get(k) or "").strip() for k in _GEMINI_AUTH_ENV):
-        return True
+    if any(str(e.get(k) or "").strip() for k in _GEMINI_AUTH_KEY_ENV): return True
+    if any(str(e.get(k) or "").strip().lower() in ("1", "true", "yes", "on") for k in _GEMINI_AUTH_FLAG_ENV): return True
     base = os.path.join(home or os.path.expanduser("~"), ".gemini")
-    if any(os.path.isfile(os.path.join(base, fn)) for fn in ("oauth_creds.json", "google_accounts.json")):
-        return True
+    if any(os.path.isfile(os.path.join(base, fn)) for fn in ("oauth_creds.json", "google_accounts.json")): return True
     return _gemini_settings_has_auth(os.path.join(base, "settings.json"))
+
+
+def is_grok_auth_ready(home: Optional[str] = None, env: Optional[Mapping[str, str]] = None) -> bool:
+    """Passive `<1ms` metadata-only auth marker check for xAI `grok` CLI (never reads credentials)."""
+    e = env if env is not None else os.environ
+    if any(str(e.get(k) or "").strip() for k in _GROK_AUTH_ENV): return True
+    base = os.path.join(home or os.path.expanduser("~"), ".grok")
+    for fn in ("auth.json", "credentials.json"):
+        p = os.path.join(base, fn)
+        try:
+            if os.path.isfile(p) and os.path.getsize(p) > 2: return True
+        except OSError: continue
+    return False
 
 
 def is_omo_auth_ready(home: Optional[str] = None, env: Optional[Mapping[str, str]] = None) -> bool:

@@ -42,7 +42,7 @@ def discover(include_remote: bool = False) -> dict[str, object]:  # noqa: OBJECT
     """Discover local (and optionally remote `hc`) coding harnesses, templates, and routing."""
     local: dict[str, dict[str, object]] = {  # noqa: OBJECT_OK
         n: {"available": bool(p), "path": p, "version": _probe_version(p) if p else None}
-        for n in ("codex", "claude", "agy", "gemini", "hc", "omo")
+        for n in ("codex", "claude", "agy", "gemini", "grok", "hc", "omo")
         for p in (find_binary(n),)
     }
     hc_path = local["hc"]["path"]
@@ -98,6 +98,12 @@ def _exec_harness(selected: str, bin_path: str, work_dir: str, prompt: str, read
         proc = subprocess.run(cmd, input=prompt, cwd=work_dir, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=int(timeout_seconds), env=env)
         sid, output_text = _parse_json_result(proc.stdout)
         return proc.returncode, sid, output_text or (proc.stderr or "").strip(), (proc.stderr or "").strip()
+    if selected == "grok":
+        perm = ["--permission-mode", "plan"] if read_only else (["--always-approve"] if unsafe else ["--permission-mode", "acceptEdits"])
+        cmd = [bin_path, "-p", prompt, "--output-format", "json", "--cwd", work_dir, *perm, *(["-m", model] if model else []), *(["--effort", effort] if effort else []), *(["--resume", resume_id] if resume_id else [])]
+        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, cwd=work_dir, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=int(timeout_seconds), env=env)
+        sid, output_text = _parse_json_result(proc.stdout)
+        return proc.returncode, sid, output_text or (proc.stderr or "").strip(), (proc.stderr or "").strip()
     if selected == "agy":
         mode_flags = ["--sandbox", "--mode", "plan"] if read_only else (["--dangerously-skip-permissions"] if unsafe else ["--mode", "accept-edits"])
         p_to = max(1, int(timeout_seconds) - 5) if int(timeout_seconds) >= 15 else max(1, int(timeout_seconds))
@@ -133,9 +139,9 @@ def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = ""
     eff_fallback = "none" if resume_id else fallback
     route = resolve_route(category=category, role=role, harness=harness, model=model, effort=effort, fallback=eff_fallback)
     if not route.get("ok") and not (is_remote and route.get("localBinaryMissing") and not route.get("policyRefused")):
-        return {"ok": False, "policyRefused": bool(route.get("policyRefused")), "error": route.get("error") or f"Harness CLI '{route.get('harness')}' unavailable.", "category": category, "requestedHarness": harness, "available": {k: bool(find_binary(k)) for k in ("codex", "claude", "agy", "gemini", "omo")}}
+        return {"ok": False, "policyRefused": bool(route.get("policyRefused")), "error": route.get("error") or f"Harness CLI '{route.get('harness')}' unavailable.", "category": category, "requestedHarness": harness, "available": {k: bool(find_binary(k)) for k in ("codex", "claude", "agy", "gemini", "grok", "omo")}}
 
-    selected = str(route.get("harness") or (harness if harness in ("codex", "claude", "gemini", "omo") else "codex"))
+    selected = str(route.get("harness") or (harness if harness in ("codex", "claude", "gemini", "grok", "omo") else "codex"))
     bin_path, eff_role = str(route.get("binPath") or ""), str(route.get("role") or role)
     eff_model = route["resolvedModel"] if isinstance(route.get("resolvedModel"), str) else model
     eff_effort = route["resolvedEffort"] if isinstance(route.get("resolvedEffort"), str) else effort
@@ -156,7 +162,7 @@ def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = ""
         res_pol = cf.verify_resume_target(hc_bin if use_hc else None, resume_id, selected, cwd=work_dir)
         if not res_pol.get("ok"):
             return res_pol
-    pol_tmpl = rec_tmpl if (use_hc and not resume_id and selected in ("codex", "claude", "omo")) else None
+    pol_tmpl = rec_tmpl if (use_hc and not resume_id and selected in ("codex", "claude", "omo", "grok")) else None
     pol = cf.check_child_policy(selected, template=pol_tmpl, model=eff_model, cwd=work_dir, hc_bin=(hc_bin if (use_hc and not resume_id) else None), auto_overflow_astra=(not resume_id and harness == "auto" and model is None))
     if pol.get("blocked"):
         return pol
@@ -172,7 +178,7 @@ def run_agent(harness: str = "auto", role: str = "implementer", prompt: str = ""
             fallback_used, fallback_reason = True, f"fap-unavailable -> {'hc-lane' if use_hc else 'direct'}"
         elif fap_wanted:
             return {"ok": False, "executionMode": "fap", "harness": selected, "fallbackEligible": False, "error": "Explicit FAP mode or write-locks requested, but local `fap-drivers` is unavailable or unsupported for this harness."}
-    if use_hc and hc_bin and selected in ("codex", "claude", "omo"):
+    if use_hc and hc_bin and selected in ("codex", "claude", "omo", "grok"):
         lane = hc_lane_runner.hc_run_lane(hc_bin, selected, eff_role, prompt, work_dir, eff_model, eff_effort, read_only, eff_unsafe, rec_tmpl, machine=machine, resume_id=resume_id, timeout_seconds=timeout_seconds, keep_lane=keep_lane, explicit_override=bool(model or effort), conv_id=conv_id, category=category, service_tier=norm_tier, cancel_check=cancel_check)
         if astra_overflow:
             lane["astraOverflowUsed"] = True

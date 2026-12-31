@@ -95,10 +95,9 @@ def _resolve_requested_pair(
         return "codex", "sol", "medium", "codex-sol", "claude", "sonnet", "medium", "claude-worker"
     if harness == "claude":
         return "claude", "sonnet", "medium", "claude-worker", "codex", "sol", "medium", "codex-sol"
-    if harness == "gemini":
-        return "gemini", model, effort, None, "agy", None, None, "agy-orch"
-    if harness == "omo":
-        return "omo", model, effort, None, "agy", None, None, "agy-orch"
+    if harness == "gemini": return "gemini", model, effort, ("gemini-reviewer" if base[6] in READ_ONLY_ROLES else "gemini"), "agy", None, None, "agy-orch"
+    if harness == "omo": return "omo", model, effort, None, "agy", None, None, "agy-orch"
+    if harness == "grok": return "grok", model or "grok-4.6", effort, ("grok-reviewer" if base[6] in READ_ONLY_ROLES else "grok"), "codex", "sol", "medium", "codex-sol"
     return ("agy", model, effort, "agy-orch", f_h, f_m, f_e, f_t) if p_h == "agy" else ("agy", model, effort, "agy-orch", p_h, p_m, p_e, p_t)
 
 
@@ -110,6 +109,7 @@ def _select_fallback(
     req_spec: Tuple[Optional[str], Optional[str], Optional[str]],
     fallback: str,
     probe: Dict[str, ProbeEntry],
+    eff_role: str = "implementer",
 ) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str], Optional[str], bool, Optional[str]]:
     def usable(name: str) -> Optional[str]:
         return find_binary(name) if _is_harness_usable(name, probe) else None
@@ -134,6 +134,10 @@ def _select_fallback(
             agy_bin = usable("agy")
             if agy_bin and agy_claude_model:
                 return "agy", agy_claude_model, None, None, agy_bin, True, f"{p_harness}-and-{f_harness or 'claude'}-unavailable -> agy-claude-quota"
+            grok_bin = usable("grok") if selected != "grok" else None
+            if grok_bin:
+                g_tmpl = "grok-reviewer" if eff_role in READ_ONLY_ROLES else "grok"
+                return "grok", "grok-4.6", effort, g_tmpl, grok_bin, True, f"{p_harness}-unavailable -> grok-cli"
     elif fallback == "agy" and selected != "agy":
         agy_bin = find_binary("agy")
         if agy_bin:
@@ -224,7 +228,7 @@ def resolve_route(
 
     if not bin_path and selected:
         selected, fb_m, fb_e, fb_t, bin_path, fallback_used, fallback_reason = _select_fallback(
-            selected, p_h, f_h, (f_m, f_e, f_t), (eff_req_model, eff_req_effort, agy_claude_model), fallback, probe
+            selected, p_h, f_h, (f_m, f_e, f_t), (eff_req_model, eff_req_effort, agy_claude_model), fallback, probe, eff_role=eff_role
         )
         if bin_path:
             sel_model, sel_effort, sel_tmpl = fb_m, fb_e, fb_t
