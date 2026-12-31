@@ -127,22 +127,23 @@ def save_pair_and_policy(
     """Persist `{planner, executor}`, `routing_strategy`, and session policy to `agy-omo.jsonc` & `settings.json`."""
     import agy_omo_config, agy_omo_config_defaults as defs, full_permissions as fp, omo_config  # noqa: E401
 
-    target, _ = agy_omo_config.ensure_default_agy_omo_config(cfg_path, force=False)
-    with open(target, "r", encoding="utf-8-sig") as f:
-        updated = defs._upsert_jsonc_orchestrator(f.read(), pair)
-    updates: List[Tuple[str, object]] = [(k, v) for k, v in (("routing_strategy", strategy), ("session_mode", session_mode), ("direct_model", direct_model), ("reasoning_floor", floor)) if v]  # noqa: OBJECT_OK
-    if suppress_advisor is not None:
-        updates.append(("suppress_orchestrator_advisor", bool(suppress_advisor)))
-    elif session_mode == "direct" and _scan_top_level_key(updated, "suppress_orchestrator_advisor") is not None:
-        updates.append(("suppress_orchestrator_advisor", False))
-    for k, v in updates:
-        updated = upsert_jsonc_key(updated, k, json.dumps(v))
-    parsed_cfg = json.loads(omo_config.strip_jsonc(updated))
-    if not isinstance(parsed_cfg, dict) or defs.extract_orchestrator_pair(parsed_cfg) != pair or any(parsed_cfg.get(k) != v for k, v in updates):
-        raise SessionSyncError(f"Failed to verify persisted policy keys in {target}")
-    _atomic_write_text(target, updated)
-    mdl_lbl = hp.resolve_settings_model_label(parsed_cfg)
-    fp.update_json_file(settings_path, lambda o: {**o, "model": mdl_lbl, "orchestrator": dict(pair)})
+    with __import__("plugin_update_ctl").policy_write_lock(cfg_path):
+        target, _ = agy_omo_config.ensure_default_agy_omo_config(cfg_path, force=False)
+        with open(target, "r", encoding="utf-8-sig") as f:
+            updated = defs._upsert_jsonc_orchestrator(f.read(), pair)
+        updates: List[Tuple[str, object]] = [(k, v) for k, v in (("routing_strategy", strategy), ("session_mode", session_mode), ("direct_model", direct_model), ("reasoning_floor", floor)) if v]  # noqa: OBJECT_OK
+        if suppress_advisor is not None:
+            updates.append(("suppress_orchestrator_advisor", bool(suppress_advisor)))
+        elif session_mode == "direct" and _scan_top_level_key(updated, "suppress_orchestrator_advisor") is not None:
+            updates.append(("suppress_orchestrator_advisor", False))
+        for k, v in updates:
+            updated = upsert_jsonc_key(updated, k, json.dumps(v))
+        parsed_cfg = json.loads(omo_config.strip_jsonc(updated))
+        if not isinstance(parsed_cfg, dict) or defs.extract_orchestrator_pair(parsed_cfg) != pair or any(parsed_cfg.get(k) != v for k, v in updates):
+            raise SessionSyncError(f"Failed to verify persisted policy keys in {target}")
+        _atomic_write_text(target, updated)
+        mdl_lbl = hp.resolve_settings_model_label(parsed_cfg)
+        fp.update_json_file(settings_path, lambda o: {**o, "model": mdl_lbl, "orchestrator": dict(pair)})
     return target
 
 
@@ -150,13 +151,14 @@ def set_orchestrator_advisor_ack(cfg_path: str, ack: bool) -> str:
     """Persist `suppress_orchestrator_advisor` flag atomically in `agy-omo.jsonc`."""
     import agy_omo_config, omo_config  # noqa: E401
 
-    target, _ = agy_omo_config.ensure_default_agy_omo_config(cfg_path, force=False)
-    with open(target, "r", encoding="utf-8-sig") as f:
-        updated = upsert_jsonc_key(f.read(), "suppress_orchestrator_advisor", "true" if ack else "false")
-    parsed = json.loads(omo_config.strip_jsonc(updated))
-    if not isinstance(parsed, dict) or parsed.get("suppress_orchestrator_advisor") is not bool(ack):
-        raise SessionSyncError(f"Failed to verify suppress_orchestrator_advisor={bool(ack)} in {target}")
-    _atomic_write_text(target, updated)
+    with __import__("plugin_update_ctl").policy_write_lock(cfg_path):
+        target, _ = agy_omo_config.ensure_default_agy_omo_config(cfg_path, force=False)
+        with open(target, "r", encoding="utf-8-sig") as f:
+            updated = upsert_jsonc_key(f.read(), "suppress_orchestrator_advisor", "true" if ack else "false")
+        parsed = json.loads(omo_config.strip_jsonc(updated))
+        if not isinstance(parsed, dict) or parsed.get("suppress_orchestrator_advisor") is not bool(ack):
+            raise SessionSyncError(f"Failed to verify suppress_orchestrator_advisor={bool(ack)} in {target}")
+        _atomic_write_text(target, updated)
     return target
 
 

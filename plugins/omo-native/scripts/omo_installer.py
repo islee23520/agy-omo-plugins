@@ -219,13 +219,13 @@ def set_omo_install_enabled(enabled: bool, cfg_path: Optional[str] = None, sync_
     """Persist `install.with_omo` locally and merge only that key on each connected `hc` host."""
     import omo_session_sync as oss  # noqa: PLC0415
 
-    target, _ = agy_omo_config.ensure_default_agy_omo_config(cfg_path, force=False)
-    with open(target, "r", encoding="utf-8-sig") as fh: raw = fh.read()
-    cur_cfg, _ = agy_omo_config.load_agy_omo_config(target)
-    inst = {**(dict(cur_cfg["install"]) if isinstance(cur_cfg.get("install"), Mapping) else {}), "with_omo": bool(enabled)}
-    updated = oss.upsert_jsonc_key(raw, "install", json.dumps(inst, ensure_ascii=False))
-    json.loads(omo_config.strip_jsonc(updated))
-    hook_state.atomic_write_text(target, updated)
+    with __import__("plugin_update_ctl").policy_write_lock(cfg_path):
+        target, _ = agy_omo_config.ensure_default_agy_omo_config(cfg_path, force=False)
+        with open(target, "r", encoding="utf-8-sig") as fh: raw = fh.read()
+        cur_cfg, _ = agy_omo_config.load_agy_omo_config(target)
+        inst = {**(dict(cur_cfg["install"]) if isinstance(cur_cfg.get("install"), Mapping) else {}), "with_omo": bool(enabled)}
+        updated = oss.upsert_jsonc_key(raw, "install", json.dumps(inst, ensure_ascii=False)); json.loads(omo_config.strip_jsonc(updated))
+        hook_state.atomic_write_text(target, updated)
     synced, sync_ok = [], True
     if sync_fleet and harness_probe.find_binary("hc") and os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() != "1":
         import hc_fleet_transport  # noqa: PLC0415

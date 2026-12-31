@@ -48,7 +48,7 @@ SUBSYSTEM_OWNERS: Final[Dict[str, Tuple[str, ...]]] = {
         "issue_report_fmt.py", "issue_reporter.py", "log_redactor.py", "log_redactor_core.py",
         "log_redactor_shell.py", "lsp_installer.py", "macos_permissions.py", "maintainer_dispatch.py", "native_core_bin.py", "native_core_hooks.py",
         "omo_installer.py", "omo_upstream_adapter.py", "orchestrator_ctl.py", "orchestrator_metrics.py", "orchestrator_telemetry.py", "palace_diff_render.py", "plugin_error_log.py",
-        "plugin_self_update.py", "proc_liveness.py", "query_shortcut.py", "sl_instant.py",
+        "plugin_self_update.py", "plugin_update_ctl.py", "proc_liveness.py", "query_shortcut.py", "sl_instant.py",
         "tool_updates.py", "tool_updates_fleet.py", "visualize_lint.py", "visualize_mcp.py", "worktree_hygiene.py",
     ),
 }

@@ -35,7 +35,7 @@ def test_plugin_manifest_versions_match() -> None:
     bundle_ver = _load_json(BUNDLE_ROOT / "plugin.json").get("version")
     assert isinstance(native_ver, str) and native_ver
     assert native_ver == bundle_ver, f"omo-native ({native_ver}) != omo-bundle ({bundle_ver})"
-    assert native_ver == "4.7.0", f"Expected v4.7.0 manifest version, got {native_ver!r}"
+    assert native_ver == "4.8.0", f"Expected v4.8.0 manifest version, got {native_ver!r}"
 
 
 def test_mcp_counts_match_manifests_and_docs() -> None:
@@ -74,7 +74,7 @@ def test_live_inventory_counts_and_no_stale_doc_tokens() -> None:
 
     assert agent_count == 31, f"Expected 31 agents, got {agent_count}"
     assert skill_count == 40, f"Expected 40 skills, got {skill_count}"
-    assert script_count == 141, f"Expected 141 native scripts, got {script_count}"
+    assert script_count == 142, f"Expected 142 native scripts, got {script_count}"
     assert hook_count == 5, f"Expected 5 hooks, got {hook_count}"
     assert template_count == 17, f"Expected 17 hc templates, got {template_count}"
 

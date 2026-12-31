@@ -213,3 +213,67 @@ def format_agy_account_chip(avail: int, now: float, show_account: bool = True) -
     lbl = acct if len(acct) <= max_len else (acct[: max_len - 1] + "…")
     return f"{statusline_prefs.DIM}agy{statusline_prefs.RESET} {statusline_prefs.CYAN}{lbl}{statusline_prefs.RESET}"
 
+
+_SEMVER_RE = re.compile(
+    r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(?:-((?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
+)
+_NumKey = Tuple[int, str]
+_PreIdent = Tuple[int, int, str]
+
+
+def _strip_single_v(raw: str) -> str:
+    s = raw.strip()
+    return s[1:] if s.startswith("v") else s
+
+
+def _parse_semver(raw: object) -> Optional[Tuple[_NumKey, _NumKey, _NumKey, int, Tuple[_PreIdent, ...]]]:  # noqa: OBJECT_OK
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if len(s) > 256:
+        return None
+    m = _SEMVER_RE.match(s)
+    if not m:
+        return None
+    pre = m.group(4) or ""
+    idents: Tuple[_PreIdent, ...] = tuple(
+        (0, len(tok), tok) if (tok.isascii() and tok.isdigit()) else (1, 0, tok) for tok in pre.split(".")
+    ) if pre else ()
+    g1, g2, g3 = m.group(1), m.group(2), m.group(3)
+    return (len(g1), g1), (len(g2), g2), (len(g3), g3), (0 if pre else 1), idents
+
+
+def format_plugin_update_chip(now: Optional[float] = None) -> Optional[str]:
+    """Render compact non-blocking plugin update chip (`↻ vX.Y.Z` or `↑vX.Y.Z`) from local caches only."""
+    cur_now = time.time() if now is None else float(now)
+    base_cache = os.path.join(os.path.dirname(os.path.abspath(statusline_prefs.prefs_path())), "cache")
+    ap_path = os.environ.get("OMO_PLUGIN_APPLY_STATE_PATH", "").strip() or os.path.join(base_cache, "plugin-auto-update.json")
+    ck_path = os.environ.get("OMO_PLUGIN_UPDATE_STATE_PATH", "").strip() or os.path.join(base_cache, "plugin-update-state.json")
+    pj_path = os.environ.get("OMO_NATIVE_PLUGIN_JSON_PATH", "").strip() or os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "omo-native", "plugin.json")
+    ap = qc.read_json(ap_path)
+    raw_ts = ap.get("ts") if isinstance(ap, dict) else None
+    ts_ok = isinstance(raw_ts, (int, float)) and not isinstance(raw_ts, bool) and raw_ts == raw_ts and -1e12 < raw_ts < 1e12
+    if isinstance(ap, dict) and ap.get("status") == "running" and ts_ok:
+        age = cur_now - float(raw_ts)
+        if -60.0 <= age < 600.0:
+            raw_pid = ap.get("pid")
+            pid = int(raw_pid) if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) and 0 <= raw_pid <= 2_147_483_647 else -1
+            alive = (pid == 0 and age <= 5.0)
+            if pid > 0:
+                import statusline_native_dedupe as _snd  # noqa: PLC0415
+
+                try: alive = _snd._pid_alive(pid)
+                except (OSError, OverflowError, ValueError): alive = False
+            if alive:
+                raw_t = str(ap.get("target") or "").strip()
+                return f"{statusline_prefs.YELLOW}↻ v{_strip_single_v(raw_t)}{statusline_prefs.RESET}" if _parse_semver(raw_t) else f"{statusline_prefs.YELLOW}↻ upd{statusline_prefs.RESET}"
+    ck, pj = qc.read_json(ck_path), qc.read_json(pj_path)
+    lat_raw = str(ck.get("target") or "").strip() if isinstance(ck, dict) else ""
+    inst_raw = str(pj.get("version") or "").strip() if isinstance(pj, dict) else ""
+    lat_v, inst_v = _parse_semver(lat_raw), _parse_semver(inst_raw)
+    if lat_v and inst_v and lat_v > inst_v:
+        return f"{statusline_prefs.YELLOW}↑v{_strip_single_v(lat_raw)}{statusline_prefs.RESET}"
+    return None
+

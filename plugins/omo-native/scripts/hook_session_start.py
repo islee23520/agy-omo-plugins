@@ -144,11 +144,15 @@ def _run_tool_updates_check() -> str:
         sys.stderr.write(f"[omo-native] tool updates check skipped: {exc}\n"); return ""
 
 
+_PLUGIN_UPDATE_TIMEOUT: float = 0.0
+
+
 def _run_plugin_self_update_check() -> str:
     try:
         import plugin_self_update  # noqa: PLC0415
 
-        return plugin_self_update.format_session_start_update(timeout=_net_timeout())
+        to = _PLUGIN_UPDATE_TIMEOUT if _PLUGIN_UPDATE_TIMEOUT > 0 else _net_timeout()
+        return plugin_self_update.format_session_start_update(timeout=to)
     except (ImportError, OSError, subprocess.SubprocessError, ValueError) as exc:
         sys.stderr.write(f"[omo-native] plugin self-update check skipped: {exc}\n"); return ""
 
@@ -249,11 +253,14 @@ def _run_session_start(t0: float) -> None:
 
     matrix_msg = "" if (is_sub or _budget_left(t0) < 1.0 or omo_config.is_hook_disabled("agent-matrix", cwd=first_root)) else _build_agent_matrix_message()
     if matrix_msg: messages.append(matrix_msg)
+    global _PLUGIN_UPDATE_TIMEOUT
+    rem_b = _budget_left(t0)
+    _PLUGIN_UPDATE_TIMEOUT = min(_net_timeout(), max(0.25, rem_b - 0.1))
+    plugin_msg = "" if (is_sub or rem_b < 0.5 or omo_config.is_hook_disabled("plugin-auto-update", cwd=first_root)) else _run_plugin_self_update_check()
+    if plugin_msg: messages.append(plugin_msg)
     if interactive and _budget_left(t0) >= 1.5 and not omo_config.is_hook_disabled("tool-updates", cwd=first_root):
         updates_msg = _run_tool_updates_check()
         if updates_msg: messages.append(updates_msg)
-    plugin_msg = "" if (not interactive or _budget_left(t0) < 1.2 or omo_config.is_hook_disabled("plugin-auto-update", cwd=first_root)) else _run_plugin_self_update_check()
-    if plugin_msg: messages.append(plugin_msg)
     if interactive and not omo_config.is_hook_disabled("upstream-adapt", cwd=first_root):
         up_msg = __import__("omo_upstream_adapter").format_session_start_notice()
         if up_msg: messages.append(up_msg)

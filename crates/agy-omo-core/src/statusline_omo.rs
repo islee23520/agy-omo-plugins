@@ -58,7 +58,7 @@ pub fn read_git_branch(cwd: &str) -> Option<String> {
 }
 
 fn hub_pid_alive(pid: u64, port: u16) -> bool {
-    if pid == 0 {
+    if pid == 0 || pid > 2_147_483_647 {
         return false;
     }
     if pid == u64::from(std::process::id()) {
@@ -156,6 +156,177 @@ pub fn format_gui_bridge_chip(show_gui: bool, now: f64) -> Option<String> {
         .filter(|s| !s.is_empty())
         .map_or_else(|| cache.join("agy-hub-state.json"), PathBuf::from);
     format_gui_bridge_chip_from_paths(&bpath, &hpath, now)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NumStr(String);
+
+impl Ord for NumStr {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0
+            .len()
+            .cmp(&other.0.len())
+            .then_with(|| self.0.cmp(&other.0))
+    }
+}
+
+impl PartialOrd for NumStr {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum PreIdent {
+    Num(NumStr),
+    Alpha(String),
+}
+
+fn valid_strict_num(seg: &str) -> bool {
+    !seg.is_empty()
+        && seg.bytes().all(|b| b.is_ascii_digit())
+        && (seg.len() == 1 || !seg.starts_with('0'))
+}
+
+fn valid_dot_idents(raw: &str, strict_num: bool) -> bool {
+    !raw.is_empty()
+        && raw.split('.').all(|seg| {
+            !seg.is_empty()
+                && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && (!strict_num
+                    || !seg.bytes().all(|b| b.is_ascii_digit())
+                    || valid_strict_num(seg))
+        })
+}
+
+fn parse_semver(raw: &str) -> Option<(NumStr, NumStr, NumStr, u8, Vec<PreIdent>)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 256 {
+        return None;
+    }
+    let s = trimmed.strip_prefix('v').unwrap_or(trimmed);
+    if s.is_empty() {
+        return None;
+    }
+    let without_build = if let Some((w, b)) = s.split_once('+') {
+        if !valid_dot_idents(b, false) {
+            return None;
+        }
+        w
+    } else {
+        s
+    };
+    let (core, pre) = if let Some((c, p)) = without_build.split_once('-') {
+        if !valid_dot_idents(p, true) {
+            return None;
+        }
+        (c, p)
+    } else {
+        (without_build, "")
+    };
+    let mut parts = core.split('.');
+    let maj = parts.next().filter(|p| valid_strict_num(p))?;
+    let min = parts.next().filter(|p| valid_strict_num(p))?;
+    let pat = parts.next().filter(|p| valid_strict_num(p))?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let idents = if pre.is_empty() {
+        Vec::new()
+    } else {
+        pre.split('.')
+            .map(|t| {
+                if t.bytes().all(|b| b.is_ascii_digit()) {
+                    PreIdent::Num(NumStr(t.to_owned()))
+                } else {
+                    PreIdent::Alpha(t.to_owned())
+                }
+            })
+            .collect()
+    };
+    Some((
+        NumStr(maj.to_owned()),
+        NumStr(min.to_owned()),
+        NumStr(pat.to_owned()),
+        u8::from(pre.is_empty()),
+        idents,
+    ))
+}
+
+fn format_plugin_update_chip_from_paths(
+    ap_path: &Path,
+    ck_path: &Path,
+    pj_path: &Path,
+    now: f64,
+) -> Option<String> {
+    if let Some(ap) = read_json_file(ap_path)
+        && ap.get("status").and_then(Value::as_str) == Some("running")
+        && let Some(ts) = ap.get("ts").and_then(Value::as_f64)
+        && ts.is_finite()
+    {
+        let age = now - ts;
+        if (-60.0..600.0).contains(&age) {
+            let pid = ap.get("pid").and_then(Value::as_u64).unwrap_or(0);
+            let alive = (pid == 0 && age <= 5.0) || (pid > 0 && hub_pid_alive(pid, 0));
+            if alive {
+                let raw_t = ap
+                    .get("target")
+                    .and_then(Value::as_str)
+                    .map_or("", str::trim);
+                return if parse_semver(raw_t).is_some() {
+                    let tv = raw_t.strip_prefix('v').unwrap_or(raw_t);
+                    Some(format!("{YELLOW}↻ v{tv}{RESET}"))
+                } else {
+                    Some(format!("{YELLOW}↻ upd{RESET}"))
+                };
+            }
+        }
+    }
+    let lat_raw = read_json_file(ck_path)
+        .and_then(|d| d.get("target").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or_default();
+    let inst_raw = read_json_file(pj_path)
+        .and_then(|d| d.get("version").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or_default();
+    let lat_t = lat_raw.trim();
+    let inst_t = inst_raw.trim();
+    if let (Some(lv), Some(iv)) = (parse_semver(lat_t), parse_semver(inst_t))
+        && lv > iv
+    {
+        let lat_s = lat_t.strip_prefix('v').unwrap_or(lat_t);
+        return Some(format!("{YELLOW}↑v{lat_s}{RESET}"));
+    }
+    None
+}
+
+pub fn format_plugin_update_chip(now: f64) -> Option<String> {
+    let cache = cli_dir().join("cache");
+    let ap_path = std::env::var("OMO_PLUGIN_APPLY_STATE_PATH")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| cache.join("plugin-auto-update.json"), PathBuf::from);
+    let ck_path = std::env::var("OMO_PLUGIN_UPDATE_STATE_PATH")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| cache.join("plugin-update-state.json"), PathBuf::from);
+    let pj_path = std::env::var("OMO_NATIVE_PLUGIN_JSON_PATH")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map_or_else(
+            || {
+                home_dir()
+                    .join(".gemini")
+                    .join("config")
+                    .join("plugins")
+                    .join("omo-native")
+                    .join("plugin.json")
+            },
+            PathBuf::from,
+        );
+    format_plugin_update_chip_from_paths(&ap_path, &ck_path, &pj_path, now)
 }
 
 pub fn conv_id_from(data: &Value) -> String {
@@ -1068,6 +1239,55 @@ mod tests {
         )?;
         let c4 = format_gui_bridge_chip_from_paths(&bp, &hp, now).unwrap_or_default();
         assert!(c4.contains("◈ hub:4400") && !c4.contains("⇄ gui") && !c4.contains("⚠skew"));
+        fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn format_plugin_update_chip_matches_python_running_and_outdated() -> std::io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("rust-upd-chip-{}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        let ap = dir.join("plugin-auto-update.json");
+        let ck = dir.join("plugin-update-state.json");
+        let pj = dir.join("plugin.json");
+        let now = 200_000.0;
+        fs::write(&pj, r#"{"version":"4.7.0"}"#)?;
+        fs::write(&ck, r#"{"ts":199950,"target":"4.8.0"}"#)?;
+        let c_out = format_plugin_update_chip_from_paths(&ap, &ck, &pj, now).unwrap_or_default();
+        assert!(c_out.contains("↑v4.8.0"));
+        fs::write(
+            &ap,
+            format!(
+                r#"{{"ts":199990,"pid":{},"status":"running","target":"4.8.0"}}"#,
+                std::process::id()
+            ),
+        )?;
+        let c_run = format_plugin_update_chip_from_paths(&ap, &ck, &pj, now).unwrap_or_default();
+        assert!(c_run.contains("↻ v4.8.0"));
+        fs::write(
+            &ap,
+            r#"{"ts":199990,"pid":0,"status":"ok","after":"4.8.0"}"#,
+        )?;
+        fs::write(&pj, r#"{"version":"4.8.0"}"#)?;
+        assert!(format_plugin_update_chip_from_paths(&ap, &ck, &pj, now).is_none());
+        // SemVer 2.0.0 strict grammar & arbitrary-precision ordering parity
+        assert!(parse_semver("4.9.0-").is_none());
+        assert!(parse_semver("4.9.0-rc..1").is_none());
+        assert!(parse_semver("4.9.0-rc.010").is_none());
+        assert!(parse_semver("04.9.0").is_none());
+        assert!(parse_semver("vv4.9.0").is_none());
+        assert!(parse_semver(&format!("4.9.0-rc.{}", "9".repeat(300))).is_none());
+        assert!(
+            parse_semver("18446744073709551617.0.0") > parse_semver("18446744073709551616.0.0")
+        );
+        assert!(
+            parse_semver("4.9.0-rc.100000000000000000000")
+                > parse_semver("4.9.0-rc.99999999999999999999")
+        );
+        fs::write(&pj, r#"{"version":"4.9.0-rc.2"}"#)?;
+        fs::write(&ck, r#"{"ts":199950,"target":"4.9.0-rc.10+build.1"}"#)?;
+        let c_pre = format_plugin_update_chip_from_paths(&ap, &ck, &pj, now).unwrap_or_default();
+        assert!(c_pre.contains("↑v4.9.0-rc.10+build.1"));
         fs::remove_dir_all(&dir)?;
         Ok(())
     }

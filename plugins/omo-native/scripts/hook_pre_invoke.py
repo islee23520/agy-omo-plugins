@@ -247,6 +247,8 @@ def process_pre_invoke(
         state["runtimeCapAdvised"] = []
     if not is_sub and is_interactive and not omo_config.is_hook_disabled("context-efficiency", cwd=mem_cwd) and (ctx_adv := __import__("context_efficiency").maybe_format_context_advisory(conv_id, state, compacted=compacted)):
         messages.append(ctx_adv)
+    if not is_sub and is_new_turn and not omo_config.is_hook_disabled("plugin-auto-update", cwd=mem_cwd) and (upd_msg := __import__("plugin_update_ctl").maybe_background_refresh_on_turn()):
+        messages.append(upd_msg)
 
     try: resume.save_hook_state(sp, state)
     except OSError as exc: sys.stderr.write(f"omo-native hook_pre_invoke state warning: {exc}\n")

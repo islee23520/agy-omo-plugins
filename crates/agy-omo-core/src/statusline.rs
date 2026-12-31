@@ -8,7 +8,8 @@ use crate::statusline_fmt::{
     snapshot_path, spawn_probe_detached, strip_ansi, vis_trunc,
 };
 use crate::statusline_omo::{
-    format_gui_bridge_chip, load_omo_summary, read_git_branch, render_omo_extra,
+    format_gui_bridge_chip, format_plugin_update_chip, load_omo_summary, read_git_branch,
+    render_omo_extra,
 };
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -892,6 +893,7 @@ pub fn render_payload(data: &Value, now: f64, persist: bool) -> String {
     let bw = bar_width_for(&prefs.quota_mode, avail, prefs.bar_width);
     let acct_part = render_account_chip(avail, now, prefs.show_account, &mut spawned);
     let gui_part = format_gui_bridge_chip(prefs.show_gui, now);
+    let upd_part = format_plugin_update_chip(now);
     let quota_chips = render_agy_quotas(data, &prefs, &dedupe, bw, now, &mut spawned);
     let agent_chips = render_agent_chips(&prefs, dedupe.active_family, bw, now, &mut spawned);
 
@@ -899,7 +901,7 @@ pub fn render_payload(data: &Value, now: f64, persist: bool) -> String {
     if !state_chips.is_empty() {
         sections.push((state_chips, DOT_SEP));
     }
-    let meta: Vec<String> = [acct_part, gui_part, ctx_part, tok_part]
+    let meta: Vec<String> = [acct_part, gui_part, upd_part, ctx_part, tok_part]
         .into_iter()
         .flatten()
         .collect();

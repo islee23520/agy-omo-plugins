@@ -88,6 +88,7 @@ def test_sync_install_repo_and_run_self_update(
     inst_root = fake_home / ".gemini" / "config" / "plugins" / "omo-native"
     inst_root.mkdir(parents=True)
     (inst_root / "plugin.json").write_text(json.dumps({"version": "2.7.0"}), encoding="utf-8")
+    monkeypatch.setenv("AGY_OMO_FULL_PERMISSIONS", "1")
     monkeypatch.setattr(psu, "HOME", str(fake_home))
     monkeypatch.setattr(psu, "APPLY_STATE_PATH", str(apply_state))
     monkeypatch.setattr(psu, "get_installed_version", lambda root=psu.PLUGIN_ROOT: "2.7.0" if str(inst_root) == str(root) else "2.6.1")

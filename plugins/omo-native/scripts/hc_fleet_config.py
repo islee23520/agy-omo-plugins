@@ -204,8 +204,7 @@ def _sync_omo_file_remote(name: str, filename: str, local_path: Optional[str] = 
     src = os.path.expanduser(local_path) if local_path else os.path.join(HOME, ".omo", filename)
     if not os.path.isfile(src): return False
     with open(src, "rb") as f: payload = f.read()
-    rel = f".omo/{filename}"
-    prev = remote_read(name, rel)
+    rel = f".omo/{filename}"; prev = remote_read(name, rel)
     if prev != payload:
         if prev is not None: remote_write(name, f"{rel}.bak-agy-sync", prev)
         remote_write(name, rel, payload)
@@ -217,27 +216,33 @@ def sync_omo_jsonc_remote(name: str, local_path: Optional[str] = None) -> bool:
     return _sync_omo_file_remote(name, "omo.jsonc", local_path=local_path)
 
 
+def _run_remote_agy_locked(name: str, full_text: Optional[str] = None, key: Optional[str] = None, value_json: Optional[str] = None) -> bool:
+    import hc_fleet_transport  # noqa: PLC0415
+
+    script = f"import json,os,sys; sys.path.insert(0,os.path.join(os.path.expanduser('~'),'.gemini','config','plugins','omo-native','scripts')); import agy_omo_config as aoc,hook_state,omo_config,omo_session_sync as oss,plugin_update_ctl as puc; ft,key,vj={full_text!r},{key!r},{value_json!r}\n" + "with puc.policy_write_lock():\n t=aoc.config_path(); prev=''\n if os.path.exists(t):\n  with open(t,'r',encoding='utf-8-sig') as fh: prev=fh.read()\n upd=ft if ft is not None else oss.upsert_jsonc_key(prev if prev.strip() else '{}\\n',key,vj)\n if ft is None:\n  p=json.loads(omo_config.strip_jsonc(upd))\n  if not isinstance(p,dict) or p.get(key)!=json.loads(vj): print(json.dumps({'ok':False,'error':'verify'})); raise SystemExit(2)\n if prev!=upd:\n  if prev: hook_state.atomic_write_text(t+'.bak-agy-sync',prev)\n  hook_state.atomic_write_text(t,upd)\nprint(json.dumps({'ok':True}))\n"
+    try: _run_remote_py_json(name, hc_fleet_transport.detect_os(name), script, f"Remote agy-omo {key or 'sync'}", timeout=30); return True
+    except FleetDeployError as exc:
+        if "verify" in str(exc): raise
+        return False
+
+
 def sync_agy_omo_jsonc_remote(name: str, local_path: Optional[str] = None) -> bool:
-    """Sync local `~/.omo/agy-omo.jsonc` to remote `name` (backing up prior file if changed)."""
-    return _sync_omo_file_remote(name, "agy-omo.jsonc", local_path=local_path)
+    """Sync local `~/.omo/agy-omo.jsonc` to remote `name` under the target host's `.policy.lock`."""
+    if remote_read is not _ORIG_RR or remote_write is not _ORIG_RW: return _sync_omo_file_remote(name, "agy-omo.jsonc", local_path=local_path)
+    src = os.path.expanduser(local_path) if local_path else os.path.join(HOME, ".omo", "agy-omo.jsonc")
+    if not os.path.isfile(src): return False
+    with open(src, "r", encoding="utf-8-sig") as f: return _run_remote_agy_locked(name, full_text=f.read())
 
 
 def sync_agy_omo_key_remote(name: str, key: str, value_json: str) -> bool:
-    """Update one top-level key in remote `.omo/agy-omo.jsonc`, aborting on indeterminate reads."""
-    import hc_fleet_transport, omo_config, omo_session_sync as oss  # noqa: E401
+    """Update one top-level key in remote `.omo/agy-omo.jsonc` under the target host's `.policy.lock`."""
+    if remote_read is _ORIG_RR and remote_write is _ORIG_RW: return _run_remote_agy_locked(name, key=key, value_json=value_json)
+    import omo_config, omo_session_sync as oss  # noqa: E401
 
-    rel = ".omo/agy-omo.jsonc"
-    st, prev = hc_fleet_transport.remote_read_checked(name, rel) if remote_read is hc_fleet_transport.remote_read else ("ok", remote_read(name, rel))
-    if st == "error" or (remote_read is not hc_fleet_transport.remote_read and prev is None):
-        return False
-    updated = oss.upsert_jsonc_key(prev.decode("utf-8-sig", errors="replace") if (prev and prev.strip()) else "{}\n", key, value_json)
-    parsed = json.loads(omo_config.strip_jsonc(updated))
-    if not isinstance(parsed, dict) or parsed.get(key) != json.loads(value_json):
-        raise FleetDeployError(f"Failed to verify remote key {key} on {name}")
-    payload = updated.encode("utf-8")
-    if prev != payload:
-        if prev is not None: remote_write(name, f"{rel}.bak-agy-sync", prev)
-        remote_write(name, rel, payload)
+    if (prev := remote_read(name, ".omo/agy-omo.jsonc")) is None: return False
+    upd = oss.upsert_jsonc_key(prev.decode("utf-8-sig", errors="replace") if prev.strip() else "{}\n", key, value_json); p = json.loads(omo_config.strip_jsonc(upd))
+    if not isinstance(p, dict) or p.get(key) != json.loads(value_json): raise FleetDeployError(f"Failed to verify remote key {key} on {name}")
+    if (pl := upd.encode("utf-8")) != prev: remote_write(name, ".omo/agy-omo.jsonc.bak-agy-sync", prev); remote_write(name, ".omo/agy-omo.jsonc", pl)
     return True
 
 
@@ -245,12 +250,9 @@ def sync_dori_config_remote(name: str, local_agy_path: Optional[str] = None) -> 
     """Align remote `.dori/config.json` `defaultModel` (if present and `agy`-backed) to local `agy-omo.jsonc`."""
     import agy_omo_config, omo_session_sync as oss  # noqa: E401
 
-    prev = remote_read(name, ".dori/config.json")
-    updated = oss.render_updated_dori_config(prev, agy_omo_config.load_agy_omo_config(local_agy_path)[0])
+    prev = remote_read(name, ".dori/config.json"); updated = oss.render_updated_dori_config(prev, agy_omo_config.load_agy_omo_config(local_agy_path)[0])
     if updated is None: return False
-    if updated != prev and prev is not None:
-        remote_write(name, ".dori/config.json.bak-agy-sync", prev)
-        remote_write(name, ".dori/config.json", updated)
+    if updated != prev and prev is not None: remote_write(name, ".dori/config.json.bak-agy-sync", prev); remote_write(name, ".dori/config.json", updated)
     return True
 
 

@@ -258,6 +258,7 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]], persist_snapshot: bool
     bw = statusline_prefs.bar_width_for(qmode, avail, override=bw_ov)
     acct_part = statusline_quota_fleet.format_agy_account_chip(avail, now, show_account=bool(prefs.get("show_account", True)))
     gui_part = statusline_native_dedupe.format_gui_bridge_chip(show_gui=bool(prefs.get("show_gui", True)))
+    upd_part = statusline_quota_fleet.format_plugin_update_chip(now)
     q_dict = statusline_quota_fleet.resolve_agy_quota_dict(data.get("quota"), qmode, now, persist_live=persist_snapshot)
     active_bucket = dedupe["active_family"]
     q_pfx = "gemini-" if dedupe["suppress_gemini_quota"] else ("3p-" if dedupe["suppress_3p_quota"] else "")
@@ -275,12 +276,12 @@ def render(data: Union[PayloadMap, Scalar, List[Scalar]], persist_snapshot: bool
     chip_secs = [(agent_chips, statusline_prefs.DOT_SEP), (quota_chips, statusline_prefs.DOT_SEP)] if active_bucket == "codex" else [(quota_chips, statusline_prefs.DOT_SEP), (agent_chips, statusline_prefs.DOT_SEP)]
     state_sec = [(state_chips, statusline_prefs.DOT_SEP)] if state_chips else []
     if qmode == "detail":
-        top_items = [p for p in (acct_part, gui_part, ctx_part, tok_part, cost_part) if p is not None]
+        top_items = [p for p in (acct_part, gui_part, upd_part, ctx_part, tok_part, cost_part) if p is not None]
         head_lines = statusline_prefs.pack_sections([*state_sec, (top_items, statusline_prefs.PIPE_SEP)], avail) if (state_chips or top_items) else []
         if quota_chips or agent_chips:
             head_lines.extend(statusline_prefs.pack_sections([([f"{CYAN}quota{RESET}"], statusline_prefs.PIPE_SEP), *chip_secs, ([f"{DIM}/sl{RESET}"], statusline_prefs.PIPE_SEP)], avail))
     else:
-        meta = [p for p in (acct_part, gui_part, ctx_part, tok_part) if p is not None]
+        meta = [p for p in (acct_part, gui_part, upd_part, ctx_part, tok_part) if p is not None]
         head_lines = statusline_prefs.pack_sections([*state_sec, (meta, statusline_prefs.PIPE_SEP), *chip_secs, ([cost_part] if cost_part else [], statusline_prefs.PIPE_SEP)], avail)
 
     all_lines = [*head_lines, *extra]

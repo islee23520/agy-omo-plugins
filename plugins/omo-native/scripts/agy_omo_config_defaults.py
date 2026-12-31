@@ -158,6 +158,13 @@ def render_default_agy_omo_jsonc() -> str:
         '  // Opt-in companion install: set `with_omo: true` (or run `agy-omo omo enable`) to install/update `omo` alongside `install.py` & fleet deploys.\n'
         '  "install": {\n'
         '    "with_omo": false\n'
+        "  },\n"
+        '  // Always-latest plugin auto-update policy (`agy-omo self-update status|enable|disable|config`).\n'
+        '  "auto_update": {\n'
+        '    "enabled": true,\n'
+        '    "check_interval_sec": 1800,\n'
+        '    "fleet_sync": false,\n'
+        '    "channel": "main"\n'
         "  }\n"
         "}\n"
     )
@@ -223,35 +230,38 @@ def apply_orchestrator_cli(
     import full_permissions as fp
     import omo_config
 
-    cur_cfg, _ = agy_omo_config.load_agy_omo_config(cfg_path)
-    pair = extract_orchestrator_pair(cur_cfg)
     if not args or args[0].lower() == "status":
-        return {"ok": True, "path": cfg_path, "orchestrator": pair, "presets": ORCHESTRATOR_PRESETS}
+        cur_cfg, _ = agy_omo_config.load_agy_omo_config(cfg_path)
+        return {"ok": True, "path": cfg_path, "orchestrator": extract_orchestrator_pair(cur_cfg), "presets": ORCHESTRATOR_PRESETS}
     preset_used: Optional[str] = None
+    ops: List[Tuple[str, str]] = []
     i = 0
     while i < len(args):
         tok = args[i]
         if tok in ("--no-fleet", "--local-only", "--fleet"):
             i += 1
         elif tok == "--planner" and i + 1 < len(args):
-            pair["planner"], i = args[i + 1].strip(), i + 2
+            ops.append(("planner", args[i + 1].strip())); i += 2
         elif tok == "--executor" and i + 1 < len(args):
-            pair["executor"], i = args[i + 1].strip(), i + 2
+            ops.append(("executor", args[i + 1].strip())); i += 2
         elif tok.lower() in ORCHESTRATOR_PRESETS:
             preset_used = tok.lower()
-            pair = dict(ORCHESTRATOR_PRESETS[preset_used])
-            i += 1
+            ops.append(("preset", preset_used)); i += 1
         else:
             raise agy_omo_config.AgyOmoConfigError(f"Unknown orchestrator preset/arg '{tok}'. Presets: {sorted(ORCHESTRATOR_PRESETS)}")
-    target, _ = agy_omo_config.ensure_default_agy_omo_config(cfg_path, force=False)
-    with open(target, "r", encoding="utf-8-sig") as f:
-        updated = _upsert_jsonc_orchestrator(f.read(), pair)
-    json.loads(omo_config.strip_jsonc(updated))
-    with open(f"{target}.tmp", "w", encoding="utf-8") as f:
-        f.write(updated)
-    os.replace(f"{target}.tmp", target)
-    s_path = settings_path or os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "settings.json")
-    fp.update_json_file(s_path, lambda o: {**o, "model": o.get("model") or fp.DEFAULT_ORCHESTRATOR_MODEL, "orchestrator": dict(pair)})
+    with __import__("plugin_update_ctl").policy_write_lock(cfg_path):
+        target, _ = agy_omo_config.ensure_default_agy_omo_config(cfg_path, force=False)
+        with open(target, "r", encoding="utf-8-sig") as f:
+            raw_txt = f.read()
+        pair = extract_orchestrator_pair(agy_omo_config.load_agy_omo_config(target)[0])
+        for kind, val in ops:
+            if kind == "preset": pair = dict(ORCHESTRATOR_PRESETS[val])
+            else: pair[kind] = val
+        updated = _upsert_jsonc_orchestrator(raw_txt, pair)
+        json.loads(omo_config.strip_jsonc(updated))
+        __import__("hook_state").atomic_write_text(target, updated)
+        s_path = settings_path or os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "settings.json")
+        fp.update_json_file(s_path, lambda o: {**o, "model": o.get("model") or fp.DEFAULT_ORCHESTRATOR_MODEL, "orchestrator": dict(pair)})
     synced: List[Dict[str, object]] = []  # noqa: OBJECT_OK
     if "--no-fleet" not in args and "--local-only" not in args and os.environ.get("OMO_IN_FLEET_DEPLOY", "").strip() != "1":
         import hc_fleet_config

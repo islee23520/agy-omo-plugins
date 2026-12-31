@@ -84,15 +84,16 @@ def load_agy_omo_config(path: Optional[str] = None, cwd: Optional[str] = None) -
 
 def ensure_default_agy_omo_config(path: Optional[str] = None, force: bool = False) -> Tuple[str, bool]:
     """Create `~/.omo/agy-omo.jsonc` from canonical defaults if missing (or `force=True`)."""
-    target = config_path(path)
-    if os.path.isfile(target) and not force:
-        return target, False
-    content = defs.render_default_agy_omo_jsonc()
-    json.loads(omo_config.strip_jsonc(content))
-    import hook_state  # noqa: PLC0415
+    with __import__("plugin_update_ctl").policy_write_lock(path):
+        target = config_path(path)
+        if os.path.isfile(target) and not force:
+            return target, False
+        content = defs.render_default_agy_omo_jsonc()
+        json.loads(omo_config.strip_jsonc(content))
+        import hook_state  # noqa: PLC0415
 
-    hook_state.atomic_write_text(target, content)
-    return target, True
+        hook_state.atomic_write_text(target, content)
+        return target, True
 
 
 def get_orchestrator_model(profile: Optional[str] = None, path: Optional[str] = None, cwd: Optional[str] = None) -> Optional[str]:
@@ -257,13 +258,15 @@ def _set_strategy(strategy: str, path: Optional[str] = None) -> str:
     norm = strategy.strip().lower()
     if norm not in defs.VALID_ROUTING_STRATEGIES:
         raise AgyOmoConfigError(f"Unsupported strategy '{strategy}'. Choose: {defs.VALID_ROUTING_STRATEGIES}")
-    target, _ = ensure_default_agy_omo_config(path, force=False)
-    raw = open(target, "r", encoding="utf-8-sig").read()
-    updated = _STRATEGY_RE.sub(rf"\g<1>{norm}\g<2>", raw, count=1) if _STRATEGY_RE.search(raw) else re.sub(r"^\{", f'{{\n  "routing_strategy": "{norm}",', raw, count=1)
-    json.loads(omo_config.strip_jsonc(updated))
-    import hook_state  # noqa: PLC0415
+    with __import__("plugin_update_ctl").policy_write_lock(path):
+        target, _ = ensure_default_agy_omo_config(path, force=False)
+        with open(target, "r", encoding="utf-8-sig") as fh:
+            raw = fh.read()
+        updated = _STRATEGY_RE.sub(rf"\g<1>{norm}\g<2>", raw, count=1) if _STRATEGY_RE.search(raw) else re.sub(r"^\{", f'{{\n  "routing_strategy": "{norm}",', raw, count=1)
+        json.loads(omo_config.strip_jsonc(updated))
+        import hook_state  # noqa: PLC0415
 
-    hook_state.atomic_write_text(target, updated)
+        hook_state.atomic_write_text(target, updated)
     return target
 
 

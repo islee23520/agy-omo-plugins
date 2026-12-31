@@ -30,7 +30,7 @@ REQUIRED_SCRIPTS: Final[Tuple[str, ...]] = (
     "gui_bridge", "gui_handoff", "gui_hub_ctl", "gui_hub_proc", "gui_sync_ops", "compact_ctl", "omo_model_policy", "child_fabric",
     "dori_handshake", "fabric_subsystems", "omo_installer", "omo_upstream_adapter", "omo_skills_installer", "hc_lanes", "hc_lifecycle", "harness_registry",
     "headless_cli_runner", "external_agents", "external_agents_mcp", "agy_omo", "agy_omo_shortcuts",
-    "omo_paths", "plugin_self_update", "engine_installer", "lsp_installer", "gh_shortcut", "query_shortcut",
+    "omo_paths", "plugin_self_update", "plugin_update_ctl", "engine_installer", "lsp_installer", "gh_shortcut", "query_shortcut",
     "sessions_reader", "sessions_cli", "auto_goal_enforcer", "nested_agents_md", "mcp_stdio_proxy",
     "mcp_jsonrpc_server", "computer_use_mcp", "omo_catalog_data", "omo_harness_catalog", "agent_frontmatter",
     "omo_agent_specs", "relay_core", "relay_mcp", "fap_installer", "fap_mcp", "visualize_mcp",
@@ -175,6 +175,11 @@ def _optional_macos_permissions() -> Dict[str, object]:  # noqa: OBJECT_OK
     except (ImportError, OSError): return {"applicable": False, "platform": sys.platform, "ready": True}
 
 
+def _optional_plugin_update() -> Dict[str, object]:  # noqa: OBJECT_OK
+    try: return importlib.import_module("plugin_update_ctl").offline_summary()
+    except (ImportError, OSError, ValueError): return {"auto_update_enabled": True, "update_available": False}
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Emit JSON diagnostics covering standalone plugins, agents, skills, MCPs, conflicts, and CLI tools."""
     parser = argparse.ArgumentParser(description="Standalone health check for omo-native and omo-bundle.")
@@ -255,6 +260,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "omo_cli": _optional_status("omo_installer"),
         "fap_drivers": _optional_status("fap_installer"), "omo_skills": _optional_status("omo_skills_installer"),
         "macos_permissions": _optional_macos_permissions(),
+        "plugin_update": _optional_plugin_update(),
     }
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0 if overall_ok else 1
