@@ -1,4 +1,26 @@
-# agy-omo-plugins
+# agy-omo-plugins (Archived — Migrated to Gild)
+
+> [!IMPORTANT]
+> **This repository is now archived (open-source read-only archive).**
+>
+> As of **v5.0.0**, the entire standalone MIT Antigravity plugin suite (`omo-native`, `omo-bundle`, `crates/agy-omo-core`, `statusline/`, `templates/herdr-core/`, and `install.py`) has been **embedded directly into the unified [Gild](https://github.com/islee23520/gild) monorepo under [`agent/`](https://github.com/islee23520/gild/tree/main/agent)** — alongside the Gild desktop client, mobile/iPad apps, E2EE v2 relay server, and Rust `gildd` daemon.
+>
+> ### How to Migrate / Reinstall
+>
+> ```bash
+> git clone https://github.com/islee23520/gild.git
+> cd gild
+> python3 -B agent/install.py --with-hc-templates --with-statusline --install-cli
+> ```
+>
+> - Primary CLI is now **`gild`** (with **`agy-omo`** automatically installed as a zero-breakage compatibility shim).
+> - All plugin IDs (`omo-native`, `omo-bundle`), MCP server names, and `~/.omo/` data paths remain compatible.
+> - External `@google/gemini-cli` harness templates/routes were retired in favor of Antigravity (`agy`) native Gemini support.
+> - All future releases, issues, and PRs live at **[islee23520/gild](https://github.com/islee23520/gild)**.
+
+---
+
+# Legacy Documentation (v4.9.0)
 
 A **100% standalone MIT** companion plugin suite bringing multi-agent orchestration discipline natively into **Google Antigravity (`agy`)** — **Standalone `v4.9.0`**, with **zero external `omo-ai` or `bun` dependency required**. It enhances Antigravity's built-in harness without bypassing or restricting native capabilities, combining `omo-native` (`v4.9.0`, 9 MCP servers), hookless `omo-bundle` (`v4.9.0`, 3 MCPs), a Rust native multicall hot-path binary (`crates/agy-omo-core` `v4.9.0`: `pre-tool`, `post-tool`, `stop`, `statusline` with `model.quota_bucket` parity), 31 tracked clean-room MIT subagents, 63 skills (40 native + 23 tracked MIT bundle skills), 21 `herdr-core` (`hc`) templates, **monotonic Orchestration Focus Envelope (`orchestration_focus`: `seq`, advisory `focus_hint`, running-only `activity`, background-safe `run_workflow`)**, **transcript Context Breakdown (`agy-omo metrics context`)**, **crash-only Failure Envelope & `git cherry` patch-equivalence Worktree Hygiene (`agy-omo wt-prune`)**, **optimistic `expected_sha256` memory concurrency & monotonic DAG `generation`**, **unified pre-driver Stop arbiter & Organic Auto-Goal enforcement**, **Hierarchical Nested `AGENTS.md` lazy context injection**, **advisory Doom-Loop Breaker & fast Post-Edit Syntax Diagnostics**, **zero-nag subagent startup diet & slimmed customization budget (`<= 9,500` est. tok)**, standalone MIT OSS engines (`agent-lsp`, `cua-driver`, `bsk`, `ast-grep`, `gh`, DuckDB), pure-Python git-backed `omo-memory` & `sessions`, the `agy-omo` CLI wrapper, and a cross-platform `statusline`.
 
